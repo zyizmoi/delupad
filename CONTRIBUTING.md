@@ -1,4 +1,4 @@
-# Contributing to Delu Pad
+# Contributing to Delupad
 
 Read [docs/spec/BRIEF.md](docs/spec/BRIEF.md) first. It is the spec. [CLAUDE.md](CLAUDE.md) has the working rules.
 
@@ -182,13 +182,13 @@ Uses Inno Setup 7. In a Visual Studio x64 Developer PowerShell:
 
 Signing uses `signtool.exe` from the Windows SDK; `-SignTool` sets its path. The timestamp URL should be the certificate authority's RFC 3161 service (Certum in the example). The script signs the app, the installer and the uninstaller separately, checks the publisher, the trusted signature and the timestamp, and stops on any failure. The final installer and its SHA-256 go to `dist/windows/signed/` or `dist/windows/unsigned/`; the intermediate directories are not for release.
 
-The installer lets you choose the location and an optional desktop shortcut, and by default installs for the current user only. Uninstalling keeps your documents. On Windows, documents live in `Delu Pad` inside the system Documents folder.
+The installer lets you choose the location and an optional desktop shortcut, and by default installs for the current user only. Uninstalling keeps your documents. On Windows, documents live in `Delupad` inside the system Documents folder.
 
 On every platform, never commit credentials, private keys or certificate files.
 
 ### Uploads and in-app updates
 
-Removed in Delu Pad: the app has no updater and nothing uploads packages to a download site (docs/architecture/network.md). New versions come from the release page. TODO: when Delu has its own release feed (docs/spec/VERSIONING.md, section 9), add an opt-in updater back.
+Removed in Delupad: the app has no updater and nothing uploads packages to a download site (docs/architecture/network.md). New versions come from the release page. TODO: when Delu has its own release feed (docs/spec/VERSIONING.md, section 9), add an opt-in updater back.
 
 ### Linux (experimental)
 

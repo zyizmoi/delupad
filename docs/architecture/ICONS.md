@@ -189,7 +189,7 @@ The 15 project-drawn icons in this folder (MIT; `diamond`, as Nucleo has no diam
 | `zoom-in.svg` | zoom-in (an earlier zoom-in) |
 | `zoom-out.svg` | zoom-out (an earlier zoom-out) |
 
-The sidebar library tile is `assets/branding/delu-pad-symbol-small.svg`, the Delu Pad logo symbol (project artwork, MIT), not an interface icon. All logo files are listed in `design/logo/INVENTORY.md`.
+The sidebar library tile is `assets/branding/delu-pad-symbol-small.svg`, the Delupad logo symbol (project artwork, MIT), not an interface icon. All logo files are listed in `design/logo/INVENTORY.md`.
 
 Drawn by the project, phone toolbar and selection bar, in `assets/icons/` (5, MIT, not Nucleo): `marker`, `note-bubble`, `arrow-up`, `arrow-down`, `clipboard`.
 

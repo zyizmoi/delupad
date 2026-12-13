@@ -38,7 +38,7 @@ bench "wheel 900 500 40" x100: step [p50 0.01 p95 0.02 max 0.02] frame [p50 2.08
 
 ## Reproduce the benchmark
 
-The test uses a temporary library and leaves the default library (`~/Documents/Delu Notes`, or `Delu Pad` from earlier versions) untouched.
+The test uses a temporary library and leaves the default library (`~/Documents/Delu Notes`, or `Delupad` from earlier versions) untouched.
 
 ```sh
 cargo build --release --locked --features devtools
@@ -677,7 +677,7 @@ copy of `gen_library.py --md` (a 1,000,007-character `Perf Million` note and a 5
 `Perf Five KB` note). The scripted window is parked entirely off screen; `bench` calls
 `window.draw` synchronously after each wheel event, so the frame figures are in-app CPU time.
 Idle/RSS were sampled twice on each build, 6 s after opening the 1M note and then over 10 s
-of `idle 10000` (0 draws on both builds). Other Delu Pad processes were up on this machine,
+of `idle 10000` (0 draws on both builds). Other Delupad processes were up on this machine,
 so idle figures are ranges, not a verdict.
 
 The profile above split a scroll frame into about 20 % glyph rasterisation on atlas misses,
@@ -1448,7 +1448,7 @@ which wgpu does not expose) rather than more images.
 
 ## Zed rendering parity (6 Dec 2026)
 
-An audit of Zed's text and UI rendering work against Delu Pad's own element code, at the vendored
+An audit of Zed's text and UI rendering work against Delupad's own element code, at the vendored
 snapshot (`vendor/zed/upstream.toml`, Zed `0b8d056a5f`) and after the shell batches. The comparison
 is with Zed's editor (`crates/editor/src/element.rs` in the full clone), GPUI's text system and
 lists, and `crates/workspace`/`crates/project_panel`, plus the merged optimisation PRs around the
@@ -1518,7 +1518,7 @@ rows × lines filtering from paint.
 
 ### What is left
 
-The one structural item from Zed's editor that Delu Pad does not have is a display map: one element
+The one structural item from Zed's editor that Delupad does not have is a display map: one element
 that shapes and lays out the visible display rows of the note rather than one element tree per
 block. The web probe put the page's prepaint at 1.3 ms of a 1.8 ms scroll frame with the line cache
 answering 54 % of lookups, and showed that keyed measurement and keyed row ids do not move it. Inside

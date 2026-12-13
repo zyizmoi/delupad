@@ -1,4 +1,4 @@
-# Delu Pad features
+# Delupad features
 
 One shared name for every feature, so briefs and code use the same words.
 Plain English. "They" means the person using the app.

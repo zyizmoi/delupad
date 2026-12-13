@@ -2,7 +2,7 @@
 
 ## Library directory (FORMAT 6)
 
-The first launch's library is the Demo (`~/Documents/Demo`, `Store::demo_dir`, seeded from `apps/delu-pad/demo/demo.qmdb`). The default library is a folder users can browse and back up at `~/Documents/Delu Notes` (`Store::default_in`; a `~/Documents/Delu Pad` from builds before 2026-11-26 stays the default when it is there, so nobody's library is renamed or doubled). Users can select a different location on first launch. The app stores it in `delu-pad/library.json` in the local application data directory. The `store::Location` record currently has one field, `path`. Add `#[serde(default)]` to future fields. Set `DELU_HOME` for a temporary override and always use it for tests.
+The first launch's library is the Demo (`~/Documents/Demo`, `Store::demo_dir`, seeded from `apps/delu-pad/demo/demo.qmdb`). The default library is a folder users can browse and back up at `~/Documents/Delu Notes` (`Store::default_in`; a `~/Documents/Delupad` from builds before 2026-11-26 stays the default when it is there, so nobody's library is renamed or doubled). Users can select a different location on first launch. The app stores it in `delu-pad/library.json` in the local application data directory. The `store::Location` record currently has one field, `path`. Add `#[serde(default)]` to future fields. Set `DELU_HOME` for a temporary override and always use it for tests.
 
 The sidebar mirrors the filesystem. Folders are directories and each document is a file named after its title. See `layout::file_name_for` for escaping. A duplicate gets a suffix such as ` (2)`; ` 2` from older versions is still read as one.
 
@@ -10,7 +10,7 @@ A file name is a shortened, cleaned-up form of a title (120 bytes at most, `:` a
 
 Delu never edits or removes front matter it did not write. It sets or removes `title:` only when the key is absent, or is its own: a one-line value that no file name can say whole and whose slug is the file's name (or the value it wrote and the rename has not caught up with yet). Any other `title:` (`My Post.md` with `title: My Post`, a Hugo post's own, a block-style value) is the author's, never rewritten and never removed. When the author's key is there and the title typed cannot be said whole by the file name (too long, or `:` and `?` swapped), the title goes in Delu's own `delu-title:` key beside it, only while it is needed: the key goes as soon as the name says the title whole, or the author's key is gone (then `title:` is Delu's again). A reload reads `delu-title:` (or Delu's `title:`) in place of the name only while its slug is the file's current name; the open page then shows the whole title typed, while `delu_md::title`, the graph and the index keep reading the author's `title:`. A page whose title the name says whole has no key of Delu's. A key made new takes the file's line ending, and goes whole, blank lines kept, when the title is taken back. The front matter block is found by one parser, `delu_md::frontmatter_end` (`---` to `---` or `...`).
 ```text
-Delu Pad/
+Delupad/
 ├── Work/
 │   ├── Weekly report.xml   DocxXML document
 │   └── Proposal.md         Markdown document
@@ -41,14 +41,14 @@ The scanner recursively finds the files a folder shows (below), including files 
 
 ### What a folder shows
 
-One list for the whole app, in `crates/delu-doc/src/shown.rs`; a folder added from anywhere (a code checkout, a home folder) shows only what Delu Pad opens, and nothing else about it is read or written down.
+One list for the whole app, in `crates/delu-doc/src/shown.rs`; a folder added from anywhere (a code checkout, a home folder) shows only what Delupad opens, and nothing else about it is read or written down.
 
 - **Files** (`shown::LIBRARY_FILES`, by extension in any case): `.md` / `.markdown` / `.mdown`, `.xml` that is DocxXML. A `.xml` is DocxXML when, after a byte order mark, an `<?xml?>` declaration and comments, its first element is `<title>`, a block (`<p>`, `<h1>` …) or `<document>` / `<doc>` / `<fragment>`; only the first KB is read, and an empty file counts (a page being written). `pom.xml`, Android layouts, plists and HTML do not. A file still only in iCloud is taken by its name, since reading it would download it. What `list` read before (its parse cache) is not looked at again; what was not ours is looked at again once it changes (`Store::checked`, for the session).
 - **Attachments** (`shown::ATTACHMENTS`: png, jpg, jpeg, gif, webp, bmp, pdf) are what a document previews in place. A folder does not list them; the list is there for the day it does.
 - **Folders not gone into** (`shown::skips_dir`): by ecosystem, version control (`.git`, `.hg`, `.svn`); JavaScript (`node_modules`, `bower_components`, `jspm_packages`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.vite`, `.angular`, `.nyc_output`, `storybook-static`); C / C++ (`CMakeFiles`, `cmake-build-*`); Python (`__pycache__`, `.venv`, `venv`, `.tox`, `.nox`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.ipynb_checkpoints`, `*.egg-info`, `.eggs`, `site-packages`); JVM and Apple (`.gradle`, `.idea`, `DerivedData`, `Pods`, `Carthage`, `.build`, `xcuserdata`); others (`.dart_tool`, `.pub-cache`, `elm-stuff`, `.terraform`, `.bundle`, `.cache`, `.sass-cache`, `.docusaurus`, `.expo`, `.serverless`); the system's (`.Trash`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `$RECYCLE.BIN`, `System Volume Information`, `Library/Caches`). Names a person may give a folder of notes are skipped only beside the project file that makes them build output: `target` (Cargo.toml, pom.xml, build.sbt), `build` (package.json, Gradle, CMakeLists.txt, setup.py, pyproject.toml, pubspec.yaml, Package.swift, `*.xcodeproj`, meson.build), `out` (package.json, tsconfig.json, Gradle, CMakeLists.txt, `*.xcodeproj`, `*.iml`), `dist` (package.json, tsconfig.json, pyproject.toml, setup.py, setup.cfg), `env` (pyproject.toml, setup.py, setup.cfg, requirements.txt, Pipfile), `vendor` (go.mod, composer.json, Gemfile, Cargo.toml), `coverage` (package.json, pyproject.toml, setup.py, Cargo.toml, go.mod). A folder called `build` with no such file beside it shows as usual.
 - **`.gitignore`**: every one at any level, and `.git/info/exclude` beside a `.git`, a deeper file having the last word. Supported: `#` comments, `!` to take a path back, a trailing `/` for folders only, a pattern with a `/` in it relative to its file's folder (else a name at any depth), `*`, `?`, `[a-z]` / `[!a-z]`, `**` and `\` escapes. Not read: git's global excludes file. As in git, nothing inside an ignored folder can be taken back.
-- **Folders** show when something listed is in them, at any depth; when nothing at all is in them (names starting with `.`, a `.DS_Store`, aside), as the Finder shows a folder just made or emptied there (#493); or when the user made them: made in Delu Pad (its id is not the one its path gives, `meta::path_id`), renamed there or pinned, or emptied there. A folder holding only files that are not listed (a checkout's `src/`, a folder of pictures) does not show, and is not written down.
-- **Emptied in Delu Pad** (`kept`): a folder that a move (in the sidebar or a folder page, one at a time or many, into another top-level folder too) or a deletion made in Delu Pad leaves with nothing in it keeps showing, as the Finder shows it; deleting it is the user's call. `Store::keep_emptied` writes `kept: true` on it, from the one place each of those goes through (`relocate`, `trash_many`, `move_across`), so it shows on the next `list`, after reopening and on other devices. Undoing the move puts things back in it; `kept` stays, which shows nothing different while it holds something. A folder left holding only files that are not listed, outside the app, is not written down and stays hidden.
+- **Folders** show when something listed is in them, at any depth; when nothing at all is in them (names starting with `.`, a `.DS_Store`, aside), as the Finder shows a folder just made or emptied there (#493); or when the user made them: made in Delupad (its id is not the one its path gives, `meta::path_id`), renamed there or pinned, or emptied there. A folder holding only files that are not listed (a checkout's `src/`, a folder of pictures) does not show, and is not written down.
+- **Emptied in Delupad** (`kept`): a folder that a move (in the sidebar or a folder page, one at a time or many, into another top-level folder too) or a deletion made in Delupad leaves with nothing in it keeps showing, as the Finder shows it; deleting it is the user's call. `Store::keep_emptied` writes `kept: true` on it, from the one place each of those goes through (`relocate`, `trash_many`, `move_across`), so it shows on the next `list`, after reopening and on other devices. Undoing the move puts things back in it; `kept` stays, which shows nothing different while it holds something. A folder left holding only files that are not listed, outside the app, is not written down and stays hidden.
 - **Entries written before** (by an older build) that these rules now hide stay in `meta/` as they were and in memory, only not listed: nothing is read again for them, and a file that shows again (its project file gone, the `.gitignore` line removed) comes back with its id and settings.
 
 Nothing that is not shown gets an entry, so adding a code checkout writes a few hundred entries, not one per folder of `node_modules`. `.delu/library/` itself is still made when a folder is added.
@@ -58,7 +58,7 @@ Nothing that is not shown gets an entry, so adding a code checkout writes a few 
 A document can have child pages without a second kind of tree. **A folder holding a document with the folder's own name is that document, and the rest of the folder are its child pages:**
 
 ```text
-Delu Pad/
+Delupad/
 └── Plan/
     ├── Plan.xml        The page "Plan" (the folder's own document)
     ├── Budget.md       A child page of "Plan" (a Markdown file, which has no child pages of its own)
@@ -166,7 +166,7 @@ In FORMAT 4 keys are relative paths. Folder keys end in a slash (e.g. `"Work/"`)
 | `catalogue_closed` | Table of contents collapsed | false |
 | `reading` | Reading mode | false |
 | `info` | Document information line, `{hidden, created, modified}` | Show modification time only |
-| `kept` | A folder emptied in Delu Pad: shown while empty (see What a folder shows) | false |
+| `kept` | A folder emptied in Delupad: shown while empty (see What a folder shows) | false |
 
 The path supplies the parent folder, name and Markdown status. Deleting the index preserves content, structure and links but loses metadata such as pins and manual order. New fields must use `#[serde(default)]` and be omitted when they hold their default value.
 
@@ -240,7 +240,7 @@ DocxXML is Feishu/Lark's XML document format. The canonical representation of ev
 These constructs extend DocxXML. Other tools may treat them as unknown elements or attributes.
 
 - `<countdown duration start-time notify color timing/>` stores a countdown. Cloud countdowns are widgets outside DocxXML.
-- A Mermaid diagram is a code block, `<pre lang="mermaid"><code>…</code></pre>`, so its source survives in any tool and Markdown export writes a ```` ```mermaid ```` fence. Delu Pad draws the diagram; `view="code"` keeps showing the code instead.
+- A Mermaid diagram is a code block, `<pre lang="mermaid"><code>…</code></pre>`, so its source survives in any tool and Markdown export writes a ```` ```mermaid ```` fence. Delupad draws the diagram; `view="code"` keeps showing the code instead.
 - `<time … is-whole-day="true">` stores an all-day reminder. The model has `isWholeDay`, but the original XML has no equivalent attribute. Without it, a reminder at 23:59 local time also counts as all-day.
 - Local images and attachments use `path="…"` where the cloud uses `token` / `href`. A video or file is represented by `<figure><source path=… name=…/></figure>`.
 - A table caption is the plain-text line in `<table caption="…">`, shown above the table. The cloud format has no table caption; a table without one writes no attribute, so older files read and write the same bytes.
