@@ -1,0 +1,11 @@
+{
+  "name": "delupad-beta-host",
+  "private": true,
+  "description": "Repo-local pinned Wrangler for scripts/beta-upload.sh (beta downloads on R2). Never installed globally; run the install command in docs/beta/hosting.md once.",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}
