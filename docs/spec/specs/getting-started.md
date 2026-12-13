@@ -1,11 +1,13 @@
 # Getting started: a first-run pop-up flow
 
-Status: five screens built in code (the Graph screen is screen 4),
-including the folder step on screen 1 (§11). Six screens in the
-spec: the AI step (screen 5) added 13 Dec 2026 by owner
-decisions, reusing the four connect choices in
-[`delu-ai-settings.md`](delu-ai-settings.md); the AI step is
-specced below and not built yet. The joyride tour
+Status: six screens built in code. Screen 4 is the Graph and
+screen 5 is Add AI (built 13 Dec 2026, reusing the Delu AI
+connect rows from [`delu-ai-settings.md`](delu-ai-settings.md):
+ChatGPT, OpenAI and OpenCode). Screen 6 is appearance. The
+folder step is on screen 1 (§11). Picking a provider on
+screen 5 saves the credential only: no consent answer is
+written in the flow, so consent is still asked just in time
+at the first send. The joyride tour
 (`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) is removed:
 neither file is in the tree. Mockup:
 [`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
