@@ -241,7 +241,9 @@ pub fn export_to(
     );
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut missing = out.missing;
-    crate::vfs::write(path, &out.text)?;
+    // L2: atomic (temporary file, flushed, renamed over): a crash or a full
+    // disk mid-export never leaves the picked file cut short.
+    crate::vfs::write_atomic(path, &out.text)?;
     for (src, rel) in &out.files {
         let to = dir.join(rel);
         if let Some(p) = to.parent() {
@@ -250,7 +252,7 @@ pub fn export_to(
         let copied = crate::store::export_path_in(library, &src.to_string_lossy())
             .ok_or_else(|| anyhow::anyhow!("Asset outside library"))
             .and_then(|p| crate::store::read_bounded(&p, crate::store::EXPORT_FILE_LIMIT))
-            .and_then(|bytes| Ok(crate::vfs::write(&to, bytes)?));
+            .and_then(|bytes| Ok(crate::vfs::write_atomic(&to, bytes)?));
         if copied.is_err() {
             missing += 1;
         }

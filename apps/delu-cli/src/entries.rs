@@ -539,6 +539,10 @@ impl Session {
                     .unwrap_or_default();
                 subs.sort_by(|a, b| (a.meta.place(), &a.id).cmp(&(b.meta.place(), &b.id)));
                 let subs: Vec<String> = subs.iter().map(|e| e.title.clone()).collect();
+                // L2: --force puts the export over a library note: keep what it replaces.
+                if let Ok(store) = self.lib(&it.top) {
+                    store.snapshot_at(&to);
+                }
                 let missing =
                     delu_doc::markdown::export_to(&doc, &to, &subs, all, &root).map_err(io)?;
                 v["format"] = json!("md");

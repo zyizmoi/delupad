@@ -31,6 +31,8 @@ mod history_scrub;
 
 mod history_pick;
 
+mod merge_recovery;
+
 mod navigation;
 
 mod palette;

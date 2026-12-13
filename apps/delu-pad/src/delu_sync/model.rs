@@ -109,6 +109,8 @@ pub(crate) fn outcome_sentence(
     clashes: usize,
     binary_copies: usize,
     kept_after_delete: usize,
+    deleted_elsewhere: usize,
+    their_device: &str,
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     if clashes == 1 {
@@ -132,6 +134,22 @@ pub(crate) fn outcome_sentence(
             "Kept {kept_after_delete} notes edited on the other device and deleted here."
         ));
     }
+    if deleted_elsewhere > 0 {
+        let device = if their_device.is_empty() {
+            "another device"
+        } else {
+            their_device
+        };
+        if deleted_elsewhere == 1 {
+            parts.push(format!(
+                "Moved a note deleted on {device} to the Trash here."
+            ));
+        } else {
+            parts.push(format!(
+                "Moved {deleted_elsewhere} notes deleted on {device} to the Trash here."
+            ));
+        }
+    }
     parts.join(" ")
 }
 
@@ -149,23 +167,32 @@ mod tests {
 
     #[test]
     fn the_outcome_sentence_tells_each_fact_once() {
-        assert_eq!(outcome_sentence(0, 0, 0), "");
+        assert_eq!(outcome_sentence(0, 0, 0, 0, ""), "");
         assert_eq!(
-            outcome_sentence(1, 0, 0),
+            outcome_sentence(1, 0, 0, 0, ""),
             "Merged a note changed on two devices. Both versions kept."
         );
         assert_eq!(
-            outcome_sentence(0, 1, 0),
+            outcome_sentence(0, 1, 0, 0, ""),
             "Kept both versions of a file; the other copy is beside it."
         );
         assert_eq!(
-            outcome_sentence(0, 0, 1),
+            outcome_sentence(0, 0, 1, 0, ""),
             "Kept a note edited on the other device and deleted here."
         );
         assert_eq!(
-            outcome_sentence(2, 0, 1),
+            outcome_sentence(2, 0, 1, 0, ""),
             "Merged 2 notes changed on two devices. Both versions kept. \
              Kept a note edited on the other device and deleted here."
+        );
+        // H3: deletes that arrived from another device, named by device.
+        assert_eq!(
+            outcome_sentence(0, 0, 0, 1, "Studio Mac"),
+            "Moved a note deleted on Studio Mac to the Trash here."
+        );
+        assert_eq!(
+            outcome_sentence(0, 0, 0, 3, ""),
+            "Moved 3 notes deleted on another device to the Trash here."
         );
     }
 

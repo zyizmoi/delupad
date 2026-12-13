@@ -517,6 +517,19 @@ impl Workspace {
                     .disabled(busy || p.delu_paused)
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_run(cx))),
             ));
+            if self.sync.native.delu_mass_paused && !busy {
+                rows.push(super::ui::row_pub(
+                    "Delu Sync paused",
+                    "This folder looks empty or mostly deleted. Nothing was deleted anywhere. Restore the synced copies, or confirm the deletions are intended.",
+                    div().flex().flex_col().gap(px(6.)).items_end()
+                        .child(crate::settings::button("delu-mass-intended", "These deletions are intended").on_click(cx.listener(|w, _, _, cx| {
+                            w.sync.native.delu_allow_mass_next = true;
+                            w.sync.native.delu_mass_paused = false;
+                            w.dsync_run(cx);
+                        })))
+                        .child(crate::settings::button("delu-mass-restore", "Restore from the synced copy").on_click(cx.listener(|w, _, _, cx| w.dsync_restore_mass(cx)))),
+                ));
+            }
             if p.delu_paused {
                 rows.push(super::ui::row_pub(
                     "Paused here",
@@ -2100,6 +2113,10 @@ impl Workspace {
 
     /// One Delu Sync round (manual, due, focus, background — same path).
     pub(crate) fn dsync_run(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        if !crate::web::storage::is_leader() {
+            return;
+        }
         if self.sync.native.delu_running || self.git_running() {
             return;
         }
@@ -2117,16 +2134,58 @@ impl Workspace {
         self.sync.native.delu_failed = None;
         self.sync.status = Status::Syncing;
         self.sync.outcome = None;
+        let allow_mass = std::mem::take(&mut self.sync.native.delu_allow_mass_next);
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc();
         let at = super::ui::now_secs_pub();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
-                super::dsync::run_round(&ports, secrets.as_ref(), &p, &root, vault_id).await
+                super::dsync::run_round(&ports, secrets.as_ref(), &p, &root, vault_id, allow_mass)
+                    .await
             })
             .await;
             let _ = this.update(cx, |w, cx| w.dsync_round_done(result, at, cx));
+        })
+        .detach();
+    }
+
+    /// H2: "Restore from the synced copy": write the base copies back over
+    /// the local deletions a paused round refused, then sync normally.
+    pub(crate) fn dsync_restore_mass(&mut self, cx: &mut Context<Self>) {
+        if self.sync.native.delu_running || !self.flush(cx) {
+            return;
+        }
+        let Some(root) = self.dsync_effective_root() else {
+            return;
+        };
+        let p = prefs::get();
+        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
+            return;
+        };
+        self.sync.native.delu_running = true;
+        self.sync.native.delu_mass_paused = false;
+        self.sync.status = Status::Syncing;
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let restored = off_ui!(cx, async move {
+                super::dsync::restore_base_copy(&ports, secrets.as_ref(), &p, &root, vault_id).await
+            })
+            .await;
+            let _ = this.update(cx, |w, cx| match restored {
+                Ok(_) => w.dsync_run(cx),
+                Err(e) => {
+                    crate::logging::write(&format!("Delu Sync restore failed: {e}"));
+                    let f = super::dsync::failure_of_engine(&e);
+                    w.sync.native.delu_running = false;
+                    w.sync.native.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
+                    w.sync.status =
+                        Status::Failed(w.sync.native.delu_failed.clone().unwrap_or_default());
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -2194,7 +2253,18 @@ impl Workspace {
                     paths.dedup();
                     paths.len()
                 };
-                let outcome = super::model::outcome_sentence(clash_notes, binary, kept);
+                let deleted_elsewhere = report
+                    .remote_deletes
+                    .iter()
+                    .filter(|p| p.ends_with(".md") || p.ends_with(".xml"))
+                    .count();
+                let outcome = super::model::outcome_sentence(
+                    clash_notes,
+                    binary,
+                    kept,
+                    deleted_elsewhere,
+                    &report.their_device,
+                );
                 self.sync.outcome = if outcome.is_empty() {
                     None
                 } else {
@@ -2206,6 +2276,7 @@ impl Workspace {
                 self.sync.last_clash_paths.dedup();
                 n.delu_debounce = delu_ports::CommitDebounce::default();
                 n.delu_failures = 0;
+                n.delu_mass_paused = false;
                 if unknown {
                     // M2: an un-understood vault version stops rounds (and
                     // signed requests) until the person toggles sync off/on.
@@ -2234,6 +2305,9 @@ impl Workspace {
                 let f = super::dsync::failure_of_engine(&e);
                 if matches!(f, DeluFailure::Revoked) {
                     n.delu_removed = true;
+                }
+                if matches!(f, DeluFailure::MassDeletePaused) {
+                    n.delu_mass_paused = true;
                 }
                 n.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
                 self.sync.status = Status::Failed(n.delu_failed.clone().unwrap_or_default());

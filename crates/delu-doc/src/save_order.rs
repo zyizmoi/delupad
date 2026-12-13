@@ -34,6 +34,11 @@ pub(super) struct Gate {
     issued: AtomicU64,
     /// The newest ticket whose text is on disk.
     written: AtomicU64,
+    /// The newest text written through this gate, verbatim. A save of this
+    /// library may read it back from disk before `adopt_saved` lands it as
+    /// the baseline (F3); byte-identical is byte-identical, so accepting it
+    /// never overwrites an outside change.
+    written_text: Mutex<Option<String>>,
     /// Background saves (`Job`s) not landed or dropped yet.
     flying: AtomicUsize,
     /// Held while a save of the file is made: one at a time, from any thread.
@@ -53,6 +58,24 @@ impl Gate {
     /// The text of `ticket` is on disk now.
     pub(super) fn wrote(&self, ticket: u64) {
         self.written.fetch_max(ticket, Ordering::SeqCst);
+    }
+
+    /// Records the text just written through this gate, verbatim.
+    pub(super) fn note_written(&self, text: String) {
+        *self
+            .written_text
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(text);
+    }
+
+    /// Whether `text` is byte-identical to the newest text written through
+    /// this gate.
+    pub(super) fn last_written_is(&self, text: &str) -> bool {
+        self.written_text
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_deref()
+            == Some(text)
     }
 
     /// Waits for the save of the file being made, if any.
@@ -83,6 +106,17 @@ impl Gates {
         self.map()
             .get(id)
             .is_some_and(|g| g.flying.load(Ordering::SeqCst) > 0)
+    }
+
+    /// Records `text` as the newest text written through `id`'s gate.
+    pub(super) fn note_written(&self, id: &str, text: String) {
+        self.of(id).note_written(text);
+    }
+
+    /// Whether `text` is byte-identical to the newest text this library
+    /// wrote for `id` through its gate (F3).
+    pub(super) fn last_written_is(&self, id: &str, text: &str) -> bool {
+        self.map().get(id).is_some_and(|g| g.last_written_is(text))
     }
 }
 
