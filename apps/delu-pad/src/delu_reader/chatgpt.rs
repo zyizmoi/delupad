@@ -68,35 +68,25 @@ pub(crate) fn account_of(tokens: &OAuthTokens) -> String {
         .unwrap_or_else(|| "ChatGPT account".to_owned())
 }
 
-/// The ChatGPT plan type of `tokens` (`chatgpt_plan_type` in the
-/// `https://api.openai.com/auth` claim, else top-level), when the token carries one.
-pub(crate) fn plan_type_of(tokens: &OAuthTokens) -> Option<String> {
-    let claims = auth::jwt_claims(tokens.access_token().expose())?;
-    let find = |c: &serde_json::Value| {
-        c.get("chatgpt_plan_type")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
+/// True when the signed-in account's grant includes plan usage
+/// (`chatgpt.tokens.use.direct`). The granted scope is the eligibility signal (spec
+/// §4.1, review B2): a Free identity grant omits it, as do Enterprise/Edu grants
+/// outside the SIWC plan set, so no unverified JWT plan claim is consulted.
+pub(crate) fn plan_eligible<S: SecretStore + ?Sized>(store: &S) -> bool {
+    let secret = match super::bridge::drive(store.get(TOKENS_KEY)) {
+        Some(Ok(Some(s))) => s,
+        _ => return false,
     };
-    claims
-        .get("https://api.openai.com/auth")
-        .and_then(find)
-        .or_else(|| find(&claims))
-}
-
-/// The signed-in account's plan type, if tokens are stored and carry one.
-pub(crate) fn plan_type<S: SecretStore + ?Sized>(store: &S) -> Option<String> {
-    let secret = super::bridge::drive(store.get(TOKENS_KEY))
-        .and_then(Result::ok)
-        .flatten()?;
     OAuthTokens::from_secret_json(&secret)
-        .ok()
-        .and_then(|t| plan_type_of(&t))
+        .map(|t| t.plan_eligible())
+        .unwrap_or(false)
 }
 
-/// True when the signed-in account is on a Free plan: sign-in completes for identity,
-/// but a Free plan has no plan usage to share, so no plan request is ever attempted.
+/// True when the signed-in account is identity-only (a Free sign-in): the sign-in
+/// completes and stores, but the grant carries no plan usage, so no plan request is
+/// ever attempted on this account. False when nobody is signed in.
 pub(crate) fn is_free_plan<S: SecretStore + ?Sized>(store: &S) -> bool {
-    plan_type(store).is_some_and(|p| p.eq_ignore_ascii_case("free"))
+    account(store).is_some() && !plan_eligible(store)
 }
 
 /// Waits for the redirect, exchanges the code at `token_url`, stores the tokens and returns the
@@ -457,36 +447,36 @@ mod tests {
     }
 
     #[test]
-    fn a_free_plan_is_identity_only_and_a_paid_plan_is_not() {
-        use base64::Engine as _;
-        let b = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
-        let jwt_with_plan = |plan: &str| {
-            format!(
-                "{}.{}.sig",
-                b("{}"),
-                b(&format!(
-                    r#"{{"email":"ada@example.test","https://api.openai.com/auth":{{"chatgpt_plan_type":"{plan}"}}}}"#
-                ))
-            )
+    fn identity_only_grant_is_free_and_plan_grant_is_not() {
+        let store = MemorySecretStore::new();
+        assert!(!is_free_plan(&store), "signed out is not a Free sign-in");
+        assert!(!plan_eligible(&store));
+        let body = format!(
+            r#"{{"access_token":"{}","refresh_token":"r","expires_in":3600,"scope":"openid profile email"}}"#,
+            jwt("ada@example.test")
+        );
+        let resp = delu_ports::HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: body.into_bytes(),
         };
-        for (plan, free) in [
-            ("free", true),
-            ("Free", true),
-            ("plus", false),
-            ("go", false),
-        ] {
-            let t = tokens(&jwt_with_plan(plan), 3600, 1_700_000_000);
-            assert_eq!(plan_type_of(&t).as_deref(), Some(plan));
-            assert_eq!(
-                plan_type_of(&t).is_some_and(|p| p.eq_ignore_ascii_case("free")),
-                free,
-                "{plan}"
-            );
-        }
-        // No plan claim: not free (the account may still share plan usage).
-        let t = tokens(&jwt("ada@example.test"), 3600, 1_700_000_000);
-        assert_eq!(plan_type_of(&t), None);
-        assert!(!plan_type_of(&t).is_some_and(|p| p.eq_ignore_ascii_case("free")));
+        let free = auth::parse_token_response(&resp, 1_700_000_000, "cid", "host", None)
+            .expect("an identity grant is a sign-in, not MissingScope");
+        assert!(free.identity_only() && !free.plan_eligible());
+        super::super::bridge::drive(store.set(TOKENS_KEY, free.to_secret_json()))
+            .expect("the set answers")
+            .expect("the set succeeds");
+        assert_eq!(account(&store).as_deref(), Some("ada@example.test"));
+        assert!(
+            is_free_plan(&store),
+            "identity-only reads as the Free state"
+        );
+        assert!(!plan_eligible(&store));
+        let paid = tokens(&jwt("ada@example.test"), 3600, 1_700_000_000);
+        super::super::bridge::drive(store.set(TOKENS_KEY, paid.to_secret_json()))
+            .expect("the set answers")
+            .expect("the set succeeds");
+        assert!(!is_free_plan(&store));
     }
 
     #[test]
