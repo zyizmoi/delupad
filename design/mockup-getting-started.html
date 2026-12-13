@@ -10,7 +10,7 @@
 <style>
 /* Hallmark · macrostructure: product mockup board · tone: calm paper pad
  * theme: Delu tokens (design-notes §3) · pre-emit critique: P5 H4 E5 S5 R5 V4
- * Spec: docs/spec/specs/getting-started.md · five screens (Add AI is screen 4), kept deliberately few.
+ * Spec: docs/spec/specs/getting-started.md · six screens (Graph is screen 4, Add AI is screen 5), kept deliberately few.
  */
 :root,[data-theme="light"]{
   --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
@@ -215,6 +215,30 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .phone .aihead{min-height:56px}
 .phone .aifield{min-height:48px}
 
+/* graph screen (screen 4): sample canvas + door row */
+.gs-line + .gs-line{margin-top:2px}
+.gs-graph{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s3) var(--s4);margin-top:var(--s5)}
+.gs-graph svg{width:100%;height:auto;display:block}
+.gs-graph .gnl{font-family:var(--font-ui);font-weight:600;font-size:12.5px;fill:var(--ink)}
+.gs-graph .gnl2{font-family:var(--font-ui);font-weight:500;font-size:12px;fill:var(--ink-2)}
+.gs-graph .gil{font-family:var(--font-prose);font-size:12.5px;fill:var(--ink-2)}
+.gs-graph .gil-sel{font-family:var(--font-prose);font-weight:600;font-size:12.5px;fill:var(--ink)}
+.gs-graph .halo{paint-order:stroke;stroke:var(--paper);stroke-width:4px;stroke-linejoin:round}
+.gs-door{display:flex;justify-content:center;margin-top:var(--s4)}
+.gs-side{width:250px;max-width:100%;border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper-2);padding:6px;font-size:12.5px;color:var(--ink-2);text-align:left}
+.gs-side-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm)}
+.gs-side-row.on{background:var(--paper-3);color:var(--ink);font-weight:650}
+.gs-keys{margin-left:auto;display:flex;gap:3px}
+.gs-keys .chip-mono{padding:1px 5px;font-size:10.5px}
+.phone .gs-keys{display:none}
+.phone .gs-side{width:100%}
+.gs-mini .gs-graph{padding:var(--s2) var(--s3)}
+/* settle: played once when the hero step becomes current (DESIGN §9 Graph settle, spring-pop, 45 ms stagger); strips sit at rest */
+.gstep.on .gs-graph .gnode{transform-box:fill-box;transform-origin:center;animation:gnode-settle 520ms cubic-bezier(.34,1.56,.64,1) both;animation-delay:calc(var(--gi,0)*45ms)}
+.gstep.on .gs-graph .gedge{animation:gedge-in 240ms var(--ease-out) both;animation-delay:calc(var(--gi,0)*45ms + 120ms)}
+@keyframes gnode-settle{from{opacity:0;transform:translateY(4px) scale(.9)}to{opacity:1;transform:none}}
+@keyframes gedge-in{from{opacity:0}to{opacity:1}}
+
 /* ---------- static strips ---------- */
 .grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s6)}
 .grid4>div{display:flex;flex-direction:column}
@@ -275,6 +299,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 }
 @media (prefers-reduced-motion:reduce){
   .gstep.on{animation:none}
+  .gstep.on .gs-graph .gnode,.gstep.on .gs-graph .gedge{animation:none}
   .switch,.switch::after,.ppage p{transition:none}
 }
 </style>
@@ -285,7 +310,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <header class="board-head">
     <div>
       <h1 class="wordmark">Getting<br><mark>started</mark></h1>
-      <p class="lede">Five screens: what Delupad does, how writing works, how the questions work, how to connect AI, and how it looks. Every control works.</p>
+      <p class="lede">Six screens: what Delupad does, how writing works, how the questions work, your notes as a Graph, how to connect AI, and how it looks. Every control works.</p>
       <div class="board-tools">
         <div class="seg" role="group" aria-label="Board theme">
           <button type="button" data-board-theme="light" class="on">Light</button>
@@ -295,8 +320,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
     </div>
     <ul class="head-side">
-      <li><span>Screens kept</span><strong>5</strong></li>
-      <li><span>Instructional copy</span><strong>62 words</strong></li>
+      <li><span>Screens kept</span><strong>6</strong></li>
+      <li><span>Instructional copy</span><strong>84 words</strong></li>
       <li><span>AI calls</span><strong>0</strong></li>
       <li><span>Appearance groups</span><strong>Look · Page · Text size · Dim other paragraphs</strong></li>
     </ul>
@@ -306,7 +331,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <figure class="shot">
     <figcaption>
       <h2>Try it</h2>
-      <p class="cap">Click through it. The keys, the question card and the appearance controls all change the sample page.</p>
+      <p class="cap">Click through it. The keys, the question card, the settling Graph and the appearance controls all change the sample page.</p>
     </figcaption>
     <div class="stage">
       <div class="win" id="heroWin">
@@ -337,7 +362,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
             <!-- 1 Getting started -->
             <div class="gstep on" data-step="1">
-              <p class="gs-eyebrow">1 of 5</p>
+              <p class="gs-eyebrow">1 of 6</p>
               <h3 class="gs-title">Getting started</h3>
               <p class="gs-line">You write. Delupad asks questions.</p>
               <div class="welcome-grid">
@@ -363,7 +388,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span>
+                <span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-primary" data-next>Begin</button>
               </div>
@@ -371,7 +396,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
             <!-- 2 Start typing -->
             <div class="gstep" data-step="2">
-              <p class="gs-eyebrow">2 of 5</p>
+              <p class="gs-eyebrow">2 of 6</p>
               <h3 class="gs-title">Start typing</h3>
               <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
               <div class="mini-page">
@@ -391,7 +416,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <p class="filechip"><span class="chip-mono">first-note.md</span></p>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span>
+                <span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-next>Continue</button>
@@ -400,7 +425,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
             <!-- 3 It asks, you answer -->
             <div class="gstep" data-step="3">
-              <p class="gs-eyebrow">3 of 5</p>
+              <p class="gs-eyebrow">3 of 6</p>
               <h3 class="gs-title">It asks, you answer</h3>
               <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
               <div class="margin-demo">
@@ -420,16 +445,57 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span>
+                <span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-next>Continue</button>
               </div>
             </div>
 
-            <!-- 4 Add AI -->
+            <!-- 4 Your notes, connected -->
             <div class="gstep" data-step="4">
-              <p class="gs-eyebrow">4 of 5</p>
+              <p class="gs-eyebrow">4 of 6</p>
+              <h3 class="gs-title">Your notes, connected</h3>
+              <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
+              <p class="gs-line">Open it from the sidebar's Graph row, or <span class="chip-mono">⇧⌘G</span>.</p>
+              <div class="gs-graph" aria-hidden="true">
+                <svg viewBox="0 0 640 262">
+                  <line class="gedge" style="--gi:3" x1="185" y1="140" x2="462" y2="198" stroke="var(--rule-2)" stroke-width="1"/>
+                  <line class="gedge" style="--gi:2" x1="250" y1="102" x2="414" y2="82" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <line class="gedge" style="--gi:3" x1="254" y1="178" x2="456" y2="196" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                  <circle class="gnode" style="--gi:1" cx="185" cy="58" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle class="gnode" style="--gi:2" cx="256" cy="99" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:3" cx="256" cy="181" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:4" cx="185" cy="222" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:5" cx="114" cy="181" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:0" cx="185" cy="140" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle class="gnode" style="--gi:2" cx="420" cy="78" r="7" fill="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:3" cx="462" cy="198" r="7" fill="var(--ink-3)"/>
+                  <text class="gil-sel halo" x="185" y="44" text-anchor="middle">The bill arrives monthly…</text>
+                  <text class="gil halo" x="264" y="95">Rent is the honest…</text>
+                  <text class="gil halo" x="264" y="177">selling the car frees…</text>
+                  <text class="gnl halo" x="185" y="170" text-anchor="middle">Parking and the bill</text>
+                  <text class="gnl halo" x="420" y="62" text-anchor="middle">Rent control, honestly</text>
+                  <text class="gnl2 halo" x="462" y="224" text-anchor="middle">City budget notes</text>
+                </svg>
+              </div>
+              <div class="gs-door" aria-hidden="true">
+                <div class="gs-side">
+                  <span class="gs-side-row">Start here</span>
+                  <span class="gs-side-row on"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/></svg>Graph<span class="gs-keys"><span class="chip-mono">⇧</span><span class="chip-mono">⌘</span><span class="chip-mono">G</span></span></span>
+                </div>
+              </div>
+              <div class="gs-foot">
+                <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span>
+                <button type="button" class="btn btn-ghost" data-skip>Skip</button>
+                <button type="button" class="btn btn-outline" data-back>Back</button>
+                <button type="button" class="btn btn-primary" data-next>Continue</button>
+              </div>
+            </div>
+
+            <!-- 5 Add AI -->
+            <div class="gstep" data-step="5">
+              <p class="gs-eyebrow">5 of 6</p>
               <h3 class="gs-title">Add AI</h3>
               <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
               <div class="airows">
@@ -472,16 +538,16 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span>
+                <span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-next>Continue</button>
               </div>
             </div>
 
-            <!-- 5 How it looks -->
-            <div class="gstep" data-step="5">
-              <p class="gs-eyebrow">5 of 5</p>
+            <!-- 6 How it looks -->
+            <div class="gstep" data-step="6">
+              <p class="gs-eyebrow">6 of 6</p>
               <h3 class="gs-title">How it looks</h3>
               <p class="gs-line">Change any of these later in Settings.</p>
               <div class="appr">
@@ -527,7 +593,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span>
+                <span class="dots-step"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-close>Start writing</button>
@@ -543,8 +609,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ============ DESKTOP STRIP ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>All five, desktop</h2>
-      <p class="cap">One pop-up, centred over the app. On screen 5 the controls sit beside the page they change; on screen 4 the picked row opens in place.</p>
+      <h2>All six, desktop</h2>
+      <p class="cap">One pop-up, centred over the app. On screen 4 the Graph preview settles in; on screen 6 the controls sit beside the page they change; on screen 5 the picked row opens in place.</p>
     </figcaption>
     <div class="grid4">
 
@@ -553,12 +619,12 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">1 of 5</p>
+            <p class="gs-eyebrow">1 of 6</p>
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
             <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
-            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
+            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
       </div>
@@ -568,7 +634,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">2 of 5</p>
+            <p class="gs-eyebrow">2 of 6</p>
             <h3 class="gs-title">Start typing</h3>
             <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
             <div class="mini-page">
@@ -581,7 +647,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               </ul>
               <p class="filechip"><span class="chip-mono">first-note.md</span></p>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
@@ -591,7 +657,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">3 of 5</p>
+            <p class="gs-eyebrow">3 of 6</p>
             <h3 class="gs-title">It asks, you answer</h3>
             <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
             <div class="margin-demo" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
@@ -603,17 +669,58 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button></div>
               </div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
 
       <div>
-        <div class="figcap"><h3>4 · Add AI</h3><span>desktop</span></div>
+        <div class="figcap"><h3>4 · Your notes, connected</h3><span>desktop</span></div>
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">4 of 5</p>
+            <p class="gs-eyebrow">4 of 6</p>
+            <h3 class="gs-title">Your notes, connected</h3>
+            <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
+            <p class="gs-line">Open it from the sidebar's Graph row, or <span class="chip-mono">⇧⌘G</span>.</p>
+            <div class="gs-graph">
+              <svg viewBox="0 0 460 205">
+                <line x1="130" y1="105" x2="350" y2="156" stroke="var(--rule-2)" stroke-width="1"/>
+                <line x1="178" y1="76" x2="325" y2="63" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="178" y1="134" x2="350" y2="158" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                <circle cx="130" cy="43" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="184" cy="74" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="184" cy="136" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="76" cy="136" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="76" cy="74" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="130" cy="105" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="330" cy="60" r="6" fill="var(--ink-3)"/>
+                <circle cx="355" cy="160" r="6" fill="var(--ink-3)"/>
+                <text class="gil-sel halo" x="130" y="29" text-anchor="middle">The bill arrives monthly…</text>
+                <text class="gil halo" x="192" y="70">Rent is the honest…</text>
+                <text class="gil halo" x="192" y="132">selling the car frees…</text>
+                <text class="gnl halo" x="130" y="131" text-anchor="middle">Parking and the bill</text>
+                <text class="gnl halo" x="330" y="44" text-anchor="middle">Rent control, honestly</text>
+                <text class="gnl2 halo" x="355" y="180" text-anchor="middle">City budget notes</text>
+              </svg>
+            </div>
+            <div class="gs-door">
+              <div class="gs-side">
+                <span class="gs-side-row">Start here</span>
+                <span class="gs-side-row on"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/></svg>Graph<span class="gs-keys"><span class="chip-mono">⇧</span><span class="chip-mono">⌘</span><span class="chip-mono">G</span></span></span>
+              </div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>5 · Add AI</h3><span>desktop</span></div>
+        <div class="mini-stage" aria-hidden="true">
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
+          <div class="gs-mini">
+            <p class="gs-eyebrow">5 of 6</p>
             <h3 class="gs-title">Add AI</h3>
             <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
             <div class="airows">
@@ -628,17 +735,17 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
               </div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
 
       <div>
-        <div class="figcap"><h3>5 · How it looks</h3><span>desktop · dim on</span></div>
+        <div class="figcap"><h3>6 · How it looks</h3><span>desktop · dim on</span></div>
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">5 of 5</p>
+            <p class="gs-eyebrow">6 of 6</p>
             <h3 class="gs-title">How it looks</h3>
             <p class="gs-line">Change any of these later in Settings.</p>
             <div class="appr">
@@ -676,8 +783,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ============ PHONE STRIP ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>All five, phone</h2>
-      <p class="cap">The same flow as a bottom sheet at 390 px wide. Screen 4's rows stack with 48 px touch targets; nothing is sent yet.</p>
+      <h2>All six, phone</h2>
+      <p class="cap">The same flow as a bottom sheet at 390 px wide. Screen 4's Graph canvas scales down with no key caps; screen 5's rows stack with 48 px touch targets; nothing is sent yet.</p>
     </figcaption>
     <div class="phones">
 
@@ -691,7 +798,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
             <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
-            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
+            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
       </div>
@@ -709,7 +816,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p>Type here. The page keeps up</p>
               <p class="filechip"><span class="chip-mono">first-note.md</span></p>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
@@ -729,13 +836,52 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="body">This holds only if the developer carries the whole cost.</p>
               <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
 
       <div class="phone">
-        <div class="figcap"><h3>4 · Add AI</h3><span>390</span></div>
+        <div class="figcap"><h3>4 · Your notes, connected</h3><span>390 · scrolls at 667</span></div>
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+          <div class="gs-mini">
+            <h3 class="gs-title">Your notes, connected</h3>
+            <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
+            <p class="gs-line">Tap Graph in your library to open it.</p>
+            <div class="gs-graph">
+              <svg viewBox="0 0 340 195">
+                <line x1="105" y1="100" x2="266" y2="147" stroke="var(--rule-2)" stroke-width="1"/>
+                <line x1="148" y1="75" x2="250" y2="58" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="148" y1="125" x2="266" y2="148" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                <circle cx="105" cy="46" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="152" cy="73" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="152" cy="127" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="58" cy="127" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="58" cy="73" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="105" cy="100" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="255" cy="55" r="6" fill="var(--ink-3)"/>
+                <circle cx="272" cy="150" r="6" fill="var(--ink-3)"/>
+                <text class="gil-sel halo" x="105" y="33" text-anchor="middle">The bill arrives monthly…</text>
+                <text class="gnl halo" x="105" y="126" text-anchor="middle">Parking and the bill</text>
+                <text class="gnl halo" x="255" y="39" text-anchor="middle">Rent control, honestly</text>
+                <text class="gnl2 halo" x="272" y="169" text-anchor="middle">City budget notes</text>
+              </svg>
+            </div>
+            <div class="gs-door">
+              <div class="gs-side">
+                <span class="gs-side-row">Start here</span>
+                <span class="gs-side-row on"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/></svg>Graph<span class="gs-keys"><span class="chip-mono">⇧</span><span class="chip-mono">⌘</span><span class="chip-mono">G</span></span></span>
+              </div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone">
+        <div class="figcap"><h3>5 · Add AI</h3><span>390</span></div>
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
           <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
@@ -754,13 +900,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
               </div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
 
       <div class="phone">
-        <div class="figcap"><h3>5 · How it looks</h3><span>390 · dim on</span></div>
+        <div class="figcap"><h3>6 · How it looks</h3><span>390 · dim on</span></div>
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
           <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
@@ -791,7 +937,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
               </div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
           </div>
         </div>
       </div>
@@ -805,14 +951,15 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <ul>
         <li>Headings, lists and more with # and /</li>
         <li>Delupad asks questions, never writes for you</li>
-        <li>Connect AI on screen 4 — sign in or paste a key, nothing sent yet</li>
+        <li>Notes and ideas drawn as a Graph, in your own words</li>
+        <li>Connect AI on screen 5 — sign in or paste a key, nothing sent yet</li>
         <li>Look, page theme, text size, dim other paragraphs</li>
       </ul>
     </div>
     <div>
       <h3>Left out</h3>
       <ul>
-        <li>Links, search, Graph and shortcuts (taught where they appear)</li>
+        <li>Search, the palette and the Graph's deeper views (taught where they appear)</li>
         <li>Font pickers, Paper mode, motion, page width, theme CSS</li>
         <li>Sync and voice (set up when first used)</li>
       </ul>
@@ -849,7 +996,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   document.querySelectorAll("[data-next]").forEach(function(b){
     b.addEventListener("click",function(){
       var cur=document.querySelector("#heroCard .gstep.on");
-      show(Math.min(5, +cur.getAttribute("data-step")+1));
+      show(Math.min(6, +cur.getAttribute("data-step")+1));
     });
   });
   document.querySelectorAll("[data-back]").forEach(function(b){
@@ -867,7 +1014,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     win.classList.add("closed");
   });
 
-  /* screen 4 Add AI */
+  /* screen 5 Add AI */
   document.querySelectorAll("[data-ai-toggle]").forEach(function(b){
     b.addEventListener("click",function(){
       var row=b.closest("[data-airow]"), was=row.classList.contains("on");
@@ -900,7 +1047,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     b.addEventListener("click",function(){
       var cur=document.querySelector("#heroCard .gstep.on");
       var step=+cur.getAttribute("data-step");
-      if(step>=5){ win.classList.add("closed"); }
+      if(step>=6){ win.classList.add("closed"); }
       else { show(step+1); }
     });
   });
@@ -927,7 +1074,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   var fPlace=document.getElementById("demoPlaceBtn");
   if(fPlace) fPlace.addEventListener("click",function(){ fNote.hidden=true; fActs.hidden=true; fPath.textContent="Documents/Existing notes"; });
 
-  /* screen 5 appearance */
+  /* screen 6 appearance */
   var sample=document.getElementById("heroSample"), cap=document.getElementById("heroCap"), wrap=document.getElementById("heroSampleWrap");
   var state={page:"Delu",size:"default",fog:true};
   function caption(){
