@@ -11,8 +11,8 @@ at the first send. The joyride tour
 (`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) is removed:
 neither file is in the tree. Mockup:
 [`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
-§12 records the transition redesign approved by the owner on
-13 Dec 2026.
+§12 records the transition redesign (approved and built 13 Dec 2026):
+one flight per step change, a morphing card height and a still footer.
 
 Owner, 13 Dec 2026: scrap the joyride; a full pop-up "getting started" flow
 like other apps; a brief tutorial plus selected appearance settings
@@ -41,8 +41,9 @@ nothing and needs no provider.
 
 Controls on every screen: a close affordance, **Skip** (ghost; it
 advances to the next screen from any screen, and on screen 6 it
-finishes the flow, like Start writing), **Back** (outline, absent
-on screen 1) and one primary control — Begin, then Continue on
+finishes the flow, like Start writing), **Back** (outline; its slot
+is reserved on every screen — invisible and inert on screen 1, §12)
+and one primary control — Begin, then Continue on
 screens 2–5, then **Start writing** on screen 6. Screen 6's primary
 label is the exit the whole flow promises: a caret in the open
 note. Leaving early is the close affordance's job, with Esc and
@@ -444,12 +445,19 @@ would put a key field inside the teaching image.
 
 - **Motion.** Arrival is the one `--dur-long` (400 ms) fade with a
   small translate, the first-run token DESIGN.md §9 already blesses;
-  leaving is the 120 ms exit fade; step changes are opacity-only
-  crossfades. Reduced motion (OS override, Motion Off, Paper mode
+  leaving is the 120 ms exit fade. Step changes are the §12 flight:
+  the outgoing screen leaves under the incoming one over `--dur-exit`
+  while the incoming settles in over `--dur-medium` in total (starting
+  40 ms later, `--shift-m` of travel along the direction of travel;
+  Gentle: opacity only on `--dur-short`), the card or sheet height
+  morphs between the two screens' measured heights, and the footer
+  (dots crossfading, Back's slot reserved, primary) does not move.
+  Reduced motion (OS override, Motion Off, Paper mode
   stillness) draws every state instantly and requests no frame.
   Nothing loops, pulses or blinks; the samples hold still at rest.
-  On screen 4 (Graph) the idea discs settle once on arrival, at
-  Playful only: the §9 Graph settle in miniature — each disc
+  On screen 4 (Graph) the idea discs settle once, on the screen's
+  first entry in an opening at Playful only (§12.2: a Back return
+  paints them settled) — the §9 Graph settle in miniature — each disc
   springs into its ring place (≤ 520 ms, `--spring-pop`, staggered
   45 ms, travel ≤ 8 px), edges fading in beside them on the
   240 ms token. At Off, Gentle and OS reduced motion, and in Paper
@@ -617,10 +625,24 @@ tour; the consent and selection-bar suites must stay green untouched.
     and no credential, records zero reader calls, and does not
     read the library (sample only).
 18. `graph_settles_once_then_still` — at Playful the screen-4
-    discs settle once on arrival (staggered, finite) and request
-    no frame afterwards; at Off and Gentle, and under the OS
-    reduced-motion override, test 10's settled first frame holds
-    instead, with no settle travel and no frame requested.
+    discs settle once, on the screen's first entry in an opening
+    (staggered, finite) and request no frame afterwards; a Back
+    return does not restamp the settle (the first-entry stamp is
+    unchanged); at Off and Gentle, and under the OS reduced-motion
+    override, test 10's settled first frame holds instead, with no
+    settle travel and no frame requested.
+19. `step_transition_maths` — pure §12.2 numbers: Playful endpoints
+    and midpoints (outgoing gone by 120 ms, incoming at 0 before
+    40 ms and 1 at 240 ms, height monotonic and exact at both ends,
+    offsets signed by direction, a retarget starting from the
+    painted values) and the Gentle/Off collapses.
+20. `mid_transition_frame_keeps_chrome_still` — frozen mid-flight
+    (60 ms and 120 ms, `motion::freeze`) the card height is strictly
+    between the two settled heights, the footer keeps its place
+    (right edge and distance from the card's bottom edge unchanged,
+    controls at their final places from the first flight frame),
+    and the outgoing screen is still painted under the incoming one
+    at 60 ms.
 
 Scoped checks per slice: `cargo clippy -p delu-pad --all-targets --
 -D warnings`, `cargo test -p delu-pad getting_started`, plus the
@@ -756,15 +778,13 @@ Rules:
   create-on-close, and beta builds opening no demo. Docs naming the
   default folder follow the same path.
 
-## 12. Transition redesign (motion proposal, 13 Dec 2026)
+## 12. Transition redesign (13 Dec 2026)
 
 Owner, 13 Dec 2026: the transitions between screens "look not smooth".
 It is not a frame-rate problem; the transition itself is poorly designed.
-Status: proposal for owner approval. Nothing here is built, and the build
-waits for approval and for the Delu AI branch to merge (both touch
-`getting_started.rs`). On approval, this section replaces §6's step-change
-sentence ("step changes are opacity-only crossfades" — already stale
-against the shipped slide). The prototype that plays the proposal is the
+Status: built 13 Dec 2026, after owner approval and the Delu AI merge;
+§1 and §6 above are updated to match, and §12.1 below is the record of
+what was wrong. The prototype that plays it is the
 "Motion proposal" section of
 [`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
 
@@ -812,38 +832,44 @@ offsets as the new starting values, with the new press's direction;
 rapid presses still land on the correct screen. The whole-flow arrival
 (`--dur-long` first run) and leaving (`--dur-exit`) are unchanged (§6).
 
-### 12.3 Build shape (after approval and the Delu AI merge)
+### 12.3 Build shape (as built)
 
 - **Pure maths first.** One function in `getting_started.rs`,
-  `step_frame(elapsed, dir, level, from_h, to_h) -> StepFrame`
+  `step_frame(elapsed, dir, level, from_h, to_h, out_from) -> StepFrame`
   (outgoing opacity/offset, incoming opacity/offset, height), beside
   `Flow`. Every number in §12.2 comes out of it; the renderer only paints
-  what it returns.
-- **Heights.** Measured per screen per width class: on the swap frame the
-  incoming screen is painted at the old card height (clipped) and a
-  `canvas` reports its natural bounds; the morph then eases the card's
-  explicit height old → measured over the remaining flight, and the
-  measured value is cached in `Flow` for that screen and width class.
-  After the flight the explicit height clears and the card is natural
-  again (the phone sheet keeps its 92% clamp and inner scroll, §5.3).
-  Only the 240 ms flight requests frames; at rest nothing is asked for.
+  what it returns. `out_from` is the outgoing screen's painted
+  (opacity, offset) when the flight began — `(1, 0)` normally, the
+  incoming values of the flight it cut short on a retarget.
+- **Heights.** Canvas reporters over the live screen, the footer and
+  the card report their natural bounds each frame (read at the next
+  render). At rest they refresh the card's natural height in `Flow`;
+  on the swap frame the incoming screen is painted at the old card
+  height (clipped by the scroll viewport) while its report is
+  pending, the report becomes the morph target, and the card's
+  explicit height eases old → measured over the flight. After the
+  flight the explicit height clears and the card is natural again
+  (the phone sheet keeps its 92% clamp and inner scroll, §5.3).
+  Only the flight requests frames; at rest nothing is asked for.
 - **State split.** `since` stops meaning two things: screen arrival reads
   the step stamp; the Graph settle reads a separate first-entry stamp,
-  set in `gs_next`/`gs_back` only when screen 4 is entered the first time
-  in this opening.
+  set on screen 4's first entry in an opening (open or step) and never
+  restamped within it.
 - **Footer.** Painted once, outside any arrival wrapper; Back's slot is
   always in the row (visibility and inertness toggle on screen 1); the
   dot loses its pop.
-- **Tests added on approval** (§8 list grows): 19. `step_transition_maths`
+- **Tests added** (§8 tests 19–20; test 18 amended): `step_transition_maths`
   — endpoints and midpoints at Playful (outgoing gone by 120 ms, incoming
   at 0 before 40 ms and 1 at 240 ms, height monotonic and exact at both
-  ends, offsets signed by direction) and the Gentle/Off collapses.
-  20. `mid_transition_frame_keeps_chrome_still` — at a frozen 120 ms
-  (`motion::freeze`) the card height is strictly between the two settled
-  heights, the footer's bounds are identical before and after the step,
-  and the outgoing screen is painted under the incoming one; a Back
-  return to screen 4 in the same opening draws no settle travel
-  (test 18 amended to match).
+  ends, offsets signed by direction, retarget from painted values) and
+  the Gentle/Off collapses. `mid_transition_frame_keeps_chrome_still` —
+  frozen mid-flight (60 ms and 120 ms, `motion::freeze`) the card height
+  is strictly between the two settled heights, the footer's controls
+  keep their place before, during and after the step (Back's slot
+  reserved from screen 1, so the primary never shifts), and the
+  outgoing screen is still painted under the incoming one at 60 ms; a
+  Back return to screen 4 in the same opening leaves the settle stamp
+  unchanged (test 18).
 - **Checks and recordings.** `cargo xtask fmt`; `cargo clippy -p delu-pad
   --all-targets` native and `cargo clippy -p delu-pad --all-targets
   --target wasm32-unknown-unknown --bin delu-pad`; `cargo test -p delu-pad

@@ -1012,9 +1012,31 @@ fn graph_settles_once_then_still(cx: &mut TestAppContext) {
         drain_frames(cx) <= baseline + 2,
         "Motion Off asked for frames on the Graph screen"
     );
+    // Playful (spec §12.2): the settle stamp is the Graph screen's first entry in this
+    // opening, and a Back return does not restamp it — the discs paint settled, never
+    // restarted.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    let stamp = ws.read_with(cx, |w, _| w.getting_started.graph_at);
+    assert!(stamp.is_some(), "first entry stamps the Graph settle");
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.graph_at),
+        stamp,
+        "a Back return does not restart the Graph settle"
+    );
     crate::design::motion::set_test_level(None);
 }
 
+/// Spec §12 test 20: frozen mid-flight (60 ms, the outgoing screen still painted under
+/// the incoming one; 120 ms, it has gone), the card's height is strictly between the two
+/// screens' settled heights — morphing, never snapped — and the footer (Skip, primary;
+/// Back's slot reserved from screen 1) keeps its place: same x, same distance from the
+/// card's bottom edge, before, during and after the step.
 #[gpui::test]
 fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
