@@ -3128,7 +3128,7 @@ fn zooming_in_opens_the_card(cx: &mut TestAppContext) {
             w.gx.frame
                 .borrow()
                 .as_ref()
-                .and_then(|f| f.card)
+                .and_then(|f| f.card.clone())
                 .map(|c| c.node);
         let want =
             w.gx.scene
@@ -3146,7 +3146,9 @@ fn zooming_in_opens_the_card(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     assert!(!painted_card(&ws, cx), "zooming back out drops the card");
-    let gone = ws.read_with(cx, |w, _| w.gx.frame.borrow().as_ref().and_then(|f| f.card));
+    let gone = ws.read_with(cx, |w, _| {
+        w.gx.frame.borrow().as_ref().and_then(|f| f.card.clone())
+    });
     assert!(gone.is_none(), "no card under PAGE_ZOOM");
 }
 

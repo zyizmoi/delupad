@@ -658,6 +658,12 @@ pub(crate) fn paint_frame_cached(
         }
     }
     for idea in &f.ideas {
+        if f.card
+            .as_ref()
+            .is_some_and(|c| c.idea.as_ref().is_some_and(|(id, _)| id == &idea.id))
+        {
+            continue;
+        }
         let b = Bounds::new(
             pt([idea.p[0] - idea.r, idea.p[1] - idea.r], o),
             size(px(2. * idea.r), px(2. * idea.r)),

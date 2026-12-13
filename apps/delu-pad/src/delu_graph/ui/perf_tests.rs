@@ -552,7 +552,7 @@ fn an_idle_canvas_with_a_product_card_draws_no_frames(cx: &mut TestAppContext) {
         .frame
         .borrow()
         .as_ref()
-        .and_then(|f| f.card)
+        .and_then(|f| f.card.clone())
         .map(|card| card.node)
         .expect("a card at zoom 8");
     let key = rig.canvas.read_with(vcx, |c, _| {
@@ -600,7 +600,7 @@ fn landing_frame_time_within_budget(cx: &mut TestAppContext) {
         .frame
         .borrow()
         .as_ref()
-        .and_then(|f| f.card)
+        .and_then(|f| f.card.clone())
         .map(|card| card.node)
         .expect("a card at zoom 8");
     let key = rig.canvas.read_with(vcx, |c, _| {

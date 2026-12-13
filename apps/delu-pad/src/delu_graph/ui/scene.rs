@@ -776,7 +776,7 @@ pub(crate) struct DrawLabel {
 /// `design/mockup-graph-zoom.html`): past [`PAGE_ZOOM`] the target note's own dot
 /// opens into the card that carries its first screen. Every field here is a
 /// function of the zoom alone: the hand drives it, nothing plays by itself.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct DrawCard {
     /// The scene node the card belongs to.
     pub(crate) node: u32,
@@ -800,6 +800,9 @@ pub(crate) struct DrawCard {
     pub(crate) radius: f32,
     /// Fill mix from the dot's ink to `--raised` (0 to 1 over the morph's first third).
     pub(crate) fill_mix: f32,
+    /// The idea this card landed on, when the zoom focus was inside an expanded
+    /// note's ring (slice 7): its durable id and byte range in the note.
+    pub(crate) idea: Option<(delu_graph::IdeaId, std::ops::Range<u32>)>,
     /// Opacity of the card-fill veil painted over the text: 1 until morph 0.35,
     /// 0 from 0.65 (the mockup's text fade; the glyphs stay at full alpha under it).
     pub(crate) text_fade: f32,
@@ -1427,6 +1430,18 @@ impl Scene {
             });
         }
         f.lines = f.edges.iter().filter(|e| e.vis).count();
+        let mut occupied: Vec<[f32; 4]> = Vec::new();
+        for e in &f.edges {
+            if e.vis && e.tile.is_some() {
+                let x = (e.a[0] + e.b[0]) / 2.;
+                let y = (e.a[1] + e.b[1]) / 2.;
+                occupied.push([x - 12., y - 12., x + 12., y + 12.]);
+            }
+        }
+        if let Some(card) = p.card {
+            occupied.push(card);
+        }
+        self.place_ideas(&mut f, p, &on, &mut occupied);
         // Graph zoom card (slice 3): past PAGE_ZOOM the target note opens from its own dot
         // into its card, following the zoom (the approved mockup). The dot is not drawn (paint
         // skips the target), its label and excerpt fade as it opens, and the rect joins the
@@ -1462,10 +1477,39 @@ impl Scene {
                         .map(|d| d.ix),
                 }?;
                 let n = &self.nodes[target as usize];
-                let (dot, r) = f.nodes.iter().find(|d| d.ix == target).map_or_else(
-                    || (sc(self.pos(target as usize)), radius(n.deg)),
-                    |d| (d.p, d.r),
-                );
+                // Idea target (slice 7): the drawn disc of the target note nearest
+                // the zoom focus, within its disc plus slop, when one is under it.
+                let idea = f
+                    .ideas
+                    .iter()
+                    .filter(|i| i.note == target)
+                    .min_by_key(|i| {
+                        let d2 = (i.p[0] - cp.focus[0]).powi(2) + (i.p[1] - cp.focus[1]).powi(2);
+                        (d2 * 1024.) as u64
+                    })
+                    .filter(|i| {
+                        let d = ((i.p[0] - cp.focus[0]).powi(2) + (i.p[1] - cp.focus[1]).powi(2))
+                            .sqrt();
+                        d <= i.r + 12.
+                    })
+                    .map(|i| {
+                        let bytes = self.nodes[target as usize]
+                            .ideas
+                            .iter()
+                            .find(|x| x.id == i.id)
+                            .map_or(0..0, |x| x.bytes.clone());
+                        (i.id.clone(), bytes)
+                    });
+                let (dot, r) = match &idea {
+                    // The card grows from the idea disc itself (mockup frame 7).
+                    Some((id, _)) if let Some(d) = f.ideas.iter().find(|i| &i.id == id) => {
+                        (d.p, d.r)
+                    }
+                    _ => f.nodes.iter().find(|d| d.ix == target).map_or_else(
+                        || (sc(self.pos(target as usize)), radius(n.deg)),
+                        |d| (d.p, d.r),
+                    ),
+                };
                 let s = z / LAND_ZOOM;
                 let t = ((z - PAGE_ZOOM) / (LAND_ZOOM - PAGE_ZOOM)).clamp(0., 1.);
                 let m = morph_of(z);
@@ -1503,6 +1547,7 @@ impl Scene {
                     morph: m,
                     radius,
                     fill_mix: (m / 0.35).clamp(0., 1.),
+                    idea,
                     text_fade: card_text_fade(m),
                 })
             })
@@ -1618,17 +1663,6 @@ impl Scene {
                 l.p = [l.p[0] + o[0], l.p[1] + o[1]];
             }
         }
-        let mut occupied: Vec<[f32; 4]> = Vec::new();
-        for e in &f.edges {
-            if e.vis && e.tile.is_some() {
-                let x = (e.a[0] + e.b[0]) / 2.;
-                let y = (e.a[1] + e.b[1]) / 2.;
-                occupied.push([x - 12., y - 12., x + 12., y + 12.]);
-            }
-        }
-        if let Some(card) = p.card {
-            occupied.push(card);
-        }
 
         if let Some(c) = &zoom_card {
             occupied.push(c.rect);
@@ -1642,7 +1676,6 @@ impl Scene {
             }
             f.card = zoom_card;
         }
-        self.place_ideas(&mut f, p, &on, &mut occupied);
         declutter(&mut f.labels, w, h, &occupied, p.card);
         self.place_excerpts(&mut f, p, &occupied);
         f
@@ -3733,5 +3766,36 @@ mod tests {
             "label derived from the note text: {}",
             first_idea_label.text
         );
+    }
+    #[test]
+    fn zoom_card_targets_the_idea_under_the_focus() {
+        let (s, idea_ids) = idea_scene();
+        let mut p = params(8.0);
+        p.selected = Some(0);
+        p.ideas = Some(idea_params(None, 96));
+        let ring_r = 6. + 14. + 6. * 5f32.sqrt();
+        p.zoom_card = Some(CardParams {
+            target: None,
+            focus: [500., 350. - ring_r],
+            page_dy: 0.,
+        });
+        let f = s.frame(&p);
+        let card = f.card.expect("card past PAGE_ZOOM");
+        assert_eq!(card.node, 0);
+        assert_eq!(
+            card.idea.as_ref().map(|(id, _)| id.clone()),
+            Some(idea_ids[0].clone()),
+            "the disc under the focus is the card's idea"
+        );
+        let mut p = params(8.0);
+        p.selected = Some(0);
+        p.ideas = Some(idea_params(None, 96));
+        p.zoom_card = Some(CardParams {
+            target: None,
+            focus: [500., 350.],
+            page_dy: 0.,
+        });
+        let f = s.frame(&p);
+        assert!(f.card.expect("card").idea.is_none());
     }
 }

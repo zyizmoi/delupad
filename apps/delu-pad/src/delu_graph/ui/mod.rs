@@ -398,7 +398,7 @@ pub(crate) struct GraphUi {
     pub(crate) zoom_landed: Option<ZoomLanded>,
     /// A landing the canvas reported, consumed at the next Workspace render
     /// (which has the window `open` needs).
-    pub(crate) pending_land: Option<(u32, Option<Camera>)>,
+    pub(crate) pending_land: Option<(u32, Option<Camera>, Option<delu_graph::IdeaId>)>,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
     /// The sheet's Scope section: None (the lists folded in), Some(false) folders, Some(true) tags.
