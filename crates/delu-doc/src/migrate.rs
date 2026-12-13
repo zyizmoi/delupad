@@ -442,7 +442,10 @@ pub(super) fn run(root: &Path, warnings: &mut Vec<String>) -> Result<MigrationRe
     let format = reread::<FormatMarker>(&root.join("format.json")).map_or(0, |m| m.format);
     anyhow::ensure!(
         format <= 3,
-        "这个文档库由更新版本的 Delupad 创建，请升级后再打开"
+        crate::model::tr(
+            "这个文档库由更新版本的 Delupad 创建，请升级后再打开",
+            "This library was created by a newer version of Delupad; update before opening it"
+        )
     );
     if let Some(plan) = reread::<Plan>(&internal.join(PLAN)) {
         settle(root, &plan, warnings);
@@ -475,9 +478,11 @@ pub(super) fn run(root: &Path, warnings: &mut Vec<String>) -> Result<MigrationRe
         }
         Err(e) => {
             settle(root, &plan, warnings);
-            Err(anyhow::anyhow!(
-                "Upgrading the library to the new format failed; it is unchanged: {e}"
-            ))
+            Err(anyhow::anyhow!(crate::localized_format!(
+                "文档库升级到新格式失败，已保持原样：{}",
+                "Upgrading the library to the new format failed; it is unchanged: {}",
+                e
+            )))
         }
     }
 }
@@ -495,8 +500,11 @@ fn settle(root: &Path, plan: &Plan, warnings: &mut Vec<String>) {
     } else {
         let kept = format!("{PLAN}.rejected");
         let _ = crate::vfs::rename(internal.join(PLAN), internal.join(&kept));
-        warnings.push(format!(
-            "The record left by an unfinished format upgrade is invalid and was not used for cleanup (kept as {INTERNAL}/{kept})"
+        warnings.push(crate::localized_format!(
+            "上次未完成的格式升级留下的记录无效，没有按它清理（记录保留为 {}/{}）",
+            "The record left by an unfinished format upgrade is invalid and was not used for cleanup (kept as {}/{})",
+            INTERNAL,
+            kept
         ));
     }
 }
@@ -864,8 +872,9 @@ fn migrate(
     // Documents, in the folder they were in.
     let mut written: Vec<(String, String, Meta, String)> = vec![]; // id, rel, meta, old text
     for (id, path, markdown) in &docs {
-        let text = crate::vfs::read_to_string(path)
-            .with_context(|| format!("Could not read {}", path.display()))?;
+        let text = crate::vfs::read_to_string(path).with_context(|| {
+            crate::localized_format!("无法读取 {}", "Could not read {}", path.display())
+        })?;
         let t = crate::vfs::metadata(path)
             .ok()
             .and_then(|m| m.modified().ok())
@@ -918,8 +927,9 @@ fn migrate(
         } else {
             let mut out = text.clone();
             if text.contains("doc-id=") {
-                let before =
-                    docxml::parse(text).with_context(|| format!("Could not read note {id}"))?;
+                let before = docxml::parse(text).with_context(|| {
+                    crate::localized_format!("无法读取文档 {}", "Could not read note {}", id)
+                })?;
                 let mut doc = before.clone();
                 let dir = parent_rel(rel);
                 layout::each_inline(&mut doc, &mut |i| {
