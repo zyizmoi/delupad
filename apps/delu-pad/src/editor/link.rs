@@ -313,6 +313,10 @@ impl Editor {
     /// Headings of this page matching the `#…` being typed (本文标题).
     fn anchor_candidates(&self, cx: &App) -> Vec<(BlockId, u8, String, String)> {
         let t = self.link_field.read(cx).text.trim().to_string();
+        // `#^…`: this page's blocks, offered for a block link (the id is minted on pick).
+        if let Some(q) = t.strip_prefix("#^") {
+            return self.block_candidates(q);
+        }
         let Some(q) = t.strip_prefix('#') else {
             return vec![];
         };
@@ -329,6 +333,81 @@ impl Editor {
             .take(8)
             .map(|(id, text, slug)| (id, level(id), text, slug))
             .collect()
+    }
+
+    /// Blocks of this page matching a `#^` query: `(id, 0, excerpt, "^id")`. The id in the
+    /// slug is the one `pick_block_anchor` mints (the block's on-disk id, predicted from its
+    /// in-memory id), so nothing is written until a block is picked.
+    fn block_candidates(&self, q: &str) -> Vec<(BlockId, u8, String, String)> {
+        let q = q.trim().to_lowercase();
+        delu_doc::block_ref::items(&self.core.doc)
+            .into_iter()
+            .filter_map(|it| {
+                let excerpt: String = it
+                    .block
+                    .text
+                    .text
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(60)
+                    .collect();
+                if excerpt.is_empty() {
+                    return None;
+                }
+                let md_id = it
+                    .block
+                    .md_id
+                    .clone()
+                    .unwrap_or_else(|| format!("b{}", it.block.id.0));
+                if !q.is_empty()
+                    && !excerpt.to_lowercase().contains(&q)
+                    && !md_id.to_lowercase().contains(&q)
+                {
+                    return None;
+                }
+                Some((it.block.id, 0, excerpt, format!("^{md_id}")))
+            })
+            .take(8)
+            .collect()
+    }
+
+    /// Picking a block candidate: link to `#^id` and mint that id on the block, only now
+    /// that something links to it (BRIEF §4.1). After `submit_link`'s checkpoint, so one
+    /// undo takes link and id back together.
+    fn pick_block_anchor(
+        &mut self,
+        target: BlockId,
+        excerpt: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(b) = self.core.block(target) else {
+            return;
+        };
+        let md_id = b.md_id.clone().unwrap_or_else(|| format!("b{}", target.0));
+        let only_link = matches!(
+            self.menu,
+            Some(Menu::Link {
+                only_link: true,
+                ..
+            })
+        );
+        if !only_link && self.link_text_field.read(cx).text.is_empty() {
+            self.link_text_field
+                .update(cx, |f, cx| f.set_text(excerpt, cx));
+        }
+        self.link_field
+            .update(cx, |f, cx| f.set_text(&format!("#^{md_id}"), cx));
+        self.submit_link(window, cx);
+        if let Some(b) = self.core.block_mut(target)
+            && b.md_id.is_none()
+        {
+            b.md_id = Some(md_id);
+        }
+        self.changed(window, cx);
     }
 
     fn pick_anchor(&mut self, text: &str, slug: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -506,8 +585,10 @@ impl Editor {
             let items = candidates
                 .into_iter()
                 .enumerate()
-                .map(|(i, (_, level, text, slug))| {
-                    let glyph = if level <= 6 {
+                .map(|(i, (bid, level, text, slug))| {
+                    let glyph = if level == 0 {
+                        "hash".to_string()
+                    } else if level <= 6 {
                         format!("heading-{level}")
                     } else {
                         "heading".into()
@@ -517,7 +598,11 @@ impl Editor {
                         .editor_icon(glyph)
                         .label(label)
                         .on_click(cx.listener(move |e, _, window, cx| {
-                            e.pick_anchor(&text, &slug, window, cx)
+                            if level == 0 {
+                                e.pick_block_anchor(bid, &text, window, cx);
+                            } else {
+                                e.pick_anchor(&text, &slug, window, cx);
+                            }
                         }))
                 });
             div()
@@ -828,8 +913,13 @@ impl Editor {
         if let Some(url) = self.link_ui.click.take()
             && self.core.sel.is_collapsed()
         {
-            // `#heading`: a heading of this page, reached like the outline does.
-            if url.starts_with('#') {
+            // `#heading` / `#^id`: a heading or block of this page, reached like the outline does.
+            if let Some(id) = url
+                .strip_prefix("#^")
+                .and_then(|_| crate::markdown::find_md_id(&self.core.doc, &url))
+            {
+                self.go_to_heading(id, cx);
+            } else if url.starts_with('#') {
                 match crate::markdown::find_heading(&self.core.doc, &url) {
                     Some(id) => self.go_to_heading(id, cx),
                     None => self.toast(

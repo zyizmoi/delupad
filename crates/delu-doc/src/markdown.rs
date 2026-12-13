@@ -551,7 +551,7 @@ impl Writer<'_> {
         } else {
             text
         };
-        match &b.kind {
+        let s = match &b.kind {
             BlockKind::Text => nested(self, text),
             BlockKind::Heading { level, .. } => {
                 // `#`s at its end after a space (or alone) would be the heading's closing ones: escaped.
@@ -605,9 +605,14 @@ impl Writer<'_> {
                             .filter(|&(i, _)| i != k)
                             .map(|(_, c)| c.clone())
                             .collect();
-                        // (its spaces at the ends are none of it: a reader trims them)
+                        // (its spaces at the ends are none of it: a reader trims them; a `^id`
+                        // taken off its end goes back on the title line, where it was read)
+                        let id = b.children[k]
+                            .md_id
+                            .as_ref()
+                            .map_or(String::new(), |id| format!(" ^{id}"));
                         (
-                            format!(" {}", inline(&t, &mut |k| self.object_link(k)).trim()),
+                            format!(" {}{id}", inline(&t, &mut |k| self.object_link(k)).trim()),
                             rest,
                         )
                     }
@@ -753,6 +758,14 @@ impl Writer<'_> {
                 }
                 (text, _) => escape(&text).replace('\n', "<br>"),
             },
+        };
+        let Some(id) = &b.md_id else { return s };
+        if s.is_empty() {
+            return s;
+        }
+        match &b.kind {
+            BlockKind::Text | BlockKind::Heading { .. } => format!("{s} ^{id}"),
+            _ => format!("{s}\n\n^{id}"),
         }
     }
 
@@ -1274,6 +1287,28 @@ pub fn find_heading(doc: &Document, anchor: &str) -> Option<BlockId> {
             })
         })
         .map(|h| h.0)
+}
+
+/// The block `#^id` points at: the block whose on-disk id (`md_id`, minted when a link
+/// picked it) is `id`, letter case aside. None when no block carries it.
+pub fn find_md_id(doc: &Document, anchor: &str) -> Option<BlockId> {
+    let key = percent_decode(anchor.trim_start_matches('#').trim_start_matches('^'))
+        .trim()
+        .to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    doc.for_each_block(|b| {
+        if found.is_none()
+            && b.md_id
+                .as_deref()
+                .is_some_and(|id| id.to_lowercase() == key)
+        {
+            found = Some(b.id);
+        }
+    });
+    found
 }
 
 /// Relative and `file://` image sources made absolute against `base`.
@@ -1881,6 +1916,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
     if let Some(dir) = base {
         resolve_images(&mut blocks, dir);
     }
+    take_md_ids(&mut blocks);
     if blocks.is_empty() {
         blocks.push(Block::text(""));
     }
@@ -1889,6 +1925,54 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
         icon: None,
         cover: None,
         blocks,
+    }
+}
+
+/// A trailing ` ^id` on a paragraph or heading and a `^id` line of its own name the block
+/// before them (Obsidian's block ids, read as `delu_md` reads them): they move onto that
+/// block as `md_id`, out of its text, and the writer puts them back. Nothing else changes,
+/// so a file carrying ids splices back byte for byte.
+fn take_md_ids(blocks: &mut Vec<Block>) {
+    fn valid(id: &str) -> bool {
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }
+    fn trailing_id(s: &str) -> Option<(usize, String)> {
+        // Only the exact form the writer puts back (` ^id` at the very end): one whose
+        // spaces around the id differed would splice back changed, so it stays words.
+        let (pre, id) = s.rsplit_once('^')?;
+        (pre.ends_with(' ') && !pre.ends_with("  ") && valid(id))
+            .then(|| (pre.trim_end().len(), id.to_string()))
+    }
+    for b in blocks.iter_mut() {
+        take_md_ids(&mut b.children);
+        if b.md_id.is_none()
+            && matches!(b.kind, BlockKind::Text | BlockKind::Heading { .. })
+            && let Some((at, id)) = trailing_id(&b.text.text)
+            // (what remains must still be words: a bare `&nbsp;` is the empty paragraph's
+            // written form, and the writer escapes it once it stands alone)
+            && !b.text.text[..at].trim().is_empty()
+            && b.text.text[..at].trim() != BLANK
+        {
+            b.text.replace(at..b.text.len(), &RichText::default());
+            b.md_id = Some(id);
+        }
+    }
+    let mut i = 1;
+    while i < blocks.len() {
+        let own = (blocks[i].md_id.is_none()
+            && matches!(blocks[i].kind, BlockKind::Text)
+            && blocks[i].children.is_empty()
+            && blocks[i - 1].md_id.is_none())
+        .then(|| blocks[i].text.text.strip_prefix('^').map(str::to_string))
+        .flatten()
+        .filter(|id| valid(id));
+        match own {
+            Some(id) => {
+                blocks[i - 1].md_id = Some(id);
+                blocks.remove(i);
+            }
+            None => i += 1,
+        }
     }
 }
 
@@ -3992,6 +4076,18 @@ mod tests {
     }
 
     #[test]
+        // A trailing `^id` on a callout's title line is the title block's: written back there.
+        let src = "> [!note]- Folded ^c9\n> Hidden\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(doc.blocks[0].children[0].md_id.as_deref(), Some("c9"));
+        assert_eq!(write_file(&doc, "", None), src);
+        assert_eq!(preserved(src, |_| {}), src);
+        // `#^id` finds the block carrying it (and none other).
+        let doc = parse_file("A claim. ^c1\n\nPlain.\n", "t", None);
+        assert_eq!(find_md_id(&doc, "#^c1"), Some(doc.blocks[0].id));
+        assert_eq!(find_md_id(&doc, "#^C1"), Some(doc.blocks[0].id));
+        assert_eq!(find_md_id(&doc, "#^nope"), None);
+        assert_eq!(find_md_id(&doc, "#^"), None);
     fn inline_equations_are_not_escaped() {
         let text = "a $X_t + \\alpha*b*$ z\n";
         let mut out = text.to_string();
@@ -4464,12 +4560,17 @@ mod tests {
             "[a][r]",
             "<https://a.b>",
             "line one\\",
-            "==hi== %%note%% ^abc123",
             "Key:: value",
             "snake_case and 2*3",
         ] {
             assert_eq!(typed(&format!("{src}\n")), format!("{src} Z\n"), "{src}");
         }
+        // A trailing `^id` is the block's on-disk id, not words: typing appends before it, and
+        // it stays at the end of the block.
+        assert_eq!(
+            typed("==hi== %%note%% ^abc123\n"),
+            "==hi== %%note%% Z ^abc123\n"
+        );
         // An escape the author wrote stays, though this reader would not need it.
         assert_eq!(typed("say \\<b>hi\\</b>\n"), "say \\<b>hi\\</b> Z\n");
         // A bare address stays bare (not `[url](url)`), its `_` unescaped.
