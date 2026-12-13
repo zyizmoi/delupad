@@ -1227,48 +1227,69 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
 /// Esc leaves Settings from the page (desktop).
 #[gpui::test]
 fn keyboard_only_connect_path(cx: &mut TestAppContext) {
-    use crate::delu_settings::Provider;
+    use crate::delu_settings::{Cadence, Provider};
     let (ws, cx) = open_with_note(cx);
+    // Isolate from shared on-disk preferences (review H3): other suites in the same
+    // process leave a provider and cadence saved, which changes the roving group's
+    // picked stop and the probe's starting row. Reset both here and restore below.
+    let reset = |w: &mut Workspace, cx: &mut gpui::Context<Workspace>| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::Mock;
+                p.reader.model.clear();
+                p.reader.cadence = Cadence::Paragraph;
+            },
+            cx,
+        );
+    };
     ws.update(cx, |x, cx| {
+        reset(x, cx);
         x.open_settings(Page::Reader, cx);
         cx.notify();
     });
     draw(cx, &ws, (1440., 1200.));
     let picked = || crate::settings::prefs().reader.provider;
     assert_eq!(picked(), Provider::Mock, "no row chosen yet");
-    let mut reached = false;
-    for _ in 0..48 {
-        cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
-        cx.simulate_keystrokes("down");
-        cx.run_until_parked();
-        cx.simulate_keystrokes("enter");
-        key_up_enter(cx);
-        draw(cx, &ws, (1440., 1200.));
-        if picked() == Provider::OpenAi {
-            reached = true;
-            break;
-        }
-        if ws.read_with(cx, |w, _| w.view != View::Settings) {
-            ws.update(cx, |x, cx| {
-                x.open_settings(Page::Reader, cx);
-                cx.notify();
-            });
-            draw(cx, &ws, (1440., 1200.));
-        }
-    }
-    assert!(reached, "Tab + arrows + Enter reached and picked OpenAI");
+    // Tab through the stops; whenever focus is on the Connect list, Down + Enter
+    // picks the row below the stop. Other stops (cadence) ignore the provider, so
+    // the loop walks on until OpenAI is picked. No click is used.
+    let probe =
+        |ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext, key: &str, want: Provider| {
+            for _ in 0..48 {
+                cx.simulate_keystrokes("tab");
+                cx.run_until_parked();
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                cx.simulate_keystrokes("enter");
+                key_up_enter(cx);
+                draw(cx, ws, (1440., 1200.));
+                if picked() == want {
+                    return true;
+                }
+                if ws.read_with(cx, |w, _| w.view != View::Settings) {
+                    ws.update(cx, |x, cx| {
+                        x.open_settings(Page::Reader, cx);
+                        cx.notify();
+                    });
+                    draw(cx, ws, (1440., 1200.));
+                }
+            }
+            false
+        };
+    assert!(
+        probe(&ws, cx, "down", Provider::OpenAi),
+        "Tab + arrows + Enter reached and picked OpenAI"
+    );
     #[cfg(not(target_family = "wasm"))]
-    {
-        cx.simulate_keystrokes("up");
-        cx.run_until_parked();
-        draw(cx, &ws, (1440., 1200.));
-        assert_eq!(picked(), Provider::OpenAi, "Up moves focus without picking");
-        cx.simulate_keystrokes("enter");
-        key_up_enter(cx);
-        draw(cx, &ws, (1440., 1200.));
-        assert_eq!(picked(), Provider::ChatGpt, "Enter picks the row above");
-    }
+    assert!(
+        probe(&ws, cx, "up", Provider::ChatGpt),
+        "Tab + Up + Enter reached and picked the row above OpenAI"
+    );
+    let before_tab = picked();
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(picked(), before_tab, "Tab moves on without picking");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     draw(cx, &ws, (1440., 1200.));
@@ -1276,4 +1297,6 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.view != View::Settings),
         "Esc leaves Settings from the Delu AI page"
     );
+    // Restore the shared defaults so later tests in this process start clean.
+    ws.update(cx, reset);
 }
