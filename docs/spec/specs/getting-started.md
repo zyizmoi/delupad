@@ -9,6 +9,7 @@ specced below and not built yet. The joyride tour
 (`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) is removed
 entirely by this dev step. Mockup:
 [`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
+§12 records the motion proposal of 13 Dec 2026, awaiting owner approval; the build waits for that approval and for the Delu AI branch to merge.
 
 Owner, 13 Dec 2026: scrap the joyride; a full pop-up "getting started" flow
 like other apps; a brief tutorial plus selected appearance settings
@@ -749,3 +750,120 @@ Rules:
   render tests cover create-on-continue, choose-another-place,
   create-on-close, and beta builds opening no demo. Docs naming the
   default folder follow the same path.
+
+## 12. Transition redesign (motion proposal, 13 Dec 2026)
+
+Owner, 13 Dec 2026: the transitions between screens "look not smooth".
+It is not a frame-rate problem; the transition itself is poorly designed.
+Status: proposal for owner approval. Nothing here is built, and the build
+waits for approval and for the Delu AI branch to merge (both touch
+`getting_started.rs`). On approval, this section replaces §6's step-change
+sentence ("step changes are opacity-only crossfades" — already stale
+against the shipped slide). The prototype that plays the proposal is the
+"Motion proposal" section of
+[`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
+
+### 12.1 What is wrong today
+
+Diagnosis from the shipped code (`apps/delu-pad/src/getting_started.rs`),
+which is deterministic about paint order and durations; VM and web
+recordings of the current flow are a build-step deliverable (§12.3) for
+the before/after comparison the owner asked for.
+
+| Change | What happens now | Why it reads wrong |
+|---|---|---|
+| Every step (Begin, Continue, Skip) | The card is natural content height (`getting_started_layer`, the flex column at the card); the new screen swaps in at the press and the card recentres at its new height on the same frame — the code says so itself: "the card's height settles once with the new screen (no per-frame reflow)" | A height jump of often 100 px or more happens instantly, then a small slide plays inside it. The snap dominates; the slide is decoration on top of a jump |
+| Both pages at once | The outgoing screen is painted absolute **on top of** the incoming one (`body_inner`: live child first, prev over it), fading in place over `--dur-exit` (120 ms, `ease-in`) with `paint_shift(0, 0, …)` — no travel at all. Underneath, the incoming screen slides `±--shift-s` (4 px) and fades in over `--dur-short` (160 ms) | Two titles are legible together for 120 ms, then the outgoing one vanishes mid-arrival (the incoming fade is only part spent) — a muddle, then a pop |
+| Direction (Continue vs Back) | The incoming slide's sign follows travel (`dir_dx` ±4 px), but the outgoing screen never moves, and 4 px against a 100 px height snap is imperceptible | Continue and Back feel identical; nothing passes anything |
+| Durations and easing | Exit (120 ms, ease-in) and enter (160 ms, ease-out) start at the same instant and end 40 ms apart | No sequence: the incoming screen should arrive as the outgoing one clears, not race it and finish after it has gone |
+| Dots and buttons | The footer gets its own arrival slide (`gs-screen-footer-{step}-{seq}` through the same `screen_arrive`), the active dot pops on `--spring-pop`, and the Back button is **inserted** into the row from screen 2 on (`if step > 0`) | The chrome slides sideways on every step, the dot jumps, and Begin → Continue shifts Skip and the primary control left as Back appears |
+| Back to the Graph (screen 4) | `since` is restamped on every `next`/`back`, and the discs' settle is keyed on `since` | The preview restarts its settle on every entry, including returns by Back — going back should land on the settled picture (§9: Back does not replay) |
+| Phone sheet | Same maths; the sheet's top edge jumps with the content height | Growth reads as a jump, not a rise from the bottom edge |
+| The mockup hero | `show()` swaps `.on`; `.gstep.on` animates 240 ms fade + `translateY(4px)` downward, always, with the same height snap | The board shows the same disease in miniature; the prototype in §12.2 is the fix, played |
+
+### 12.2 The one transition
+
+One choreography for Begin, Continue, Skip (all forward) and Back
+(reverse), on desktop card and phone sheet. It uses only shipped tokens
+and the DESIGN.md §9 rules: input first (state flips at the press, hit
+areas are final from the first frame, a press mid-flight retargets from
+the painted values and nothing queues — motion.md §3 rules 3–5), opacity
+plus one axis, enter slower than exit, nothing interactive longer than
+`--dur-medium`. No new tokens.
+
+| Element | Playful (default) | Gentle | Off / OS reduced / Paper |
+|---|---|---|---|
+| Step state | Flips at the press: screen, direction, labels, active dot. Motion paints over the new state | Same | Same; drawn at its end state, no frame requested |
+| Outgoing screen | 0–120 ms (`--dur-exit`, `ease-in`): opacity 1 → 0, `translateX` 0 → ∓8 px (`--shift-m`, against the direction of travel: Continue sends it left, Back sends it right) | 0–120 ms, opacity only, `ease-out` | Gone at the press |
+| Incoming screen | Starts at 40 ms, ends at 240 ms (`--dur-medium` total): opacity 0 → 1 on `ease-out`, `translateX` ±8 px → 0 along the direction of travel. The 40 ms head start is the outgoing screen clearing first | 40–160 ms (`--dur-short` total), opacity only | Simply there |
+| Card / sheet height | Morphs old → new over the same 240 ms on `ease-move`, content clipped while it moves. Desktop grows about its centre; the phone sheet grows upward from the bottom edge. Outgoing is painted **under** incoming (today's order is reversed) | Morphs over 160 ms on `ease-out` | Final height at the press (test 10's rule, extended to height) |
+| Footer: dots, Skip, Back, primary | **Does not move.** The active dot's colour crossfades over `--dur-short` (no pop). The primary label swaps at the press (a label is never slid, §9 Navigation). The Back slot is reserved on every screen — invisible and inert on screen 1 — so the row's geometry never changes; §1's "Back (absent on screen 1)" becomes "slot reserved, not shown" on approval | Same, still | Same; the colour swap is instant |
+| Graph settle (screen 4) | Plays once per flow opening, on first entry only, keyed to a first-entry stamp (`--spring-pop` discs as today); a Back return paints the settled canvas | Settled on arrival (as today) | Settled on arrival |
+
+Direction is one rule: forward (Begin, Continue, Skip) exits left and
+enters from the right; Back mirrors it. Interruption retargets: a press
+during the 240 ms reads the currently painted height, opacities and
+offsets as the new starting values, with the new press's direction;
+rapid presses still land on the correct screen. The whole-flow arrival
+(`--dur-long` first run) and leaving (`--dur-exit`) are unchanged (§6).
+
+### 12.3 Build shape (after approval and the Delu AI merge)
+
+- **Pure maths first.** One function in `getting_started.rs`,
+  `step_frame(elapsed, dir, level, from_h, to_h) -> StepFrame`
+  (outgoing opacity/offset, incoming opacity/offset, height), beside
+  `Flow`. Every number in §12.2 comes out of it; the renderer only paints
+  what it returns.
+- **Heights.** Measured per screen per width class: on the swap frame the
+  incoming screen is painted at the old card height (clipped) and a
+  `canvas` reports its natural bounds; the morph then eases the card's
+  explicit height old → measured over the remaining flight, and the
+  measured value is cached in `Flow` for that screen and width class.
+  After the flight the explicit height clears and the card is natural
+  again (the phone sheet keeps its 92% clamp and inner scroll, §5.3).
+  Only the 240 ms flight requests frames; at rest nothing is asked for.
+- **State split.** `since` stops meaning two things: screen arrival reads
+  the step stamp; the Graph settle reads a separate first-entry stamp,
+  set in `gs_next`/`gs_back` only when screen 4 is entered the first time
+  in this opening.
+- **Footer.** Painted once, outside any arrival wrapper; Back's slot is
+  always in the row (visibility and inertness toggle on screen 1); the
+  dot loses its pop.
+- **Tests added on approval** (§8 list grows): 19. `step_transition_maths`
+  — endpoints and midpoints at Playful (outgoing gone by 120 ms, incoming
+  at 0 before 40 ms and 1 at 240 ms, height monotonic and exact at both
+  ends, offsets signed by direction) and the Gentle/Off collapses.
+  20. `mid_transition_frame_keeps_chrome_still` — at a frozen 120 ms
+  (`motion::freeze`) the card height is strictly between the two settled
+  heights, the footer's bounds are identical before and after the step,
+  and the outgoing screen is painted under the incoming one; a Back
+  return to screen 4 in the same opening draws no settle travel
+  (test 18 amended to match).
+- **Checks and recordings.** `cargo xtask fmt`; `cargo clippy -p delu-pad
+  --all-targets` native and `cargo clippy -p delu-pad --all-targets
+  --target wasm32-unknown-unknown --bin delu-pad`; `cargo test -p delu-pad
+  getting_started`; `cargo xtask guard brand`. Then record the flow
+  again (web build in the Orca browser and/or a Tart VM clone, saved
+  under `target/tmp/gs-motion/`) and compare against §12.1 line by line:
+  Begin, Continue through every screen, Back, Skip, desktop card and
+  phone sheet.
+
+### 12.4 Sources
+
+- Material 3, [Transitions](https://m3.material.io/styles/motion/transitions)
+  and [Easing and duration](https://m3.material.io/styles/motion/easing-and-duration/tokens-specs)
+  (checked 13 Dec 2026): a shared container morphs while content
+  crossfades within it — the card-height morph and the still footer here.
+  Deliberate departure: Material's container travel is often large; here
+  travel stays at Delupad's 8 px panel scale (DESIGN.md §9: panels never
+  overshoot, one axis only) — the container idea is borrowed, the
+  distances are Delupad's.
+- Apple HIG, "Onboarding" (§2.2 above): teach interactively, one idea
+  per screen. The transition must not become another idea competing with
+  the screen's own.
+- DESIGN.md §9 and [design/motion.md](../../../design/motion.md) §2–§4:
+  the tokens, the three levels, input-first, and the phone sheet's own
+  "content changes in place" precedent — departed from in one place only:
+  authored onboarding screens morph the sheet's height, where user-note
+  tabs still change height at once, because these six heights are a
+  designed sequence, not user content.
