@@ -103,7 +103,7 @@ Status is not a colour. "Connected" and "Key works" in Settings are ink with the
 - Focus mode (Cmd+.) hides the sidebar, all underlines and all notes except pinned glyphs.
 - On battery the default drops to on-demand only. Each kind can be switched off in settings.
 
-**Room to grow.** Kinds are data: a kind is an id, label, hue triple, underline style and glyph. New kinds, or a different reader persona, slot in without layout changes. The reader's schedule is chosen in Settings › Delu (its one home) and by the palette commands; the top-bar status names a non-default choice and is silent at the default.
+**Room to grow.** Kinds are data: a kind is an id, label, hue triple, underline style and glyph. New kinds, or a different reader persona, slot in without layout changes. The reader's schedule is chosen in Settings › Delu AI (its one home) and by the palette commands; the top-bar status names a non-default choice and is silent at the default.
 
 ## 6. Motion
 
@@ -219,7 +219,7 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 | Settings gear, new note | Library header and dock | Drawer foot | Sidebar foot |
 | Breadcrumb | Back chevron and folder name | Note title | Folder and title |
 | Reader status text | Reader sheet; the dock pill shows the count and, while it works, "reading ¶6" | Top bar, short form, and status strip | Top bar and status strip |
-| Reader schedule | Settings › Delu and the palette commands; the consent sheet asks once | Same | Same |
+| Reader schedule | Settings › Delu AI and the palette commands; the consent sheet asks once | Same | Same |
 | Check me | Dock; on the toolbar while the keyboard is up | Top bar; on the toolbar while the keyboard is up | Top bar |
 | Margin notes, closed | Glyphs in the gutter | Glyphs in the gutter | Marginalia text |
 | Open note card | Sheet | In-flow card | Margin card |

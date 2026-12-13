@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad: Delu AI settings mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · macrostructure: product mockup board · tone: calm paper pad
+ * theme: Delu tokens (design-notes §3) · pre-emit critique: P5 H4 E5 S5 R5 V4
+ * Spec: docs/spec/specs/delu-ai-settings.md · four connect choices, states per provider.
+ */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --well:oklch(95% 0.010 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
+  --focus:oklch(21% 0.012 70); --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --k-counter:oklch(56% 0.14 240); --k-counter-tint:oklch(94% 0.03 240); --k-counter-ink:oklch(35% 0.10 240);
+  --k-steel:oklch(52% 0.13 158); --k-steel-tint:oklch(93% 0.04 160); --k-steel-ink:oklch(30% 0.10 160);
+  --k-fall:oklch(62% 0.19 27); --k-fall-tint:oklch(95% 0.03 25); --k-fall-ink:oklch(42% 0.16 25);
+  --k-assume:oklch(66% 0.15 62); --k-assume-tint:oklch(94.5% 0.04 72); --k-assume-ink:oklch(41% 0.10 58);
+  --k-contra:oklch(60% 0.17 330); --k-contra-tint:oklch(95% 0.03 330); --k-contra-ink:oklch(40% 0.14 330);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
+  --focus:oklch(88% 0.16 108); --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --k-counter:oklch(74% 0.12 240); --k-counter-tint:oklch(22% 0.04 240); --k-counter-ink:oklch(82% 0.09 240);
+  --k-steel:oklch(72% 0.11 158); --k-steel-tint:oklch(20% 0.04 160); --k-steel-ink:oklch(80% 0.09 160);
+  --k-fall:oklch(74% 0.15 25); --k-fall-tint:oklch(24% 0.05 25); --k-fall-ink:oklch(84% 0.10 25);
+  --k-assume:oklch(78% 0.13 68); --k-assume-tint:oklch(28% 0.045 68); --k-assume-ink:oklch(87% 0.09 72);
+  --k-contra:oklch(76% 0.13 330); --k-contra-tint:oklch(24% 0.04 330); --k-contra-ink:oklch(84% 0.09 330);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+  --ease-out:cubic-bezier(0.16,1,0.3,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,h4,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none}
+a{color:var(--ink);text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+svg.i.sm{width:13px;height:13px}
+
+/* ---------- board ---------- */
+.board{max-width:1240px;margin:0 auto;padding:var(--s7) var(--s5) var(--s8)}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s7);align-items:end;padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:56px;line-height:1;letter-spacing:-0.04em;overflow-wrap:anywhere;min-width:0}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .1em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:20px;line-height:1.45;color:var(--ink-2);max-width:44ch;margin-top:var(--s4)}
+.head-side{font-size:14px;color:var(--ink-2)}
+.head-side li{display:flex;justify-content:space-between;gap:var(--s4);padding:6px 0;border-top:1px solid var(--rule)}
+.head-side li:first-child{border-top:0}
+.board-tools{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s5);flex-wrap:wrap}
+.board-tools .hint{color:var(--ink-3);font-size:13px;font-family:var(--font-mono)}
+.shot{margin-top:var(--s8)}
+.shot>figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
+.shot h2{overflow-wrap:anywhere;min-width:0;font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot .cap{color:var(--ink-2);font-size:15px}
+.stage{min-width:0}
+.figcap{display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline;margin-bottom:var(--s3)}
+.figcap h3{font-size:17px;font-weight:700;letter-spacing:-0.01em}
+.figcap span{font-size:11px;color:var(--ink-3);font-family:var(--font-mono)}
+.tag-alpha{font-family:var(--font-mono);font-size:10.5px;background:var(--paper-3);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px 7px;color:var(--ink-2);white-space:nowrap}
+
+/* ---------- shared controls (DESIGN §7) ---------- */
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:6px 14px;border-radius:var(--r-sm);font-weight:650;font-size:13px;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink)}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn-ghost{border-color:transparent;background:none;color:var(--ink-3)}
+.btn-ghost:hover{color:var(--ink);background:var(--paper-3)}
+.btn[disabled]{opacity:.55;cursor:default}
+.btn[disabled]:active{transform:none}
+.linkbtn{font-weight:650;font-size:13px;color:var(--ink);text-decoration:underline;text-underline-offset:3px;padding:4px 2px}
+.seg{display:inline-flex;background:var(--paper-2);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px;gap:2px;flex-wrap:wrap}
+.seg button{padding:5px 11px;border-radius:4px;font-size:12.5px;font-weight:550;color:var(--ink-2);min-height:26px}
+.seg button.on{background:var(--raised);color:var(--ink);font-weight:650;box-shadow:var(--shadow-note)}
+.switch{width:30px;height:18px;border-radius:var(--r-pill);background:var(--paper);border:1px solid var(--rule-3);position:relative;flex:none;transition:background 160ms}
+.switch::after{content:"";position:absolute;top:1px;left:1px;width:14px;height:14px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-3);transition:transform 160ms var(--ease-out)}
+.switch.on{background:var(--ink)}
+.switch.on::after{transform:translateX(12px);background:var(--paper)}
+.chip-mono{font-family:var(--font-mono);font-size:11px;background:var(--paper-3);border:1px solid var(--rule);border-radius:var(--r-sm);padding:3px 8px;color:var(--ink-2)}
+.field{display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 10px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-family:var(--font-mono);font-size:12.5px;color:var(--ink);min-width:0}
+.field .ph{color:var(--ink-3)}
+.field .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.label{font-size:12.5px;font-weight:650;color:var(--ink-3);letter-spacing:.01em}
+.help{font-size:12.5px;line-height:1.45;color:var(--ink-3)}
+.status{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;color:var(--ink-3)}
+.status.good{color:var(--ink)}
+.check{color:var(--ink);flex:none;margin-top:1px}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-family:var(--font-mono);font-weight:500;font-size:12.5px;overflow:hidden}
+.stepper button{width:28px;height:26px;display:grid;place-items:center;color:var(--ink-2)}
+.stepper .val{min-width:52px;text-align:center}
+
+/* ---------- settings window ---------- */
+.win{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden}
+.winbar{display:flex;align-items:center;gap:var(--s3);height:44px;padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2)}
+.winbar .dots{display:flex;gap:6px}
+.winbar .dots i{width:11px;height:11px;border-radius:50%;background:var(--ink-4);display:block}
+.winbar .crumb{font-size:13px;color:var(--ink-3);font-family:var(--font-mono)}
+.winbar .crumb b{color:var(--ink);font-weight:600}
+.winbar .x{margin-left:auto;width:28px;height:28px;border-radius:var(--r-sm);display:grid;place-items:center;color:var(--ink-3)}
+.winbar .x:hover{background:var(--paper-3);color:var(--ink)}
+.setbody{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:560px}
+.setside{background:var(--paper-2);border-right:1px solid var(--rule);padding:var(--s3) var(--s2) var(--s4);display:flex;flex-direction:column}
+.exitrow{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:13px;font-weight:600;color:var(--ink);border-radius:var(--r-sm)}
+.exitrow .kbd{margin-left:auto}
+.kbd{font-family:var(--font-mono);font-size:10.5px;border:1px solid var(--rule-2);border-radius:4px;padding:1px 5px;color:var(--ink-3);background:var(--raised)}
+.side-label{font-size:12px;font-weight:600;color:var(--ink-3);padding:var(--s3) 8px var(--s1)}
+.srow{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:var(--r-sm);font-size:13px;color:var(--ink-2);text-align:left;width:100%}
+.srow:hover{background:var(--paper-3)}
+.srow.on{background:var(--paper-3);color:var(--ink);font-weight:650}
+.srow .grow{flex:1}
+.setpage{padding:26px 40px 24px;min-width:0}
+.set-head{margin-bottom:22px}
+.set-title{font-size:28px;font-weight:750;letter-spacing:-0.02em;line-height:1.1}
+.set-intro{margin-top:6px;font-size:14.5px;line-height:1.4;color:var(--ink-2);max-width:64ch}
+.set-cols{display:grid;grid-template-columns:300px minmax(0,1fr);gap:48px;align-items:start}
+.provlist{display:grid;gap:2px;margin-top:8px}
+.provrow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:44px;padding:6px 8px;border-radius:var(--r-sm);text-align:left;width:100%}
+.provrow:hover{background:var(--paper-3)}
+.provrow.on{background:var(--paper-3)}
+.tile{width:28px;height:28px;border-radius:var(--r-sm);display:grid;place-items:center;font-weight:750;font-size:12px;background:var(--paper-3);color:var(--ink-2);border:1px solid var(--rule-2)}
+.provrow.on .tile{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.provrow .nm{font-size:13.5px;font-weight:650;color:var(--ink);line-height:1.25}
+.provrow .sub2{font-size:12px;color:var(--ink-3);line-height:1.3}
+.provrow .st{font-size:12px;color:var(--ink-3);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.provrow .st.good{color:var(--ink);font-weight:600}
+.privacy-line{margin-top:18px;padding-top:14px;border-top:1px solid var(--rule);font-size:12.5px;line-height:1.5;color:var(--ink-2)}
+.privacy-line .lock{color:var(--ink-3);vertical-align:-2px;margin-right:4px}
+.detail{display:grid;gap:22px;min-width:0}
+.panel{display:none;animation:arrive 160ms var(--ease-out)}
+.panel.on{display:block}
+@keyframes arrive{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.panel{animation:none}.switch,.switch::after{transition:none}}
+.block{display:grid;gap:8px}
+.block .btnrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.warnbox{border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--paper-2);padding:10px;font-size:12.5px;line-height:1.5;color:var(--ink-2)}
+.modeline{display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 10px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-size:13px}
+.modeline .grow{flex:1;min-width:0}
+.planind{font-size:12px;font-weight:650;color:var(--ink);background:var(--paper-3);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px 8px;white-space:nowrap}
+.menuline{display:flex;align-items:baseline;gap:8px;font-size:13px;padding:5px 0}
+.menuline .mtag{font-size:11.5px;color:var(--ink-3)}
+.cadence-note{font-size:12.5px;color:var(--ink-3)}
+.dailyline{font-size:12px;color:var(--ink-3);font-family:var(--font-mono)}
+.morerow{display:flex;align-items:center;gap:8px;min-height:30px;font-size:13px;font-weight:650;color:var(--ink);text-align:left}
+.morerow:hover{color:var(--ink-2)}
+.morebody{display:none}
+.morebody.open{display:block}
+.optrow{display:flex;align-items:center;gap:10px;min-height:30px;font-size:13px;padding:4px 0}
+.optrow .grow{flex:1;min-width:0}
+.optrow .hint2{font-size:12px;color:var(--ink-3);margin-left:8px}
+.kindrow{display:flex;align-items:center;gap:10px;min-height:36px;font-size:13px;padding:4px 0;border-top:1px solid var(--rule)}
+.kindrow:first-of-type{border-top:0}
+.ktile{width:20px;height:20px;border-radius:var(--r-sm);display:grid;place-items:center;flex:none}
+.ktile svg{width:12px;height:12px}
+.kindrow .sample{font-family:var(--font-prose);font-size:15px;color:var(--ink-2);margin-left:8px}
+.u-solid{text-decoration:underline solid var(--k-counter) 2px;text-underline-offset:4px}
+.u-dotted{text-decoration:underline dotted var(--k-steel) 2.5px;text-underline-offset:4px}
+.u-wavy{text-decoration:underline wavy var(--k-fall) 1.5px;text-underline-offset:4px}
+.u-dashed{text-decoration:underline dashed var(--k-assume) 2px;text-underline-offset:4px}
+.u-double{text-decoration:underline double var(--k-contra) 1.5px;text-underline-offset:4px}
+.privblock{margin-top:8px;padding-top:14px;border-top:1px solid var(--rule);display:grid;gap:8px;font-size:12.5px;line-height:1.5;color:var(--ink-2)}
+.privblock .plabel{font-size:12px;font-weight:650;color:var(--ink-3)}
+
+/* ---------- state matrix ---------- */
+.matrix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s5)}
+.statecell{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--raised);box-shadow:var(--shadow-note);padding:var(--s4);display:grid;gap:10px;align-content:start;min-height:168px}
+.statecell .st-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.statecell .st-name{font-weight:700;font-size:14px}
+.statechip{font-family:var(--font-mono);font-size:10.5px;border:1px solid var(--rule-2);background:var(--paper-2);border-radius:var(--r-pill);padding:2px 8px;color:var(--ink-2);white-space:nowrap}
+.statecell .mini-note{font-size:12px;color:var(--ink-3);line-height:1.45}
+.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s5)}
+.confirmcard{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);box-shadow:var(--shadow-pop);padding:var(--s5);display:grid;gap:10px}
+.confirmcard h4{font-size:16px;font-weight:750;letter-spacing:-0.01em}
+.confirmcard p{font-size:13.5px;color:var(--ink-2);line-height:1.5}
+
+/* ---------- phones ---------- */
+.phones{display:flex;gap:var(--s6);flex-wrap:wrap;align-items:flex-start}
+.phone{width:min(390px,100%);flex:none}
+.phone-frame{border:1px solid var(--rule-2);border-radius:28px;background:var(--paper);overflow:hidden;box-shadow:var(--shadow-note)}
+.phone-bar{height:48px;display:flex;align-items:center;gap:var(--s3);padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2);font-size:14px}
+.phone-bar .back{display:flex;align-items:center;gap:2px;font-weight:600}
+.phone-body{background:var(--paper);padding:var(--s4) var(--s5) var(--s5)}
+.phone-body .ptitle{font-size:26px;font-weight:750;letter-spacing:-0.02em;margin-bottom:2px}
+.phone-body .pintro{font-size:14px;color:var(--ink-2);margin-bottom:var(--s4)}
+.pcards{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:var(--s5)}
+.pcard{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--raised);text-align:left}
+.pcard.on{border:2px solid var(--ink)}
+.pcard .tile{width:30px;height:30px;border-radius:8px;font-size:13px}
+.pcard .nm{font-size:13.5px;font-weight:650;line-height:1.25}
+.pcard .sub2{font-size:11.5px;color:var(--ink-3);line-height:1.3}
+.phone .field{min-height:48px;font-size:13.5px;padding:10px 12px}
+.phone .btn{min-height:44px}
+.phone .seg button{min-height:44px;padding:8px 12px;font-size:13px}
+.phone .switch{width:44px;height:26px}
+.phone .switch::after{width:22px;height:22px;top:1px;left:1px}
+.phone .switch.on::after{transform:translateX(18px)}
+.phone .optrow{min-height:48px;font-size:15px}
+.plist-row{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:16px;border-bottom:1px solid var(--rule);padding:0 2px}
+.plist-row:last-child{border-bottom:0}
+.plist-row .plabel2{display:flex;align-items:center;gap:8px}
+.plist-row .chev{color:var(--ink-3)}
+.cropline{margin-top:var(--s5);border-top:1px solid var(--rule);padding-top:var(--s4);font-size:13.5px;color:var(--ink-2);display:grid;gap:var(--s2)}
+.foot-note{margin-top:var(--s7);border-top:1px solid var(--rule-2);padding-top:var(--s5);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s6);color:var(--ink-2);font-size:14px}
+.foot-note h3{color:var(--ink);font-size:16px;margin-bottom:var(--s2)}
+.foot-note li{padding:3px 0}
+.foot-note li::before{content:"· ";color:var(--ink-3)}
+.foot-note a{color:var(--ink);text-underline-offset:3px}
+
+@media (max-width:1000px){
+  .board-head{grid-template-columns:minmax(0,1fr)}
+  .wordmark{font-size:42px}
+  .shot>figcaption{grid-template-columns:minmax(0,1fr)}
+  .matrix{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .duo{grid-template-columns:minmax(0,1fr)}
+  .setbody{grid-template-columns:minmax(0,1fr)}
+  .setside{display:none}
+  .set-cols{grid-template-columns:minmax(0,1fr);gap:var(--s5)}
+  .setpage{padding:var(--s5) var(--s4)}
+  .foot-note{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px){
+  .matrix{grid-template-columns:minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="board">
+
+  <header class="board-head">
+    <div>
+      <h1 class="wordmark">Delu AI<br><mark>settings</mark></h1>
+      <p class="lede">One section, four ways to connect. Click a provider in the window to see its detail; every state is drawn below.</p>
+      <div class="board-tools">
+        <div class="seg" role="group" aria-label="Board theme">
+          <button type="button" data-board-theme="light" class="on">Light</button>
+          <button type="button" data-board-theme="dark">Dark</button>
+        </div>
+        <span class="hint">?theme=dark works too</span>
+      </div>
+    </div>
+    <ul class="head-side">
+      <li><span>Connect choices shown</span><strong>3</strong></li>
+      <li><span>Hidden for now, code kept</span><strong>6 providers</strong></li>
+      <li><span>Nothing sent before consent</span><strong>yes</strong></li>
+      <li><span>ChatGPT on web</span><strong>hidden</strong></li>
+    </ul>
+  </header>
+
+  <!-- ============ HERO: desktop settings page ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Delu AI, desktop</h2>
+      <p class="cap">Settings at 1280. The left column connects; the right column settles the choice. Click ChatGPT, OpenAI or OpenCode to swap the detail. In internal alpha builds OpenCode arrives connected instead (drawn below).</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win">
+        <div class="winbar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="crumb">Settings › <b>Delu AI</b></span>
+          <span class="x" aria-hidden="true"><svg class="i" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg></span>
+        </div>
+        <div class="setbody">
+          <div class="setside">
+            <div class="exitrow"><svg class="i sm" viewBox="0 0 18 18"><path d="M11 3L5 9l6 6"/></svg><span class="grow" style="flex:1">Start here</span><span class="kbd">esc</span></div>
+            <p class="side-label">Settings</p>
+            <button type="button" class="srow"><span class="grow">General</span></button>
+            <button type="button" class="srow"><span class="grow">Editor</span></button>
+            <button type="button" class="srow"><span class="grow">Appearance</span></button>
+            <button type="button" class="srow on" aria-current="page">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h8l4 4v12H6z"/><path d="M14 4v4h4"/><path d="M9 13c1 1.4 2 1.4 3 0M14 13c1 1.4 2 1.4 3 0"/></svg>
+              <span class="grow">Delu AI</span>
+            </button>
+            <button type="button" class="srow"><span class="grow">Connections and graph</span></button>
+            <button type="button" class="srow"><span class="grow">Voice</span></button>
+            <div style="flex:1"></div>
+            <button type="button" class="srow"><span class="grow">About</span></button>
+          </div>
+
+          <div class="setpage">
+            <div class="set-head">
+              <h3 class="set-title">Delu AI</h3>
+              <p class="set-intro">Delu asks questions about your writing. It never writes for you.</p>
+            </div>
+            <div class="set-cols">
+              <div>
+                <p class="label">Connect</p>
+                <div class="provlist" role="listbox" aria-label="Connect">
+                  <button type="button" class="provrow on" data-prov="chatgpt" aria-selected="true">
+                    <span class="tile">C</span>
+                    <span><span class="nm">ChatGPT</span><br><span class="sub2">GPT-6.1 Terra</span></span>
+                    <span class="st good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Connected</span>
+                  </button>
+                  <button type="button" class="provrow" data-prov="openai" aria-selected="false">
+                    <span class="tile">O</span>
+                    <span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span>
+                    <span class="st">No key yet</span>
+                  </button>
+                  <button type="button" class="provrow" data-prov="opencode" aria-selected="false">
+                    <span class="tile">Oc</span>
+                    <span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span>
+                    <span class="st">No key yet</span>
+                  </button>
+                </div>
+                <p class="privacy-line">
+                  <svg class="i sm lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Delu sends the paragraphs it reads, and up to five short passages (800 characters each) from earlier notes when it looks for contradictions.
+                </p>
+              </div>
+
+              <div class="detail">
+                <!-- ChatGPT -->
+                <div class="panel on" data-panel="chatgpt">
+                  <div class="block">
+                    <p class="label">ChatGPT</p>
+                    <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Signed in as alex@example.com</p>
+                    <div class="modeline"><span class="grow">GPT-6.1 Terra</span><span class="planind">Using ChatGPT plan</span></div>
+                    <div class="btnrow">
+                      <a class="linkbtn" href="https://chatgpt.com/settings/usage">Manage usage</a>
+                      <button type="button" class="btn">Sign out</button>
+                    </div>
+                    <p class="help">Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain. On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls.</p>
+                  </div>
+                </div>
+
+                <!-- OpenAI -->
+                <div class="panel" data-panel="openai">
+                  <div class="block">
+                    <p class="label">OpenAI API key</p>
+                    <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your key</span></span></div>
+                    <div class="btnrow">
+                      <button type="button" class="btn">Paste</button>
+                      <button type="button" class="btn">Test key</button>
+                    </div>
+                    <p class="status">No key yet. Paste one, then test it.</p>
+                    <div class="modeline"><span class="grow">GPT-6.1 Terra</span></div>
+                    <p class="help">Lives in the macOS Keychain. It goes only to api.openai.com. Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.</p>
+                  </div>
+                </div>
+
+                <!-- OpenCode -->
+                <div class="panel" data-panel="opencode">
+                  <div class="block">
+                    <p class="label">OpenCode API key</p>
+                    <p class="help" style="margin-top:-4px">Use a personal Console API key with Models access.</p>
+                    <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your oc_sk_ key</span></span></div>
+                    <div class="btnrow">
+                      <button type="button" class="btn">Paste</button>
+                      <button type="button" class="btn">Test key</button>
+                    </div>
+                    <p class="status">No key yet. Paste one, then test it.</p>
+                    <div>
+                      <p class="label" style="margin-bottom:4px">Model</p>
+                      <div class="modeline"><span class="grow" style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash</span><svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+                      <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">muse-ember-1.1-free</span><span class="mtag">Free for a limited time · No training · Retained 30 days · Some regions · Daily limit</span></p>
+                      <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash-free</span><span class="mtag">Free for a limited time · Zero retention · No training</span></p>
+                      <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash</span><span class="mtag">Paid · No training · Zero retention</span></p>
+                    </div>
+                    <p class="help">Delupad reads the models your key can use. Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode and the model maker keep what you send depends on the model. Check the note beside each model.</p>
+                  </div>
+                </div>
+
+                <!-- shared tier 1 -->
+                <div class="block">
+                  <p class="label">When it reads</p>
+                  <div class="seg" role="group" aria-label="When it reads">
+                    <button type="button" class="on">After each paragraph</button>
+                    <button type="button">Every 5 minutes</button>
+                    <button type="button">Only when I ask</button>
+                  </div>
+                  <p class="cadence-note">Reads after each paragraph. You can change this later.</p>
+                </div>
+                <p class="dailyline">4 runs today · $0.0021 of $1.00 · cache hit 82%</p>
+                <div>
+                  <button type="button" class="morerow" id="heroMoreBtn" aria-expanded="false">
+                    <svg class="i" id="heroMoreChev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg>More
+                  </button>
+                  <div class="morebody" id="heroMoreBody">
+                    <div class="optrow"><span class="grow">Daily limit<span class="hint2">Automatic reads stop here. Check me never does</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">$1.00</span><button type="button" aria-label="More">+</button></span></div>
+                    <div class="optrow"><span class="grow">At most<span class="hint2">notes per read, one per paragraph</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">3</span><button type="button" aria-label="More">+</button></span></div>
+                    <div class="optrow"><span class="grow">On battery, Delu reads only when I ask</span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="On battery, Delu reads only when I ask"></button></div>
+                    <p class="help" style="margin-top:8px">Kinds, the full privacy block and Earlier-note search live here too — drawn open below.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- ============ STATE MATRIX ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Every provider, every state</h2>
+      <p class="cap">Detail panes only, cropped the same way. Saving a key is local and instant, and the test button makes no network call. ChatGPT waits on the browser sign-in; OpenCode waits only to read your key's model list.</p>
+    </figcaption>
+    <div class="matrix">
+
+      <div>
+        <div class="figcap"><h3>ChatGPT — not connected</h3><span>desktop</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Not connected</span></div>
+          <div class="btnrow" style="display:flex;gap:8px"><button type="button" class="btn btn-primary">Continue with ChatGPT</button></div>
+          <p class="mini-note">Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain.</p>
+          <p class="mini-note">Delupad never asks for your ChatGPT password.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>ChatGPT — connecting</h3><span>desktop</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Connecting</span></div>
+          <div style="display:flex;gap:8px"><button type="button" class="btn" disabled>Waiting for the browser…</button></div>
+          <p class="mini-note">The browser holds OpenAI's sign-in pages. Nothing spins; the label is the state.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>ChatGPT — connected</h3><span>desktop</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Connected</span></div>
+          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Signed in as alex@example.com</p>
+          <div class="modeline"><span class="grow">GPT-6.1 Terra</span><span class="planind">Using ChatGPT plan</span></div>
+          <p class="mini-note"><a href="https://chatgpt.com/settings/usage">Manage usage</a> · <button type="button" class="linkbtn" style="font-size:12px;padding:0">Sign out</button></p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>ChatGPT — error or limit</h3><span>desktop</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Error or limit</span></div>
+          <p class="mini-note" style="color:var(--ink-2)">ChatGPT plan limit reached. <a href="https://chatgpt.com/settings/usage">Manage usage</a> in ChatGPT settings.</p>
+          <p class="mini-note">3 runs today · plan limits apply</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenAI — not connected</h3><span>everywhere</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Not connected</span></div>
+          <div class="field"><span class="grow"><span class="ph">Paste your key</span></span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Test key</button></div>
+          <p class="status">No key yet. Paste one, then test it.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenAI — connecting</h3><span>no wait drawn</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connecting</span></div>
+          <p class="mini-note" style="color:var(--ink-2)">Saving is local and instant, so there is no waiting state to draw. Test key makes no network call.</p>
+          <p class="status">Saved, not tested.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenAI — connected</h3><span>everywhere</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connected</span></div>
+          <div class="field"><span class="grow">sk-••••••••••4f2a</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Test key</button><button type="button" class="btn">Remove</button></div>
+          <p class="status">Saved, not tested. Lives in the macOS Keychain; goes only to api.openai.com.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenAI — error or limit</h3><span>everywhere</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Error or limit</span></div>
+          <p class="mini-note" style="color:var(--ink-2)">The keychain did not take the change. Nothing was saved; try again.</p>
+          <p class="mini-note">A rejected key is named on the next consented read, beside Remove.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenCode — not connected</h3><span>everywhere</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Not connected</span></div>
+          <div class="field"><span class="grow"><span class="ph">Paste your oc_sk_ key</span></span></div>
+          <p class="mini-note">Use a personal Console API key with Models access.</p>
+          <p class="status">No key yet. Paste one, then test it.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenCode — connecting</h3><span>reading the list</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Connecting</span></div>
+          <div class="modeline"><span class="grow">Reading your key's models…</span></div>
+          <p class="mini-note" style="color:var(--ink-2)">Opening the picker with a saved key reads its model list. The request carries the key only — no draft. Saving the key itself is local and draws no wait.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenCode — connected</h3><span>everywhere</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Connected</span></div>
+          <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">muse-ember-1.1-free</span><span class="mtag">Free for a limited time · No training · Retained 30 days · Some regions · Daily limit</span></div>
+          <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash-free</span><span class="mtag">Free for a limited time · Zero retention · No training</span></div>
+          <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash</span><span class="mtag">Paid · No training · Zero retention</span></div>
+          <p class="status">Saved, not tested.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenCode — not available</h3><span>this key</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Error or limit</span></div>
+          <p class="mini-note" style="color:var(--ink-2)">This model is free inside OpenCode. Your key cannot use it here yet.</p>
+          <p class="mini-note">Muse Ember 1.1 Free · Free for a limited time · No training · Retained 30 days · Some regions · Daily limit</p>
+          <div style="display:flex;gap:8px"><button type="button" class="btn">Use DeepSeek V4.1 Flash instead</button></div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="duo" style="margin-top:var(--s6);grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)">
+      <div>
+        <div class="figcap"><h3>ChatGPT — first-use confirmation</h3><span>once per account</span></div>
+        <div class="confirmcard">
+          <h4>You're using your ChatGPT plan in Delupad</h4>
+          <p>Delupad sends paragraphs it reads — automatically, or when you press Check me — only after you confirm where they go. Plan limits from ChatGPT apply.</p>
+          <div style="display:flex;gap:8px"><button type="button" class="btn btn-primary">Got it</button><button type="button" class="btn btn-ghost">Not now</button></div>
+        </div>
+      </div>
+      <div>
+        <div class="figcap"><h3>ChatGPT — Free plan</h3><span>identity only</span></div>
+        <div class="statecell" style="min-height:0">
+          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Free</span></div>
+          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Signed in as alex@example.com</p>
+          <p class="mini-note" style="color:var(--ink-2)">A Free plan has no plan usage to share in Delupad. No plan request is attempted.</p>
+          <div class="field"><span class="grow"><span class="ph">Paste your OpenAI API key</span></span></div>
+          <p class="mini-note">Use your own OpenAI API key instead — billed separately, per token.</p>
+        </div>
+      </div>
+      <div>
+        <div class="figcap"><h3>OpenCode — alpha built-in</h3><span>alpha only</span></div>
+        <div class="statecell" style="min-height:0">
+          <div class="st-head"><span class="st-name">OpenCode</span><span class="statechip">Connected · alpha</span></div>
+          <div class="field"><span class="grow" style="color:var(--ink-3)">Built into this personal build</span></div>
+          <div class="modeline"><span class="grow">Muse Ember 1.1 Free · high</span></div>
+          <p class="status">Built in · not tested. No key field.</p>
+          <p class="mini-note">Internal alpha builds only. Beta and release builds never show this form.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- ============ MORE OPEN ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>More, open</h2>
+      <p class="cap">The one disclosure, closed by default. Caps, kinds and the full privacy block move here from today's Advanced; nothing else hides behind a second disclosure.</p>
+    </figcaption>
+    <div class="win">
+      <div class="setpage" style="padding-top:24px">
+        <div class="set-cols">
+          <div>
+            <p class="label">Connect</p>
+            <div class="provlist">
+              <div class="provrow on"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">GPT-6.1 Terra</span></span><span class="st good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Connected</span></div>
+            </div>
+            <div class="privblock">
+              <p class="plabel">What leaves this device</p>
+              <p>Delu sends the paragraphs it reads, and up to five short passages (800 characters each) from earlier notes when it looks for contradictions.</p>
+              <p>It goes to OpenAI (ChatGPT) (api.openai.com).</p>
+              <p>Signing in keeps the account token in the macOS Keychain. The access token goes only to api.openai.com.</p>
+              <p>Delu never sends margin notes, highlights, the search index or the graph.</p>
+              <p><a href="#">Network and privacy</a> · <button type="button" class="linkbtn" style="font-size:12.5px;padding:0;color:var(--ink-3)">Forget consent</button></p>
+            </div>
+          </div>
+          <div class="detail" style="gap:14px">
+            <div>
+              <button type="button" class="morerow" aria-expanded="true">
+                <svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>More
+              </button>
+            </div>
+            <div>
+              <div class="optrow"><span class="grow">Never mid-sentence</span><span class="help">always on</span></div>
+              <div class="optrow"><span class="grow">On battery, Delu reads only when I ask</span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="On battery, Delu reads only when I ask"></button></div>
+              <div class="optrow"><span class="grow">At most<span class="hint2">notes per read, one per paragraph</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">3</span><button type="button" aria-label="More">+</button></span></div>
+              <div class="optrow"><span class="grow">Daily limit<span class="hint2">Automatic reads stop here. Check me never does</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">$1.00</span><button type="button" aria-label="More">+</button></span></div>
+            </div>
+            <div>
+              <p class="label" style="margin-bottom:6px">What it looks for</p>
+              <div class="kindrow"><span class="ktile" style="background:var(--k-counter-tint);color:var(--k-counter-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h8M8 3l3 3-3 3M13 10H5M8 7L5 10l3 3"/></svg></span><span class="grow" style="flex:1">Counterpoint</span><span class="sample">underlined <span class="u-solid">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Counterpoint"></button></div>
+              <div class="kindrow"><span class="ktile" style="background:var(--k-steel-tint);color:var(--k-steel-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2l5 6-5 6-5-6z"/></svg></span><span class="grow" style="flex:1">Strongest opposing view</span><span class="sample">underlined <span class="u-dotted">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Strongest opposing view"></button></div>
+              <div class="kindrow"><span class="ktile" style="background:var(--k-fall-tint);color:var(--k-fall-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8c2-3 4-3 6 0s4 3 6 0"/></svg></span><span class="grow" style="flex:1">Fallacy</span><span class="sample">underlined <span class="u-wavy">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Fallacy"></button></div>
+              <div class="kindrow"><span class="ktile" style="background:var(--k-assume-tint);color:var(--k-assume-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5" stroke-dasharray="3 2"/></svg></span><span class="grow" style="flex:1">Unstated assumption</span><span class="sample">underlined <span class="u-dashed">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Unstated assumption"></button></div>
+              <div class="kindrow"><span class="ktile" style="background:var(--k-contra-tint);color:var(--k-contra-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h10M3 10h10M6 3v10M10 3v10"/></svg></span><span class="grow" style="flex:1">Contradicts an earlier note</span><span class="sample">underlined <span class="u-double">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Contradicts an earlier note"></button></div>
+              <p class="help" style="margin-top:6px">Up to 5 short passages (800 characters each) from earlier notes go to api.openai.com with the draft.</p>
+            </div>
+            <div class="optrow" style="border-top:1px solid var(--rule);padding-top:12px"><span class="grow">Earlier-note search<span class="hint2">finds contradictions in your library</span></span><button type="button" class="switch" role="switch" aria-checked="false" aria-label="Earlier-note search"></button></div>
+            <p class="help">Downloads a 30 MB model from huggingface.co once, then runs on this device. Nothing is sent anywhere.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- ============ PHONES ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Phone, 390</h2>
+      <p class="cap">The Delu AI page stacked, and the Settings list it is reached from. On the web build the ChatGPT card is absent rather than disabled; on native phone it reads "Sign in on desktop" (spec open question 1).</p>
+    </figcaption>
+    <div class="phones">
+
+      <div class="phone">
+        <div class="figcap"><h3>Delu AI page</h3><span>390</span></div>
+        <div class="phone-frame">
+          <div class="phone-bar"><span class="back"><svg class="i" viewBox="0 0 18 18"><path d="M11 3L5 9l6 6"/></svg>Settings</span></div>
+          <div class="phone-body">
+            <h3 class="ptitle">Delu AI</h3>
+            <p class="pintro">Delu asks questions about your writing. It never writes for you.</p>
+            <p class="label" style="margin-bottom:8px">Connect</p>
+            <div class="pcards">
+              <button type="button" class="pcard"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in on desktop</span></span></button>
+              <button type="button" class="pcard on"><span class="tile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">No key yet</span></span></button>
+              <button type="button" class="pcard" style="grid-column:span 2"><span class="tile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key · No key yet</span></span></button>
+            </div>
+            <div class="block">
+              <p class="label">OpenAI API key</p>
+              <div class="field"><span class="grow"><span class="ph">Paste your key</span></span></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Test key</button></div>
+              <p class="status">No key yet. Paste one, then test it.</p>
+              <p class="help">Lives in the Android Keystore. It goes only to api.openai.com. Billed by OpenAI per token, separately from ChatGPT.</p>
+            </div>
+            <div class="block" style="margin-top:var(--s5)">
+              <p class="label">When it reads</p>
+              <div class="seg" role="group" aria-label="When it reads" style="display:flex">
+                <button type="button" class="on" style="flex:1">After each paragraph</button>
+                <button type="button" style="flex:1">Every 5 minutes</button>
+                <button type="button" style="flex:1">Only when I ask</button>
+              </div>
+              <p class="cadence-note">Reads after each paragraph. You can change this later.</p>
+            </div>
+            <p class="dailyline" style="margin-top:var(--s4)">0 runs today · $0.00 of $1.00</p>
+            <button type="button" class="morerow" style="margin-top:var(--s3);min-height:44px"><svg class="i" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg>More</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone">
+        <div class="figcap"><h3>Settings list</h3><span>390</span></div>
+        <div class="phone-frame">
+          <div class="phone-bar"><span class="back"><svg class="i" viewBox="0 0 18 18"><path d="M11 3L5 9l6 6"/></svg>Start here</span></div>
+          <div class="phone-body">
+            <h3 class="ptitle">Settings</h3>
+            <div style="margin-top:var(--s3)">
+              <div class="plist-row"><span>General</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
+              <div class="plist-row"><span>Editor</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
+              <div class="plist-row"><span>Appearance</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
+              <div class="plist-row"><span class="plabel2"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h8l4 4v12H6z"/><path d="M14 4v4h4"/><path d="M9 13c1 1.4 2 1.4 3 0M14 13c1 1.4 2 1.4 3 0"/></svg>Delu AI</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
+              <div class="plist-row"><span>Connections and graph</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
+              <div class="plist-row"><span>Voice</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
+              <div class="plist-row"><span>About</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
+            </div>
+            <div class="cropline">
+              <p>The section formerly named "Delu" reads "Delu AI" in the list, the bar crumb and the page heading — one rename point in code.</p>
+              <p>The reader keeps the name Delu in sentences. Check me is unchanged.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </figure>
+
+  <footer class="foot-note">
+    <div>
+      <h3>Kept</h3>
+      <ul>
+        <li>The consent sheet, asked once before anything leaves</li>
+        <li>Daily cap, spend line and steppers; Check me never stops at the cap</li>
+        <li>Keys in the device keychain; per-model privacy notes (§8)</li>
+        <li>Hidden providers' code, tests and saved choices</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Hidden for now</h3>
+      <ul>
+        <li>Anthropic, Google, OpenRouter, Vercel AI Gateway</li>
+        <li>Ollama and LM Studio (local servers)</li>
+        <li>Sample notes leaves the list; no selection is its shape</li>
+      </ul>
+      <p style="margin-top:var(--s3)"><a href="../docs/spec/specs/delu-ai-settings.md">docs/spec/specs/delu-ai-settings.md</a></p>
+    </div>
+  </footer>
+
+</div>
+<script>
+(function(){
+  var root=document.documentElement;
+  function setBoard(t){
+    root.setAttribute("data-theme",t);
+    document.querySelectorAll("[data-board-theme]").forEach(function(b){
+      b.classList.toggle("on", b.getAttribute("data-board-theme")===t);
+    });
+  }
+  document.querySelectorAll("[data-board-theme]").forEach(function(b){
+    b.addEventListener("click",function(){ setBoard(b.getAttribute("data-board-theme")); });
+  });
+  var q=new URLSearchParams(location.search);
+  if(q.get("theme")==="dark") setBoard("dark");
+
+  /* hero provider rows swap the detail panel */
+  var rows=document.querySelectorAll("[data-prov]");
+  var panels=document.querySelectorAll("[data-panel]");
+  rows.forEach(function(r){
+    r.addEventListener("click",function(){
+      rows.forEach(function(x){ x.classList.toggle("on",x===r); x.setAttribute("aria-selected", x===r?"true":"false"); });
+      panels.forEach(function(p){ p.classList.toggle("on", p.getAttribute("data-panel")===r.getAttribute("data-prov")); });
+    });
+  });
+
+  /* hero More disclosure */
+  var mb=document.getElementById("heroMoreBtn"), mbody=document.getElementById("heroMoreBody"), mchev=document.getElementById("heroMoreChev");
+  if(mb){
+    mb.addEventListener("click",function(){
+      var open=mbody.classList.toggle("open");
+      mb.setAttribute("aria-expanded", open?"true":"false");
+      mchev.innerHTML = open ? '<path d="M4 6l4 4 4-4"/>' : '<path d="M6 3l5 5-5 5"/>';
+    });
+  }
+
+  /* demo switches + segmented groups: pressed state only, no state leaves the page */
+  document.querySelectorAll(".switch").forEach(function(s){
+    s.addEventListener("click",function(){
+      var on=s.classList.toggle("on");
+      s.setAttribute("aria-checked", on?"true":"false");
+    });
+  });
+  document.querySelectorAll(".seg").forEach(function(g){
+    if(g.getAttribute("aria-label")==="Board theme") return;
+    g.querySelectorAll("button").forEach(function(b){
+      b.addEventListener("click",function(){
+        g.querySelectorAll("button").forEach(function(x){x.classList.toggle("on",x===b);});
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -10,7 +10,7 @@
 <style>
 /* Hallmark · macrostructure: product mockup board · tone: calm paper pad
  * theme: Delu tokens (design-notes §3) · pre-emit critique: P5 H4 E5 S5 R5 V4
- * Spec: docs/spec/specs/getting-started.md · four screens, kept deliberately few.
+ * Spec: docs/spec/specs/getting-started.md · five screens (Add AI is screen 4), kept deliberately few.
  */
 :root,[data-theme="light"]{
   --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
@@ -189,6 +189,26 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .look-dark .ppage[data-page="obsidian"]{--pp-acc:oklch(75% 0.07 280)}
 .ppage-cap{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:var(--s2)}
 
+/* add AI screen */
+.airows{display:grid;gap:8px;margin-top:var(--s5)}
+.airow{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--raised);overflow:hidden}
+.airow.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.aihead{display:flex;align-items:center;gap:10px;padding:8px 12px;min-height:48px;width:100%;text-align:left}
+.aitile{font-weight:700;font-size:12px;border:1px solid var(--rule-2);border-radius:var(--r-sm);width:28px;height:28px;display:grid;place-items:center;flex:none;background:var(--paper-3);color:var(--ink-2)}
+.airow.on .aitile{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.aihead .nm{font-weight:650;font-size:14px}
+.aihead .sub2{font-size:12px;color:var(--ink-3)}
+.aihead .st{margin-left:auto;font-size:12px;color:var(--ink-3);white-space:nowrap}
+.aidetail{display:none;border-top:1px solid var(--rule);padding:12px}
+.airow.on .aidetail{display:block}
+.aifield{display:flex;align-items:center;min-height:36px;padding:6px 10px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--paper);font-family:var(--font-mono);font-size:12.5px}
+.aifield .grow{flex:1;min-width:0}
+.aifield .ph{color:var(--ink-3)}
+.aihelp{font-size:12.5px;color:var(--ink-3);margin-top:8px}
+.aistatus{font-size:12.5px;color:var(--ink-2);margin-top:8px}
+.phone .aihead{min-height:56px}
+.phone .aifield{min-height:48px}
+
 /* ---------- static strips ---------- */
 .grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s6)}
 .grid4>div{display:flex;flex-direction:column}
@@ -259,7 +279,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <header class="board-head">
     <div>
       <h1 class="wordmark">Getting<br><mark>started</mark></h1>
-      <p class="lede">Four screens: what Delupad does, how writing works, how the questions work, and how it looks. Every control works.</p>
+      <p class="lede">Five screens: what Delupad does, how writing works, how the questions work, how to connect AI, and how it looks. Every control works.</p>
       <div class="board-tools">
         <div class="seg" role="group" aria-label="Board theme">
           <button type="button" data-board-theme="light" class="on">Light</button>
@@ -269,8 +289,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
     </div>
     <ul class="head-side">
-      <li><span>Screens kept</span><strong>4</strong></li>
-      <li><span>Instructional copy</span><strong>49 words</strong></li>
+      <li><span>Screens kept</span><strong>5</strong></li>
+      <li><span>Instructional copy</span><strong>62 words</strong></li>
       <li><span>AI calls</span><strong>0</strong></li>
       <li><span>Appearance groups</span><strong>Look · Page · Text size · Dim other paragraphs</strong></li>
     </ul>
@@ -311,7 +331,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
             <!-- 1 Getting started -->
             <div class="gstep on" data-step="1">
-              <p class="gs-eyebrow">1 of 4</p>
+              <p class="gs-eyebrow">1 of 5</p>
               <h3 class="gs-title">Getting started</h3>
               <p class="gs-line">You write. Delupad asks questions.</p>
               <div class="welcome-grid">
@@ -326,7 +346,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span>
+                <span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-close>Not now</button>
                 <button type="button" class="btn btn-primary" data-next>Begin</button>
               </div>
@@ -334,7 +354,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
             <!-- 2 Start typing -->
             <div class="gstep" data-step="2">
-              <p class="gs-eyebrow">2 of 4</p>
+              <p class="gs-eyebrow">2 of 5</p>
               <h3 class="gs-title">Start typing</h3>
               <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
               <div class="mini-page">
@@ -354,7 +374,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <p class="filechip"><span class="chip-mono">first-note.md</span></p>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i class="on"></i><i></i><i></i></span>
+                <span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-close>Not now</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-next>Continue</button>
@@ -363,7 +383,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
             <!-- 3 It asks, you answer -->
             <div class="gstep" data-step="3">
-              <p class="gs-eyebrow">3 of 4</p>
+              <p class="gs-eyebrow">3 of 5</p>
               <h3 class="gs-title">It asks, you answer</h3>
               <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
               <div class="margin-demo">
@@ -383,16 +403,68 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i class="on"></i><i></i></span>
+                <span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-close>Not now</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-next>Continue</button>
               </div>
             </div>
 
-            <!-- 4 How it looks -->
+            <!-- 4 Add AI -->
             <div class="gstep" data-step="4">
-              <p class="gs-eyebrow">4 of 4</p>
+              <p class="gs-eyebrow">4 of 5</p>
+              <h3 class="gs-title">Add AI</h3>
+              <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+              <div class="airows">
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">C</span>
+                    <span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <button type="button" class="btn btn-primary" data-ai-signin>Continue with ChatGPT</button>
+                    <p class="aihelp">Uses your ChatGPT plan. Tokens stay in this device's keychain.</p>
+                    <p class="aistatus" data-ai-wait hidden>Waiting for the browser…</p>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">O</span>
+                    <span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <div class="aifield"><span class="grow" data-ai-field><span class="ph">Paste your key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved hidden>Saved in your keychain · Saved, not tested.</p>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">Oc</span>
+                    <span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <p class="aihelp" style="margin-top:0">Use a personal Console API key with Models access.</p>
+                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field><span class="ph">Paste your key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved hidden>Saved in your keychain · Saved, not tested.</p>
+                  </div>
+                </div>
+              </div>
+              <div class="gs-foot">
+                <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span>
+                <button type="button" class="btn btn-ghost" data-ai-skip>Not now</button>
+                <button type="button" class="btn btn-outline" data-back>Back</button>
+                <button type="button" class="btn btn-primary" data-next>Continue</button>
+              </div>
+            </div>
+
+            <!-- 5 How it looks -->
+            <div class="gstep" data-step="5">
+              <p class="gs-eyebrow">5 of 5</p>
               <h3 class="gs-title">How it looks</h3>
               <p class="gs-line">Change any of these later in Settings.</p>
               <div class="appr">
@@ -438,7 +510,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span>
+                <span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span>
                 <button type="button" class="btn btn-ghost" data-close>Not now</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-close>Start writing</button>
@@ -454,8 +526,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ============ DESKTOP STRIP ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>All four, desktop</h2>
-      <p class="cap">One pop-up, centred over the app. On screen 4 the controls sit beside the page they change.</p>
+      <h2>All five, desktop</h2>
+      <p class="cap">One pop-up, centred over the app. On screen 5 the controls sit beside the page they change; on screen 4 the picked row opens in place.</p>
     </figcaption>
     <div class="grid4">
 
@@ -464,11 +536,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">1 of 4</p>
+            <p class="gs-eyebrow">1 of 5</p>
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
-            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
+            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
       </div>
@@ -478,7 +550,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">2 of 4</p>
+            <p class="gs-eyebrow">2 of 5</p>
             <h3 class="gs-title">Start typing</h3>
             <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
             <div class="mini-page">
@@ -491,7 +563,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               </ul>
               <p class="filechip"><span class="chip-mono">first-note.md</span></p>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
@@ -501,7 +573,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">3 of 4</p>
+            <p class="gs-eyebrow">3 of 5</p>
             <h3 class="gs-title">It asks, you answer</h3>
             <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
             <div class="margin-demo" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
@@ -513,17 +585,42 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button></div>
               </div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
 
       <div>
-        <div class="figcap"><h3>4 · How it looks</h3><span>desktop · dim on</span></div>
+        <div class="figcap"><h3>4 · Add AI</h3><span>desktop</span></div>
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
-            <p class="gs-eyebrow">4 of 4</p>
+            <p class="gs-eyebrow">4 of 5</p>
+            <h3 class="gs-title">Add AI</h3>
+            <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+            <div class="airows">
+              <div class="airow">
+                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow on">
+                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
+              </div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>5 · How it looks</h3><span>desktop · dim on</span></div>
+        <div class="mini-stage" aria-hidden="true">
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
+          <div class="gs-mini">
+            <p class="gs-eyebrow">5 of 5</p>
             <h3 class="gs-title">How it looks</h3>
             <p class="gs-line">Change any of these later in Settings.</p>
             <div class="appr">
@@ -550,7 +647,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <p class="ppage-cap">document theme Delu · text size default · dim&nbsp;other&nbsp;paragraphs&nbsp;on</p>
               </div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
           </div>
         </div>
       </div>
@@ -561,8 +658,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ============ PHONE STRIP ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>All four, phone</h2>
-      <p class="cap">The same flow as a bottom sheet at 390 px wide. Controls go under the sample, with 48 px touch targets.</p>
+      <h2>All five, phone</h2>
+      <p class="cap">The same flow as a bottom sheet at 390 px wide. Screen 4's rows stack with 48 px touch targets; nothing is sent yet.</p>
     </figcaption>
     <div class="phones">
 
@@ -575,7 +672,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
-            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
+            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
       </div>
@@ -593,7 +690,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p>Type here. The page keeps up</p>
               <p class="filechip"><span class="chip-mono">first-note.md</span></p>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
@@ -613,13 +710,38 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="body">This holds only if the developer carries the whole cost.</p>
               <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
       </div>
 
       <div class="phone">
-        <div class="figcap"><h3>4 · How it looks</h3><span>390 · dim on</span></div>
+        <div class="figcap"><h3>4 · Add AI</h3><span>390</span></div>
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+          <div class="gs-mini">
+            <h3 class="gs-title">Add AI</h3>
+            <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+            <div class="airows">
+              <div class="airow">
+                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow on">
+                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div><span class="btn" style="margin-top:8px">Paste</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
+              </div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone">
+        <div class="figcap"><h3>5 · How it looks</h3><span>390 · dim on</span></div>
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
           <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
@@ -650,7 +772,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
               </div>
             </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
           </div>
         </div>
       </div>
@@ -664,6 +786,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <ul>
         <li>Headings, lists and more with # and /</li>
         <li>Delupad asks questions, never writes for you</li>
+        <li>Connect AI on screen 4 — sign in or paste a key, nothing sent yet</li>
         <li>Look, page theme, text size, dim other paragraphs</li>
       </ul>
     </div>
@@ -672,7 +795,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <ul>
         <li>Links, search, Graph and shortcuts (taught where they appear)</li>
         <li>Font pickers, Paper mode, motion, page width, theme CSS</li>
-        <li>AI provider, key, sync and voice (set up when first used)</li>
+        <li>Sync and voice (set up when first used)</li>
       </ul>
       <p style="margin-top:var(--s3)"><a href="../docs/spec/specs/getting-started.md">docs/spec/specs/getting-started.md</a></p>
     </div>
@@ -707,7 +830,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   document.querySelectorAll("[data-next]").forEach(function(b){
     b.addEventListener("click",function(){
       var cur=document.querySelector("#heroCard .gstep.on");
-      show(Math.min(4, +cur.getAttribute("data-step")+1));
+      show(Math.min(5, +cur.getAttribute("data-step")+1));
     });
   });
   document.querySelectorAll("[data-back]").forEach(function(b){
@@ -725,6 +848,42 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     win.classList.add("closed");
   });
 
+  /* screen 4 Add AI */
+  document.querySelectorAll("[data-ai-toggle]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var row=b.closest("[data-airow]"), was=row.classList.contains("on");
+      document.querySelectorAll("[data-airow]").forEach(function(r){ r.classList.remove("on"); r.querySelector("[data-ai-toggle]").setAttribute("aria-expanded","false"); });
+      if(!was){ row.classList.add("on"); b.setAttribute("aria-expanded","true"); }
+    });
+  });
+  document.querySelectorAll("[data-ai-paste]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var row=b.closest("[data-airow]");
+      row.querySelector("[data-ai-field]").textContent="sk-••••••••••4f2a";
+      row.querySelector("[data-ai-saved]").hidden=false;
+      row.querySelector("[data-ai-state]").textContent="Connected";
+    });
+  });
+  document.querySelectorAll("[data-ai-signin]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var row=b.closest("[data-airow]");
+      row.querySelector("[data-ai-wait]").hidden=false;
+      row.querySelector("[data-ai-state]").textContent="Connecting";
+      b.disabled=true;
+      setTimeout(function(){
+        row.querySelector("[data-ai-wait]").textContent="Signed in · Using ChatGPT plan";
+        row.querySelector("[data-ai-state]").textContent="Connected";
+        b.disabled=false; b.textContent="Sign out";
+      },1200);
+    });
+  });
+  document.querySelectorAll("[data-ai-skip]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var cur=document.querySelector("#heroCard .gstep.on");
+      show(Math.min(5, +cur.getAttribute("data-step")+1));
+    });
+  });
+
   /* screen 2 chips */
   document.querySelectorAll("[data-demo]").forEach(function(b){
     b.addEventListener("click",function(){
@@ -739,7 +898,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   var note=document.getElementById("heroNote"), fair=document.getElementById("fairBtn");
   fair.addEventListener("click",function(){ note.classList.toggle("accepted"); });
 
-  /* screen 4 appearance */
+  /* screen 5 appearance */
   var sample=document.getElementById("heroSample"), cap=document.getElementById("heroCap"), wrap=document.getElementById("heroSampleWrap");
   var state={page:"Delu",size:"default",fog:true};
   function caption(){
