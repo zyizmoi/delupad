@@ -4952,10 +4952,17 @@ impl Store {
                 .map(|e| e.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "md".into());
             let new = old.with_file_name(format!("{name}.{ext}"));
-            if new == old || new.fs_try_exists()? {
+            if new == old {
                 return Ok(());
             }
-            crate::vfs::rename(&old, &new)?;
+            // L6: `rename_new` refuses in the rename itself where the system
+            // can, so a file created after the name was found free (another
+            // app, a sync service) is never replaced; taken name, keep ours.
+            match crate::vfs::rename_new(&old, &new) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+                Err(e) => return Err(e.into()),
+            }
             if let Some(m) = self.index.get_mut(id) {
                 m.path = Some(new.to_string_lossy().into_owned());
             }
@@ -9249,6 +9256,27 @@ mod tests {
             "{:?}",
             kept(&s, &id)
         );
+    }
+
+    /// L6: following a local file's title never replaces a file that took the
+    /// new name (another app, a sync service): the rename itself refuses.
+    #[test]
+    fn following_a_title_never_replaces_a_file_that_appeared() {
+        let lib = Lib::new("title-rename-race");
+        let mut s = lib.open();
+        let old = lib.0.join("Old.md");
+        crate::vfs::write(&old, "Old name\n").unwrap();
+        let id = s.open_local(&old).unwrap();
+        let rival = lib.0.join("Rival.md");
+        crate::vfs::write(&rival, "rival\n").unwrap();
+        s.follow_title(&id, "Rival", true).unwrap();
+        assert_eq!(crate::vfs::read_to_string(&rival).unwrap(), "rival\n");
+        assert!(s.file_path(&id).unwrap().ends_with("Old.md"));
+        assert!(old.fs_exists());
+        // A free name still takes the rename.
+        s.follow_title(&id, "Renamed", true).unwrap();
+        assert!(lib.0.join("Renamed.md").fs_exists());
+        assert!(!old.fs_exists());
     }
 
     /// C04-06: a save replaces the note's file but keeps the mode the user gave it.
