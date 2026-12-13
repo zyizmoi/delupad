@@ -625,6 +625,19 @@ impl Decisions {
             .get(&(edge.clone(), Some(a.clone()), Some(b.clone())))
     }
 
+    /// The decision scoped to exactly this pair of idea slots (either side may be
+    /// note-level: a half-scoped pair, from a quote inside an idea of one note
+    /// paired with a note that has none), when the log scoped one to it.
+    #[must_use]
+    pub fn get_scoped(
+        &self,
+        edge: &EdgeId,
+        a: Option<&IdeaId>,
+        b: Option<&IdeaId>,
+    ) -> Option<&Decision> {
+        self.by_key.get(&(edge.clone(), a.cloned(), b.cloned()))
+    }
+
     /// Every scoped decision about an edge (note-level first, then by idea pair).
     #[must_use]
     pub fn for_edge(&self, edge: &EdgeId) -> Vec<&Decision> {

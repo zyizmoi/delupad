@@ -378,10 +378,10 @@ impl GraphEngine for PetGraphEngine {
     fn idea_decision(
         &self,
         edge: &EdgeId,
-        a: &crate::IdeaId,
-        b: &crate::IdeaId,
+        a: Option<&crate::IdeaId>,
+        b: Option<&crate::IdeaId>,
     ) -> Option<crate::Decision> {
-        self.decisions.get_idea(edge, a, b).cloned()
+        self.decisions.get_scoped(edge, a, b).cloned()
     }
 
     fn stats(&self) -> GraphStats {

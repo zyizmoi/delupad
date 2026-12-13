@@ -473,8 +473,8 @@ pub trait GraphEngine {
     fn idea_decision(
         &self,
         _edge: &EdgeId,
-        _a: &crate::IdeaId,
-        _b: &crate::IdeaId,
+        _a: Option<&crate::IdeaId>,
+        _b: Option<&crate::IdeaId>,
     ) -> Option<crate::Decision> {
         None
     }
