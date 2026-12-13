@@ -34,7 +34,9 @@ delu-sync.example.workers.dev
 
 # Closed-beta downloads (owner decision 13 Dec 2026): not an app call. The tester runs
 # platforms/beta-host/install.sh themselves (curl .../install.sh | sh); the app never
-# fetches this host. See docs/architecture/network.md and docs/beta/hosting.md.
+# fetches this host. The beta downloads Worker serves the files from R2 and counts
+# downloads (file, version, country, curl or browser); the app sends nothing.
+# See docs/architecture/network.md and docs/beta/hosting.md.
 beta.example.com
 
 # Not a network call by the app: the user's own browser opens these on a click
