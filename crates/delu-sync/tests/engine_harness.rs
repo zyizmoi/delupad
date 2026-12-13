@@ -588,6 +588,99 @@ fn edit_beats_delete() {
     assert_eq!(read_text(&vault_b, "a.md"), "edited instead\n");
 }
 
+/// H2: an emptied local folder (unmounted share, cloud rebuild) must never
+/// publish mass deletes. The round refuses, the other device keeps its
+/// copies, restore brings the synced copies back, and an explicit override
+/// lets one round of deletes through.
+#[test]
+fn mass_delete_round_is_refused_until_intended_or_restored() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    for i in 0..30 {
+        seed(
+            &vault_a,
+            &format!("note{i:02}.md"),
+            format!("note {i}\n").as_bytes(),
+        );
+    }
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    let empty_a = |vault: &MemoryVault| {
+        for i in 0..30 {
+            futures::executor::block_on(
+                vault.remove(&VaultPath::new(format!("note{i:02}.md")).unwrap()),
+            )
+            .expect("remove");
+        }
+    };
+    // A's folder comes up empty: the round must refuse, not publish 30 deletes.
+    empty_a(&vault_a);
+    let refused = futures::executor::block_on(ea.sync_round()).expect_err("emptied folder refuses");
+    assert!(
+        matches!(
+            refused,
+            delu_sync::engine::EngineError::MassDeletePaused {
+                deletes: 30,
+                base: 30
+            }
+        ),
+        "{refused:?}"
+    );
+    round(&mut eb);
+    assert_eq!(read_text(&vault_b, "note00.md"), "note 0\n");
+    // Restore discards the local deletions: the synced copies come back.
+    let restored = futures::executor::block_on(ea.restore_from_base()).expect("restore");
+    assert_eq!(restored, 30);
+    assert_eq!(read_text(&vault_a, "note07.md"), "note 7\n");
+    round(&mut ea);
+    round(&mut eb);
+    assert_eq!(read_text(&vault_b, "note29.md"), "note 29\n");
+    // Emptied again, with intent this time: one overridden round publishes.
+    empty_a(&vault_a);
+    assert!(futures::executor::block_on(ea.sync_round()).is_err());
+    ea.set_allow_mass_delete(true);
+    round(&mut ea);
+    round(&mut eb);
+    assert!(
+        read(&vault_b, "note00.md").is_none(),
+        "intended deletes arrived"
+    );
+}
+
 #[test]
 fn jsonl_union_preserves_unknown_event() {
     let h = Harness::new();
