@@ -251,3 +251,257 @@ fn the_gate_counts_per_hour_and_shares_the_daily_dollar_cap() {
     assert_eq!(RelationGate::new(99).cap(), 12);
     assert_eq!(RelationGate::new(0).cap(), 1);
 }
+
+fn idea_engine(
+    notes: Vec<(String, String)>,
+    decisions: &Decisions,
+) -> (Vec<delu_graph::NoteSource>, delu_graph::PetGraphEngine) {
+    let notes: Vec<delu_graph::NoteSource> = notes
+        .into_iter()
+        .map(|(k, t)| delu_graph::NoteSource::new(NoteKey::new(&k).unwrap(), t))
+        .collect();
+    let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+    let emb = HashingEmbedder::new(128);
+    let engine = build_graph(
+        &BuildInput {
+            notes: &notes,
+            resolver: &resolver,
+            annotations: &[],
+            key_of: &|_| None,
+            decisions,
+            embedder: Some(&emb),
+            now: 1_000,
+        },
+        &BuildConfig::default(),
+    )
+    .engine;
+    (notes, engine)
+}
+
+/// Slice 5: a valid reply logs idea refs and a `p:` basis of the idea hashes.
+#[test]
+fn idea_pair_reply_logs_refs_and_passage_basis() {
+    let qa = "Parking mandates are a hidden tax on every renter in the city.";
+    let qb = "Minimum lot sizes are the same trick applied to houses.";
+    let (notes, engine) = idea_engine(
+        vec![
+            ("a.md".into(), format!("# A\n\n{qa}\n")),
+            ("b.md".into(), format!("# B\n\n{qb}\n")),
+        ],
+        &Decisions::default(),
+    );
+    let texts = TextIndex::new(&notes);
+    let (a, b) = (NoteKey::new("a.md").unwrap(), NoteKey::new("b.md").unwrap());
+    let raw = RawRelation {
+        relation: "supports".into(),
+        from: Some("a".into()),
+        quote_a: qa.into(),
+        quote_b: qb.into(),
+        reason: "Does the second note lean on the first?".into(),
+        confidence: "high".into(),
+    };
+    let CheckOutcome::Proposed(ev) = check_relation(&engine, &texts, &a, &b, &raw, "mock", "e1", 5)
+    else {
+        panic!("should pass")
+    };
+    let RelationEvent::Proposed {
+        a_idea,
+        b_idea,
+        basis,
+        ..
+    } = *ev
+    else {
+        panic!()
+    };
+    let (Some(ra), Some(rb)) = (a_idea, b_idea) else {
+        panic!("refs attached")
+    };
+    assert_eq!(basis, format!("p:{:016x}{:016x}", ra.hash, rb.hash));
+}
+
+/// Slice 5: a quote found in the note but outside every idea (here: the heading)
+/// is dropped, even though it grounds to a block.
+#[test]
+fn quote_outside_idea_range_is_dropped() {
+    let (notes, engine) = idea_engine(
+        vec![
+            (
+                "a.md".into(),
+                "# Parking mandates are a hidden tax heading\n\nBody paragraph with enough words to make an idea here.\n".into(),
+            ),
+            (
+                "b.md".into(),
+                "# B\n\nMinimum lot sizes are the same trick applied to houses here.\n".into(),
+            ),
+        ],
+        &Decisions::default(),
+    );
+    let texts = TextIndex::new(&notes);
+    let (a, b) = (NoteKey::new("a.md").unwrap(), NoteKey::new("b.md").unwrap());
+    let raw = RawRelation {
+        relation: "supports".into(),
+        from: Some("a".into()),
+        quote_a: "Parking mandates are a hidden tax heading".into(),
+        quote_b: "Minimum lot sizes are the same trick applied to houses here.".into(),
+        reason: "Does the second note lean on the first?".into(),
+        confidence: "high".into(),
+    };
+    assert_eq!(
+        check_relation(&engine, &texts, &a, &b, &raw, "mock", "e1", 5),
+        CheckOutcome::Dropped(Dropped::QuoteNotFound)
+    );
+}
+
+/// Slice 5: a dismissed idea pair is not re-proposed from the same basis, but is
+/// once the idea text (hence its hash and the basis) has changed.
+#[test]
+fn dismissed_idea_pair_blocks_until_its_basis_changes() {
+    use delu_annot::Anchor;
+    use delu_graph::{Actor, IdeaRef};
+    let qa = "Parking mandates are a hidden tax on every renter in the city.";
+    let qb = "Minimum lot sizes are the same trick applied to houses.";
+    let mk_notes = |qa: &str| {
+        vec![
+            ("a.md".to_string(), format!("# A\n\n{qa}\n")),
+            ("b.md".to_string(), format!("# B\n\n{qb}\n")),
+        ]
+    };
+    let (_n, engine0) = idea_engine(mk_notes(qa), &Decisions::default());
+    let data0 = engine0.data();
+    let idea_of = |d: &delu_graph::GraphData, key: &str| {
+        let note = d.note_id(&NoteKey::new(key).unwrap()).unwrap();
+        d.ideas_of(note).next().unwrap().1.clone()
+    };
+    let (ia, ib) = (idea_of(data0, "a.md"), idea_of(data0, "b.md"));
+    let mref = |note: &str, i: &delu_graph::IdeaNode| IdeaRef {
+        note: NoteKey::new(note).unwrap(),
+        id: i.id.clone(),
+        hash: i.hash,
+        anchor: Anchor {
+            exact: String::new(),
+            prefix: String::new(),
+            suffix: String::new(),
+            start: 0,
+            end: 0,
+            block_hash: None,
+        },
+        heading: String::new(),
+    };
+    let edge_id = delu_graph::EdgeId::derive(EdgeType::Supports, "a.md", "b.md", "");
+    let dismissed = RelationEvent::Dismissed {
+        eid: "d1".into(),
+        edge: edge_id,
+        ty: EdgeType::Supports,
+        a: NoteKey::new("a.md").unwrap(),
+        b: NoteKey::new("b.md").unwrap(),
+        a_idea: Some(mref("a.md", &ia)),
+        b_idea: Some(mref("b.md", &ib)),
+        basis: format!("p:{:016x}{:016x}", ia.hash, ib.hash),
+        by: Actor::User,
+        at: 1,
+    };
+    let decisions = Decisions::fold(&[dismissed]);
+    let raw = RawRelation {
+        relation: "supports".into(),
+        from: Some("a".into()),
+        quote_a: qa.into(),
+        quote_b: qb.into(),
+        reason: "Does the second note lean on the first?".into(),
+        confidence: "high".into(),
+    };
+    let (notes, engine) = idea_engine(mk_notes(qa), &decisions);
+    let texts = TextIndex::new(&notes);
+    let (a, b) = (notes[0].key.clone(), notes[1].key.clone());
+    assert_eq!(
+        check_relation(&engine, &texts, &a, &b, &raw, "mock", "e2", 5),
+        CheckOutcome::Dropped(Dropped::AlreadyDecided),
+        "same basis stays dismissed"
+    );
+    let qa2 = "Parking mandates are a hidden tax on every renter in the whole country.";
+    let (notes2, engine2) = idea_engine(mk_notes(qa2), &decisions);
+    let texts2 = TextIndex::new(&notes2);
+    let raw2 = RawRelation {
+        quote_a: qa2.into(),
+        ..raw.clone()
+    };
+    let out = check_relation(&engine2, &texts2, &a, &b, &raw2, "mock", "e3", 6);
+    assert!(
+        matches!(out, CheckOutcome::Proposed(_)),
+        "changed basis lapses: {out:?}"
+    );
+}
+
+/// S5-1 (review round 4): a half-scoped pair (one note has ideas, the other none)
+/// lapses by its note-level basis like any note-level decision.
+#[test]
+fn half_scoped_dismissal_lapses_on_note_basis_change() {
+    use delu_graph::Actor;
+    let qa = "Parking mandates are a hidden tax on every renter in the city.";
+    let code_b = "fn lot() { return minimum; }";
+    let mk = |code: &str| {
+        vec![
+            ("a.md".to_string(), format!("# A\n\n{qa}\n")),
+            ("b.md".to_string(), format!("# B\n\n```rust\n{code}\n```\n")),
+        ]
+    };
+    let (notes, engine) = idea_engine(mk(code_b), &Decisions::default());
+    let texts = TextIndex::new(&notes);
+    let (a, b) = (notes[0].key.clone(), notes[1].key.clone());
+    let raw = RawRelation {
+        relation: "supports".into(),
+        from: Some("a".into()),
+        quote_a: qa.into(),
+        quote_b: code_b.into(),
+        reason: "Does the second note lean on the first?".into(),
+        confidence: "high".into(),
+    };
+    let CheckOutcome::Proposed(ev) = check_relation(&engine, &texts, &a, &b, &raw, "mock", "e1", 5)
+    else {
+        panic!("half-scoped proposal passes")
+    };
+    let RelationEvent::Proposed {
+        a_idea,
+        b_idea,
+        basis,
+        edge,
+        ..
+    } = &*ev
+    else {
+        panic!()
+    };
+    assert!(a_idea.is_some() && b_idea.is_none(), "half-scoped refs");
+    assert!(!basis.starts_with("p:"), "note-level basis: {basis}");
+    let dismissed = RelationEvent::Dismissed {
+        eid: "d1".into(),
+        edge: edge.clone(),
+        ty: EdgeType::Supports,
+        a: a.clone(),
+        b: b.clone(),
+        a_idea: a_idea.clone(),
+        b_idea: None,
+        basis: basis.clone(),
+        by: Actor::User,
+        at: 2,
+    };
+    let decisions = Decisions::fold(&[(*ev).clone(), dismissed]);
+    let (notes2, engine2) = idea_engine(mk(code_b), &decisions);
+    let texts2 = TextIndex::new(&notes2);
+    assert_eq!(
+        check_relation(&engine2, &texts2, &a, &b, &raw, "mock", "e2", 6),
+        CheckOutcome::Dropped(Dropped::AlreadyDecided),
+        "same note basis stays dismissed"
+    );
+    let (notes3, engine3) = idea_engine(mk("fn lot() { return maximum; }"), &decisions);
+    let texts3 = TextIndex::new(&notes3);
+    let raw3 = RawRelation {
+        quote_b: "fn lot() { return maximum; }".into(),
+        ..raw.clone()
+    };
+    assert!(
+        matches!(
+            check_relation(&engine3, &texts3, &a, &b, &raw3, "mock", "e3", 7),
+            CheckOutcome::Proposed(_)
+        ),
+        "changed note basis lapses the half-scoped dismissal"
+    );
+}

@@ -7,6 +7,7 @@
 //!
 //! `cargo test -p delu-pad --bin delu-pad delu_graph::live_tests`
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -412,7 +413,7 @@ fn laid_out(
     Vec<Option<u32>>,
     Scene,
 ) {
-    use delu_graph::{GraphEngine as _, Layout, LayoutConfig, LayoutInput};
+    use delu_graph::{GraphEngine as _, Layout, LayoutConfig};
     let cache = delu_doc::vfs::temp_dir().join(format!("delu-fresh-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&cache).unwrap();
     let mut core = GraphCore::new(lib.to_path_buf(), cache.clone(), "fresh", Seq::boxed());
@@ -427,35 +428,12 @@ fn laid_out(
     let data = pg.data();
     let notes: Vec<(usize, delu_graph::NoteKey)> = data
         .note_nodes()
-        .map(|(id, n)| (id.index(), n.key.clone()))
+        .enumerate()
+        .map(|(i, (_, n))| (i, n.key.clone()))
         .collect();
-    let n = data.node_count();
-    let mut area_of: Vec<Option<u32>> = vec![None; n];
-    for (i, k) in &notes {
-        area_of[*i] = pg.area_of(k).map(|a| a.0);
-    }
-    let edges: Vec<(u32, u32, f32)> = data
-        .edges()
-        .iter()
-        .filter(|e| e.status.is_visible())
-        .map(|e| (e.from.index() as u32, e.to.index() as u32, e.weight.get()))
-        .collect();
-    let saved = vec![None; n];
-    let input = LayoutInput {
-        n,
-        edges: &edges,
-        area_of: &area_of,
-        saved: &saved,
-        seed: {
-            let mut text = String::new();
-            for (_, k) in &notes {
-                text.push_str(k.as_str());
-                text.push('\n');
-            }
-            delu_graph::content_hash(&text)
-        },
-    };
-    let mut layout = Layout::start(&input, LayoutConfig::default());
+    let layout_data = delu_graph::layout_data_for(data, &|k| pg.area_of(k), &|_| None);
+    let area_of = layout_data.area_of.clone();
+    let mut layout = Layout::start(&layout_data.input(), LayoutConfig::default());
     layout.run(1_000);
     layout.pack();
     let pos: Vec<(delu_graph::NoteKey, delu_graph::Point)> = notes
@@ -532,6 +510,80 @@ fn the_graph_on_screen_is_the_fresh_layout_and_its_rings_do_not_touch(cx: &mut T
     let mut b = fresh_pos;
     b.sort_by(|x, y| x.0.cmp(&y.0));
     assert_eq!(a, b, "the window shows the layout a fresh load makes");
+    let _ = std::fs::remove_dir_all(lib);
+}
+
+/// Item 6 (review round 2/3): a shape change after the first layout warm-starts
+/// from the places already on screen — existing notes stay put (within a loose
+/// bound), instead of the whole graph being laid out cold again.
+#[gpui::test]
+fn adding_one_note_keeps_existing_places_warm(cx: &mut TestAppContext) {
+    let lib = demo_copy();
+    let (ws, cx) = graph_open(cx, &lib);
+    let before: HashMap<String, [f32; 2]> = ws.update(cx, |w, cx| {
+        w.graph
+            .read(cx)
+            .positions()
+            .iter()
+            .map(|(k, p)| (k.as_str().to_owned(), *p))
+            .collect()
+    });
+    assert!(!before.is_empty(), "a layout landed");
+    std::fs::write(
+        lib.join("Essays/Warm start note.md"),
+        "# Warm start note\n\nA new note linking back to [[Stop making cities build parking]] with more words.\n",
+    )
+    .unwrap();
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.paths_changed(cx));
+    });
+    run(cx, &ws, 30_000, |_| {});
+    let after: HashMap<String, [f32; 2]> = ws.update(cx, |w, cx| {
+        w.graph
+            .read(cx)
+            .positions()
+            .iter()
+            .map(|(k, p)| (k.as_str().to_owned(), *p))
+            .collect()
+    });
+    assert!(
+        after.contains_key("Essays/Warm start note.md"),
+        "the new note is laid out"
+    );
+    let mut worst = 0f32;
+    let mut total = 0f32;
+    let mut common = 0usize;
+    for (k, p) in &before {
+        if let Some(q) = after.get(k) {
+            let d = (p[0] - q[0]).hypot(p[1] - q[1]);
+            worst = worst.max(d);
+            total += d;
+            common += 1;
+        }
+    }
+    assert!(common > 100, "most notes carry over: {common}");
+    let mean = total / common.max(1) as f32;
+    assert!(
+        mean < 40. && worst < 250.,
+        "warm start keeps places (mean {mean:.1}px, worst {worst:.1}px)"
+    );
+    let _ = std::fs::remove_dir_all(lib);
+}
+/// W1 (review round 4): with default preferences (meaning search off, so no
+/// embedder ever arrives) and similar on, the first layout must still land —
+/// the embedder deferral must not stall it forever.
+#[gpui::test]
+fn first_layout_lands_with_no_embedder_at_default_prefs(cx: &mut TestAppContext) {
+    let lib = demo_copy();
+    let (ws, cx) = open(cx, &lib);
+    ws.update(cx, |w, cx| {
+        // The startup wiring with meaning search off: no embedder, ever.
+        w.graph.update(cx, |g, cx| g.set_embedder(None, cx));
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+    });
+    run(cx, &ws, 20_000, |_| {});
+    let laid = ws.update(cx, |w, cx| !w.graph.read(cx).positions().is_empty());
+    assert!(laid, "positions land without an embedder");
     let _ = std::fs::remove_dir_all(lib);
 }
 

@@ -6,8 +6,8 @@
 //! Contradictions are not copied here; they are read from the annotation sidecars.
 
 use crate::{
-    Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, NoteKey, Origin, Reason, Status,
-    Weight,
+    Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, IdeaId, IdeaRef, NoteKey, Origin,
+    Reason, Status, Weight,
 };
 use delu_ports::{PortError, Vault, VaultPath};
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,13 @@ pub enum RelationEvent {
         a: NoteKey,
         /// Second note.
         b: NoteKey,
+        /// The idea in `a` this event is about, when it is about one (log only; the note
+        /// keys and the frontmatter write stay note-level).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_idea: Option<IdeaRef>,
+        /// The idea in `b` this event is about, when it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        b_idea: Option<IdeaRef>,
         /// Two verbatim quotes, one from each note.
         evidence: Vec<Evidence>,
         /// Who proposed it.
@@ -89,6 +96,12 @@ pub enum RelationEvent {
         a: NoteKey,
         /// Second note.
         b: NoteKey,
+        /// The idea in `b` this event is about, when it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        b_idea: Option<IdeaRef>,
+        /// The idea in `a` this event is about, when it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_idea: Option<IdeaRef>,
         /// What was written to which note.
         wrote: Wrote,
         /// Who decided.
@@ -109,6 +122,12 @@ pub enum RelationEvent {
         a: NoteKey,
         /// Second note.
         b: NoteKey,
+        /// The idea in `b` this event is about, when it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        b_idea: Option<IdeaRef>,
+        /// The idea in `a` this event is about, when it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_idea: Option<IdeaRef>,
         /// Hash of the text the edge was derived from.
         basis: String,
         /// Who decided.
@@ -131,6 +150,13 @@ pub enum RelationEvent {
         a: NoteKey,
         /// Second note.
         b: NoteKey,
+        /// The idea in `b` this event is about, when it is about one (log only; the note
+        /// keys and the frontmatter write stay note-level).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        b_idea: Option<IdeaRef>,
+        /// The idea in `a` this event is about, when it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_idea: Option<IdeaRef>,
         /// Who took it back.
         by: Actor,
         /// True for an undo of a confirmation.
@@ -175,6 +201,37 @@ impl RelationEvent {
         }
     }
 
+    /// The idea in `a` this event is about, when it is about one.
+    #[must_use]
+    pub fn a_idea(&self) -> Option<&IdeaRef> {
+        match self {
+            Self::Proposed { a_idea, .. }
+            | Self::Confirmed { a_idea, .. }
+            | Self::Dismissed { a_idea, .. }
+            | Self::Removed { a_idea, .. } => a_idea.as_ref(),
+        }
+    }
+
+    /// The idea in `b` this event is about, when it is about one.
+    #[must_use]
+    pub fn b_idea(&self) -> Option<&IdeaRef> {
+        match self {
+            Self::Proposed { b_idea, .. }
+            | Self::Confirmed { b_idea, .. }
+            | Self::Dismissed { b_idea, .. }
+            | Self::Removed { b_idea, .. } => b_idea.as_ref(),
+        }
+    }
+
+    /// The fold key of this event: the edge, scoped to the idea pair when it has one.
+    fn key(&self) -> (EdgeId, Option<IdeaId>, Option<IdeaId>) {
+        (
+            self.edge().clone(),
+            self.a_idea().map(|r| r.id.clone()),
+            self.b_idea().map(|r| r.id.clone()),
+        )
+    }
+
     /// The status this event leaves the edge in, given whether it has a proposal.
     fn status(&self, has_proposal: bool) -> Status {
         match self {
@@ -189,13 +246,47 @@ impl RelationEvent {
 
     fn set_ends(&mut self, id: EdgeId, na: NoteKey, nb: NoteKey) {
         match self {
-            Self::Proposed { edge, a, b, .. }
-            | Self::Confirmed { edge, a, b, .. }
-            | Self::Dismissed { edge, a, b, .. }
-            | Self::Removed { edge, a, b, .. } => {
+            Self::Proposed {
+                edge,
+                a,
+                b,
+                a_idea,
+                b_idea,
+                ..
+            }
+            | Self::Confirmed {
+                edge,
+                a,
+                b,
+                a_idea,
+                b_idea,
+                ..
+            }
+            | Self::Dismissed {
+                edge,
+                a,
+                b,
+                a_idea,
+                b_idea,
+                ..
+            }
+            | Self::Removed {
+                edge,
+                a,
+                b,
+                a_idea,
+                b_idea,
+                ..
+            } => {
                 *edge = id;
-                *a = na;
-                *b = nb;
+                *a = na.clone();
+                *b = nb.clone();
+                if let Some(r) = a_idea {
+                    r.note = na;
+                }
+                if let Some(r) = b_idea {
+                    r.note = nb;
+                }
             }
         }
     }
@@ -223,6 +314,10 @@ pub struct Proposal {
     pub confidence: Weight,
     /// Hash of what it was made from.
     pub basis: String,
+    /// The idea in the first note the proposal is about, when it is about one.
+    pub a_idea: Option<IdeaRef>,
+    /// The idea in the second note the proposal is about, when it is about one.
+    pub b_idea: Option<IdeaRef>,
     /// When.
     pub at: i64,
 }
@@ -244,6 +339,12 @@ pub struct Decision {
     pub proposal: Option<Proposal>,
     /// What Confirm wrote, if it did and has not been taken back.
     pub written: Option<Wrote>,
+    /// The idea in `a` this decision is about, when it is about one.
+    pub a_idea: Option<IdeaRef>,
+    /// The idea in `b` this decision is about, when it is about one.
+    pub b_idea: Option<IdeaRef>,
+    /// Hash of the text the latest proposal or dismissal was made from (the lapse basis).
+    pub basis: String,
     /// The status after each event, oldest first: (time, status).
     pub timeline: Vec<(i64, Status)>,
 }
@@ -264,6 +365,7 @@ impl Decision {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Decisions {
     by_edge: BTreeMap<EdgeId, Decision>,
+    by_key: BTreeMap<(EdgeId, Option<IdeaId>, Option<IdeaId>), Decision>,
     events: Vec<RelationEvent>,
 }
 
@@ -276,7 +378,7 @@ impl Decisions {
     /// let (a, b) = (NoteKey::new("a.md")?, NoteKey::new("b.md")?);
     /// let edge = EdgeId::derive(EdgeType::SimilarTo, "a.md", "b.md", "");
     /// let ev = RelationEvent::Dismissed { eid: "e1".into(), edge: edge.clone(), ty: EdgeType::SimilarTo,
-    ///     a, b, basis: String::new(), by: Actor::User, at: 5 };
+    ///     a, b, a_idea: None, b_idea: None, basis: String::new(), by: Actor::User, at: 5 };
     /// let d = Decisions::fold(&[ev]);
     /// assert_eq!(d.get(&edge).map(|d| d.status), Some(Status::Dismissed));
     /// # Ok::<(), delu_graph::GraphError>(())
@@ -288,9 +390,12 @@ impl Decisions {
         let mut seen = BTreeSet::new();
         ordered.retain(|e| seen.insert(e.eid().to_owned()));
         let mut by_edge: BTreeMap<EdgeId, Decision> = BTreeMap::new();
+        let mut by_key: BTreeMap<(EdgeId, Option<IdeaId>, Option<IdeaId>), Decision> =
+            BTreeMap::new();
         for e in &ordered {
             let (ty, a, b) = e.ends();
-            let d = by_edge.entry(e.edge().clone()).or_insert_with(|| Decision {
+            let key = e.key();
+            let d = by_key.entry(key).or_insert_with(|| Decision {
                 edge: e.edge().clone(),
                 ty: *ty,
                 a: a.clone(),
@@ -298,18 +403,54 @@ impl Decisions {
                 status: Status::Live,
                 proposal: None,
                 written: None,
+                a_idea: e.a_idea().cloned(),
+                b_idea: e.b_idea().cloned(),
+                basis: String::new(),
                 timeline: Vec::new(),
             });
             Self::apply_to(d, e);
+            let projected = Self::project(by_edge.get(e.edge()), d);
+            by_edge.insert(e.edge().clone(), projected);
         }
         Self {
             by_edge,
+            by_key,
             events: ordered.into_iter().cloned().collect(),
+        }
+    }
+    /// The note-level record for an edge: a confirmation wins over a later scoped
+    /// proposal (or dismissal) of another idea pair, so `get(edge)` keeps `written`
+    /// for take-back and panel state; the same record touched again always wins, so
+    /// undoing the confirmation itself un-confirms it.
+    fn project(current: Option<&Decision>, touched: &Decision) -> Decision {
+        fn key_of(d: &Decision) -> (Option<IdeaId>, Option<IdeaId>) {
+            (
+                d.a_idea.as_ref().map(|r| r.id.clone()),
+                d.b_idea.as_ref().map(|r| r.id.clone()),
+            )
+        }
+        match current {
+            Some(c)
+                if c.status == Status::Confirmed
+                    && touched.status != Status::Confirmed
+                    && key_of(c) != key_of(touched) =>
+            {
+                c.clone()
+            }
+            _ => touched.clone(),
         }
     }
 
     /// Folds one event into a decision (the step `fold` applies in (time, eid) order).
     fn apply_to(d: &mut Decision, e: &RelationEvent) {
+        // A dismissal lapses only when the text it was made from changes: a proposal
+        // re-made from the same basis stays dismissed (spec 3.4); from a new basis it
+        // is live again. Captured before this event overwrites the basis.
+        let dismissed_basis = (d.status == Status::Dismissed).then(|| d.basis.clone());
+        let proposed_basis = match e {
+            RelationEvent::Proposed { basis, .. } => Some(basis.clone()),
+            _ => None,
+        };
         match e {
             RelationEvent::Proposed {
                 evidence,
@@ -317,6 +458,8 @@ impl Decisions {
                 reason,
                 confidence,
                 basis,
+                a_idea,
+                b_idea,
                 at,
                 ..
             } => {
@@ -326,14 +469,23 @@ impl Decisions {
                     reason: reason.clone(),
                     confidence: *confidence,
                     basis: basis.clone(),
+                    a_idea: a_idea.clone(),
+                    b_idea: b_idea.clone(),
                     at: *at,
                 });
+                d.basis.clone_from(basis);
             }
             RelationEvent::Confirmed { wrote, .. } => d.written = Some(wrote.clone()),
             RelationEvent::Removed { .. } => d.written = None,
-            RelationEvent::Dismissed { .. } => {}
+            RelationEvent::Dismissed { basis, .. } => d.basis.clone_from(basis),
         }
-        d.status = e.status(d.proposal.is_some());
+        let suppressed = dismissed_basis.is_some()
+            && proposed_basis.is_some()
+            && dismissed_basis == proposed_basis
+            && proposed_basis.as_deref().is_some_and(|b| !b.is_empty());
+        if !suppressed {
+            d.status = e.status(d.proposal.is_some());
+        }
         d.timeline.push((e.at(), d.status));
     }
 
@@ -351,10 +503,16 @@ impl Decisions {
             .binary_search_by(|e| (e.at(), e.eid()).cmp(&key))
             .unwrap_or_else(|p| p);
         self.events.insert(pos, event);
-        let mut rebuilt: Option<Decision> = None;
+        // Rebuild every scoped record of this edge from its events, then project the
+        // latest event's record as the edge's current decision (as `fold` does).
+        let mut records: BTreeMap<(EdgeId, Option<IdeaId>, Option<IdeaId>), Decision> =
+            BTreeMap::new();
+        let mut last_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
+        let mut last_confirmed_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
         for e in self.events.iter().filter(|e| e.edge() == &edge) {
             let (ty, a, b) = e.ends();
-            let d = rebuilt.get_or_insert_with(|| Decision {
+            let k = e.key();
+            let d = records.entry(k.clone()).or_insert_with(|| Decision {
                 edge: edge.clone(),
                 ty: *ty,
                 a: a.clone(),
@@ -362,15 +520,34 @@ impl Decisions {
                 status: Status::Live,
                 proposal: None,
                 written: None,
+                a_idea: e.a_idea().cloned(),
+                b_idea: e.b_idea().cloned(),
+                basis: String::new(),
                 timeline: Vec::new(),
             });
             Self::apply_to(d, e);
+            last_key = Some(k);
         }
-        if let Some(d) = rebuilt {
-            self.by_edge.insert(edge, d);
+        for e in self.events.iter().filter(|e| e.edge() == &edge) {
+            let k = e.key();
+            if records
+                .get(&k)
+                .is_some_and(|d| d.status == Status::Confirmed)
+            {
+                last_confirmed_key = Some(k);
+            }
+        }
+        for (k, d) in &records {
+            self.by_key.insert(k.clone(), d.clone());
+        }
+        // The projection `fold` computes: a confirmation wins over other records.
+        let pick = last_confirmed_key.or(last_key);
+        if let Some(k) = pick
+            && let Some(d) = self.by_key.get(&k)
+        {
+            self.by_edge.insert(edge, d.clone());
         }
     }
-
     /// The same decisions with every note that moved named where it is now (see [`Places`]): a
     /// rename or a move carries what was decided about the note, confirmed, dismissed or proposed.
     /// The log is not touched. An edge id made from the old paths is made again from the new ones.
@@ -379,7 +556,7 @@ impl Decisions {
     /// use delu_graph::{Actor, Decisions, EdgeId, EdgeType, NoteKey, PlaceNote, Places, RelationEvent, Status};
     /// let edge = EdgeId::derive(EdgeType::SimilarTo, "a.md", "b.md", "");
     /// let ev = RelationEvent::Dismissed { eid: "e1".into(), edge, ty: EdgeType::SimilarTo,
-    ///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, basis: String::new(), by: Actor::User, at: 5 };
+    ///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, a_idea: None, b_idea: None, basis: String::new(), by: Actor::User, at: 5 };
     /// let places = Places::default().reconcile(&[PlaceNote { path: "a.md", id: Some("x"), hash: 1 }], ["a.md"]);
     /// let places = places.reconcile(&[PlaceNote { path: "Essays/a.md", id: Some("x"), hash: 1 }], []);
     /// let moved = Decisions::fold(&[ev]).follow(&places);
@@ -398,6 +575,8 @@ impl Decisions {
             let (_, a, b) = e.ends();
             moved(a) != *a
                 || moved(b) != *b
+                || e.a_idea().is_some_and(|r| moved(&r.note) != r.note)
+                || e.b_idea().is_some_and(|r| moved(&r.note) != r.note)
                 || matches!(e, RelationEvent::Confirmed { wrote, .. } if moved(&wrote.note) != wrote.note)
         };
         if !self.events.iter().any(touched) {
@@ -437,6 +616,36 @@ impl Decisions {
     #[must_use]
     pub fn get(&self, edge: &EdgeId) -> Option<&Decision> {
         self.by_edge.get(edge)
+    }
+
+    /// The decision about one idea pair of an edge, when the log scoped one to it.
+    #[must_use]
+    pub fn get_idea(&self, edge: &EdgeId, a: &IdeaId, b: &IdeaId) -> Option<&Decision> {
+        self.by_key
+            .get(&(edge.clone(), Some(a.clone()), Some(b.clone())))
+    }
+
+    /// The decision scoped to exactly this pair of idea slots (either side may be
+    /// note-level: a half-scoped pair, from a quote inside an idea of one note
+    /// paired with a note that has none), when the log scoped one to it.
+    #[must_use]
+    pub fn get_scoped(
+        &self,
+        edge: &EdgeId,
+        a: Option<&IdeaId>,
+        b: Option<&IdeaId>,
+    ) -> Option<&Decision> {
+        self.by_key.get(&(edge.clone(), a.cloned(), b.cloned()))
+    }
+
+    /// Every scoped decision about an edge (note-level first, then by idea pair).
+    #[must_use]
+    pub fn for_edge(&self, edge: &EdgeId) -> Vec<&Decision> {
+        self.by_key
+            .iter()
+            .filter(|((e, _, _), _)| e == edge)
+            .map(|(_, d)| d)
+            .collect()
     }
 
     /// Every decision, by edge id.
@@ -582,7 +791,7 @@ pub fn merge_logs(a: &str, b: &str) -> Result<String, GraphError> {
 /// let store = GraphStore::new(&vault);
 /// let ev = RelationEvent::Removed { eid: "e1".into(),
 ///     edge: EdgeId::derive(EdgeType::SimilarTo, "a.md", "b.md", ""), ty: EdgeType::SimilarTo,
-///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, by: Actor::User, undo: true, at: 1 };
+///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, a_idea: None, b_idea: None, by: Actor::User, undo: true, at: 1 };
 /// block_on(store.append(&ev))?;
 /// assert_eq!(block_on(store.load())?.events, vec![ev]);
 /// # Ok::<(), delu_graph::GraphError>(())
@@ -721,6 +930,8 @@ mod tests {
                 a,
                 b,
                 evidence: vec![],
+                a_idea: None,
+                b_idea: None,
                 by: Actor::Ai,
                 model: Some("mock".into()),
                 reason: Reason::new("Does the second note rest on the first?").ok(),
@@ -739,6 +950,8 @@ mod tests {
                     key: "supports".into(),
                     target: "B".into(),
                 },
+                a_idea: None,
+                b_idea: None,
                 by: Actor::User,
                 at,
             },
@@ -748,6 +961,8 @@ mod tests {
                 ty,
                 a,
                 b,
+                a_idea: None,
+                b_idea: None,
                 basis: String::new(),
                 by: Actor::User,
                 at,
@@ -758,6 +973,8 @@ mod tests {
                 ty,
                 a,
                 b,
+                a_idea: None,
+                b_idea: None,
                 by: Actor::User,
                 undo: true,
                 at,

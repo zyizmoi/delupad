@@ -15,10 +15,11 @@ use std::sync::Arc;
 use delu_annot::{Annotation, NoteId};
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, NodeId,
-    NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
+    AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, IdeaRef,
+    NodeId, NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
     Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status, StemResolver, TextIndex,
-    add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, ingest,
+    add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, idea_ref,
+    ingest_with_previous,
 };
 
 use super::library::read_note;
@@ -51,6 +52,10 @@ pub(crate) struct BuildSpec {
     pub(crate) annotation_keys: HashMap<String, NoteKey>,
     /// Vectors from the cache or the last build; reused for notes whose text did not change.
     pub(crate) previous: HashMap<NoteKey, EmbeddedNote>,
+    /// Previous build's idea refs per note, beside `previous` vectors (graph-idea-nodes slice 2).
+    pub(crate) previous_ideas: HashMap<NoteKey, Vec<IdeaRef>>,
+    /// Hubness `r` per idea from the last full build, reused for untouched rows in updates.
+    pub(crate) previous_idea_r: HashMap<delu_graph::IdeaId, f32>,
     /// Now, Unix ms, for new edges.
     pub(crate) now: i64,
 }
@@ -67,6 +72,10 @@ pub(crate) struct Built {
     pub(crate) vectors_changed: bool,
     /// Where the notes are now; the caller saves it when it differs from what it had.
     pub(crate) places: Places,
+    /// This build's hubness `r` per idea, for the next update.
+    pub(crate) idea_r: HashMap<delu_graph::IdeaId, f32>,
+    /// This build's idea refs per note, kept beside the vectors for the next build.
+    pub(crate) idea_refs: HashMap<NoteKey, Vec<IdeaRef>>,
 }
 
 /// What a step did.
@@ -119,6 +128,7 @@ pub(crate) struct BuildJob {
     dim_checked: bool,
     builder: Option<SimilarityBuilder>,
     index: Option<delu_graph::SimilarityIndex>,
+    idea_builder: Option<delu_graph::IdeaSimilarityBuilder>,
     decisions: Decisions,
     areas: Option<delu_graph::Areas>,
     /// Each note's path, `id` and text hash, to find the notes that moved.
@@ -148,6 +158,22 @@ pub(crate) fn is_passage_basis(b: &str) -> bool {
     b.starts_with("p:")
 }
 
+/// The refs of one parsed note's ideas, from the idea nodes ingest just added: kept beside
+/// the previous vectors so the next build can match ids across an edit (slice 2).
+fn idea_refs_for(p: &ParsedNote, text: &str, data: &GraphData) -> Vec<IdeaRef> {
+    let mut out = Vec::with_capacity(p.ideas.len());
+    for (d, nid) in p.ideas.iter().zip(&p.idea_nodes) {
+        let Some(nid) = nid else {
+            continue;
+        };
+        let Some(node) = data.idea(*nid) else {
+            continue;
+        };
+        out.push(idea_ref(&p.key, node.id.clone(), d, text, ""));
+    }
+    out
+}
+
 /// Drops the decisions whose passages have changed since: a proposal made from text that is gone
 /// is withdrawn silently and its pair becomes a candidate again; a dismissal lapses when a passage
 /// changes ("not proposed again unless one of the two passages changes"). The log on disk is not
@@ -155,9 +181,53 @@ pub(crate) fn is_passage_basis(b: &str) -> bool {
 pub(crate) fn live_decisions(
     decisions: &Decisions,
     hash_of: &dyn Fn(&NoteKey) -> Option<u64>,
+    idea_hash_of: &dyn Fn(&delu_graph::IdeaId) -> Option<u64>,
 ) -> Decisions {
     let mut lapsed: HashSet<EdgeId> = HashSet::new();
+    let mut lapsed_scoped: HashSet<(
+        EdgeId,
+        Option<delu_graph::IdeaId>,
+        Option<delu_graph::IdeaId>,
+    )> = HashSet::new();
     for d in decisions.iter() {
+        // Scoped (idea-pair) records lapse by their idea hashes, below.
+        for r in decisions.for_edge(&d.edge) {
+            if let (Some(ra), Some(rb)) = (&r.a_idea, &r.b_idea)
+                && matches!(r.status, Status::Proposed | Status::Dismissed)
+                && !r.basis.is_empty()
+            {
+                // Two basis formats lapse side by side (review B3): scoped proposals
+                // carry `p:` idea hashes; dismissals carry the whole-note basis and
+                // lapse when either note's text changes, as they always have. An idea
+                // that no longer resolves lapses its record too.
+                let now_p = match (idea_hash_of(&ra.id), idea_hash_of(&rb.id)) {
+                    (Some(ha), Some(hb)) => Some([
+                        format!("p:{ha:016x}{hb:016x}"),
+                        format!("p:{hb:016x}{ha:016x}"),
+                    ]),
+                    _ => None,
+                };
+                let now_note = match (hash_of(&r.a), hash_of(&r.b)) {
+                    (Some(ha), Some(hb)) => Some([basis(ha, hb), basis(hb, ha)]),
+                    _ => None,
+                };
+                let matches_now = if r.basis.starts_with("p:") {
+                    now_p.is_some_and(|n| n.contains(&r.basis))
+                } else {
+                    now_note.is_some_and(|n| n.contains(&r.basis))
+                };
+                if !matches_now {
+                    lapsed_scoped.insert((
+                        r.edge.clone(),
+                        Some(ra.id.clone()),
+                        Some(rb.id.clone()),
+                    ));
+                }
+            }
+        }
+        if d.a_idea.is_some() && d.b_idea.is_some() {
+            continue;
+        }
         let (Some(ha), Some(hb)) = (hash_of(&d.a), hash_of(&d.b)) else {
             continue;
         };
@@ -180,13 +250,20 @@ pub(crate) fn live_decisions(
             lapsed.insert(d.edge.clone());
         }
     }
-    if lapsed.is_empty() {
+    if lapsed.is_empty() && lapsed_scoped.is_empty() {
         return decisions.clone();
     }
     let kept: Vec<RelationEvent> = decisions
         .events()
         .iter()
-        .filter(|e| !lapsed.contains(e.edge()))
+        .filter(|e| {
+            !lapsed.contains(e.edge())
+                && !lapsed_scoped.contains(&(
+                    e.edge().clone(),
+                    e.a_idea().map(|r| r.id.clone()),
+                    e.b_idea().map(|r| r.id.clone()),
+                ))
+        })
         .cloned()
         .collect();
     Decisions::fold(&kept)
@@ -260,6 +337,7 @@ impl BuildJob {
             fresh: 0,
             dim_checked: false,
             builder: None,
+            idea_builder: None,
             index: None,
             decisions,
             areas: None,
@@ -354,13 +432,18 @@ impl BuildJob {
                         )
                     })
                     .collect();
-                let mut parsed = ingest(
+                let mut parsed = ingest_with_previous(
                     &sources,
                     &self.resolver,
                     &self.spec.cfg.extract,
                     self.spec.now,
                     &mut self.data,
+                    &self.spec.previous_ideas,
                 );
+                for (p, s) in parsed.iter().zip(&sources) {
+                    let refs = idea_refs_for(p, &s.text, &self.data);
+                    self.spec.previous_ideas.insert(p.key.clone(), refs);
+                }
                 if let Some(emb) = self.embedder() {
                     if !self.dim_checked {
                         // Vectors from another model (a different size) are not reused.
@@ -438,8 +521,51 @@ impl BuildJob {
                 match progress {
                     Some(SimilarProgress::More { done, total }) => Step::More { done, total },
                     _ => {
-                        self.advance_if(true, Stage::Link);
-                        Step::More { done: 1, total: 1 }
+                        // The similarity index is finished here (not in Link) so the
+                        // idea-similar step can be sliced in this stage too (review B2):
+                        // bounded rows per step, on web and native alike.
+                        if self.index.is_none()
+                            && let Some(builder) = self.builder.take()
+                        {
+                            self.apply_live_decisions();
+                            let decisions = &self.decisions;
+                            let data = &self.data;
+                            let dismissed = |a: NodeId, b: NodeId| {
+                                let key =
+                                    |n: NodeId| data.note(n).map(|x| x.key.as_str().to_owned());
+                                match (key(a), key(b)) {
+                                    (Some(ka), Some(kb)) => {
+                                        let id = EdgeId::derive(EdgeType::SimilarTo, &ka, &kb, "");
+                                        decisions
+                                            .get(&id)
+                                            .is_some_and(|d| d.status == Status::Dismissed)
+                                    }
+                                    _ => false,
+                                }
+                            };
+                            self.index = Some(builder.finish_skipping(&dismissed));
+                        }
+                        if self.idea_builder.is_none()
+                            && let Some(index) = &self.index
+                            && !self.embedded.is_empty()
+                        {
+                            self.idea_builder = Some(delu_graph::IdeaSimilarityBuilder::new(
+                                &self.data,
+                                &self.embedded,
+                                index,
+                                &self.spec.cfg.similar,
+                                std::mem::take(&mut self.spec.previous_idea_r),
+                            ));
+                        }
+                        match self.idea_builder.as_mut().map(|b| b.step(budget)) {
+                            Some(delu_graph::Progress::More { done, total }) => {
+                                Step::More { done, total }
+                            }
+                            _ => {
+                                self.advance_if(true, Stage::Link);
+                                Step::More { done: 1, total: 1 }
+                            }
+                        }
                     }
                 }
             }
@@ -489,6 +615,20 @@ impl BuildJob {
     fn more(&self, done: usize, total: usize) -> Step {
         Step::More { done, total }
     }
+    /// The decisions that still apply: a proposal or dismissal made from text that has changed lapses.
+    fn apply_live_decisions(&mut self) {
+        let hashes: HashMap<NoteKey, u64> = self
+            .data
+            .note_nodes()
+            .map(|(_, n)| (n.key.clone(), n.content_hash))
+            .collect();
+        self.decisions = live_decisions(&self.spec.decisions, &|k| hashes.get(k).copied(), &|id| {
+            self.data
+                .idea_id(id)
+                .and_then(|n| self.data.idea(n))
+                .map(|i| i.hash)
+        });
+    }
 
     /// Same questions, tensions, similar edges and decisions, in the order `build_graph` has them.
     fn link(&mut self) {
@@ -531,14 +671,12 @@ impl BuildJob {
                 &TextIndex::new(&sources),
             );
         }
-        // The decisions that still apply: a proposal or dismissal made from text that has changed lapses.
-        let hashes: HashMap<NoteKey, u64> = self
-            .data
-            .note_nodes()
-            .map(|(_, n)| (n.key.clone(), n.content_hash))
-            .collect();
-        self.decisions = live_decisions(&self.spec.decisions, &|k| hashes.get(k).copied());
-        if let Some(builder) = self.builder.take() {
+        self.apply_live_decisions();
+        if self.index.is_none()
+            && let Some(builder) = self.builder.take()
+        {
+            // Fallback only (the Neighbours stage normally finishes the builder):
+            // finish it here so the index exists for the edges below.
             let decisions = &self.decisions;
             let data = &self.data;
             let dismissed = |a: NodeId, b: NodeId| {
@@ -553,7 +691,9 @@ impl BuildJob {
                     _ => false,
                 }
             };
-            let index = builder.finish_skipping(&dismissed);
+            self.index = Some(builder.finish_skipping(&dismissed));
+        }
+        if let Some(index) = &self.index {
             let by_node: HashMap<NodeId, u64> = self
                 .data
                 .note_nodes()
@@ -565,7 +705,11 @@ impl BuildJob {
                     by_node.get(&b).copied().unwrap_or(0),
                 )
             });
-            self.index = Some(index);
+        }
+        if let Some(ib) = self.idea_builder.take() {
+            let root = self.spec.root.clone();
+            self.spec.previous_idea_r = ib.r_by_idea();
+            ib.finish(&mut self.data, &|k| read_note(&root, k.as_str()), now);
         }
         self.decisions.apply(&mut self.data);
     }
@@ -590,6 +734,8 @@ impl BuildJob {
             embedded,
             vectors_changed,
             places: std::mem::take(&mut self.places),
+            idea_refs: std::mem::take(&mut self.spec.previous_ideas),
+            idea_r: std::mem::take(&mut self.spec.previous_idea_r),
         }
     }
 }
@@ -617,6 +763,10 @@ pub(crate) struct UpdateSpec {
     pub(crate) annotation_notes: HashSet<NoteKey>,
     /// Where notes have moved: the names their links may still use.
     pub(crate) places: Places,
+    /// Previous idea refs per note (slice 2), cloned from the retained map; refreshed for
+    /// the edited notes and handed back in `Updated`.
+    pub(crate) previous_ideas: HashMap<NoteKey, Vec<IdeaRef>>,
+    pub(crate) previous_idea_r: HashMap<delu_graph::IdeaId, f32>,
     /// Edge changes since the areas were last found.
     pub(crate) churn: usize,
     /// Now, Unix ms, for new edges.
@@ -658,6 +808,9 @@ pub(crate) struct Updated {
     pub(crate) areas_refreshed: bool,
     /// True if a vector changed, so the cache is due a write.
     pub(crate) vectors_changed: bool,
+    /// Idea refs per note after this update (edited notes refreshed).
+    pub(crate) idea_refs: HashMap<NoteKey, Vec<IdeaRef>>,
+    pub(crate) idea_r: HashMap<delu_graph::IdeaId, f32>,
 }
 
 /// How an update ended.
@@ -669,6 +822,10 @@ pub(crate) enum UpdateOutcome {
     Full {
         engine: Box<PetGraphEngine>,
         embedded: HashMap<NoteKey, EmbeddedNote>,
+        /// The previous idea refs, handed back so the caller need not clone the map to
+        /// fall back (the common path moves it into the job and back).
+        idea_refs: HashMap<NoteKey, Vec<IdeaRef>>,
+        idea_r: HashMap<delu_graph::IdeaId, f32>,
         #[cfg_attr(
             not(test),
             expect(
@@ -734,13 +891,15 @@ impl UpdateJob {
     /// again only when enough edges changed (and their hub labels follow a renamed hub at once).
     pub(crate) fn run(self) -> UpdateOutcome {
         let Self {
-            spec,
+            mut spec,
             engine,
             mut embedded,
         } = self;
         let full = |engine: PetGraphEngine, embedded, why| UpdateOutcome::Full {
             engine: Box::new(engine),
             embedded,
+            idea_refs: spec.previous_ideas.clone(),
+            idea_r: spec.previous_idea_r.clone(),
             why,
         };
         if spec.paths.len() > MAX_UPDATE_NOTES {
@@ -797,17 +956,33 @@ impl UpdateJob {
             .iter()
             .map(|(k, _, t)| NoteSource::new(k.clone(), t.clone()))
             .collect();
+        let mut refreshed_ideas: Vec<(NodeId, Vec<delu_graph::IdeaNode>)> = Vec::new();
+        let mut refreshed_idea_r: HashMap<delu_graph::IdeaId, f32> = HashMap::new();
+        let mut refreshed_refs: HashMap<NoteKey, Vec<IdeaRef>> = HashMap::new();
         let vectors = if edits.is_empty() {
             Vec::new()
         } else {
             let mut scratch = GraphData::default();
-            let parsed = ingest(
+            let parsed = ingest_with_previous(
                 &sources,
                 &resolver,
                 &spec.cfg.extract,
                 spec.now,
                 &mut scratch,
+                &spec.previous_ideas,
             );
+            for ((key, real_node, text), p) in edits.iter().zip(&parsed) {
+                let payloads: Vec<delu_graph::IdeaNode> = scratch
+                    .ideas_of(p.node)
+                    .map(|(_, i)| {
+                        let mut c = i.clone();
+                        c.note = *real_node;
+                        c
+                    })
+                    .collect();
+                refreshed_ideas.push((*real_node, payloads));
+                refreshed_refs.insert(key.clone(), idea_refs_for(p, text, &scratch));
+            }
             if spec.same_question && emb.is_some() {
                 let asks = parsed.iter().any(|p| !p.questions.is_empty());
                 let had: HashSet<NodeId> = engine
@@ -871,22 +1046,63 @@ impl UpdateJob {
                 content_hash(text),
                 is_source,
             );
+            if let Some((_, payloads)) = refreshed_ideas.iter().find(|(n, _)| n == node) {
+                parts.data.replace_note_ideas(*node, payloads.clone());
+            }
         }
+        // Idea-similar pairs between two unedited notes survive: the refresh below
+        // recomputes only pairs touching an edited idea (review M3), so dropping
+        // them here would lose edges a full build keeps.
+        let edited_slots: HashSet<NodeId> = edited
+            .iter()
+            .flat_map(|n| parts.data.idea_slot_ids(*n))
+            .collect();
+        let untouched_idea_pairs: HashSet<(NodeId, NodeId)> = parts
+            .data
+            .edges()
+            .iter()
+            .filter(|e| {
+                e.ty == EdgeType::SimilarTo
+                    && e.origin == Origin::Computed
+                    && parts.data.idea(e.from).is_some()
+                    && parts.data.idea(e.to).is_some()
+                    && !edited_slots.contains(&e.from)
+                    && !edited_slots.contains(&e.to)
+            })
+            .map(|e| (e.from, e.to))
+            .collect();
         parts.data.retain_edges(|e| {
             !(owned_by(e, &edited)
-                || (replace_similar && e.ty == EdgeType::SimilarTo && e.origin == Origin::Computed))
+                || (replace_similar
+                    && e.ty == EdgeType::SimilarTo
+                    && e.origin == Origin::Computed
+                    && !untouched_idea_pairs.contains(&(e.from, e.to))))
         });
         let mut again = sources;
+        // Authored idea edges of edited notes go too: their idea ids may have changed
+        // with the edit, and the re-ingest below remakes them (a full build has no stale
+        // copies). Surplus tombstone slots are included, so nothing points at them.
+        let edited_ideas: HashSet<NodeId> = edited
+            .iter()
+            .flat_map(|n| parts.data.idea_slot_ids(*n))
+            .collect();
+        if !edited_ideas.is_empty() {
+            parts.data.retain_edges(|e| {
+                !(e.origin == Origin::Authored
+                    && (edited_ideas.contains(&e.from) || edited_ideas.contains(&e.to)))
+            });
+        }
         again.extend(counterparts.iter().filter_map(|k| {
             read_note(&spec.root, k.as_str()).map(|t| NoteSource::new(k.clone(), t))
         }));
         if !again.is_empty() {
-            let _ = ingest(
+            let _ = ingest_with_previous(
                 &again,
                 &resolver,
                 &spec.cfg.extract,
                 spec.now,
                 &mut parts.data,
+                &spec.previous_ideas,
             );
         }
         let after = authored(&parts.data);
@@ -896,7 +1112,13 @@ impl UpdateJob {
             .note_nodes()
             .map(|(_, n)| (n.key.clone(), n.content_hash))
             .collect();
-        parts.decisions = live_decisions(&spec.decisions, &|k| hashes.get(k).copied());
+        parts.decisions = live_decisions(&spec.decisions, &|k| hashes.get(k).copied(), &|id| {
+            parts
+                .data
+                .idea_id(id)
+                .and_then(|n| parts.data.idea(n))
+                .map(|i| i.hash)
+        });
         for ((_, _, _), v) in edits.iter().zip(&vectors) {
             embedded.insert(v.key.clone(), v.clone());
         }
@@ -919,6 +1141,57 @@ impl UpdateJob {
                     by_node.get(&b).copied().unwrap_or(0),
                 )
             });
+            let mut emb_slice: Vec<EmbeddedNote> = Vec::new();
+            for v in &vectors {
+                emb_slice.push(v.clone());
+            }
+            for n in &edited {
+                for (nb, _) in index.neighbours(*n) {
+                    if let Some(note) = parts.data.note(nb)
+                        && let Some(e) = embedded.get(&note.key)
+                        && !emb_slice.iter().any(|x| x.key == e.key)
+                    {
+                        emb_slice.push(e.clone());
+                    }
+                }
+            }
+            // Second hop: the neighbours' neighbours, so each first-hop note's gated
+            // candidate set (and thus its hubness r) is complete — the update then
+            // decides touching pairs exactly as a full build does (review M3).
+            let first_hop: Vec<NoteKey> = emb_slice.iter().map(|e| e.key.clone()).collect();
+            for key in &first_hop {
+                let Some(node) = parts.data.note_id(key) else {
+                    continue;
+                };
+                for (nb, _) in index.neighbours(node) {
+                    if let Some(note) = parts.data.note(nb)
+                        && let Some(e) = embedded.get(&note.key)
+                        && !emb_slice.iter().any(|x| x.key == e.key)
+                    {
+                        emb_slice.push(e.clone());
+                    }
+                }
+            }
+            let root = spec.root.clone();
+            // Only pairs touching an edited note are recomputed (review M3): pairs
+            // between two unedited neighbours keep the edges a full build left them,
+            // so an update cannot invent pairs a full build would reject.
+            let edited_idxs: Vec<usize> = (0..vectors.len()).collect();
+            // The slice above carries each touched note's whole gated set (second
+            // hop), so r is recomputed exactly as a full build computes it; no
+            // stored r is needed here.
+            let builder = delu_graph::IdeaSimilarityBuilder::new(
+                &parts.data,
+                &emb_slice,
+                index,
+                &spec.cfg.similar,
+                HashMap::new(),
+            )
+            .only_pairs_touching(&edited_idxs);
+            let mut builder = builder;
+            while builder.step(256) != delu_graph::Progress::Done {}
+            refreshed_idea_r = builder.r_by_idea();
+            builder.finish(&mut parts.data, &|k| read_note(&root, k.as_str()), spec.now);
             for (id, at) in old_at {
                 if let Some(e) = parts.data.edge_mut(&id) {
                     e.at = at;
@@ -947,6 +1220,16 @@ impl UpdateJob {
             churn: if due { 0 } else { total_churn },
             areas_refreshed: due,
             vectors_changed: !vectors.is_empty(),
+            idea_refs: {
+                let mut all = std::mem::take(&mut spec.previous_ideas);
+                all.extend(refreshed_refs);
+                all
+            },
+            idea_r: {
+                let mut all = std::mem::take(&mut spec.previous_idea_r);
+                all.extend(refreshed_idea_r);
+                all
+            },
         }))
     }
 }
@@ -978,6 +1261,8 @@ pub(crate) mod tests {
             annotations: Vec::new(),
             annotation_keys: HashMap::new(),
             previous: HashMap::new(),
+            previous_ideas: HashMap::new(),
+            previous_idea_r: HashMap::new(),
             now: 1,
         }
     }
@@ -999,6 +1284,8 @@ pub(crate) mod tests {
             embedder: emb,
             decisions: Decisions::default(),
             annotation_notes: HashSet::new(),
+            previous_ideas: HashMap::new(),
+            previous_idea_r: HashMap::new(),
             churn,
             now: 2,
         }
@@ -1061,12 +1348,10 @@ pub(crate) mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("N9.md"), "# Nine\n\nNote 9 is about parking permits and housing costs in town 1. See [[N10]] #t0\n").unwrap();
-        let out = UpdateJob::new(
-            update_spec(&dir, &["N5.md", "N9.md", "N7.md"], Some(emb.clone()), 0),
-            first.engine,
-            vecs,
-        )
-        .run();
+        let mut uspec = update_spec(&dir, &["N5.md", "N9.md", "N7.md"], Some(emb.clone()), 0);
+        // The retained hubness r a real GraphCore carries from the first build (M3).
+        uspec.previous_idea_r = first.idea_r.clone();
+        let out = UpdateJob::new(uspec, first.engine, vecs).run();
         let UpdateOutcome::Done(done) = out else {
             panic!("expected an update")
         };
@@ -1084,14 +1369,38 @@ pub(crate) mod tests {
         assert_eq!(done.embedded.len(), 40);
         assert!(done.vectors_changed);
         let sim = done.engine.similarity().map(|s| s.pairs().len());
-        let sim_edges = done
-            .engine
-            .data()
+        let d = done.engine.data();
+        let sim_edges = d
             .edges()
             .iter()
-            .filter(|e| e.ty == EdgeType::SimilarTo)
+            .filter(|e| {
+                e.ty == EdgeType::SimilarTo && d.note(e.from).is_some() && d.note(e.to).is_some()
+            })
             .count();
-        assert_eq!(sim, Some(sim_edges), "the similar edges are the index's");
+        assert_eq!(
+            sim,
+            Some(sim_edges),
+            "the note similar edges are the index's"
+        );
+        // M3 (review round 2): the update invents no idea-similar pairs — pairs it
+        // recomputes touch an edited note (its gated set is complete in the slice,
+        // so r and mutual-best match a full build), and pairs between two unedited
+        // notes keep the edges the last full build left. A pair that only emerges
+        // when the global centring shifts appears at the next full build, exactly
+        // as with the note index's stored centring.
+        let idea_sim = |e: &PetGraphEngine| -> std::collections::HashSet<String> {
+            let d = e.data();
+            d.edges()
+                .iter()
+                .filter(|e| {
+                    e.ty == EdgeType::SimilarTo
+                        && d.idea(e.from).is_some()
+                        && d.idea(e.to).is_some()
+                })
+                .map(|e| e.id.to_string())
+                .collect()
+        };
+        assert!(idea_sim(&done.engine).is_subset(&idea_sim(&full.engine)));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1122,6 +1431,7 @@ pub(crate) mod tests {
             engine,
             embedded,
             why,
+            ..
         } = out
         else {
             panic!("a new note is a full build")
@@ -1306,6 +1616,8 @@ pub(crate) mod tests {
                 ty: EdgeType::SimilarTo,
                 a: k("Essays/Talent.md"),
                 b: k("Other.md"),
+                a_idea: None,
+                b_idea: None,
                 basis: String::new(),
                 by: Actor::User,
                 at: 1,
@@ -1316,6 +1628,8 @@ pub(crate) mod tests {
                 ty: EdgeType::Supports,
                 a: k("Essays/Talent.md"),
                 b: k("Edwards.md"),
+                a_idea: None,
+                b_idea: None,
                 wrote: Wrote {
                     note: k("Essays/Talent.md"),
                     key: "supports".into(),
@@ -1385,7 +1699,7 @@ pub(crate) mod tests {
     /// seen apart at fit. Skipped where there is no python3 to stage the demo library.
     #[test]
     fn delu_the_demo_areas_are_apart_after_layout() {
-        use delu_graph::{GraphEngine, Layout, LayoutConfig, LayoutInput};
+        use delu_graph::{GraphEngine, Layout, LayoutConfig};
         let dir = temp("demo");
         let py = std::process::Command::new("python3")
             .arg(concat!(
@@ -1400,27 +1714,10 @@ pub(crate) mod tests {
         }
         let b = BuildJob::new(spec_for(&dir, None)).run();
         let d = b.engine.data();
-        let n = d.node_count();
-        let mut area_of: Vec<Option<u32>> = vec![None; n];
-        for (id, note) in d.note_nodes() {
-            area_of[id.index()] = b.engine.area_of(&note.key).map(|a| a.0);
-        }
-        let edges: Vec<(u32, u32, f32)> = d
-            .edges()
-            .iter()
-            .filter(|e| e.status.is_visible())
-            .map(|e| (e.from.index() as u32, e.to.index() as u32, e.weight.get()))
-            .collect();
-        let mut l = Layout::start(
-            &LayoutInput {
-                n,
-                edges: &edges,
-                area_of: &area_of,
-                saved: &[],
-                seed: 1,
-            },
-            LayoutConfig::default(),
-        );
+        let layout_data = delu_graph::layout_data_for(d, &|k| b.engine.area_of(k), &|_| None);
+        let n = layout_data.n;
+        let area_of = &layout_data.area_of;
+        let mut l = Layout::start(&layout_data.input(), LayoutConfig::default());
         l.run(3000);
         l.pack();
         let k = area_of
@@ -1473,6 +1770,8 @@ pub(crate) mod tests {
             ty: EdgeType::SimilarTo,
             a: a.clone(),
             b: b.clone(),
+            a_idea: None,
+            b_idea: None,
             basis,
             by: Actor::User,
             at: 1,
@@ -1483,18 +1782,69 @@ pub(crate) mod tests {
             _ => Some(222),
         };
         let passage = Decisions::fold(&[dismissed("e1", passage_basis(999, 888))]);
-        let kept = live_decisions(&passage, &hash_of);
+        let kept = live_decisions(&passage, &hash_of, &|_| None);
         assert_eq!(
             kept.get(&edge).map(|d| d.status),
             Some(Status::Dismissed),
             "the passage dismissal stands"
         );
         let whole = Decisions::fold(&[dismissed("e2", basis(999, 888))]);
-        let lapsed = live_decisions(&whole, &hash_of);
+        let lapsed = live_decisions(&whole, &hash_of, &|_| None);
         assert_eq!(
             lapsed.get(&edge).map(|d| d.status),
             None,
             "a stale whole-note dismissal lapses as before"
+        );
+        // Half-scoped (one ref, note basis): lapses by the note basis like any
+        // note-level dismissal, and stands while it matches (review S5-1).
+        let half = RelationEvent::Dismissed {
+            eid: "e3".into(),
+            edge: edge.clone(),
+            ty: EdgeType::SimilarTo,
+            a: a.clone(),
+            b: b.clone(),
+            a_idea: Some(delu_graph::IdeaRef {
+                note: a.clone(),
+                id: delu_graph::IdeaId::derive(&a, 5, 0),
+                hash: 5,
+                anchor: delu_annot::Anchor {
+                    exact: String::new(),
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    start: 0,
+                    end: 0,
+                    block_hash: None,
+                },
+                heading: String::new(),
+            }),
+            b_idea: None,
+            basis: basis(999, 888),
+            by: Actor::User,
+            at: 1,
+        };
+        let lapsed_half = live_decisions(
+            &Decisions::fold(std::slice::from_ref(&half)),
+            &hash_of,
+            &|_| None,
+        );
+        assert_eq!(
+            lapsed_half
+                .get_scoped(&edge, Some(&delu_graph::IdeaId::derive(&a, 5, 0)), None)
+                .map(|d| d.status),
+            None,
+            "a stale half-scoped dismissal lapses by the note basis"
+        );
+        let mut fresh_half = half.clone();
+        if let delu_graph::RelationEvent::Dismissed { basis: b2, .. } = &mut fresh_half {
+            *b2 = basis(111, 222);
+        }
+        let kept_half = live_decisions(&Decisions::fold(&[fresh_half]), &hash_of, &|_| None);
+        assert_eq!(
+            kept_half
+                .get_scoped(&edge, Some(&delu_graph::IdeaId::derive(&a, 5, 0)), None)
+                .map(|d| d.status),
+            Some(Status::Dismissed),
+            "a current half-scoped dismissal stands"
         );
     }
 }

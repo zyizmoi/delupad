@@ -4433,8 +4433,8 @@ impl Render for Workspace {
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
         self.mobile.check_dock.set(None);
-        if let Some((node, pre_cam)) = self.gx.pending_land.take() {
-            self.land_from_graph(node, pre_cam, window, cx);
+        if let Some((node, pre_cam, idea)) = self.gx.pending_land.take() {
+            self.land_from_graph(node, pre_cam, idea, window, cx);
         }
         // Android system Back enablement follows the UI state (delu 0151): the platform
         // callback is enabled exactly while Back has in-app work and the IME is down.

@@ -46,7 +46,7 @@ impl Default for QuestionConfig {
 /// let mut g = GraphData::default();
 /// let parsed = ingest(&notes, &resolver, &ExtractConfig::default(), 0, &mut g);
 /// let added = add_same_question_edges(&mut g, &HashingEmbedder::new(128), &parsed, &QuestionConfig::default(), 0);
-/// assert_eq!(added, 1);
+/// assert_eq!(added, 2, "one note edge and the idea-level edge");
 /// # Ok::<(), delu_graph::GraphError>(())
 /// ```
 pub fn add_same_question_edges(
@@ -127,10 +127,46 @@ pub fn add_same_question_edges(
             id,
         );
         e.weight = Weight::new(c);
-        e.evidence = vec![ea, eb];
+        e.evidence = vec![ea.clone(), eb.clone()];
         e.at = now;
         e.basis = format!("{:016x}{:016x}", pa.hash, pb.hash);
         added += usize::from(data.add_edge(e));
+        // The same pair at idea level, when both questions sit in ideas.
+        let idea_node = |p: &ParsedNote, qid: usize| -> Option<(crate::NodeId, crate::IdeaId)> {
+            let qi = p.questions.get(qid)?.idea?;
+            let nid = (*p.idea_nodes.get(qi)?)?;
+            let idea = data.idea(nid)?;
+            Some((nid, idea.id.clone()))
+        };
+        let qia = owner.get(qa).map(|(_, qi)| *qi);
+        let qib = owner.get(qb).map(|(_, qi)| *qi);
+        if let (Some((na, ida)), Some((nb, idb))) = (
+            qia.and_then(|x| idea_node(pa, x)),
+            qib.and_then(|x| idea_node(pb, x)),
+        ) {
+            let key = if ida.as_str() <= idb.as_str() {
+                format!("{ida}:{idb}")
+            } else {
+                format!("{idb}:{ida}")
+            };
+            let mut ie = Edge::new(
+                EdgeType::SameQuestion,
+                na,
+                nb,
+                Origin::Computed,
+                EdgeId::derive(
+                    EdgeType::SameQuestion,
+                    pa.key.as_str(),
+                    pb.key.as_str(),
+                    &key,
+                ),
+            );
+            ie.weight = Weight::new(c);
+            ie.evidence = vec![ea.clone(), eb.clone()];
+            ie.at = now;
+            ie.basis = format!("{:016x}{:016x}", pa.hash, pb.hash);
+            added += usize::from(data.add_edge(ie));
+        }
     }
     added
 }

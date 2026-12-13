@@ -543,6 +543,8 @@ impl Workspace {
                         switch("graph-count", p.show_count).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.show_count = !p.graph.show_count, cx)))).into_any_element(),
                     row("First lines when zoomed in", desc("The first two lines of a note under its label, close up."),
                         switch("graph-excerpts", p.excerpts).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.excerpts = !p.graph.excerpts, cx)))).into_any_element(),
+                    row("Ideas in the Graph", desc("Inside a zoomed-in note, its ideas as discs on a ring. Labels are the note's own first words"),
+                        switch("graph-ideas", p.idea_nodes).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.idea_nodes = !p.graph.idea_nodes, cx)))).into_any_element(),
                     row("Tidy the graph on battery power", desc("Off: new notes appear beside their neighbours until you press Tidy on the Graph."),
                         switch("graph-battery", p.layout_on_battery).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.layout_on_battery = !p.graph.layout_on_battery, cx)))).into_any_element(),
                     row("Rebuild the graph", desc("Deletes Delupad's saved working copy and rebuilds it from your notes. Your notes and decisions are kept."),

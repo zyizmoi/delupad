@@ -24,8 +24,8 @@ use delu_ai::{CompletionResponse, LlmClient, LlmError, ModelRef, SessionKey};
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutInput, LayoutPlan,
-    NoteKey, Path as GraphPath, Point, Power, RelationGate, SimilarPassage, Tension, plan_layout,
+    AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutPlan, NoteKey,
+    Path as GraphPath, Point, Power, RelationGate, SimilarPassage, Tension, plan_layout,
 };
 use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, WeakEntity};
 
@@ -173,6 +173,9 @@ pub(crate) struct GraphModel {
     layout_hot: bool,
     /// The Graph asked for a layout before the index was there: it runs when the build lands.
     layout_pending: bool,
+    /// Generation of the installed graph; a layout task made for an older one must
+    /// not write its places (or saved) over the new graph's (review W1/B1 race).
+    build_gen: u64,
     /// The shape (notes and visible lines) the last finished layout was made for: the same shape needs no
     /// new layout, so the notes stay where they are between visits.
     layout_shape: Option<u64>,
@@ -226,16 +229,6 @@ pub(crate) fn shared_for(
     shared.0.retain(|_, w| w.upgrade().is_some());
     shared.0.insert(root.to_path_buf(), model.downgrade());
     model
-}
-
-/// The layout's seed: the notes' own paths (they are in node order, which is sorted), so one library gives one layout.
-fn layout_seed(notes: &[(usize, NoteKey)]) -> u64 {
-    let mut text = String::new();
-    for (_, k) in notes {
-        text.push_str(k.as_str());
-        text.push('\n');
-    }
-    delu_graph::content_hash(&text)
 }
 
 /// What a layout was made for: the notes, their lines and their areas. The same shape needs no new layout.
@@ -300,6 +293,7 @@ impl GraphModel {
             layout_task: None,
             layout_hot: false,
             layout_pending: false,
+            build_gen: 0,
             layout_shape: None,
             kept: None,
             layout_unsaved: false,
@@ -626,6 +620,14 @@ impl GraphModel {
             self.force_next |= force;
             return;
         }
+        // A layout still running was made for the graph before this build: drop it
+        // (and its task) so it can never write places or saved over the new graph.
+        if self.layout_task.is_some() {
+            self.layout_task = None;
+            self.layout_hot = false;
+            self.layout_holds_scene = false;
+            self.layout_pending = true;
+        }
         let first = !core.ready();
         if saving && !force && !first {
             self.stale = true;
@@ -726,6 +728,7 @@ impl GraphModel {
     }
 
     fn finish_update(&mut self, out: UpdateOutcome, cx: &mut Context<Self>) {
+        self.build_gen += 1;
         self.building = false;
         let Some(core) = self.core.as_mut() else {
             return;
@@ -741,6 +744,7 @@ impl GraphModel {
     }
 
     fn finish_build(&mut self, built: Built, cx: &mut Context<Self>) {
+        self.build_gen += 1;
         self.building = false;
         let Some(core) = self.core.as_mut() else {
             return;
@@ -794,6 +798,13 @@ impl GraphModel {
             c.write_state("usage.jsonl", &self.usage.to_text());
         }
     }
+    /// A deferred layout asks again (the scene asks each frame while one is pending):
+    /// cheap when it must defer again, and it lands the moment the blocker clears.
+    pub(crate) fn retry_pending_layout(&mut self, cx: &mut Context<Self>) {
+        if self.layout_pending {
+            self.request_layout(false, cx);
+        }
+    }
 
     // ---- layout
 
@@ -805,38 +816,32 @@ impl GraphModel {
             self.layout_pending = true;
             return;
         }
+        // A build in flight, a links-only engine awaiting its full build, or the
+        // embedder still to land (its build adds the similar ties) lays out nothing
+        // yet: a layout made for a partial graph, then warmed into the full one,
+        // lands somewhere a fresh load never goes. The install that follows
+        // re-asks (`after_install`), so deferring only waits for the complete graph.
+        // (An embedder still to land does not defer: its rebuild installs through
+        // the same path, and the warm start carries the places over.)
+        if !tidy && (self.building || self.links_only_engine) {
+            self.layout_pending = true;
+            return;
+        }
         self.layout_pending = false;
         let Some(core) = &self.core else { return };
         let Some(pg) = core.petgraph() else { return };
         let data = pg.data();
+        // Note-level layout rows (compact indexes): idea, tag and source nodes never enter
+        // the layout, so ideas cannot move a note (graph-idea-nodes 4.1/4.5).
         let notes: Vec<(usize, NoteKey)> = data
             .note_nodes()
-            .map(|(id, n)| (id.index(), n.key.clone()))
+            .enumerate()
+            .map(|(i, (_, n))| (i, n.key.clone()))
             .collect();
-        let n = data.node_count();
-        let mut saved: Vec<Option<Point>> = vec![None; n];
-        let mut area_of: Vec<Option<u32>> = vec![None; n];
-        for (i, k) in &notes {
-            if let Some(s) = saved.get_mut(*i) {
-                *s = self.saved.get(k).copied();
-            }
-            if let Some(a) = area_of.get_mut(*i) {
-                *a = pg.area_of(k).map(|a| a.0);
-            }
-        }
-        let edges: Vec<(u32, u32, f32)> = data
-            .edges()
-            .iter()
-            .filter(|e| e.status.is_visible())
-            .map(|e| {
-                (
-                    u32::try_from(e.from.index()).unwrap_or(0),
-                    u32::try_from(e.to.index()).unwrap_or(0),
-                    e.weight.get(),
-                )
-            })
-            .collect();
-        let shape = layout_shape(n, &edges, &area_of);
+        let mut layout_data =
+            delu_graph::layout_data_for(data, &|k| pg.area_of(k), &|k| self.saved.get(k).copied());
+        let n = layout_data.n;
+        let shape = layout_shape(n, &layout_data.edges, &layout_data.area_of);
         // The shape of the layout in the cache: its places are the answer, whatever was laid out since (a graph read
         // before its ties were found has another shape, and laying that out must not change what this one gets).
         let kept = if tidy {
@@ -849,15 +854,19 @@ impl GraphModel {
         };
         if let Some(at) = kept {
             for (i, k) in &notes {
-                if let Some(s) = saved.get_mut(*i) {
+                if let Some(s) = layout_data.saved.get_mut(*i) {
                     *s = at.get(k).copied();
                 }
             }
             self.layout_shape = Some(shape);
-        } else if !delu_graph::saved_fit_areas(&saved, &area_of, &LayoutConfig::default()) {
+        } else if !delu_graph::saved_fit_areas(
+            &layout_data.saved,
+            &layout_data.area_of,
+            &LayoutConfig::default(),
+        ) {
             // Places saved for other areas (the graph was built with other ties since) are not started from: the
             // same library gives the same layout whatever came before.
-            saved = vec![None; n];
+            layout_data.saved = vec![None; n];
             self.layout_shape = None;
         }
         let fraction = if notes.is_empty() {
@@ -865,7 +874,7 @@ impl GraphModel {
         } else {
             notes
                 .iter()
-                .filter(|(i, _)| saved.get(*i).is_some_and(Option::is_some))
+                .filter(|(i, _)| layout_data.saved.get(*i).is_some_and(Option::is_some))
                 .count() as f32
                 / notes.len() as f32
         };
@@ -875,14 +884,7 @@ impl GraphModel {
             Power::Normal
         };
         let cfg = LayoutConfig::default();
-        let input = LayoutInput {
-            n,
-            edges: &edges,
-            area_of: &area_of,
-            saved: &saved,
-            // from the notes themselves, not from where the library lives: a copy of it lays out the same
-            seed: layout_seed(&notes),
-        };
+        let input = layout_data.input();
         // every note has its place and the lines are the ones it was made for: nothing to settle
         let plan = if !tidy && fraction >= 1.0 && self.layout_shape == Some(shape) {
             LayoutPlan::Keep
@@ -909,6 +911,7 @@ impl GraphModel {
             _ => return,
         };
         self.layout_hot = true;
+        let task_gen = self.build_gen;
         self.layout_holds_scene = !tidy;
         cx.notify();
         #[cfg(not(target_family = "wasm"))]
@@ -922,7 +925,9 @@ impl GraphModel {
                         layout
                     })
                     .await;
-                let _ = this.update(cx, |m, cx| m.finish_layout(&notes, done.positions(), cx));
+                let _ = this.update(cx, |m, cx| {
+                    m.finish_layout(&notes, done.positions(), task_gen, cx)
+                });
             }));
         }
         #[cfg(target_family = "wasm")]
@@ -936,15 +941,25 @@ impl GraphModel {
                     if settled {
                         layout.pack();
                     }
-                    let _ = this.update(cx, |m, cx| {
-                        if settled {
-                            m.finish_layout(&notes, layout.positions(), cx);
-                        } else {
-                            m.positions = Self::collect(&notes, layout.positions());
-                            cx.emit(GraphEvent::Changed);
-                        }
-                    });
-                    if settled {
+                    let stale = this
+                        .update(cx, |m, cx| {
+                            if task_gen != m.build_gen {
+                                // Superseded by a newer build: stop without writing.
+                                m.layout_hot = false;
+                                m.layout_holds_scene = false;
+                                m.layout_task = None;
+                                return true;
+                            }
+                            if settled {
+                                m.finish_layout(&notes, layout.positions(), task_gen, cx);
+                            } else {
+                                m.positions = Self::collect(&notes, layout.positions());
+                                cx.emit(GraphEvent::Changed);
+                            }
+                            settled
+                        })
+                        .unwrap_or(true);
+                    if settled || stale {
                         break;
                     }
                     cx.background_executor().timer(WEB_PAUSE).await;
@@ -974,7 +989,19 @@ impl GraphModel {
         self.layout_unsaved = false;
     }
 
-    fn finish_layout(&mut self, notes: &[(usize, NoteKey)], pos: &[Point], cx: &mut Context<Self>) {
+    fn finish_layout(
+        &mut self,
+        notes: &[(usize, NoteKey)],
+        pos: &[Point],
+        task_gen: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if task_gen != self.build_gen {
+            self.layout_hot = false;
+            self.layout_holds_scene = false;
+            self.layout_task = None;
+            return;
+        }
         self.positions = Self::collect(notes, pos);
         self.saved = self.positions.iter().cloned().collect();
         self.layout_hot = false;
