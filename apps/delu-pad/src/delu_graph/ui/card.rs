@@ -321,9 +321,19 @@ fn logical_lines(
 }
 
 impl CardText {
+    /// The first text line at raster `scale` (test accessor, slice 7).
+    pub(crate) fn first_line_text(&self, scale: f32) -> Option<String> {
+        let step = step_at(scale);
+        self.steps[step].iter().find_map(|l| match l {
+            CardLine::Text(w, _) => Some(w.text.to_string()),
+            _ => None,
+        })
+    }
+
     /// Shapes the note's first screen at the four raster steps (body sizes are
     /// full-size px; each step shapes at `size * step`, drawn scaled down from
     /// the next step up, never up).
+
     pub(crate) fn shape(
         window: &mut Window,
         md: &str,

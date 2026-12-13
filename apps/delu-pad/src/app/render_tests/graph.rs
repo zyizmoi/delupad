@@ -3204,6 +3204,52 @@ fn zooming_in_opens_the_card(cx: &mut TestAppContext) {
     });
     assert!(gone.is_none(), "no card under PAGE_ZOOM");
 }
+/// S7-1 (review round 4): a card aimed at an idea disc opens at the idea's passage
+/// (title folded away), not at the note's title lines.
+#[gpui::test]
+fn a_zoom_card_on_an_idea_opens_at_its_passage(cx: &mut TestAppContext) {
+    let files = vec![
+        (
+            "Harbour".to_owned(),
+            "# Harbour lights\n\nThe ferry leaves at dawn before the harbour wakes. Gulls circle the mast.\n\nSee [[Gulls]].\n".to_owned(),
+        ),
+        (
+            "Gulls".to_owned(),
+            "# Gulls\n\nGulls circle the mast above the ferry at dawn.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Harbour.md", 6.);
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    let (at, canvas) = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let f = f.as_ref().expect("a frame");
+        let scene = w.gx.scene.as_ref().expect("scene");
+        let note_ix = scene.by_path["Harbour.md"];
+        let disc = f
+            .ideas
+            .iter()
+            .find(|i| i.note == note_ix)
+            .expect("an idea disc is drawn");
+        (disc.p, w.gx.canvas.clone().expect("the canvas"))
+    });
+    canvas.update(cx, |c, _| c.set_zoom_focus_for_test(at));
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    assert!(poll_card(&ws, cx), "the card's text paints");
+    let canvas = ws.read_with(cx, |w, _| w.gx.canvas.clone().expect("the canvas"));
+    let first = canvas
+        .read_with(cx, |c, _| c.painted_card_first_line())
+        .expect("a shaped first line");
+    assert!(
+        first.starts_with("The ferry leaves at dawn"),
+        "the card opens at the idea passage, not the title: {first:?}"
+    );
+}
 
 #[gpui::test]
 fn zooming_to_landing_opens_the_note_and_back_reverses(cx: &mut TestAppContext) {
