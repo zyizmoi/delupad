@@ -1,7 +1,7 @@
 //! Getting started: the first-run pop-up flow (docs/spec/specs/getting-started.md).
 //!
-//! Four screens over the open note: what Delupad does, how typing works, how its questions
-//! work, and how the page looks. Every pick writes through the same preference paths Settings
+//! Five screens over the open note: what Delupad does, how typing works, how its questions
+//! work, how notes and ideas draw as a Graph, and how the page looks. Every pick writes
 //! uses (`set_pref`, `apply_theme`, `set_paragraph_focus`), so skipping keeps whatever was
 //! picked. The flow calls no provider, opens no panel and edits no note: its samples are
 //! drawn here and discarded. State is one small struct per window, read during renders the
@@ -43,7 +43,7 @@ struct Screen {
     bundled: bool,
 }
 
-const SCREENS: [Screen; 4] = [
+const SCREENS: [Screen; 5] = [
     Screen {
         title: || tr("开始使用", "Getting started"),
         bundled: false,
@@ -54,6 +54,10 @@ const SCREENS: [Screen; 4] = [
     },
     Screen {
         title: || tr("它问，你答", "It asks, you answer"),
+        bundled: false,
+    },
+    Screen {
+        title: || tr("你的笔记，连成图", "Your notes, connected"),
         bundled: false,
     },
     Screen {
@@ -78,7 +82,7 @@ pub(crate) enum SampleEnd {
 pub(crate) struct Flow {
     /// The card is up (or held under a higher layer such as consent).
     pub open: bool,
-    /// 0 welcome, 1 start typing, 2 it asks, 3 how it looks.
+    /// 0 welcome, 1 start typing, 2 it asks, 3 the Graph, 4 how it looks.
     pub step: usize,
     /// The card's keyboard scope, kept across screens.
     pub scope: Option<crate::design::focus::Scope>,
@@ -101,7 +105,7 @@ pub(crate) struct Flow {
     prev_at: Option<Instant>,
     /// True only for the very first showing: the arrival takes `--dur-long`.
     first_run: bool,
-    /// The bundled themes were loaded for screen 4 in this window.
+    /// The bundled themes were loaded for the appearance screen in this window.
     bundled_loaded: bool,
     /// The fog switch's last flip: the value it came from and when, for its crossfade.
     fog_from: Option<(bool, Instant)>,
@@ -766,6 +770,459 @@ fn mono_chip(text: &str, big: bool) -> Div {
         .child(text.to_string())
 }
 
+/// One labelled point of the Graph screen's fixed sample, in the sample's own
+/// coordinates (scaled to the canvas bounds at paint time, as the mockup's
+/// 640×262 desktop and 340×195 phone spaces).
+struct GsNode {
+    p: [f32; 2],
+    r: f32,
+    /// 0 the note you are in, 1 an idea, 2 the selected idea, 3 another note.
+    kind: u8,
+    /// Settle step (× 45 ms at Playful, in reading order from the top).
+    delay: i64,
+    label: Option<GsLabel>,
+}
+
+struct GsLabel {
+    /// Which sample words this is (`gs_label_text`): the `tr()` call site.
+    key: u8,
+    at: [f32; 2],
+    centre: bool,
+    serif: bool,
+    bold: bool,
+}
+
+/// A sample label's words, through `tr()` like every other sample string.
+fn gs_label_text(key: u8) -> &'static str {
+    match key {
+        1 => tr("停车与账单", "Parking and the bill"),
+        2 => tr("账单每月都来…", "The bill arrives monthly…"),
+        3 => tr("租金才是诚实的比较…", "Rent is the honest…"),
+        4 => tr("卖车省下的钱…", "selling the car frees…"),
+        5 => tr("租金管制，实话实说", "Rent control, honestly"),
+        _ => tr("城市预算笔记", "City budget notes"),
+    }
+}
+
+/// The desktop sample: "Parking and the bill" opened into its ideas (the
+/// approved idea-nodes mockup's words), linked to two other notes.
+const GS_DESKTOP_NODES: &[GsNode] = &[
+    GsNode {
+        p: [185., 140.],
+        r: 13.,
+        kind: 0,
+        delay: 0,
+        label: Some(GsLabel {
+            key: 1,
+            at: [185., 170.],
+            centre: true,
+            serif: false,
+            bold: true,
+        }),
+    },
+    GsNode {
+        p: [185., 58.],
+        r: 5.,
+        kind: 2,
+        delay: 1,
+        label: Some(GsLabel {
+            key: 2,
+            at: [185., 44.],
+            centre: true,
+            serif: true,
+            bold: true,
+        }),
+    },
+    GsNode {
+        p: [256., 99.],
+        r: 4.4,
+        kind: 1,
+        delay: 2,
+        label: Some(GsLabel {
+            key: 3,
+            at: [264., 95.],
+            centre: false,
+            serif: true,
+            bold: false,
+        }),
+    },
+    GsNode {
+        p: [256., 181.],
+        r: 4.4,
+        kind: 1,
+        delay: 3,
+        label: Some(GsLabel {
+            key: 4,
+            at: [264., 177.],
+            centre: false,
+            serif: true,
+            bold: false,
+        }),
+    },
+    GsNode {
+        p: [185., 222.],
+        r: 4.4,
+        kind: 1,
+        delay: 4,
+        label: None,
+    },
+    GsNode {
+        p: [114., 181.],
+        r: 4.4,
+        kind: 1,
+        delay: 5,
+        label: None,
+    },
+    GsNode {
+        p: [420., 78.],
+        r: 7.,
+        kind: 3,
+        delay: 2,
+        label: Some(GsLabel {
+            key: 5,
+            at: [420., 62.],
+            centre: true,
+            serif: false,
+            bold: false,
+        }),
+    },
+    GsNode {
+        p: [462., 198.],
+        r: 7.,
+        kind: 3,
+        delay: 3,
+        label: Some(GsLabel {
+            key: 6,
+            at: [462., 224.],
+            centre: true,
+            serif: false,
+            bold: false,
+        }),
+    },
+];
+
+/// The phone sample: the same points on a narrower canvas, secondary idea
+/// labels dropped (spec §5.3).
+const GS_PHONE_NODES: &[GsNode] = &[
+    GsNode {
+        p: [105., 100.],
+        r: 11.,
+        kind: 0,
+        delay: 0,
+        label: Some(GsLabel {
+            key: 1,
+            at: [105., 126.],
+            centre: true,
+            serif: false,
+            bold: true,
+        }),
+    },
+    GsNode {
+        p: [105., 46.],
+        r: 5.,
+        kind: 2,
+        delay: 1,
+        label: Some(GsLabel {
+            key: 2,
+            at: [105., 30.],
+            centre: true,
+            serif: true,
+            bold: true,
+        }),
+    },
+    GsNode {
+        p: [152., 73.],
+        r: 4.4,
+        kind: 1,
+        delay: 2,
+        label: None,
+    },
+    GsNode {
+        p: [152., 142.],
+        r: 4.4,
+        kind: 1,
+        delay: 3,
+        label: None,
+    },
+    GsNode {
+        p: [58., 142.],
+        r: 4.4,
+        kind: 1,
+        delay: 4,
+        label: None,
+    },
+    GsNode {
+        p: [58., 73.],
+        r: 4.4,
+        kind: 1,
+        delay: 5,
+        label: None,
+    },
+    GsNode {
+        p: [255., 55.],
+        r: 6.,
+        kind: 3,
+        delay: 2,
+        label: Some(GsLabel {
+            key: 5,
+            at: [255., 39.],
+            centre: true,
+            serif: false,
+            bold: false,
+        }),
+    },
+    GsNode {
+        p: [272., 150.],
+        r: 6.,
+        kind: 3,
+        delay: 3,
+        label: Some(GsLabel {
+            key: 6,
+            at: [272., 169.],
+            centre: true,
+            serif: false,
+            bold: false,
+        }),
+    },
+];
+
+/// The sample's lines by node index: a solid link from an idea to the note it
+/// cites, a dashed expansion, and the parent note's own link underneath.
+const GS_EDGES: [(usize, usize, crate::delu_graph::ui::scene::EdgeStyle, i64); 3] = [
+    (2, 6, crate::delu_graph::ui::scene::EdgeStyle::LinkFocus, 2),
+    (3, 7, crate::delu_graph::ui::scene::EdgeStyle::Expands, 3),
+    (0, 7, crate::delu_graph::ui::scene::EdgeStyle::Link, 3),
+];
+
+/// One disc's settle progress: at Playful it springs into its ring place over
+/// `NODE_SETTLE` (520 ms) after its stagger step; otherwise it is settled.
+fn gs_node_t(age_ms: i64, delay: i64, playful: bool) -> f32 {
+    if !playful {
+        return 1.;
+    }
+    let t = ((age_ms - delay * 45) as f32 / 520.).clamp(0., 1.);
+    crate::design::motion::spring_pop(t)
+}
+
+/// One line's arrival: a 240 ms fade once its discs are on their way.
+fn gs_edge_t(age_ms: i64, delay: i64, playful: bool) -> f32 {
+    if !playful {
+        return 1.;
+    }
+    let t = ((age_ms - (delay * 45 + 120)) as f32 / 240.).clamp(0., 1.);
+    crate::design::motion::ease_out(t)
+}
+
+/// A sample disc in the Graph's own quad recipes (`paint_frame`): pear with
+/// its ring for the note you are in and the selected idea, paper with an
+/// ink-3 ring for an idea, plain ink-3 for another note.
+fn gs_disc(window: &mut Window, o: Point<Pixels>, p: [f32; 2], r: f32, kind: u8, t: f32) {
+    let b = Bounds::new(
+        point(o.x + px(p[0] - r), o.y + px(p[1] - r)),
+        size(px(2. * r), px(2. * r)),
+    );
+    let a = t.clamp(0., 1.);
+    let q = match kind {
+        0 | 2 => quad(
+            b,
+            px(r),
+            c(Token::Hl).opacity(a),
+            px(1.5),
+            c(Token::HlEdge).opacity(a),
+            BorderStyle::Solid,
+        ),
+        3 => fill(b, c(Token::Ink3).opacity(a)).corner_radii(px(r)),
+        _ => quad(
+            b,
+            px(r),
+            c(Token::Paper).opacity(a),
+            px(1.),
+            c(Token::Ink3).opacity(a),
+            BorderStyle::Solid,
+        ),
+    };
+    window.paint_quad(q);
+}
+
+/// An idea label in the prose face (the writer's words are serif, DESIGN.md
+/// §1): the Graph label painter's halo recipe (`paint::text`) in that face.
+#[allow(clippy::too_many_arguments)]
+fn gs_serif_label(
+    window: &mut Window,
+    cx: &mut App,
+    o: Point<Pixels>,
+    p: [f32; 2],
+    text: &str,
+    font_size: f32,
+    weight: f32,
+    color: Hsla,
+    centre: bool,
+) {
+    let mut font = font(crate::theme::PROSE_FONT);
+    font.weight = FontWeight(weight);
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(font_size),
+        &[run],
+        None,
+    );
+    let w = f32::from(line.width);
+    let lh = font_size * 1.25;
+    let x = if centre { p[0] - w / 2. } else { p[0] };
+    let b = Bounds::new(
+        point(o.x + px(x - 2.), o.y + px(p[1] - lh / 2. - 1.)),
+        size(px(w + 4.), px(lh + 2.)),
+    );
+    window.paint_quad(fill(b, c(Token::Paper)).corner_radii(px(3.)));
+    let _ = line.paint(
+        point(o.x + px(x), o.y + px(p[1] - lh / 2.)),
+        px(lh),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
+}
+
+/// A disc's place while settling, in sample coordinates: at `t` 0 it sits
+/// 7 px from its ring place toward the parent note (within the spec's 8 px
+/// travel), springing home by `t` 1. The parent note itself does not travel.
+fn gs_settle_pos(n: &GsNode, parent: [f32; 2], t: f32) -> [f32; 2] {
+    if n.kind == 0 {
+        return n.p;
+    }
+    let dx = parent[0] - n.p[0];
+    let dy = parent[1] - n.p[1];
+    let len = (dx * dx + dy * dy).sqrt().max(0.001);
+    let k = 1. - t;
+    [n.p[0] + dx / len * 7. * k, n.p[1] + dy / len * 7. * k]
+}
+
+/// Paints the Graph sample into `bounds`: lines underneath (the Graph paint's
+/// own `line_path`/`stroke_of`), then discs, then labels (the Graph label
+/// painter for notes, the prose painter for ideas). Positions follow each
+/// disc's settle progress, so the lines ride in with their ends.
+fn paint_gs_graph(
+    bounds: Bounds<Pixels>,
+    compact: bool,
+    age_ms: i64,
+    playful: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use crate::delu_graph::ui::paint;
+    use crate::delu_graph::ui::scene::DrawEdge;
+    let nodes = if compact {
+        GS_PHONE_NODES
+    } else {
+        GS_DESKTOP_NODES
+    };
+    let (lw, lh) = if compact { (340., 195.) } else { (640., 262.) };
+    let bw = f32::from(bounds.size.width);
+    let bh = f32::from(bounds.size.height);
+    let s = (bw / lw).min(bh / lh);
+    let o = point(
+        bounds.origin.x + px((bw - lw * s) / 2.),
+        bounds.origin.y + px((bh - lh * s) / 2.),
+    );
+    let parent = nodes[0].p;
+    let mut cur = [[0.; 2]; 8];
+    let mut prog = [1.; 8];
+    for (i, n) in nodes.iter().enumerate() {
+        let t = gs_node_t(age_ms, n.delay, playful);
+        prog[i] = t;
+        let settled = gs_settle_pos(n, parent, t);
+        cur[i] = [settled[0] * s, settled[1] * s];
+    }
+    for &(ia, ib, style, delay) in GS_EDGES.iter() {
+        let t = gs_edge_t(age_ms, delay, playful);
+        if t <= 0. {
+            continue;
+        }
+        let edge = DrawEdge {
+            a: cur[ia],
+            b: cur[ib],
+            style,
+            proposed: false,
+            arrow: false,
+            tile: None,
+            count: 1,
+            src: None,
+            vis: true,
+        };
+        let st = paint::stroke_of(style, false, 1).faded(t);
+        if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
+            window.paint_path(p, st.color());
+        }
+    }
+    for (i, n) in nodes.iter().enumerate() {
+        let t = prog[i];
+        gs_disc(window, o, cur[i], n.r * s * (0.9 + 0.1 * t), n.kind, t);
+    }
+    for (i, n) in nodes.iter().enumerate() {
+        let Some(label) = &n.label else { continue };
+        let t = prog[i].clamp(0., 1.);
+        if t <= 0. {
+            continue;
+        }
+        let text = gs_label_text(label.key);
+        let p = [label.at[0] * s, label.at[1] * s];
+        // Note labels at the Graph paint's 12 px, idea labels at the mockup's 12.5 px.
+        let size = if label.serif {
+            (12.5 * s).max(11.)
+        } else {
+            (12. * s).max(11.)
+        };
+        if label.serif {
+            let color = (if label.bold {
+                c(Token::Ink)
+            } else {
+                c(Token::Ink2)
+            })
+            .opacity(t);
+            gs_serif_label(
+                window,
+                cx,
+                o,
+                p,
+                text,
+                size,
+                if label.bold { 600. } else { 400. },
+                color,
+                label.centre,
+            );
+        } else {
+            let color = (if label.bold {
+                c(Token::Ink)
+            } else {
+                c(Token::Ink2)
+            })
+            .opacity(t);
+            paint::text(
+                window,
+                cx,
+                o,
+                p,
+                text,
+                size,
+                if label.bold { 650. } else { 500. },
+                false,
+                color,
+                label.centre,
+                true,
+            );
+        }
+    }
+}
+
 /// A sample page's prose face and sizes from the active document theme (as the editor and
 /// Settings' sample draw them).
 fn prose_face() -> (SharedString, f32, f32) {
@@ -1236,11 +1693,13 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(div().relative().child(head).when(live, |d| d.child(close)));
-        // One arm per screen in SCREENS order; a new screen inserts its arm here.
+        // One arm per screen in SCREENS order; a new screen inserts its arm here. The AI
+        // step (spec screen 5) joins between the Graph arm and the appearance arm.
         col = match step {
             0 => col.child(self.gs_screen1(compact, live, window, cx)),
             1 => col.child(self.gs_screen2(live, window, cx)),
             2 => col.child(self.gs_screen3(compact, live, window, cx)),
+            3 => col.child(self.gs_graph(compact, live, window, cx)),
             _ => col.child(self.gs_screen4(compact, medium, live, window, cx)),
         };
         col.into_any_element()
@@ -1967,7 +2426,102 @@ impl Workspace {
         div().flex().flex_col().child(line).child(demo)
     }
 
-    /// Screen 4: Look, Page, Text size and Dim other paragraphs, picked by eye against one
+    /// The Graph screen (spec screen 4): notes and the ideas inside them, drawn
+    /// as points and lines in the writer's own words. A fixed sample in the
+    /// Graph's own styles: no layout engine runs and the library is not read.
+    /// The discs settle once on arrival at Playful (the §9 Graph settle in
+    /// miniature); at Off, Gentle and OS reduced motion the preview is drawn
+    /// settled on the first frame and asks for no frame. The canvas carries no
+    /// control: the second line says where the Graph lives.
+    fn gs_graph(
+        &self,
+        compact: bool,
+        live: bool,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Div {
+        let line_size = px(if compact { 15. } else { 16. });
+        let line1 = div()
+            .text_size(line_size)
+            .line_height(px(22.))
+            .text_color(c(Token::Ink2))
+            .mt(px(8.))
+            .child(tr(
+                "你的笔记和其中的想法，都用你自己的话画出来。",
+                "Your notes and their ideas, drawn in your own words.",
+            ));
+        let line2 = if compact {
+            div()
+                .text_size(line_size)
+                .line_height(px(22.))
+                .text_color(c(Token::Ink2))
+                .mt(px(2.))
+                .child(tr(
+                    "点按资料库中的 Graph 打开。",
+                    "Tap Graph in your library to open it.",
+                ))
+        } else if crate::shortcuts::show_hints() {
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .text_size(line_size)
+                .line_height(px(22.))
+                .text_color(c(Token::Ink2))
+                .mt(px(2.))
+                .child(tr(
+                    "在侧边栏的 Graph 行打开，或按",
+                    "Open it from the sidebar's Graph row, or",
+                ))
+                .child(mono_chip(
+                    crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
+                    false,
+                ))
+                .child(div().ml(px(-4.)).child(tr("。", ".")))
+        } else {
+            div()
+                .text_size(line_size)
+                .line_height(px(22.))
+                .text_color(c(Token::Ink2))
+                .mt(px(2.))
+                .child(tr(
+                    "在侧边栏的 Graph 行打开。",
+                    "Open it from the sidebar's Graph row.",
+                ))
+        };
+        let playful = crate::design::motion::playful();
+        let age_ms = self.getting_started.age().as_millis() as i64;
+        if live && playful && age_ms < 520 + 5 * 45 {
+            window.request_animation_frame();
+        }
+        let graph = canvas(
+            |_, _, _| {},
+            move |bounds, _state, window, cx| {
+                paint_gs_graph(bounds, compact, age_ms, playful, window, cx);
+            },
+        )
+        .w_full()
+        .h(px(if compact { 185. } else { 240. }));
+        let panel = div()
+            .when(live, |d| d.debug_selector(|| "gs-graph-canvas".into()))
+            .mt(px(24.))
+            .p(px(if compact { 12. } else { 24. }))
+            .bg(c(Token::Paper))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .rounded(px(10.))
+            .child(graph);
+        div()
+            .flex()
+            .flex_col()
+            .child(line1)
+            .child(line2)
+            .child(panel)
+    }
+
+    /// The appearance screen (step 4 until the AI step joins ahead of it): Look, Page, Text size and Dim other paragraphs, picked by eye against one
     /// sample page. Every control writes its Settings key at once.
     fn gs_screen4(
         &self,
@@ -2323,4 +2877,59 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
         a: a.a + (b.a - a.a) * t,
     }
     .into()
+}
+#[cfg(test)]
+mod gs_graph_tests {
+    use super::{GS_DESKTOP_NODES, GS_PHONE_NODES, gs_settle_pos};
+
+    /// Distances are in sample coordinates (scale 1): the settle's travel
+    /// from `t` 0 to its ring place stays within the spec's 8 px.
+    #[test]
+    fn getting_started_settle_travel_within_8px() {
+        for nodes in [GS_DESKTOP_NODES, GS_PHONE_NODES] {
+            let parent = nodes[0].p;
+            for n in nodes.iter() {
+                let a = gs_settle_pos(n, parent, 0.);
+                let b = gs_settle_pos(n, parent, 1.);
+                let d = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+                assert!(d <= 8., "settle travel {d} exceeds 8 px");
+                assert_eq!(b, n.p, "the settled place is the ring place");
+            }
+        }
+    }
+
+    /// The phone sample's labels, halo included, clear every disc: each
+    /// label's halo rect (a generous width at 12-12.5 px, half-height 9 px)
+    /// never covers a ring idea or its own disc. The English labelling is
+    /// the widest, so it bounds the other locales.
+    #[test]
+    fn getting_started_phone_label_halo_clears_the_ring_ideas() {
+        let half_w = |key: u8| -> f32 {
+            match key {
+                1 => 66.,
+                2 => 80.,
+                5 => 70.,
+                _ => 56.,
+            }
+        };
+        let hits =
+            |a: [f32; 4], b: [f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+        for (i, n) in GS_PHONE_NODES.iter().enumerate() {
+            let Some(label) = &n.label else { continue };
+            let hw = half_w(label.key);
+            let rect = [
+                label.at[0] - hw,
+                label.at[1] - 9.,
+                label.at[0] + hw,
+                label.at[1] + 9.,
+            ];
+            for (j, m) in GS_PHONE_NODES.iter().enumerate() {
+                let disc = [m.p[0] - m.r, m.p[1] - m.r, m.p[0] + m.r, m.p[1] + m.r];
+                assert!(
+                    !hits(rect, disc),
+                    "label of node {i} (halo {rect:?}) covers disc {j} ({disc:?})"
+                );
+            }
+        }
+    }
 }
