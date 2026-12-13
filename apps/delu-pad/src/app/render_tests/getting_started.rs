@@ -424,9 +424,21 @@ fn card_stays_inside_the_pane_at_1440_1024_and_390(cx: &mut TestAppContext) {
         card.bottom() <= px(844.) && card.origin.y >= px(0.),
         "{card:?}"
     );
+    // The action row is pinned: reachable at 844 and at a shorter 667 height without
+    // scrolling the sheet.
+    let next = cx.debug_bounds("gs-next").expect("Start writing");
+    assert!(
+        next.bottom() <= px(844.),
+        "the action row is inside the viewport at 844: {next:?}"
+    );
+    draw(cx, &ws, (390., 667.));
+    let next = cx.debug_bounds("gs-next").expect("Start writing");
+    assert!(
+        next.bottom() <= px(667.),
+        "the action row is inside the viewport at 667: {next:?}"
+    );
     let thumb = cx.debug_bounds("gs-thumb-feishu").expect("a page thumb");
     assert!(thumb.size.height >= px(48.), "thumbs are 48 px: {thumb:?}");
-    crate::design::motion::set_test_level(None);
 }
 
 #[gpui::test]
