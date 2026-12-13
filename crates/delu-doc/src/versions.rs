@@ -26,10 +26,12 @@ pub const PIN_KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// (`pinned_bytes`).
 pub const PINNED_BUDGET: u64 = 50 << 20;
 /// Throttle for pre-sync pins of one document (ms): the newest
-/// pre-sync pin is always kept, but an older one within this gap of
-/// the next newer kept pin collapses away, so a sync round-tripping
-/// every few seconds cannot mint a pinned copy per round (H2). The
-/// newest copy — the one a delete would lose — is never collapsed.
+/// pre-sync pin is always kept pinned, but an older one within this
+/// gap of the next newer kept pin is demoted — its pin file is
+/// removed and the copy lives on as an ordinary snapshot (R2-H1) —
+/// so a sync round-tripping every few seconds cannot mint a pinned
+/// copy per round (H2). The newest copy — the one a delete would
+/// lose — is never demoted.
 pub const PIN_MIN_GAP_MS: u64 = 60 * 60 * 1000;
 
 /// Why a snapshot is pinned against pruning. The pin is a small file
@@ -625,9 +627,11 @@ pub fn pinned_bytes(internal_dir: &Path) -> u64 {
 /// protected: any pin younger than [`PIN_KEEP_MS`] at `now_ms` (the
 /// stamp of the snapshot just taken), and the newest
 /// [`PinReason::PreSync`] pin beyond that. Older pre-sync pins within
-/// [`PIN_MIN_GAP_MS`] of the next newer kept one collapse (H2
-/// throttle). An expired pin drops like an ordinary snapshot, pin
-/// file and all.
+/// [`PIN_MIN_GAP_MS`] of the next newer kept one are demoted (H2
+/// throttle, R2-H1): only the pin file goes, so the copy becomes an
+/// ordinary snapshot under the plain/named limit, exactly as main
+/// kept these pre-images. An expired pin drops like an ordinary
+/// snapshot, pin file and all.
 fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32, now_ms: u64) {
     let keep = clamp_limit(limit) as usize;
     let dir = history_dir(internal_dir).join(id);
@@ -637,17 +641,33 @@ fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32, 
         let young = now_ms.saturating_sub(v.ms) < PIN_KEEP_MS;
         let kept = match pin_reason(&dir, &v.name) {
             Some(PinReason::PreSync) => {
-                // Throttle (H2): the newest pre-sync pin always stays;
-                // older ones stay only when young and at least
-                // PIN_MIN_GAP_MS older than the next newer kept pin.
-                let kept = match presync_kept_ms {
+                // Throttle (H2): the newest pre-sync pin always stays
+                // pinned. An older pin at least PIN_MIN_GAP_MS older
+                // than the next newer kept pin stays pinned too while
+                // young. Within the gap it is demoted (R2-H1): remove
+                // only the pin file and let the copy live on as an
+                // ordinary snapshot under the plain/named limit, as
+                // main kept these pre-images — never delete the copy
+                // for throttling alone. An expired pin still drops.
+                let pinned = match presync_kept_ms {
                     None => true,
                     Some(newer) => young && newer.saturating_sub(v.ms) >= PIN_MIN_GAP_MS,
                 };
-                if kept {
+                if pinned {
                     presync_kept_ms = Some(v.ms);
+                    true
+                } else if young {
+                    let _ = crate::vfs::remove_file(pin_path(&dir, &v.name));
+                    if label_path(&dir, &v.name).fs_is_file() {
+                        named += 1;
+                        named <= MAX_LIMIT as usize
+                    } else {
+                        plain += 1;
+                        plain <= keep
+                    }
+                } else {
+                    false
                 }
-                kept
             }
             Some(PinReason::Overwritten) => young,
             None if label_path(&dir, &v.name).fs_is_file() => {
@@ -1283,7 +1303,9 @@ mod tests {
     }
 
     #[test]
-    fn presync_pins_collapse_within_the_throttle_gap() {
+    fn presync_pins_demote_within_the_throttle_gap_but_keep_the_copy() {
+        // R2-H1: within the gap only the pin goes; the copy stays as
+        // an ordinary version, exactly as main kept these pre-images.
         let internal_dir = lib();
         let base = 1_700_000_000_000;
         let texts = |id: &str| -> Vec<String> {
@@ -1292,9 +1314,21 @@ mod tests {
                 .map(|v| read(&internal_dir, id, &v.name, false).unwrap())
                 .collect()
         };
+        let pinned_texts = |id: &str| -> Vec<String> {
+            list(&internal_dir, id, false)
+                .iter()
+                .filter(|v| {
+                    history_dir(&internal_dir)
+                        .join(id)
+                        .join(format!("{}.pin", v.name))
+                        .fs_is_file()
+                })
+                .map(|v| read(&internal_dir, id, &v.name, false).unwrap())
+                .collect()
+        };
         snapshot_presync(&internal_dir, "a", "md", b"round one", base, 20).unwrap();
-        // A second sync round ten minutes later: within the gap, the
-        // first pin collapses away (the newest copy is the protected one).
+        // A second sync round ten minutes later: within the gap the
+        // first copy is demoted to a plain version, not deleted.
         snapshot_presync(
             &internal_dir,
             "a",
@@ -1306,10 +1340,16 @@ mod tests {
         .unwrap();
         assert_eq!(
             texts("a"),
-            ["round two"],
-            "burst pins collapse to the newest"
+            ["round two", "round one"],
+            "the copy survives demotion"
         );
-        // Two hours later the gap has passed: this pin stays beside the last.
+        assert_eq!(
+            pinned_texts("a"),
+            ["round two"],
+            "only the newest stays pinned"
+        );
+        // Two hours on the gap has passed for round two; round one
+        // stays a plain version beside the two pins.
         snapshot_presync(
             &internal_dir,
             "a",
@@ -1319,7 +1359,27 @@ mod tests {
             20,
         )
         .unwrap();
-        assert_eq!(texts("a"), ["round three", "round two"]);
+        assert_eq!(texts("a"), ["round three", "round two", "round one"]);
+        assert_eq!(pinned_texts("a"), ["round three", "round two"]);
+        // Demoted copies still obey the ordinary per-note limit: at
+        // limit 1 a third burst pin pushes the oldest plain copy out.
+        snapshot_presync(&internal_dir, "b", "md", b"b one", base, 1).unwrap();
+        snapshot_presync(&internal_dir, "b", "md", b"b two", base + 10 * 60 * 1000, 1).unwrap();
+        snapshot_presync(
+            &internal_dir,
+            "b",
+            "md",
+            b"b three",
+            base + 20 * 60 * 1000,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            texts("b"),
+            ["b three", "b two"],
+            "the ordinary limit still applies"
+        );
+        assert_eq!(pinned_texts("b"), ["b three"]);
         crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
