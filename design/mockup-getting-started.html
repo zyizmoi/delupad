@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad — Getting started mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · macrostructure: product mockup board · tone: calm paper pad
+ * theme: Delu tokens (design-notes §3) · pre-emit critique: P5 H4 E5 S5 R5 V4
+ * Spec: docs/spec/specs/getting-started.md · four screens, kept deliberately few.
+ */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --well:oklch(95% 0.010 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
+  --focus:oklch(21% 0.012 70); --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --k-assume:oklch(66% 0.15 62); --k-assume-tint:oklch(94.5% 0.04 72); --k-assume-ink:oklch(41% 0.10 58);
+  --k-counter:oklch(56% 0.14 240);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
+  --focus:oklch(88% 0.16 108); --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --k-assume:oklch(78% 0.13 68); --k-assume-tint:oklch(28% 0.045 68); --k-assume-ink:oklch(87% 0.09 72);
+  --k-counter:oklch(74% 0.12 240);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+  --ease-out:cubic-bezier(0.16,1,0.3,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- board ---------- */
+.board{max-width:1240px;margin:0 auto;padding:var(--s7) var(--s5) var(--s8)}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s7);align-items:end;padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:56px;line-height:1;letter-spacing:-0.04em;overflow-wrap:anywhere;min-width:0}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .1em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:20px;line-height:1.45;color:var(--ink-2);max-width:44ch;margin-top:var(--s4)}
+.head-side{font-size:14px;color:var(--ink-2)}
+.head-side li{display:flex;justify-content:space-between;gap:var(--s4);padding:6px 0;border-top:1px solid var(--rule)}
+.head-side li:first-child{border-top:0}
+.board-tools{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s5);flex-wrap:wrap}
+.board-tools .hint{color:var(--ink-3);font-size:13px;font-family:var(--font-mono)}
+.shot{margin-top:var(--s8)}
+.shot>figcaption,.shot>h2row{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
+.shot h2{overflow-wrap:anywhere;min-width:0;font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot .cap{color:var(--ink-2);font-size:15px}
+.stage{min-width:0}
+
+/* ---------- app window (hero) ---------- */
+.win{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden;position:relative}
+.winbar{display:flex;align-items:center;gap:var(--s3);height:44px;padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2)}
+.winbar .dots{display:flex;gap:6px}
+.winbar .dots i{width:11px;height:11px;border-radius:50%;background:var(--ink-4);display:block}
+.winbar .crumb{font-size:13px;color:var(--ink-3);font-family:var(--font-mono)}
+.winbar .pear{margin-left:auto;background:var(--hl);color:var(--hl-ink);font-weight:650;font-size:12.5px;padding:5px 12px;border-radius:var(--r-sm);border:1px solid var(--hl-edge)}
+.winbody{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:560px;position:relative}
+.side{background:var(--paper-2);border-right:1px solid var(--rule);padding:var(--s4) var(--s3);font-size:13px;color:var(--ink-2)}
+.side .lib{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-bottom:var(--s3)}
+.side li{padding:5px 8px;border-radius:var(--r-sm)}
+.side li.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.page{background:var(--paper);padding:var(--s6) var(--s7);font-family:var(--font-prose);font-size:19px;line-height:1.55;color:var(--ink)}
+.page h3{font-family:var(--font-ui);font-size:26px;font-weight:750;letter-spacing:-0.02em;margin-bottom:var(--s4)}
+.page p{margin:0 0 var(--s4);max-width:52ch}
+.page .u-assume{text-decoration:underline dashed var(--k-assume) 2px;text-underline-offset:5px}
+.page .hl{background:var(--hl-mark);border-radius:3px;padding:0 2px}
+.caret{display:inline-block;width:2px;height:1em;background:var(--ink);vertical-align:-2px;margin-left:1px}
+.scrim{position:absolute;inset:0;background:var(--scrim)}
+.reopen{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-pill);padding:10px 18px;font-weight:650;box-shadow:var(--shadow-pop);display:none}
+.win.closed .gscard{display:none}
+.win.closed .reopen{display:block}
+.win.closed .scrim{display:none}
+
+/* ---------- getting started card ---------- */
+.gscard{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(760px,calc(100% - 32px));max-height:calc(100% - 32px);overflow-y:auto;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-lg);box-shadow:var(--shadow-pop);padding:var(--s6)}
+.gscard .x{position:absolute;top:12px;right:12px;width:36px;height:36px;border-radius:var(--r-sm);display:grid;place-items:center;color:var(--ink-3)}
+.gscard .x:hover{background:var(--paper-3);color:var(--ink)}
+.gstep{display:none}
+.gstep.on{display:block;animation:arrive 240ms var(--ease-out)}
+@keyframes arrive{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.gstep.on{animation:none}}
+.gs-eyebrow{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-bottom:var(--s3)}
+.gs-title{font-size:30px;font-weight:750;letter-spacing:-0.025em;line-height:1.12;overflow-wrap:anywhere;min-width:0}
+.gs-line{color:var(--ink-2);font-size:16px;margin-top:var(--s2);max-width:46ch}
+.gs-foot{display:flex;align-items:center;gap:var(--s3);margin-top:var(--s6);flex-wrap:wrap}
+.dots-step{display:flex;gap:6px;margin-right:auto}
+.dots-step i{width:8px;height:8px;border-radius:50%;background:var(--rule-2);display:block}
+.dots-step i.on{background:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 16px;border-radius:var(--r-sm);font-weight:650;font-size:13.5px;border:1px solid transparent}
+.btn-primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn-outline{border-color:var(--rule-2);color:var(--ink);background:var(--raised)}
+.btn-ghost{color:var(--ink-3)}
+.btn-ghost:hover{color:var(--ink);background:var(--paper-3)}
+.btn-pear{background:var(--hl);color:var(--hl-ink);border-color:var(--hl-edge)}
+.seg{display:inline-flex;background:var(--paper-3);border-radius:var(--r-md);padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{padding:6px 12px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink-2);min-height:32px}
+.seg button.on{background:var(--raised);color:var(--ink);box-shadow:var(--shadow-note);border:1px solid var(--rule-2)}
+.switch{width:46px;height:28px;border-radius:var(--r-pill);background:var(--paper-3);border:1px solid var(--rule-3);position:relative;flex:none;transition:background 160ms}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-2);transition:transform 160ms var(--ease-out)}
+.switch.on{background:var(--ink)}
+.switch.on::after{transform:translateX(18px);background:var(--paper)}
+.chip-mono{font-family:var(--font-mono);font-size:11px;background:var(--paper-3);border:1px solid var(--rule);border-radius:var(--r-sm);padding:3px 8px;color:var(--ink-2)}
+
+/* welcome + tutorial previews */
+.welcome-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s6);align-items:center;margin-top:var(--s5)}
+.mark-wrap{display:grid;place-items:center;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s6) var(--s4)}
+.mark-wrap svg{width:120px;height:120px;color:var(--ink)}
+.mini-page{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s5);font-family:var(--font-prose);font-size:17px;line-height:1.55;position:relative}
+.mini-page p{margin:0 0 var(--s3)}
+.mini-page p:last-child{margin-bottom:0}
+.lines i{display:block;height:9px;border-radius:var(--r-pill);background:var(--paper-3);margin:0 0 10px}
+.lines i:nth-child(2){width:82%}.lines i:nth-child(3){width:64%}
+.u-assume{text-decoration:underline dashed var(--k-assume) 2px;text-underline-offset:4px}
+.u-counter{text-decoration:underline solid var(--k-counter) 2px;text-underline-offset:4px}
+.hl-mark{background:var(--hl-mark);border-radius:3px;padding:0 3px}
+.try-row{display:flex;gap:var(--s2);margin-top:var(--s3);flex-wrap:wrap;align-items:center}
+.winbody{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:680px;position:relative}
+.try-chip.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.demo-menu{margin-top:var(--s3);border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--raised);box-shadow:var(--shadow-pop);padding:6px;display:none;max-width:240px}
+.demo-menu.show{display:block}
+.demo-menu li{display:flex;gap:var(--s3);align-items:center;padding:6px 8px;border-radius:var(--r-sm);font-size:13px;font-family:var(--font-ui)}
+.demo-menu li.on{background:var(--paper-3);font-weight:650}
+.demo-menu .tile{font-family:var(--font-ui);font-weight:700;font-size:11px;border:1px solid var(--rule-2);border-radius:4px;width:24px;height:22px;display:grid;place-items:center;flex:none}
+.demo-heading{display:none;font-family:var(--font-ui);font-weight:750;font-size:22px;letter-spacing:-0.02em;margin:0 0 var(--s3)}
+.demo-heading.show{display:block}
+.filechip{margin-top:var(--s4)}
+.margin-demo{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:var(--s5);margin-top:var(--s5);align-items:start}
+.mnote{background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-note);padding:var(--s4);font-size:13.5px}
+.mnote .kind{font-size:12px;font-weight:650;color:var(--k-assume-ink);margin-bottom:6px}
+.mnote .q{font-weight:650;margin-bottom:6px}
+.mnote .body{color:var(--ink-2)}
+.mnote .acts{display:flex;gap:6px;margin-top:var(--s3);flex-wrap:wrap}
+.mnote .acts button{font-size:12px;font-weight:650;border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:5px 10px;background:var(--raised);min-height:32px}
+.mnote.accepted .acts button:first-child{background:var(--ink);color:var(--paper)}
+.mnote.accepted .body,.mnote.accepted .q{color:var(--ink-3)}
+.mnote.accepted .body::after{content:" · Fair point";font-weight:650;color:var(--ink)}
+
+/* appearance screen */
+.appr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s6);margin-top:var(--s5);align-items:start}
+.appr-groups{display:grid;gap:var(--s5)}
+.group label,.group .glabel{display:block;font-size:13px;font-weight:650;margin-bottom:var(--s2)}
+.group .sub{font-size:12px;color:var(--ink-3);font-weight:400}
+.thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s2)}
+.thumb{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--raised);padding:6px;text-align:left;min-height:48px}
+.thumb.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.thumb .tp{border-radius:4px;padding:8px 7px 6px;min-height:44px}
+.thumb .tname{display:block;font-size:11px;font-weight:650;margin-top:5px;text-align:center;overflow-wrap:anywhere}
+.tp i{display:block;height:5px;border-radius:var(--r-pill);background:currentColor;opacity:.55;margin:0 0 5px}
+.tp i:nth-child(2){width:78%}.tp i:nth-child(3){width:58%}
+.tp-delu{background:var(--paper);color:var(--ink);font-family:var(--font-prose)}
+.tp-craft{background:var(--raised);color:oklch(24% 0.06 240);font-family:var(--font-ui)}
+.tp-notion{background:oklch(97% 0.004 85);color:oklch(30% 0.01 85);font-family:var(--font-ui)}
+.tp-obsidian{background:var(--paper);color:oklch(40% 0.09 280);font-family:var(--font-ui)}
+.fog-row{display:flex;align-items:center;justify-content:space-between;gap:var(--s4)}
+.ppage{--pp-bg:var(--paper);--pp-ink:var(--ink);--pp-ink2:var(--ink-2);--pp-acc:var(--ink);--pp-font:var(--font-prose);--pp-size:18px;background:var(--pp-bg);color:var(--pp-ink);border:1px solid var(--rule-2);border-radius:var(--r-md);padding:var(--s5);font-family:var(--pp-font);font-size:var(--pp-size);line-height:1.55;transition:background 160ms,color 160ms}
+.ppage h4{font-family:var(--font-ui);font-size:1.15em;font-weight:750;letter-spacing:-0.02em;margin:0 0 var(--s3);color:var(--pp-acc)}
+.ppage p{margin:0 0 var(--s3);color:var(--pp-ink2);transition:opacity 160ms}
+.ppage p.cur{color:var(--pp-ink)}
+.ppage.fog-on p:not(.cur){opacity:.54}
+.ppage[data-page="craft"]{--pp-font:var(--font-ui);--pp-acc:oklch(28% 0.10 240);--pp-ink2:oklch(35% 0.03 240)}
+.ppage[data-page="notion"]{--pp-font:var(--font-ui);--pp-acc:oklch(25% 0.01 85);--pp-ink2:oklch(35% 0.01 85);font-size:calc(var(--pp-size) - 2px)}
+.ppage[data-page="obsidian"]{--pp-font:var(--font-ui);--pp-acc:oklch(38% 0.10 280);--pp-ink2:var(--ink-2)}
+.ppage[data-page="obsidian"] h4{font-size:1.35em}
+.ppage.sz-small{--pp-size:15.5px}
+.ppage.sz-large{--pp-size:21.5px}
+.look-dark .ppage{--pp-bg:oklch(18.5% 0.008 80);--pp-ink:oklch(93% 0.008 85);--pp-ink2:oklch(78% 0.008 85);--pp-acc:oklch(93% 0.008 85)}
+.look-dark .ppage[data-page="craft"]{--pp-acc:oklch(78% 0.08 240)}
+.look-dark .ppage[data-page="obsidian"]{--pp-acc:oklch(75% 0.07 280)}
+.ppage-cap{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:var(--s2)}
+
+/* ---------- static strips ---------- */
+.grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s6)}
+.grid4>div{display:flex;flex-direction:column}
+.grid4 .mini-stage{flex:1}
+.figcap{display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline;margin-bottom:var(--s3)}
+.figcap h3{font-size:17px;font-weight:700;letter-spacing:-0.01em}
+.figcap span{font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.mini-stage{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);overflow:hidden;position:relative;min-height:380px;padding:var(--s5) var(--s4)}
+.mini-stage .ghost{font-family:var(--font-prose);font-size:16px;line-height:1.6;color:var(--ink-3);opacity:.7}
+.mini-stage .ghost h4{font-family:var(--font-ui);color:var(--ink-2);font-size:20px;margin:0 0 var(--s3)}
+.gs-mini{position:relative;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-pop);padding:var(--s5);margin-top:calc(-1 * var(--s6))}
+.gs-mini .gs-title{font-size:21px}
+.gs-mini .gs-line{font-size:14px}
+.gs-mini .gs-foot{margin-top:var(--s4)}
+.gs-mini .btn{min-height:32px}
+.gs-mini .mini-page{padding:var(--s4);font-size:15px;margin-top:var(--s4)}
+.gs-mini .mnote{margin-top:var(--s4)}
+.gs-mini .appr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s4)}
+.gs-mini .ppage{padding:var(--s4);--pp-size:15px}
+.gs-mini .thumbs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.gs-mini .seg button{padding:5px 9px;font-size:12px}
+.phones{display:flex;gap:var(--s6);flex-wrap:wrap;align-items:flex-start}
+.phone{width:min(390px,100%);flex:none}
+.phone-frame{border:1px solid var(--rule-2);border-radius:28px;background:var(--paper);overflow:hidden;box-shadow:var(--shadow-note)}
+.phone-bar{height:48px;display:flex;align-items:center;gap:var(--s3);padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2);font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.phone-body{background:var(--paper);padding:var(--s4);min-height:250px;position:relative}
+.phone-body .ghost{font-family:var(--font-prose);color:var(--ink-3);font-size:16px;line-height:1.6}
+.phone .gs-mini{margin-top:calc(-1 * var(--s7));border-radius:22px 22px 0 0;border-bottom:0;padding:var(--s4)}
+.phone .gs-mini::before{content:"";display:block;width:36px;height:4px;border-radius:var(--r-pill);background:var(--rule-2);margin:0 auto var(--s3)}
+.phone .appr{grid-template-columns:minmax(0,1fr)}
+.phone .welcome-grid,.phone .margin-demo{grid-template-columns:minmax(0,1fr)}
+.phone .btn{min-height:44px}
+.phone .gs-foot{gap:var(--s2)}
+.phone .seg button{min-height:44px}
+.phone .thumb{min-height:48px}
+.phone .switch{width:52px;height:32px}
+.phone .switch::after{width:26px;height:26px}
+.phone .switch.on::after{transform:translateX(20px)}
+.foot-note{margin-top:var(--s7);border-top:1px solid var(--rule-2);padding-top:var(--s5);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s6);color:var(--ink-2);font-size:14px}
+.foot-note h3{color:var(--ink);font-size:16px;margin-bottom:var(--s2)}
+.foot-note li{padding:3px 0}
+.foot-note li::before{content:"· ";color:var(--ink-3)}
+.foot-note a{color:var(--ink);text-underline-offset:3px}
+
+@media (max-width:900px){
+  .board{padding:var(--s6) var(--s4) var(--s7)}
+  .board-head{grid-template-columns:minmax(0,1fr)}
+  .wordmark{font-size:42px}
+  .shot>figcaption{grid-template-columns:minmax(0,1fr)}
+  .grid4{grid-template-columns:minmax(0,1fr)}
+  .winbody{grid-template-columns:minmax(0,1fr);min-height:720px}
+  .side{display:none}
+  .page{padding:var(--s5) var(--s4)}
+  .gscard{padding:var(--s5) var(--s4)}
+  .welcome-grid,.margin-demo,.appr{grid-template-columns:minmax(0,1fr)}
+  .foot-note{grid-template-columns:minmax(0,1fr)}
+  .gs-mini .appr{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){
+  .gstep.on{animation:none}
+  .switch,.switch::after,.ppage p{transition:none}
+}
+</style>
+</head>
+<body>
+<div class="board">
+
+  <header class="board-head">
+    <div>
+      <h1 class="wordmark">Getting<br><mark>started</mark></h1>
+      <p class="lede">Four screens. Write first, meet the reader, then make the page yours — fog included. Everything here works live.</p>
+      <div class="board-tools">
+        <div class="seg" role="group" aria-label="Board theme">
+          <button type="button" data-board-theme="light" class="on">Light</button>
+          <button type="button" data-board-theme="dark">Dark</button>
+        </div>
+        <span class="hint">?theme=dark works too</span>
+      </div>
+    </div>
+    <ul class="head-side">
+      <li><span>Screens kept</span><strong>4</strong></li>
+      <li><span>Instructional copy</span><strong>40 words</strong></li>
+      <li><span>AI calls</span><strong>0</strong></li>
+      <li><span>Appearance groups</span><strong>Look · Page · Text size · Fog</strong></li>
+    </ul>
+  </header>
+
+  <!-- ============ HERO: live flow ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Try it</h2>
+      <p class="cap">Walk the pop-up. The chips, the margin card and every appearance control move the sample page they sit beside.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win" id="heroWin">
+        <div class="winbar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="crumb">Library / Start here</span>
+          <span class="pear">Check me</span>
+        </div>
+        <div class="winbody">
+          <div class="side">
+            <p class="lib">~/notes</p>
+            <ul><li class="on">Start here</li><li>Delu in the margin</li><li>Markdown basics</li><li>Your files</li></ul>
+          </div>
+          <div class="page">
+            <h3>Start here</h3>
+            <p>Type in this note, or press <span class="chip-mono">/</span> for the block menu.</p>
+            <p>The park is <span class="hl">yours to highlight</span>; Delu only <span class="u-assume">underlines what it questions</span>.<span class="caret" aria-hidden="true"></span></p>
+            <p>Open [[Delu in the margin]] to meet the reader.</p>
+          </div>
+          <div class="scrim"></div>
+
+          <button type="button" class="reopen" id="reopenBtn">Getting started</button>
+
+          <section class="gscard" id="heroCard" aria-label="Getting started">
+            <button type="button" class="x" data-close aria-label="Close, Not now">
+              <svg class="i" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg>
+            </button>
+
+            <!-- 1 Welcome -->
+            <div class="gstep on" data-step="1">
+              <p class="gs-eyebrow">1 of 4</p>
+              <h3 class="gs-title">Getting started</h3>
+              <p class="gs-line">Write first. Delu reads along.</p>
+              <div class="welcome-grid">
+                <div class="mark-wrap" aria-hidden="true">
+                  <svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/><circle cx="60" cy="70" r="4" fill="currentColor" stroke="none"/>
+                  </svg>
+                </div>
+                <div class="mini-page" aria-hidden="true">
+                  <p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p>
+                  <p>The samples are small, but they are data.</p>
+                </div>
+              </div>
+              <div class="gs-foot">
+                <span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span>
+                <button type="button" class="btn btn-ghost" data-close>Not now</button>
+                <button type="button" class="btn btn-primary" data-next>Begin</button>
+              </div>
+            </div>
+
+            <!-- 2 Write -->
+            <div class="gstep" data-step="2">
+              <p class="gs-eyebrow">2 of 4</p>
+              <h3 class="gs-title">This page is yours</h3>
+              <p class="gs-line"><span class="chip-mono">#</span> makes a heading. <span class="chip-mono">/</span> makes a block.</p>
+              <div class="mini-page">
+                <p class="demo-heading" id="demoHeading">A heading, from one key</p>
+                <p>Type here. The page keeps up<span class="caret" aria-hidden="true"></span></p>
+                <p>Press a chip — nothing here touches your notes.</p>
+                <ul class="demo-menu" id="demoMenu">
+                  <li class="on"><span class="tile">T</span> Text</li>
+                  <li><span class="tile">H1</span> Heading</li>
+                  <li><span class="tile">•</span> Bulleted list</li>
+                  <li><span class="tile">☐</span> To-do</li>
+                </ul>
+                <div class="try-row">
+                  <button type="button" class="try-chip" data-demo="heading" aria-pressed="false"># heading</button>
+                  <button type="button" class="try-chip" data-demo="menu" aria-pressed="false">/ block menu</button>
+                </div>
+                <p class="filechip"><span class="chip-mono">first-note.md</span></p>
+              </div>
+              <div class="gs-foot">
+                <span class="dots-step"><i></i><i class="on"></i><i></i><i></i></span>
+                <button type="button" class="btn btn-ghost" data-close>Not now</button>
+                <button type="button" class="btn btn-outline" data-back>Back</button>
+                <button type="button" class="btn btn-primary" data-next>Continue</button>
+              </div>
+            </div>
+
+            <!-- 3 Delu asks -->
+            <div class="gstep" data-step="3">
+              <p class="gs-eyebrow">3 of 4</p>
+              <h3 class="gs-title">Delu asks in the margin</h3>
+              <p class="gs-line">It never writes your words.</p>
+              <div class="margin-demo">
+                <div class="mini-page">
+                  <p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span> — <span class="u-assume">if demand alone carries the cost</span>.</p>
+                  <p>Your fill is pear. Delu's mark is only a line.</p>
+                  <div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div>
+                </div>
+                <div class="mnote" id="heroNote">
+                  <p class="kind">Unstated assumption</p>
+                  <p class="q">Who carries the cost?</p>
+                  <p class="body">This holds only if the developer carries the whole cost of building beyond the mandate. Are you also arguing that kerb parking should be priced?</p>
+                  <div class="acts">
+                    <button type="button" id="fairBtn">Fair point</button>
+                    <button type="button">Dismiss</button>
+                    <button type="button">Argue back</button>
+                  </div>
+                </div>
+              </div>
+              <div class="gs-foot">
+                <span class="dots-step"><i></i><i></i><i class="on"></i><i></i></span>
+                <button type="button" class="btn btn-ghost" data-close>Not now</button>
+                <button type="button" class="btn btn-outline" data-back>Back</button>
+                <button type="button" class="btn btn-primary" data-next>Continue</button>
+              </div>
+            </div>
+
+            <!-- 4 Make it yours -->
+            <div class="gstep" data-step="4">
+              <p class="gs-eyebrow">4 of 4</p>
+              <h3 class="gs-title">Make it yours</h3>
+              <p class="gs-line">Tried here, kept everywhere. Settings keeps every choice.</p>
+              <div class="appr">
+                <div class="appr-groups">
+                  <div class="group">
+                    <span class="glabel">Look</span>
+                    <div class="seg" data-look-seg role="group" aria-label="Look">
+                      <button type="button" class="on" data-look="system">System</button>
+                      <button type="button" data-look="light">Light</button>
+                      <button type="button" data-look="dark">Dark</button>
+                    </div>
+                  </div>
+                  <div class="group">
+                    <span class="glabel">Page</span>
+                    <div class="thumbs" data-page-thumbs>
+                      <button type="button" class="thumb on" data-page="delu"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></button>
+                      <button type="button" class="thumb" data-page="craft"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></button>
+                      <button type="button" class="thumb" data-page="notion"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></button>
+                      <button type="button" class="thumb" data-page="obsidian"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></button>
+                    </div>
+                  </div>
+                  <div class="group">
+                    <span class="glabel">Text size</span>
+                    <div class="seg" data-size-seg role="group" aria-label="Text size">
+                      <button type="button" data-size="sz-small">Small</button>
+                      <button type="button" class="on" data-size="">Default</button>
+                      <button type="button" data-size="sz-large">Large</button>
+                    </div>
+                  </div>
+                  <div class="group fog-row">
+                    <span class="glabel" style="margin:0">Dim other paragraphs</span>
+                    <button type="button" class="switch on" id="fogSwitch" role="switch" aria-checked="true" aria-label="Dim other paragraphs"></button>
+                  </div>
+                </div>
+                <div id="heroSampleWrap">
+                  <div class="ppage fog-on" id="heroSample" data-page="delu">
+                    <h4>Notes on the rebuild</h4>
+                    <p>The river path turns toward the water before the bridge.</p>
+                    <p class="cur">Fog lifts here because this is the paragraph being written — the rest recedes.</p>
+                    <p>The mill reopened in spring, smaller than anyone remembered.</p>
+                  </div>
+                  <p class="ppage-cap" id="heroCap">document theme Delu · text size default · fog on</p>
+                </div>
+              </div>
+              <div class="gs-foot">
+                <span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span>
+                <button type="button" class="btn btn-ghost" data-close>Not now</button>
+                <button type="button" class="btn btn-outline" data-back>Back</button>
+                <button type="button" class="btn btn-primary" data-close>Start writing</button>
+              </div>
+            </div>
+
+          </section>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- ============ DESKTOP STRIP ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>All four, desktop</h2>
+      <p class="cap">One centred pop-up over the working window. Screen 4 puts the controls beside the page they change.</p>
+    </figcaption>
+    <div class="grid4">
+
+      <div>
+        <div class="figcap"><h3>1 · Welcome</h3><span>desktop</span></div>
+        <div class="mini-stage" aria-hidden="true">
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="gs-mini">
+            <p class="gs-eyebrow">1 of 4</p>
+            <h3 class="gs-title">Getting started</h3>
+            <p class="gs-line">Write first. Delu reads along.</p>
+            <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
+            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>2 · Write</h3><span>desktop</span></div>
+        <div class="mini-stage" aria-hidden="true">
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="gs-mini">
+            <p class="gs-eyebrow">2 of 4</p>
+            <h3 class="gs-title">This page is yours</h3>
+            <p class="gs-line"><span class="chip-mono">#</span> makes a heading. <span class="chip-mono">/</span> makes a block.</p>
+            <div class="mini-page">
+              <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
+              <p>Type here. The page keeps up</p>
+              <ul class="demo-menu show" style="display:block">
+                <li class="on"><span class="tile">T</span> Text</li>
+                <li><span class="tile">H1</span> Heading</li>
+                <li><span class="tile">☐</span> To-do</li>
+              </ul>
+              <p class="filechip"><span class="chip-mono">first-note.md</span></p>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>3 · Delu asks</h3><span>desktop</span></div>
+        <div class="mini-stage" aria-hidden="true">
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="gs-mini">
+            <p class="gs-eyebrow">3 of 4</p>
+            <h3 class="gs-title">Delu asks in the margin</h3>
+            <p class="gs-line">It never writes your words.</p>
+            <div class="margin-demo" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
+              <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span> — <span class="u-assume">if demand alone carries the cost</span>.</p></div>
+              <div class="mnote">
+                <p class="kind">Unstated assumption</p>
+                <p class="q">Who carries the cost?</p>
+                <p class="body">This holds only if the developer carries the whole cost.</p>
+                <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button></div>
+              </div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>4 · Make it yours</h3><span>desktop · fog on</span></div>
+        <div class="mini-stage" aria-hidden="true">
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="gs-mini">
+            <p class="gs-eyebrow">4 of 4</p>
+            <h3 class="gs-title">Make it yours</h3>
+            <p class="gs-line">Tried here, kept everywhere. Settings keeps every choice.</p>
+            <div class="appr">
+              <div class="appr-groups" style="gap:var(--s4)">
+                <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
+                <div class="group"><span class="glabel">Page</span>
+                  <div class="thumbs">
+                    <span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span>
+                    <span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span>
+                    <span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span>
+                    <span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span>
+                  </div>
+                </div>
+                <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
+                <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
+              </div>
+              <div>
+                <div class="ppage fog-on" data-page="delu">
+                  <h4>Notes on the rebuild</h4>
+                  <p>The river path turns toward the water before the bridge.</p>
+                  <p class="cur">Fog lifts here — this paragraph is being written.</p>
+                  <p>The mill reopened in spring, smaller than remembered.</p>
+                </div>
+                <p class="ppage-cap">document theme Delu · text size default · fog on</p>
+              </div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </figure>
+
+  <!-- ============ PHONE STRIP ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>All four, phone</h2>
+      <p class="cap">The same flow as a bottom sheet at 390 px. Controls stack under the sample; targets grow to 48 px.</p>
+    </figcaption>
+    <div class="phones">
+
+      <div class="phone">
+        <div class="figcap"><h3>1 · Welcome</h3><span>390</span></div>
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="gs-mini">
+            <h3 class="gs-title">Getting started</h3>
+            <p class="gs-line">Write first. Delu reads along.</p>
+            <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
+            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone">
+        <div class="figcap"><h3>2 · Write</h3><span>390</span></div>
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="gs-mini">
+            <h3 class="gs-title">This page is yours</h3>
+            <p class="gs-line"><span class="chip-mono">#</span> makes a heading. <span class="chip-mono">+</span> makes a block.</p>
+            <div class="mini-page">
+              <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
+              <p>Type here. The page keeps up</p>
+              <p class="filechip"><span class="chip-mono">first-note.md</span></p>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone">
+        <div class="figcap"><h3>3 · Delu asks</h3><span>390</span></div>
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="gs-mini">
+            <h3 class="gs-title">Delu asks in the margin</h3>
+            <p class="gs-line">It never writes your words.</p>
+            <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span> — <span class="u-assume">if demand alone carries the cost</span>.</p></div>
+            <div class="mnote">
+              <p class="kind">Unstated assumption</p>
+              <p class="q">Who carries the cost?</p>
+              <p class="body">This holds only if the developer carries the whole cost.</p>
+              <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone">
+        <div class="figcap"><h3>4 · Make it yours</h3><span>390 · fog on</span></div>
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="gs-mini">
+            <h3 class="gs-title">Make it yours</h3>
+            <p class="gs-line">Tried here, kept everywhere. Settings keeps every choice.</p>
+            <div class="appr">
+              <div>
+                <div class="ppage fog-on" data-page="delu">
+                  <h4>Notes on the rebuild</h4>
+                  <p>The river path turns toward the water before the bridge.</p>
+                  <p class="cur">Fog lifts here — this paragraph is being written.</p>
+                  <p>The mill reopened in spring, smaller than remembered.</p>
+                </div>
+                <p class="ppage-cap">document theme Delu · text size default · fog on</p>
+              </div>
+              <div class="appr-groups" style="gap:var(--s4)">
+                <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
+                <div class="group"><span class="glabel">Page</span>
+                  <div class="thumbs">
+                    <span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span>
+                    <span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span>
+                    <span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span>
+                    <span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span>
+                  </div>
+                </div>
+                <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
+                <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
+              </div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </figure>
+
+  <footer class="foot-note">
+    <div>
+      <h3>Kept</h3>
+      <ul>
+        <li>Write — blocks, `#` and `/`</li>
+        <li>Delu asks, never writes</li>
+        <li>Look, Page, Text size, Dim other paragraphs</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Cut, deliberately</h3>
+      <ul>
+        <li>Links, search, Graph, shortcuts list — taught in place later</li>
+        <li>Font pickers, Paper mode, Motion levels, width, theme CSS</li>
+        <li>Provider, key, sync and voice — their own moments own them</li>
+      </ul>
+      <p style="margin-top:var(--s3)"><a href="../docs/spec/specs/getting-started.md">docs/spec/specs/getting-started.md</a></p>
+    </div>
+  </footer>
+
+</div>
+<script>
+(function(){
+  var root=document.documentElement;
+  function setBoard(t){
+    root.setAttribute("data-theme",t);
+    document.querySelectorAll("[data-board-theme]").forEach(function(b){
+      b.classList.toggle("on", b.getAttribute("data-board-theme")===t);
+    });
+    applyLook(currentLook);
+  }
+  document.querySelectorAll("[data-board-theme]").forEach(function(b){
+    b.addEventListener("click",function(){ setBoard(b.getAttribute("data-board-theme")); });
+  });
+  var q=new URLSearchParams(location.search);
+  if(q.get("theme")==="dark") setBoard("dark");
+
+  /* hero pop-up steps */
+  var win=document.getElementById("heroWin");
+  var steps=Array.prototype.slice.call(document.querySelectorAll("#heroCard .gstep"));
+  function show(n){
+    steps.forEach(function(s){ s.classList.toggle("on", +s.getAttribute("data-step")===n); });
+    win.classList.remove("closed");
+    var on=document.querySelector("#heroCard .gstep.on .btn-primary");
+    if(on) on.focus({preventScroll:true});
+  }
+  document.querySelectorAll("[data-next]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var cur=document.querySelector("#heroCard .gstep.on");
+      show(Math.min(4, +cur.getAttribute("data-step")+1));
+    });
+  });
+  document.querySelectorAll("[data-back]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var cur=document.querySelector("#heroCard .gstep.on");
+      show(Math.max(1, +cur.getAttribute("data-step")-1));
+    });
+  });
+  document.querySelectorAll("[data-close]").forEach(function(b){
+    b.addEventListener("click",function(){ win.classList.add("closed"); });
+  });
+  document.getElementById("reopenBtn").addEventListener("click",function(){ show(1); });
+  document.addEventListener("keydown",function(e){
+    if(e.key!=="Escape"||win.classList.contains("closed")) return;
+    win.classList.add("closed");
+  });
+
+  /* screen 2 chips */
+  document.querySelectorAll("[data-demo]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var on=b.classList.toggle("on");
+      b.setAttribute("aria-pressed", on?"true":"false");
+      if(b.getAttribute("data-demo")==="heading") document.getElementById("demoHeading").classList.toggle("show",on);
+      if(b.getAttribute("data-demo")==="menu") document.getElementById("demoMenu").classList.toggle("show",on);
+    });
+  });
+
+  /* screen 3 Fair point */
+  var note=document.getElementById("heroNote"), fair=document.getElementById("fairBtn");
+  fair.addEventListener("click",function(){ note.classList.toggle("accepted"); });
+
+  /* screen 4 appearance */
+  var sample=document.getElementById("heroSample"), cap=document.getElementById("heroCap"), wrap=document.getElementById("heroSampleWrap");
+  var state={page:"Delu",size:"default",fog:true};
+  function caption(){
+    cap.textContent="document theme "+state.page+" · text size "+state.size+" · fog "+(state.fog?"on":"off");
+  }
+  var currentLook="system";
+  function applyLook(v){
+    currentLook=v;
+    var dark = v==="dark" || (v==="system" && root.getAttribute("data-theme")==="dark");
+    wrap.classList.toggle("look-dark",dark);
+    wrap.parentNode.classList.toggle("look-dark",dark);
+  }
+  document.querySelectorAll("[data-look-seg] button").forEach(function(b){
+    b.addEventListener("click",function(){
+      document.querySelectorAll("[data-look-seg] button").forEach(function(x){x.classList.toggle("on",x===b);});
+      applyLook(b.getAttribute("data-look"));
+    });
+  });
+  document.querySelectorAll("[data-page-thumbs] .thumb").forEach(function(b){
+    b.addEventListener("click",function(){
+      document.querySelectorAll("[data-page-thumbs] .thumb").forEach(function(x){x.classList.toggle("on",x===b);});
+      var p=b.getAttribute("data-page");
+      sample.setAttribute("data-page",p);
+      state.page=b.querySelector(".tname").textContent;
+      caption();
+    });
+  });
+  document.querySelectorAll("[data-size-seg] button").forEach(function(b){
+    b.addEventListener("click",function(){
+      document.querySelectorAll("[data-size-seg] button").forEach(function(x){x.classList.toggle("on",x===b);});
+      sample.classList.remove("sz-small","sz-large");
+      var s=b.getAttribute("data-size");
+      if(s) sample.classList.add(s);
+      state.size=b.textContent.toLowerCase();
+      caption();
+    });
+  });
+  var fog=document.getElementById("fogSwitch");
+  fog.addEventListener("click",function(){
+    var on=fog.classList.toggle("on");
+    fog.setAttribute("aria-checked", on?"true":"false");
+    sample.classList.toggle("fog-on",on);
+    state.fog=on; caption();
+  });
+  caption();
+})();
+</script>
+</body>
+</html>
