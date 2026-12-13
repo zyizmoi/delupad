@@ -3771,17 +3771,32 @@ impl Workspace {
         };
         install(self, cx);
         for peer in Self::other_workspaces(cx) {
-            // A peer still typing on this file keeps its text: its next save
-            // refuses against the new baseline and merges then (H1).
+            // F2 (H1 review): install in every peer showing this file, typing
+            // or not. The save baseline is per library, not per window:
+            // after a merge it is the merged text, so a peer left holding its
+            // pre-merge text would pass the H1 check on its next save and
+            // write over the merge. Mirrored windows hold the same text the
+            // merge was made from; anything divergent in a typing peer is
+            // kept as a version first, so nothing typed is lost either way.
             let show = {
                 let w = peer.read(cx);
-                !w.unsaved
-                    && w.current
-                        .as_deref()
-                        .is_some_and(|c| self.store.same_file(c, id))
+                w.current
+                    .as_deref()
+                    .is_some_and(|c| self.store.same_file(c, id))
             };
             if show {
-                peer.update(cx, install);
+                peer.update(cx, |w, cx| {
+                    if w.unsaved
+                        && let Some(ed) = w.editor.clone()
+                    {
+                        let doc = ed.read(cx).core.doc.clone();
+                        let _ = w.store.with(Some(id), |s| {
+                            s.keep_unsaved(id, &doc);
+                            Ok(())
+                        });
+                    }
+                    install(w, cx);
+                });
             }
         }
     }
@@ -3895,7 +3910,8 @@ impl Workspace {
     /// H1: a save refused because the file changed outside Delu Pad while the
     /// note was open. Merge the editor's text with the disk text (the sync
     /// merge: a clash pair on overlap), both sides in History first, adopt
-    /// the result here (peers still typing merge on their own next save),
+    /// the result in every window showing the file (F2: the shared baseline
+    /// is the merged text, so no peer may keep writing its pre-merge text),
     /// and say so with an Undo back to the editor's text. False when there
     /// is nothing to merge with or the merge cannot land: the caller keeps
     /// the ordinary save-failed path.
