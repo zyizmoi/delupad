@@ -1193,22 +1193,16 @@ impl Workspace {
         let current = (self.view == View::Doc)
             .then(|| self.current.clone())
             .flatten();
-        self.mobile.drawer_active_ix = current.as_deref().and_then(|cur| {
-            rows.iter()
-                .position(|r| r.hidden.is_none() && !r.folder && r.id == cur)
-                .map(|k| layout.head() + k)
-        });
         // The pinned scroller's offset is not this list's: `mobile_drawer`'s opening scroll
         // must not set it from a stale `active_y` left by a pinned frame.
         self.mobile.active_y = None;
-        if (self.mobile.opening || self.mobile.drawer_prewarm)
-            && let Some(ix) = self.mobile.drawer_active_ix
-        {
-            // By index, not measured height: on a cold open the items below the first
-            // screen are unmeasured (height 0), so a height-based reveal can leave the
-            // current note below the fold. A few rows of context sit above it.
+        if self.mobile.opening || self.mobile.drawer_prewarm {
+            // Opening lands at the head, not on the current note: the fixed quick rows
+            // (Today, Inbox, Pinned, Graph) stay in view, as they do in the phone
+            // library. By index: on a cold open the items below the first screen are
+            // unmeasured (height 0), so a height-based target cannot be trusted yet.
             state.scroll_to(gpui::ListOffset {
-                item_ix: ix.saturating_sub(3),
+                item_ix: 0,
                 offset_in_item: px(0.),
             });
         }

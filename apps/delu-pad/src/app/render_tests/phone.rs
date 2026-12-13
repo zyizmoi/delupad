@@ -575,6 +575,50 @@ fn the_phone_drawer_today_row_opens_the_today_page(cx: &mut TestAppContext) {
     crate::design::motion::freeze(None);
 }
 
+/// The drawer's opening scroll lands at the head: with the open note deep in the
+/// tree, the fixed quick rows are still drawn at the top of the opened drawer
+/// (they are how Today/Inbox/Pinned/Graph are reached), instead of the list
+/// opening scrolled down on the current note with the head rows off-screen.
+#[gpui::test]
+fn the_phone_drawer_opens_at_its_head_with_the_quick_rows_visible(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..12)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    let last = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Note 11")
+            .map(|e| e.id.clone())
+            .expect("the last note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&last, window, cx));
+    draw(cx, &ws, (390., 844.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    for name in [
+        "tr-quick-Today",
+        "tr-quick-Inbox",
+        "tr-quick-Pinned",
+        "tr-graph-graph",
+    ] {
+        let bounds = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} drawn at the head of the opened drawer"));
+        assert!(
+            bounds.origin.y < px(400.),
+            "{name} near the top of the opened drawer: {bounds:?}"
+        );
+    }
+    crate::design::motion::freeze(None);
+}
+
 /// At phone width the library's Today row opens the Today page listing every note;
 /// Back returns to the library with its rows where they were (Pinned's row top is
 /// unchanged), because nothing expanded in the list.
