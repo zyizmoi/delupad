@@ -399,6 +399,9 @@ pub(crate) struct GraphUi {
     /// A landing the canvas reported, consumed at the next Workspace render
     /// (which has the window `open` needs).
     pub(crate) pending_land: Option<(u32, Option<Camera>, Option<delu_graph::IdeaId>)>,
+    /// Cached source text of the note whose idea is selected (slice 7/S7-3): entry
+    /// bodies are plain text, so idea byte ranges need the file source.
+    pub(crate) idea_text: Option<(String, String)>,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
     /// The sheet's Scope section: None (the lists folded in), Some(false) folders, Some(true) tags.
@@ -476,6 +479,7 @@ impl Default for GraphUi {
             picked: false,
             zoom_landed: None,
             pending_land: None,
+            idea_text: None,
             filters: false,
             sheet_scope: None,
             page: page::PageViews::default(),
