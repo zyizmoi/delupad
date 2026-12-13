@@ -58,9 +58,20 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 download() {
-    # $1 = url, $2 = local file, $3 = what it is, in plain words
+    # $1 = url, $2 = local file, $3 = what it is, in plain words.
+    # Downloads are https-only with TLS 1.2 minimum, redirects included
+    # (--proto =https also forbids downgrading to http on a redirect).
+    # Plain http is accepted only for a loopback base, which exists solely
+    # so scripts/test-beta-host.sh can serve fixtures on this machine.
     step "Downloading $3..."
-    curl -fsSL --retry 3 -o "$2" "$1" || die "Could not download $3 from $BASE_URL. Check your connection and run this installer again. Nothing was changed."
+    case $1 in
+        https://*)
+            curl -fsSL --retry 3 --proto =https --tlsv1.2 -o "$2" "$1" ;;
+        http://127.0.0.1:* | http://localhost:*)
+            curl -fsSL --retry 3 --proto =http -o "$2" "$1" ;;
+        *)
+            die "Refusing to download $3 from a non-https address ($1). Nothing was changed." ;;
+    esac || die "Could not download $3 from $BASE_URL. Check your connection and run this installer again. Nothing was changed."
 }
 
 download "$BASE_URL/SHA256SUMS" "$WORK/SHA256SUMS" "the SHA256SUMS file"
