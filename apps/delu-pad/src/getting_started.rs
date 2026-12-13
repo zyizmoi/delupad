@@ -2557,32 +2557,17 @@ impl Workspace {
                 "之后可在设置中更改。现在尚未发送任何内容。",
                 "Pick one now, or later in Settings. Nothing is sent yet.",
             ));
-        let rows = self.gs_connect_rows(cx);
+        let rows = self.gs_connect_list(window, cx);
         let list = div()
             .flex()
             .flex_col()
             .gap(px(2.))
             .when(live, |d| d.debug_selector(|| "gs-connect-rows".into()))
             .children(rows);
-        let prefs = crate::settings::prefs().reader;
-        let p = crate::delu_settings::effective_provider(&prefs);
-        let detail = (p != crate::delu_settings::Provider::Mock).then(|| {
-            crate::design::motion::arrive(
-                format!("gs-ai-detail-{p:?}"),
-                self.gs_connect_detail(window, cx),
-            )
-            .from(0., 0.)
-            .over(crate::design::motion::SHORT)
-            .into_any_element()
-        });
         div().flex().flex_col().child(line).child(
             div()
                 .mt(px(20.))
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(crate::design::focus::Roving::new("gs-connect", list))
-                .children(detail),
+                .child(crate::design::focus::Roving::new("gs-connect", list)),
         )
     }
 
