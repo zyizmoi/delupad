@@ -1850,12 +1850,12 @@ impl Store {
     /// The default library in `docs` (the user's Documents): `Delupad/notes` for someone
     /// new. A library under an earlier default name (`PREV_DEFAULT_NAME`, then
     /// `OLD_DEFAULT_NAME`) stays the default wherever it is there, even beside it:
-    /// nobody's library is renamed, moved or doubled. A folder at the default path that
+    /// nobody's library is renamed, moved or doubled. A folder at any of those paths that
     /// is not ours (no `.delu/`) is never silently adopted or written into: the next free
     /// name ("notes 2", …) inside the parent is.
     pub fn default_in(docs: &Path) -> PathBuf {
         let old = docs.join(OLD_DEFAULT_NAME);
-        if old.fs_is_dir() {
+        if old.fs_is_dir() && Self::is_library(&old) {
             return old;
         }
         let prev = docs.join(PREV_DEFAULT_NAME);
@@ -8161,7 +8161,21 @@ mod tests {
             prev,
             "an existing library under the previous name, nothing doubled"
         );
+        // A folder under the older name that is not a library is just as unadopted.
         crate::vfs::create_dir_all(docs.join(OLD_DEFAULT_NAME)).unwrap();
+        assert_eq!(
+            Store::default_in(&docs),
+            prev,
+            "a stranger folder under the older name does not become the default"
+        );
+        crate::vfs::create_dir_all(docs.join(OLD_DEFAULT_NAME).join(INTERNAL)).unwrap();
+        crate::vfs::write(
+            docs.join(OLD_DEFAULT_NAME)
+                .join(INTERNAL)
+                .join("format.json"),
+            b"{}",
+        )
+        .unwrap();
         assert_eq!(
             Store::default_in(&docs),
             docs.join(OLD_DEFAULT_NAME),
