@@ -758,6 +758,16 @@ pub struct Workspace {
     )>,
     /// Vault roots whose raise prompt was put off this launch ("Not now").
     pub(crate) epoch_prompt_off: std::collections::HashSet<std::path::PathBuf>,
+    /// The cached epoch-gate verdict for one library root: `(root, due)` with
+    /// `due` = (from, to, asked-at ms) when a raise is due. `.delu/format.json`
+    /// is read once per root (library open) and re-read only when a sync round
+    /// ends, a sync toggle flips, or the file watcher reports `format.json`
+    /// changed (`epoch_gate_note_paths`) — never per frame (CONSTITUTION
+    /// Article 2). One root: another library misses and checks afresh.
+    pub(crate) epoch_gate: Option<(
+        std::path::PathBuf,
+        Option<(delu_annot::Epoch, delu_annot::Epoch, u64)>,
+    )>,
     /// The traffic lights have been put on the header row's middle after the window showed.
     lights_placed: bool,
     /// The cached region views (sidebar, top bar, status bar), made when first drawn.
@@ -1434,6 +1444,7 @@ impl Workspace {
             chrome_epoch: 0,
             epoch_prompt: None,
             epoch_prompt_off: Default::default(),
+            epoch_gate: None,
             lights_placed: false,
             shell_views: Default::default(),
             words_memo: Default::default(),
@@ -1878,6 +1889,11 @@ impl Workspace {
                     let changed = watch
                         .as_ref()
                         .map_or_else(crate::fs_watch::Changed::default, |w| w.take());
+                    // A new `.delu/format.json` (another device's sync, written
+                    // into this folder) drops the cached epoch-gate verdict.
+                    let _ = this.update(cx, |w, _| {
+                        w.epoch_gate_note_paths(&changed.paths, changed.rescan)
+                    });
                     // A rescan (or a theme path) may be a theme file; reload those. The theme
                     // list is small and this is a debounced, real event.
                     if (changed.rescan

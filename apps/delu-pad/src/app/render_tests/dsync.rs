@@ -332,7 +332,22 @@ fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
     )
     .unwrap();
     crate::delu_reader::vault::set_support_for_test(Some(support2));
+    // The verdict from the draw above is cached per root: the gate is not
+    // re-read (support2 alone does not re-open it).
     ws.update(cx, |w: &mut Workspace, cx| {
+        w.epoch_prompt = None;
+        cx.notify();
+    });
+    draw(cx, &ws, (1100., 820.));
+    assert!(
+        cx.debug_bounds("epoch-raise-dialog").is_none(),
+        "the cached verdict stands until format.json is reported changed"
+    );
+    // The watcher reporting format.json changed drops the cache; the next
+    // draw re-reads once and the prompt stands.
+    let format = root.join(".delu").join("format.json");
+    ws.update(cx, |w: &mut Workspace, cx| {
+        w.epoch_gate_note_paths(std::slice::from_ref(&format), false);
         w.epoch_prompt = None;
         cx.notify();
     });

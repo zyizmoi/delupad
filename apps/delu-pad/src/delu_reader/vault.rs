@@ -223,17 +223,6 @@ pub(crate) fn vault_epoch(root: &std::path::Path) -> Result<Epoch, String> {
     }
 }
 
-/// The epoch a raise would move `root`'s vault to, or `None` when no raise
-/// is due (or the vault's epoch cannot be read: the read-only path owns it).
-pub(crate) fn pending_epoch_raise(
-    root: &std::path::Path,
-    support: Support,
-    channel: Channel,
-) -> Option<Epoch> {
-    let epoch = vault_epoch(root).ok()?;
-    support.raise_to(epoch, channel)
-}
-
 /// Raises `root`'s vault epoch: first copies the synced sidecars it would
 /// change into `backup_root` (local app data, never the vault — sync would
 /// spread the copy; kept 30 days), then writes the new `format.json`.
@@ -542,7 +531,7 @@ mod tests {
         std::fs::write(dir.join(".delu/annotations/.hidden.jsonl"), "x").unwrap();
         let now = 1_800_000_000_000u64;
         assert_eq!(
-            pending_epoch_raise(&dir, support2(), Channel::Stable),
+            support2().raise_to(vault_epoch(&dir).unwrap(), Channel::Stable),
             Epoch::new(2)
         );
         assert_eq!(
