@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch, open and input-response timing for Delu Pad builds (README.md).
+"""Launch, open and input-response timing for Delupad builds (README.md).
 
     python3 tools/perf/launch/run.py --fixtures <dir> --out <dir> \
         --app 0.1.14=<bundle.app> --app 0.2.1=<bundle.app> [--runs 5] [--capture 400] scenario ...

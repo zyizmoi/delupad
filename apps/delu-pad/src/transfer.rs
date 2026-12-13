@@ -86,7 +86,7 @@ pub(crate) fn import_list() -> Vec<(
             ImportPick::Kind(ImportKind::DocxXml),
         ),
     ];
-    // Delu Pad is Markdown-only: see crate::delu.
+    // Delupad is Markdown-only: see crate::delu.
     list.retain(|(id, ..)| match *id {
         "import-xml" => crate::delu::XML_DOCS,
         _ => true,
@@ -1778,7 +1778,7 @@ impl Workspace {
                             changes,
                             crate::settings::tr("导入开始指南", "Import the welcome notes"),
                         );
-                        // 欢迎使用 Delu Pad: the folder's first page, as a first launch opens it.
+                        // 欢迎使用 Delupad: the folder's first page, as a first launch opens it.
                         let first = w
                             .level_entries(Some(&folder))
                             .iter()

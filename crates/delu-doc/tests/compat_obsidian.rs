@@ -26,7 +26,7 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// Every file under `dir` but Delu Pad's own `.delu/library/`, by path relative to it.
+/// Every file under `dir` but Delupad's own `.delu/library/`, by path relative to it.
 fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -98,7 +98,7 @@ fn opening_and_saving_unchanged_pages_changes_no_byte() {
             String::from_utf8_lossy(&after[k])
         );
     }
-    // What Delu Pad adds to the vault: its own folder, nothing else.
+    // What Delupad adds to the vault: its own folder, nothing else.
     let mut top: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .flatten()

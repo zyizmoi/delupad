@@ -1,5 +1,5 @@
 /*
- * Delu Pad document theme: Delu
+ * Delupad document theme: Delu
  *
  * Each property shows its current value. Save edits to see them immediately.
  * See docs/THEMES.md for selectors and properties.
@@ -9,7 +9,7 @@
   --theme-name: "Delu";
   --theme-name-en: "Delu";
   --theme-author: "delu";
-  --theme-description: "Delu Pad's default page: Newsreader prose at 20 / 31, Bricolage Grotesque headings, paper and ink with a pear highlighter.";
+  --theme-description: "Delupad's default page: Newsreader prose at 20 / 31, Bricolage Grotesque headings, paper and ink with a pear highlighter.";
   /* Block rendering style: craft or feishu */
   --theme-base: feishu;
 

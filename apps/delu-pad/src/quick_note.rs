@@ -234,7 +234,7 @@ pub fn open_document(document: Option<String>, opener: Option<Opener>, cx: &mut 
                     None
                 },
                 titlebar: Some(TitlebarOptions {
-                    title: Some(crate::settings::text("Delu Pad · 快速笔记").into()),
+                    title: Some(crate::settings::text("Delupad · 快速笔记").into()),
                     appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
                     traffic_light_position: Some(crate::design::chrome::lights_at()),
                 }),

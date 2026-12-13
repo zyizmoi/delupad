@@ -194,12 +194,12 @@ pub struct SignInConfig {
 }
 
 impl SignInConfig {
-    /// A config for this install, named "Delu Pad".
+    /// A config for this install, named "Delupad".
     pub fn new(ext_agent_host_id: impl Into<String>) -> Self {
         Self {
             client_id: None,
             ext_agent_host_id: ext_agent_host_id.into(),
-            agent_name_hint: "Delu Pad".into(),
+            agent_name_hint: "Delupad".into(),
         }
     }
 }
@@ -599,7 +599,7 @@ mod tests {
             "nonce=nonce-1",
             "resource=https%3A%2F%2Fapi.openai.com%2Fv1",
             "ext_agent_host_id=urn%3Auuid%3Ahost",
-            "agent_name_hint=Delu%20Pad",
+            "agent_name_hint=Delupad",
             "chatgpt.tokens.use.direct",
         ] {
             assert!(u.contains(needle), "{needle} in {u}");

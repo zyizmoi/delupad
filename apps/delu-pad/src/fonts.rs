@@ -108,7 +108,7 @@ fn other_name(family: &str, cx: &App) -> bool {
 fn resolves(family: &str, cx: &App) -> bool {
     let ts = cx.text_system();
     ts.resolve_font(&gpui::font(family.to_string()))
-        != ts.resolve_font(&gpui::font("Delu Pad: no such family"))
+        != ts.resolve_font(&gpui::font("Delupad: no such family"))
 }
 
 static CJK_PUNCT_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

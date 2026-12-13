@@ -133,7 +133,7 @@ pub enum EditorEvent {
     /// A 子页面列表 item or an @文档 link was clicked.
     OpenDoc(String),
     OpenRelative(String),
-    /// An attachment Delu Pad edits itself (`local_files::opens_here`): in a window of its own.
+    /// An attachment Delupad edits itself (`local_files::opens_here`): in a window of its own.
     OpenFile(std::path::PathBuf),
     /// Switch to 阅读模式 (true) / 编辑模式 (false), e.g. "E" while reading.
     Mode(bool),
@@ -2039,7 +2039,7 @@ impl Editor {
     /// Matching items in display order: grouped under their group title,
     /// groups ordered by their best hit (design-spec §4).
     pub fn slash_results(&self) -> Vec<usize> {
-        // Delu Pad's menu: ten Markdown blocks in two sections, matched on name, keyword or the Markdown itself.
+        // Delupad's menu: ten Markdown blocks in two sections, matched on name, keyword or the Markdown itself.
         let q = if self.slash.is_some() {
             self.slash_query()
         } else {

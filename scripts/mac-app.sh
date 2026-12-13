@@ -1,19 +1,19 @@
 #!/bin/zsh
-# Release build of the native macOS app, bundled as target/delu-mac/Delu Pad.app and ad-hoc signed.
+# Release build of the native macOS app, bundled as target/delu-mac/Delupad.app and ad-hoc signed.
 #   scripts/mac-app.sh             build and bundle (does not launch it)
 #   OPEN=1 scripts/mac-app.sh      also quit the running copy of this bundle and open the new one; needs
 #                                  DELU_HOME on a scratch library (target/, the checkout, $TMPDIR), which it
 #                                  launches with, or DELU_OWNER_REAL_LIBRARY=1 (the owner: open on the default
 #                                  library). scripts/lib/dev-library.sh holds the check.
 # The bundle matches the one scripts/release.sh writes, minus the delu CLI, the document types,
-# notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delu Pad stay up.
+# notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delupad stay up.
 set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 app=$root/apps/delu-pad
 out=$root/target/delu-mac
-bundle=$out/"Delu Pad.app"
+bundle=$out/"Delupad.app"
 contents=$bundle/Contents
 exe=$contents/MacOS/delu-pad
 # The version comes from scripts/version.sh (root Cargo.toml is the source); the build stamp adds the
@@ -28,11 +28,11 @@ stamp=$("$root/scripts/version.sh" stamp)
 export DELU_STAMP="$stamp"
 build=$("$root/scripts/version.sh" build-number)
 bundle_id=app.delu.pad
-display="Delu Pad"
+display="Delupad"
 if [ -n "${DELU_PRERELEASE:-}" ]; then
   build=${DELU_BUILD_NUMBER:?DELU_BUILD_NUMBER is missing (eval scripts/version.sh nightly-env)}
   bundle_id=app.delu.pad.nightly
-  display="Delu Pad Nightly"
+  display="Delupad Nightly"
 fi
 # About shows the same stamp: it is in DELU_STAMP for the app and in DeluVersion for the bundle.
 DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID

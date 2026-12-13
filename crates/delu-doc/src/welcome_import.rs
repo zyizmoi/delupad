@@ -179,7 +179,7 @@ mod tests {
             .filter(|e| e.meta.parent.as_deref() == Some(folder))
             .collect();
         level.sort_by_key(|e| e.meta.order);
-        assert_eq!(level[0].title, "Welcome to Delu Pad");
+        assert_eq!(level[0].title, "Welcome to Delupad");
         assert!(level[1..].iter().all(|e| e.meta.folder.is_some()));
         let learn = list
             .iter()

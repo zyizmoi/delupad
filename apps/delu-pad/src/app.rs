@@ -101,19 +101,19 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
     use crate::settings::tr;
     vec![
         Menu {
-            name: "Delu Pad".into(),
+            name: "Delupad".into(),
             items: vec![
-                MenuItem::action(tr("关于 Delu Pad", "About Delu Pad"), OpenAbout),
+                MenuItem::action(tr("关于 Delupad", "About Delupad"), OpenAbout),
                 MenuItem::separator(),
                 MenuItem::action(tr("设置…", "Settings…"), OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu(tr("服务", "Services"), SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action(tr("隐藏 Delu Pad", "Hide Delu Pad"), HideApp),
+                MenuItem::action(tr("隐藏 Delupad", "Hide Delupad"), HideApp),
                 MenuItem::action(tr("隐藏其他", "Hide Others"), HideOthers),
                 MenuItem::action(tr("全部显示", "Show All"), ShowAll),
                 MenuItem::separator(),
-                MenuItem::action(tr("退出 Delu Pad", "Quit Delu Pad"), Quit),
+                MenuItem::action(tr("退出 Delupad", "Quit Delupad"), Quit),
             ],
             disabled: false,
         },
@@ -570,7 +570,7 @@ pub enum Confirm {
     Migrate(crate::store::ConsentReason),
     /// 从侧栏移除 a top-level folder (key, name): the folder and its files stay.
     RemoveFolder(String, String),
-    /// 转换为 Markdown / 转换为 Delu Pad 文档 when the other format drops something.
+    /// 转换为 Markdown / 转换为 Delupad 文档 when the other format drops something.
     Convert {
         id: String,
         markdown: bool,
@@ -1629,14 +1629,14 @@ impl Workspace {
             // wants each folder handed over once. Nothing was moved or changed.
             let msg = if first {
                 crate::localized_format!(
-                    "Delu Pad 现在在 macOS 沙盒中运行，需要你把「{}」再授权一次：请用「添加文件夹…」选择它。你的笔记没有被移动或改动。",
-                    "Delu Pad now runs in a macOS sandbox, so it needs you to choose “{}” once more with Add Folder… Your notes were not moved or changed.",
+                    "Delupad 现在在 macOS 沙盒中运行，需要你把「{}」再授权一次：请用「添加文件夹…」选择它。你的笔记没有被移动或改动。",
+                    "Delupad now runs in a macOS sandbox, so it needs you to choose “{}” once more with Add Folder… Your notes were not moved or changed.",
                     names
                 )
             } else {
                 crate::localized_format!(
                     "需要重新授权「{}」：请用「添加文件夹…」再选一次",
-                    "Delu Pad needs permission again for “{}”: choose it again with Add Folder…",
+                    "Delupad needs permission again for “{}”: choose it again with Add Folder…",
                     names
                 )
             };

@@ -31,7 +31,7 @@ pub const FORMAT_PATH: &str = ".delu/format.json";
 
 /// What an older build shows when it meets a newer vault.
 pub const UPDATE_NOTICE: &str =
-    "This vault was updated by a newer Delu Pad. Update Delu to edit it.";
+    "This vault was updated by a newer Delupad. Update Delu to edit it.";
 
 /// A data format epoch: a whole number, 1 or more.
 ///

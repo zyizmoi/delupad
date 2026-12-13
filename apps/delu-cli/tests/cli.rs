@@ -403,7 +403,7 @@ fn not_a_library() {
 
 #[test]
 fn a_library_begun_but_never_written_opens_empty() {
-    // An earlier Delu Pad left only an empty `.delu/library` at its first-launch pages.
+    // An earlier Delupad left only an empty `.delu/library` at its first-launch pages.
     let dir = std::env::temp_dir().join(format!("delu-cli-test-begun-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".delu/library")).unwrap();
@@ -1611,22 +1611,22 @@ fn guide_import_makes_a_folder_of_its_own() {
     let lib = library(&[("Plan", PLAN)]);
     let dry = json(&lib, &["guide", "import", "--dry-run"]);
     assert_eq!(dry["committed"], false);
-    assert!(!lib.join("Delu Pad Welcome").exists());
-    for name in ["Delu Pad Welcome", "Delu Pad Welcome (2)"] {
+    assert!(!lib.join("Delupad Welcome").exists());
+    for name in ["Delupad Welcome", "Delupad Welcome (2)"] {
         let v = json(&lib, &["guide", "import"]);
         assert_eq!(v["changes"][0]["path"], name, "{v}");
         assert!(lib.join(name).is_dir());
     }
     let ls = ok(&lib, &["ls"]);
     assert!(
-        ls.contains("Plan") && ls.contains("Delu Pad Welcome/"),
+        ls.contains("Plan") && ls.contains("Delupad Welcome/"),
         "{ls}"
     );
-    assert!(ok(&lib, &["ls", "Delu Pad Welcome (2)"]).contains("Welcome to Delu Pad"));
+    assert!(ok(&lib, &["ls", "Delupad Welcome (2)"]).contains("Welcome to Delupad"));
     let check = json(&lib, &["check"]);
     assert_eq!(check["issues"].as_array().map_or(0, Vec::len), 0, "{check}");
     assert!(
-        !delu(&lib, &["guide", "import", "--in", "Delu Pad Welcome"])
+        !delu(&lib, &["guide", "import", "--in", "Delupad Welcome"])
             .status
             .success()
     );

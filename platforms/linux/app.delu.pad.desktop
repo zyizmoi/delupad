@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Delu Pad
+Name=Delupad
 Comment=A writing app with an AI that questions your drafts but never writes a word.
 Exec=delu-pad %U
 Icon=app.delu.pad

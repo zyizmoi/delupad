@@ -187,9 +187,9 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Delu Pad\0"
+      VALUE "FileDescription", "Delupad\0"
       VALUE "FileVersion", "{version}\0"
-      VALUE "ProductName", "Delu Pad\0"
+      VALUE "ProductName", "Delupad\0"
       VALUE "ProductVersion", "{version}\0"
       VALUE "OriginalFilename", "delu-pad.exe\0"
     END

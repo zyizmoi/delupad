@@ -66,9 +66,9 @@ pub enum SshKeyProblem {
     /// A public key (`.pub`) or some other file.
     #[error("that is not a private key file: choose the one without .pub")]
     NotPrivate,
-    /// The key is locked with a passphrase, which Delu Pad has no way to ask for.
+    /// The key is locked with a passphrase, which Delupad has no way to ask for.
     #[error(
-        "that key has a passphrase, which Delu Pad cannot ask for: use a key without one, or an https remote with a token"
+        "that key has a passphrase, which Delupad cannot ask for: use a key without one, or an https remote with a token"
     )]
     Passphrase,
 }

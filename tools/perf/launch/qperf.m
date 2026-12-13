@@ -1,4 +1,4 @@
-// qperf: frame and input timing injected into any Delu Pad build (DYLD_INSERT_LIBRARIES), so
+// qperf: frame and input timing injected into any Delupad build (DYLD_INSERT_LIBRARIES), so
 // release builds of every version are measured the same way without devtools. See README.md.
 //
 // Times are milliseconds since the process started (the kernel's exec time), written as

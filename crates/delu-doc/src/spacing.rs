@@ -106,7 +106,7 @@ mod tests {
     fn spaces_between_han_and_latin() {
         for (a, b) in [
             ("用iPhone拍了3张照片", "用 iPhone 拍了 3 张照片"),
-            ("Delu Pad是一个编辑器", "Delu Pad 是一个编辑器"),
+            ("Delupad是一个编辑器", "Delupad 是一个编辑器"),
             ("已经 有空格 a 中", "已经 有空格 a 中"),
             // Punctuation and symbols stay as they are.
             ("你好，world！", "你好，world！"),
