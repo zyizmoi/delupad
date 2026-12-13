@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Create the WAF rate-limiting rule that caps abuse (and cost) on the
+# beta download host (docs/beta/hosting.md): at most 20 requests per
+# 10 seconds per IP on the disk-image paths of beta.example.com,
+# blocked for 60 seconds once tripped. One rate-limiting rule is
+# included on every zone plan.
+#
+#   scripts/beta-ratelimit.sh            print the plan, create nothing
+#   scripts/beta-ratelimit.sh --go       create the rule through the signed-in cf CLI
+#
+# Nothing changes without --go. With --go the script reads the zone's
+# http_ratelimit phase entry point ruleset (cf rulesets entrypoint get),
+# appends the rule when the ruleset exists, creates the ruleset with
+# the rule when it does not, and does nothing when a rule with the same
+# description is already there. No token is handled, stored or printed
+# by this script: cf uses its own signed-in session for the maintainer-cloudflare-account
+# account (set DELU_BETA_CF_PROFILE only if a different cf profile is
+# wanted, DELU_BETA_ZONE only for a different zone). The --go path
+# needs python3 to read the ruleset cf returns. Shape per Cloudflare's
+# "Create a rate limiting rule via API" guide (hosting.md, Sources).
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+ZONE=${DELU_BETA_ZONE:-example.com}
+HOST=beta.example.com
+DESCRIPTION="Delupad beta downloads rate limit"
+PERIOD=10
+REQUESTS=20
+MITIGATION=60
+EXPRESSION='(http.host eq "beta.example.com" and (http.request.uri.path matches "^/(releases|beta)/"))'
+GO=0
+
+die() { echo "beta-ratelimit.sh: $*" >&2; exit 1; }
+
+for arg in "$@"; do
+  case $arg in
+    --go) GO=1 ;;
+    --dry-run) GO=0 ;;
+    -h | --help | help)
+      sed -n '2,/^set -euo pipefail$/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) die "unknown option '$arg' (options: --go, --dry-run)" ;;
+  esac
+done
+
+case $ZONE in
+  "" | *[!A-Za-z0-9.-]* | -*)
+    die "zone name '$ZONE' does not look like a DNS name; set DELU_BETA_ZONE to the zone name"
+    ;;
+esac
+
+RULE_JSON=$(printf '{"description":"%s","expression":"(http.host eq \\"%s\\" and (http.request.uri.path matches \\"^/(releases|beta)/\\"))","action":"block","ratelimit":{"characteristics":["ip.src"],"period":%s,"requests_per_period":%s,"mitigation_timeout":%s}}' "$DESCRIPTION" "$HOST" "$PERIOD" "$REQUESTS" "$MITIGATION")
+RULESET_JSON=$(printf '{"name":"default","kind":"root","phase":"http_ratelimit","description":"Rate limiting rules for %s","rules":[%s]}' "$ZONE" "$RULE_JSON")
+
+CFARGS=()
+if [ -n "${DELU_BETA_CF_PROFILE:-}" ]; then
+  CFARGS=(--profile "$DELU_BETA_CF_PROFILE")
+fi
+
+print_plan() {
+  printf 'Delupad beta rate-limit plan\n'
+  printf '  zone:       %s\n' "$ZONE"
+  printf '  host:       %s (paths /releases/ and /beta/)\n' "$HOST"
+  printf '  limit:      %s requests per %s seconds per IP, block %s seconds\n' "$REQUESTS" "$PERIOD" "$MITIGATION"
+  printf '  expression: %s\n' "$EXPRESSION"
+  printf '  rule JSON:  %s\n' "$RULE_JSON"
+  printf '  commands with --go:\n'
+  printf '    cf'
+  for cfarg in ${CFARGS[@]+"${CFARGS[@]}"}; do
+    printf ' %s' "$cfarg"
+  done
+  printf ' --zone %s rulesets entrypoint get http_ratelimit\n' "$ZONE"
+  printf '    then cf ... rulesets rules create <ruleset id> --body <rule JSON>          (append)\n'
+  printf '    or   cf ... rulesets create --body <ruleset JSON with the rule inside>    (no entry point yet)\n'
+}
+
+if [ "$GO" = 0 ]; then
+  print_plan
+  echo "dry run: nothing was created (pass --go to create the rule)."
+  exit 0
+fi
+
+command -v cf >/dev/null 2>&1 || die "cf CLI not found on PATH; this script creates the rule through the signed-in cf CLI (see docs/beta/hosting.md)"
+command -v python3 >/dev/null 2>&1 || die "python3 not found; the --go path uses it to read the ruleset cf returns (install python3 or create the rule in the dashboard, hosting.md)"
+
+print_plan
+ENTRYPOINT=$(mktemp "${TMPDIR:-/tmp}/delu-beta-ratelimit.XXXXXX")
+trap 'rm -f "$ENTRYPOINT"' EXIT
+
+if cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets entrypoint get http_ratelimit >"$ENTRYPOINT" 2>/dev/null; then
+  # Prints EXISTING when our rule is already in the ruleset, else its id.
+  RULESET_ID=$(python3 -c '
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+ruleset = data.get("result") if isinstance(data, dict) else None
+if not isinstance(ruleset, dict):
+    ruleset = data if isinstance(data, dict) else {}
+for rule in ruleset.get("rules") or []:
+    if isinstance(rule, dict) and rule.get("description") == sys.argv[2]:
+        print("EXISTING")
+        sys.exit(0)
+print(ruleset.get("id") or "")
+' "$ENTRYPOINT" "$DESCRIPTION")
+  if [ "$RULESET_ID" = "EXISTING" ]; then
+    echo "rate-limit rule '$DESCRIPTION' already exists in zone $ZONE; nothing created."
+    exit 0
+  fi
+  [ -n "$RULESET_ID" ] || die "could not read the http_ratelimit ruleset id from the cf output; create the rule in the dashboard instead (hosting.md)"
+  cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets rules create "$RULESET_ID" --body "$RULE_JSON"
+  echo "Created rate-limit rule '$DESCRIPTION' in zone $ZONE (appended to ruleset $RULESET_ID)."
+else
+  cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets create --body "$RULESET_JSON"
+  echo "Created the http_ratelimit entry point ruleset for zone $ZONE with rule '$DESCRIPTION'."
+fi
