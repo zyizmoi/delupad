@@ -1953,6 +1953,7 @@ impl Workspace {
                 div()
                     .mt(px(10.))
                     .flex()
+                    .flex_wrap()
                     .gap(px(5.))
                     .items_center()
                     .child(
