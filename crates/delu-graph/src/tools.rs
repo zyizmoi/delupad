@@ -495,6 +495,8 @@ pub fn check_relation(
         ty,
         a: first.clone(),
         b: second.clone(),
+        a_idea: None,
+        b_idea: None,
         evidence,
         by: Actor::Ai,
         model: Some(model.to_owned()),
