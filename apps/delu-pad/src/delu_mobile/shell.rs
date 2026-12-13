@@ -2563,6 +2563,7 @@ impl Workspace {
             }),
             listening: self.voice.listening(),
             troubled: self.reader.troubled(),
+            check_label: self.reader_check_label(cx),
             joyride_check: self.joyride.anchor_cell(crate::joyride::Anchor::CheckMe),
             joyride_search: self.joyride.anchor_cell(crate::joyride::Anchor::Search),
         };

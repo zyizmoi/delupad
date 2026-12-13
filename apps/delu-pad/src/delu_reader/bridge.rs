@@ -559,6 +559,39 @@ impl Bridge {
         Ok(self.session.check_me(&self.ws, &vp, &refs, now_ms())?)
     }
 
+    /// "Check selection" / "Check from here": `windows` are the editor's blocks in order,
+    /// each as (its plain text, the part to keep quotes inside of). They are matched
+    /// sequentially against the mirror's blocks — the same way `cursor_left` finds its
+    /// block — and only those blocks are read. No window matches: the whole note, as
+    /// `check_me` does.
+    pub(crate) fn check_scoped(
+        &mut self,
+        path: &str,
+        windows: &[(String, Option<String>)],
+    ) -> Result<PendingRun, BridgeError> {
+        let vp = Self::path(path)?;
+        let texts = self.block_texts(&vp);
+        let mut pos = 0usize;
+        let mut scoped: Vec<delu_reader::ScopeWindow> = Vec::new();
+        for (text, inside) in windows {
+            let needle = text.trim();
+            let Some(i) = (pos..texts.len()).find(|&i| texts[i].trim() == needle) else {
+                continue;
+            };
+            pos = i + 1;
+            scoped.push(delu_reader::ScopeWindow {
+                block: BlockRef::Index(i),
+                inside: inside.clone(),
+            });
+        }
+        if scoped.is_empty() {
+            return self.check_me(path);
+        }
+        Ok(self
+            .session
+            .check_scoped(&self.ws, &vp, &scoped, now_ms())?)
+    }
+
     /// Voice filing: reads blocks first..first + count of the note (spec §9). Allowed on battery,
     /// counted in the hourly cap, spaced 90 s from the last run.
     pub(crate) fn filed(

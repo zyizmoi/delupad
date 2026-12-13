@@ -198,6 +198,13 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
     let (a, z) = find_quote(text, quote_raw)?;
     let range = ByteRange::new(a, z)?;
     let quote = range.slice(text)?.to_owned();
+    if !ctx.plan.allowed.is_empty()
+        && !ctx.plan.allowed.iter().any(|(id, span)| {
+            id == &plan_block.block_id && range.start() < span.end && span.start < range.end()
+        })
+    {
+        return None;
+    }
 
     let mut kind = Kind::parse(str_field(item, "kind")?)?;
     // A local tier never names a fallacy and never relabels one: checked on the kind as
@@ -285,6 +292,7 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
 ///     manual: false, kinds: Kind::ALL.to_vec(), max_per_run: 3, max_per_block: 1,
 ///     min_confidence_auto: Confidence::Medium, min_severity_auto: Severity::Minor, started_at_ms: 0,
 ///     local_limit: false,
+///     allowed: Vec::new(),
 /// };
 /// let json = r#"{"annotations":[{"block_id":"b1","quote":"Everyone always agrees",
 ///   "kind":"fallacy","fallacy_name":"hasty_generalisation","severity":"moderate",
@@ -394,6 +402,7 @@ mod tests {
             manual: false,
             kinds: Kind::ALL.to_vec(),
             local_limit: false,
+            allowed: Vec::new(),
             max_per_run: 3,
             max_per_block: 1,
             min_confidence_auto: Confidence::Medium,

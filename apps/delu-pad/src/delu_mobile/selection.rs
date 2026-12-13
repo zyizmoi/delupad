@@ -22,6 +22,8 @@ pub(crate) enum BarItem {
     Highlight,
     /// Highlight and write a note.
     Note,
+    /// Check the selection with Delu.
+    CheckMe,
     /// Copy.
     Copy,
     /// Cut.
@@ -66,7 +68,14 @@ pub(crate) fn bar_slots(format_open: bool) -> Vec<BarSlot> {
             Item(Link),
         ];
     }
-    vec![Item(Highlight), Item(Note), Sep, Item(Copy), Item(Aa)]
+    vec![
+        Item(Highlight),
+        Item(Note),
+        Sep,
+        Item(Copy),
+        Item(CheckMe),
+        Item(Aa),
+    ]
 }
 
 /// An estimate of an item's width, for centring the bar before it is laid out.
@@ -74,6 +83,7 @@ fn item_w(i: BarItem) -> f32 {
     match i {
         BarItem::Highlight => 114.,
         BarItem::Note => 80.,
+        BarItem::CheckMe => 96.,
         BarItem::Copy => 72.,
         BarItem::Cut => 62.,
         BarItem::Paste => 72.,
@@ -118,6 +128,7 @@ pub(crate) const TIGHT_ICON_W: f32 = 38.;
 fn tight_item_w(i: BarItem) -> f32 {
     match i {
         BarItem::Highlight => TIGHT_HIGHLIGHT_W,
+        BarItem::CheckMe => TIGHT_ICON_W,
         BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::Aa | BarItem::Back => {
             TIGHT_ICON_W
         }
@@ -292,9 +303,12 @@ mod tests {
     }
 
     #[test]
-    fn closed_bar_is_highlight_note_copy_aa_at_every_width() {
+    fn closed_bar_is_highlight_note_copy_checkme_aa_at_every_width() {
         use BarItem::*;
-        assert_eq!(items_of(bar_slots(false)), vec![Highlight, Note, Copy, Aa]);
+        assert_eq!(
+            items_of(bar_slots(false)),
+            vec![Highlight, Note, Copy, CheckMe, Aa]
+        );
     }
 
     #[test]

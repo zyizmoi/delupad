@@ -106,6 +106,11 @@ pub struct RunPlan {
     /// only [`LOCAL_TIER_KINDS`](crate::LOCAL_TIER_KINDS) may be shown, whatever `kinds` asks for.
     /// Set by the host, which knows the model; the engine itself never picks a provider.
     pub local_limit: bool,
+    /// A scoped check's quote ranges ("Check selection" / "Check from here"): per reviewed
+    /// block, the byte range a margin note's quote must overlap to be kept. Empty on an
+    /// unscoped run. Set by the host, which knows the selection; checked in
+    /// post-processing before the caps, so an out-of-scope quote uses no slot.
+    pub allowed: Vec<(BlockId, std::ops::Range<usize>)>,
     /// Cap per run.
     pub max_per_run: usize,
     /// Cap per block.
@@ -133,6 +138,7 @@ impl RunPlan {
     ///     run_id: 1, note_id: NoteId::new("n"), blocks: vec![BlockText::new("b", "Text.")],
     ///     manual: false, kinds: vec![Kind::Fallacy], max_per_run: 3, max_per_block: 1,
     ///     local_limit: false,
+    ///     allowed: Vec::new(),
     ///     min_confidence_auto: Confidence::Medium, min_severity_auto: Severity::Minor,
     ///     started_at_ms: 0,
     /// };
@@ -790,6 +796,7 @@ impl ReaderEngine {
             manual,
             kinds,
             local_limit: false,
+            allowed: Vec::new(),
             max_per_run: self.settings.max_per_run,
             max_per_block: self.settings.max_per_block,
             min_confidence_auto: self.settings.min_confidence_auto,

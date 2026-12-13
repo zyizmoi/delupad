@@ -376,6 +376,14 @@ impl TouchLayer {
         match item {
             BarItem::Highlight => self.highlight(false, window, cx),
             BarItem::Note => self.highlight(true, window, cx),
+            BarItem::CheckMe => {
+                if let Some(ws) = self.ws.upgrade() {
+                    ws.update(cx, |w, cx| {
+                        w.dismiss_soft_keyboard(window, cx);
+                        w.reader_check_me(cx);
+                    });
+                }
+            }
             BarItem::Copy => window.dispatch_action(Box::new(k::Copy), cx),
             BarItem::Cut => window.dispatch_action(Box::new(k::Cut), cx),
             BarItem::Paste => window.dispatch_action(Box::new(k::Paste), cx),
@@ -528,6 +536,7 @@ pub(crate) fn bar_item(
         BarItem::Link => "selbar-link",
         BarItem::Aa => "selbar-aa",
         BarItem::Back => "selbar-back",
+        BarItem::CheckMe => "selbar-check",
     };
     d = d.debug_selector(move || name.to_owned());
     d = match item {
@@ -552,6 +561,25 @@ pub(crate) fn bar_item(
         BarItem::Copy => d.px(px(11.)).child("Copy"),
         BarItem::Cut => d.px(px(11.)).child("Cut"),
         BarItem::Paste => d.px(px(11.)).child("Paste"),
+        BarItem::CheckMe => {
+            if tight {
+                d.w(px(selection::TIGHT_ICON_W)).child(ico("delu-mark"))
+            } else {
+                d.child(
+                    div()
+                        .h(px(32.))
+                        .px(px(12.))
+                        .rounded_full()
+                        .bg(delu::color(Token::Hl))
+                        .border_1()
+                        .border_color(delu::color(Token::HlEdge))
+                        .text_color(delu::color(Token::HlInk))
+                        .flex()
+                        .items_center()
+                        .child("Check me"),
+                )
+            }
+        }
         BarItem::Bold => d
             .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
             .font_weight(gpui::FontWeight::BOLD)

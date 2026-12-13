@@ -1285,6 +1285,158 @@ impl Workspace {
         out
     }
 
+    /// The editor's blocks in document order: (id, plain text, raw text).
+    fn reader_editor_blocks(&self, cx: &gpui::App) -> Vec<(u64, String, String)> {
+        let Some(ed) = self.editor.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        ed.read(cx).core.doc.for_each_block(|b| {
+            out.push((b.id.0, b.text.plain_text(), b.text.text.clone()));
+        });
+        out
+    }
+
+    /// What a context-sensitive Check me would read right now (for the button's label):
+    /// the selection when one is open, else from the caret, else the whole note.
+    pub(crate) fn reader_check_kind(&self, cx: &gpui::App) -> CheckKind {
+        let Some(ed) = self.editor.as_ref() else {
+            return CheckKind::Whole;
+        };
+        let e = ed.read(cx);
+        if e.core.block_sel.is_some() || e.core.cell_sel.is_some() || !e.core.sel.is_collapsed() {
+            return CheckKind::Selection;
+        }
+        let id = e.core.sel.head.block;
+        let mut found = false;
+        e.core.doc.for_each_block(|b| {
+            if b.id == id {
+                found = true;
+            }
+        });
+        if found {
+            CheckKind::FromHere
+        } else {
+            CheckKind::Whole
+        }
+    }
+
+    /// The Check me button's words for `reader_check_kind`.
+    pub(crate) fn reader_check_label(&self, cx: &gpui::App) -> &'static str {
+        match self.reader_check_kind(cx) {
+            CheckKind::Whole => "Check me",
+            CheckKind::Selection => "Check selection",
+            CheckKind::FromHere => "Check from here",
+        }
+    }
+
+    /// The blocks a scoped check reads, as (plain text, inside-of-it) windows for
+    /// `Bridge::check_scoped`, and the kind they came from. `force` names the scope
+    /// (the palette's scoped commands); `None` is context-sensitive. A forced selection
+    /// with nothing selected falls back to from-the-caret, then the whole note.
+    fn reader_scope_windows(
+        &self,
+        cx: &gpui::App,
+        force: Option<CheckKind>,
+    ) -> (CheckKind, Option<Vec<(String, Option<String>)>>) {
+        let blocks = self.reader_editor_blocks(cx);
+        if blocks.is_empty() {
+            return (CheckKind::Whole, None);
+        }
+        let mut kind = force.unwrap_or_else(|| self.reader_check_kind(cx));
+        let mut windows = None;
+        if kind == CheckKind::Selection {
+            windows = self.reader_selection_windows(cx, &blocks);
+            if windows.is_none() {
+                kind = CheckKind::FromHere;
+            }
+        }
+        if kind == CheckKind::FromHere {
+            windows = self.reader_from_here_windows(cx, &blocks);
+            if windows.is_none() {
+                kind = CheckKind::Whole;
+            }
+        }
+        if kind == CheckKind::Whole {
+            windows = None;
+        }
+        (kind, windows)
+    }
+
+    /// Selection windows: whole blocks for a block/cell selection, the selected text
+    /// itself inside each touched block otherwise.
+    fn reader_selection_windows(
+        &self,
+        cx: &gpui::App,
+        blocks: &[(u64, String, String)],
+    ) -> Option<Vec<(String, Option<String>)>> {
+        let ed = self.editor.as_ref()?;
+        let whole_between = |a: u64, b: u64| {
+            let lo = blocks.iter().position(|x| x.0 == a)?;
+            let hi = blocks.iter().position(|x| x.0 == b)?;
+            let (lo, hi) = (lo.min(hi), lo.max(hi));
+            Some(
+                blocks[lo..=hi]
+                    .iter()
+                    .map(|x| (x.1.clone(), None))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (block_sel, cell_sel) = {
+            let e = ed.read(cx);
+            (e.core.block_sel, e.core.cell_sel.is_some())
+        };
+        if let Some(bs) = block_sel {
+            return whole_between(bs.anchor.0, bs.head.0);
+        }
+        if cell_sel {
+            let e = ed.read(cx);
+            let (s, t) = e.core.ordered();
+            return whole_between(s.block.0, t.block.0);
+        }
+        let spans = self.reader_selection(cx);
+        let mut out = Vec::new();
+        for (id, range, raw) in spans {
+            let Some(block) = blocks.iter().find(|x| x.0 == id) else {
+                continue;
+            };
+            let inside = raw.get(range)?;
+            if inside.trim().is_empty() {
+                continue;
+            }
+            out.push((block.1.clone(), Some(inside.to_owned())));
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// From-the-caret windows: the caret block from the caret on, then whole blocks.
+    fn reader_from_here_windows(
+        &self,
+        cx: &gpui::App,
+        blocks: &[(u64, String, String)],
+    ) -> Option<Vec<(String, Option<String>)>> {
+        let ed = self.editor.as_ref()?;
+        let head = ed.read(cx).core.sel.head;
+        let at = blocks.iter().position(|x| x.0 == head.block.0)?;
+        let raw = &blocks[at].2;
+        let mut off = head.offset.min(raw.len());
+        while !raw.is_char_boundary(off) {
+            off -= 1;
+        }
+        let inside = raw[off..].trim_start();
+        let mut out = Vec::new();
+        let mut rest = at + 1;
+        if !inside.is_empty() {
+            out.push((blocks[at].1.clone(), Some(inside.to_owned())));
+        } else {
+            rest = at + 1;
+        }
+        for b in &blocks[rest..] {
+            out.push((b.1.clone(), None));
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
     /// Esc while this note's Check me run is out: stops it, as the button does. False when the open
     /// note has no run (another note's check is not Esc's to stop).
     pub(crate) fn reader_stop_run(&mut self) -> bool {
@@ -1297,9 +1449,21 @@ impl Workspace {
         }
     }
 
-    /// ⌘↵ and the Check me button.
+    /// ⌘↵ and the Check me button, context-sensitive (F11): the selection when one is
+    /// open, else from the caret to the end, else the whole note.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
-        self.reader_check_me_from(0, cx)
+        self.reader_check_from(0, None, cx)
+    }
+
+    /// The palette's "Check selection": only the selected text (from-the-caret when
+    /// nothing is selected).
+    pub(crate) fn reader_check_selection(&mut self, cx: &mut Context<Self>) {
+        self.reader_check_from(0, Some(CheckKind::Selection), cx)
+    }
+
+    /// The palette's "Check from cursor to end".
+    pub(crate) fn reader_check_from_here(&mut self, cx: &mut Context<Self>) {
+        self.reader_check_from(0, Some(CheckKind::FromHere), cx)
     }
 
     /// An explicit save landed (`Workspace::flush`): when "Also check when I save" is on,
@@ -1350,7 +1514,7 @@ impl Workspace {
 
     /// The same, with how many times this intent has already been resumed: a person's own press
     /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
-    fn reader_check_me_from(&mut self, resumes: u8, cx: &mut Context<Self>) {
+    fn reader_check_from(&mut self, resumes: u8, force: Option<CheckKind>, cx: &mut Context<Self>) {
         if self.reader.path.is_none() {
             return;
         }
@@ -1410,7 +1574,11 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let run = self.reader.bridge.as_mut().map(|b| b.check_me(&path));
+        let (_, windows) = self.reader_scope_windows(cx, force);
+        let run = self.reader.bridge.as_mut().map(|b| match windows.as_ref() {
+            Some(w) => b.check_scoped(&path, w),
+            None => b.check_me(&path),
+        });
         match run {
             Some(Ok(run)) => {
                 self.reader.set_line_at(&key, None);
@@ -1474,7 +1642,7 @@ impl Workspace {
         }
         // No path in the log line (X05-04): a folder or note name can say what the note is about.
         log::info!("reader: resumed the check the last app left");
-        self.reader_check_me_from(Interrupted::MAX_RESUMES, cx);
+        self.reader_check_from(Interrupted::MAX_RESUMES, None, cx);
     }
 
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
@@ -1716,6 +1884,7 @@ impl Workspace {
         let ui = crate::delu_mobile::CheckUi {
             reading: self.reader.busy(),
             troubled: self.reader.troubled(),
+            label: self.reader_check_label(cx),
         };
         if self.mobile.check_ui.get() == ui {
             return;
@@ -3469,6 +3638,18 @@ mod move_tests {
         assert!(before.chars().count() <= 32 && after.chars().count() <= 32);
         assert_eq!(moved_context(md, "absent", "", ""), None);
     }
+}
+
+/// What a Check me press reads (F11): the whole note, only the selection, or from the
+/// caret to the end of the note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CheckKind {
+    /// Every block of the note.
+    Whole,
+    /// Only the blocks the selection touches, quotes kept inside the selected text.
+    Selection,
+    /// The caret's block (quotes at or after the caret) and every block after it.
+    FromHere,
 }
 
 #[cfg(test)]
