@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad: Connections and graph settings mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · macrostructure: product mockup board · tone: calm paper pad
+ * theme: Delu tokens (design-notes §3) · spec: docs/spec/specs/connections-settings.md
+ */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --well:oklch(95% 0.010 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
+  --focus:oklch(21% 0.012 70); --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --contra:oklch(54% 0.18 330); --contra-tint:oklch(95% 0.03 330); --contra-ink:oklch(40% 0.14 330);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
+  --focus:oklch(88% 0.16 108); --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --contra:oklch(76% 0.13 330); --contra-tint:oklch(24% 0.04 330); --contra-ink:oklch(84% 0.09 330);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px; --ease-out:cubic-bezier(0.16,1,0.3,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,h4,figure,ul{margin:0;padding:0} ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.board{max-width:1240px;margin:0 auto;padding:var(--s7) var(--s5) var(--s8)}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s7);align-items:end;padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:52px;line-height:1;letter-spacing:-0.04em;overflow-wrap:anywhere}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .1em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:20px;line-height:1.45;color:var(--ink-2);max-width:46ch;margin-top:var(--s4)}
+.head-side{font-size:14px;color:var(--ink-2)}
+.head-side li{display:flex;justify-content:space-between;gap:var(--s4);padding:6px 0;border-top:1px solid var(--rule)}
+.head-side li:first-child{border-top:0}
+.board-tools{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s5);flex-wrap:wrap}
+.board-tools .hint{color:var(--ink-3);font-size:12px;font-family:var(--font-mono)}
+.shot{margin-top:var(--s8)}
+.shot>figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot .cap{color:var(--ink-2);font-size:15px}
+.figcap{display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline;margin-bottom:var(--s3);flex-wrap:wrap}
+.figcap h3{font-size:17px;font-weight:700}
+.figcap span{font-size:11px;color:var(--ink-3);font-family:var(--font-mono)}
+.tag{font-family:var(--font-mono);font-size:10.5px;background:var(--paper-3);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px 7px;color:var(--ink-2);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:6px 14px;border-radius:var(--r-sm);font-weight:650;font-size:13px;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink)}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn[disabled]{opacity:.55;cursor:default}.btn[disabled]:active{transform:none}
+.seg{display:inline-flex;background:var(--paper-2);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px;gap:2px;flex-wrap:wrap}
+.seg button{padding:5px 11px;border-radius:4px;font-size:12.5px;font-weight:550;color:var(--ink-2);min-height:26px}
+.seg button.on{background:var(--raised);color:var(--ink);font-weight:650;box-shadow:var(--shadow-note)}
+.seg button[disabled]{color:var(--ink-4);cursor:default}
+.switch{width:30px;height:18px;border-radius:var(--r-pill);background:var(--paper);border:1px solid var(--rule-3);position:relative;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:1px;left:1px;width:14px;height:14px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-3);transition:transform 160ms var(--ease-out)}
+.switch.on{background:var(--ink)}.switch.on::after{transform:translateX(12px);background:var(--paper)}
+.switch.held{opacity:.45}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-family:var(--font-mono);font-size:12.5px;overflow:hidden}
+.stepper button{width:28px;height:26px;display:grid;place-items:center;color:var(--ink-2)}
+.stepper .val{min-width:44px;text-align:center}
+.stepper.held{opacity:.45}
+.chipfold{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;background:var(--paper-3);color:var(--ink-2);border:1px solid var(--rule-2);border-radius:var(--r-pill);padding:3px 10px;min-height:26px}
+.chipfold .x{color:var(--ink-3);font-weight:500}
+.win{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden}
+.winbar{display:flex;align-items:center;gap:var(--s3);height:44px;padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2)}
+.winbar .dots{display:flex;gap:6px}.winbar .dots i{width:11px;height:11px;border-radius:50%;background:var(--ink-4);display:block}
+.winbar .crumb{font-size:13px;color:var(--ink-3);font-family:var(--font-mono)}
+.winbar .crumb b{color:var(--ink);font-weight:600}
+.winbar .x{margin-left:auto;color:var(--ink-3);font-size:16px;padding:4px}
+.setbody{display:grid;grid-template-columns:216px minmax(0,1fr)}
+.nav{border-right:1px solid var(--rule);background:var(--paper-2);padding:var(--s3) var(--s2);font-size:13px}
+.nav .back{color:var(--ink-3);padding:6px 10px;font-family:var(--font-mono);font-size:12px}
+.nav .it{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-radius:var(--r-sm);color:var(--ink-2)}
+.nav .it.sel{background:var(--paper-3);color:var(--ink);font-weight:650}
+.page{padding:var(--s5) var(--s6) var(--s6);min-width:0}
+.page h2{font-size:28px;font-weight:750;letter-spacing:-0.025em}
+.intro{color:var(--ink-2);font-size:14.5px;margin-top:6px;max-width:48ch}
+.state{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);margin-top:10px;display:flex;gap:8px;align-items:center}
+.state .dot{width:6px;height:6px;border-radius:50%;background:var(--ink-4);flex:none}
+.cols{display:grid;grid-template-columns:minmax(0,560px) minmax(0,470px);gap:56px;margin-top:var(--s5)}
+.grp{margin-bottom:26px}
+.grp-t{font-size:12.5px;font-weight:650;color:var(--ink-3);border-bottom:1px solid var(--rule);padding-bottom:6px;margin-bottom:2px}
+.row{display:flex;align-items:center;gap:16px;padding:9px 0;border-bottom:1px solid var(--rule);min-height:44px}
+.row .tx{min-width:0;flex:1}
+.row .lb{font-size:13px;color:var(--ink)}
+.row .hp{font-size:12px;color:var(--ink-3);line-height:1.45;margin-top:2px}
+.row .ctl{flex:none;display:flex;align-items:center;gap:8px}
+.row.held .lb,.row.held .hp{color:var(--ink-4)}
+.row.master{background:var(--paper-2);border:1px solid var(--rule-2);border-radius:var(--r-md);padding:12px 14px;margin:10px 0 4px}
+.row.master .lb{font-size:14px;font-weight:700}
+.sample-line{display:inline-block;vertical-align:middle;margin-left:8px}
+.helpfoot{font-size:12px;color:var(--ink-3);line-height:1.5;padding-top:10px;max-width:62ch}
+.helpfoot code{font-family:var(--font-mono);font-size:11.5px;background:var(--paper-3);border-radius:4px;padding:1px 5px}
+.preview{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);padding:12px 14px;margin-top:12px}
+.preview .pt{font-size:12px;font-weight:650;color:var(--ink-3);margin-bottom:8px}
+@media (max-width:900px){.board-head,.cols,.appear2,.shot>figcaption{grid-template-columns:1fr}.setbody{grid-template-columns:1fr}.nav{display:none}.page{padding:18px}.evidence{display:block;overflow-x:auto}}
+.phone{width:390px;max-width:100%;margin:0 auto;border:1px solid var(--rule-2);border-radius:22px;background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden}
+.phone .pbar{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border-bottom:1px solid var(--rule);background:var(--paper-2);font-size:14px}
+.phone .pbody{padding:16px 18px 20px}
+.phone .row{min-height:48px;padding:10px 0}
+.phone h2{font-size:24px;font-weight:750;letter-spacing:-0.02em}
+.appear2{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);gap:48px;margin-top:var(--s5)}
+.sample{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);padding:18px 20px;min-height:220px}
+.sample .cap2{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:8px}
+.mini{border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--paper);overflow:hidden;flex:none}
+.mini .rail{border-right:1px solid var(--rule);padding:8px 8px;font-size:10.5px;color:var(--ink-2);line-height:1.7;width:52px;flex:none}
+.mini .rail b{font-size:11px}
+.mini .pg{padding:8px 10px;font-family:var(--font-prose);font-size:12px;line-height:1.5;color:var(--ink)}
+.mini .pg .h1{font-family:var(--font-ui);font-weight:750;font-size:13px}
+.mini .pg .h2{font-family:var(--font-ui);font-weight:700;font-size:11.5px;margin-top:4px}
+.mini .pg p{margin-top:3px}
+.dimpara{transition:opacity 160ms}
+.dimmed{opacity:.38}
+.swatch{width:64px;height:40px;border-radius:var(--r-sm);border:1px solid var(--rule-2);flex:none}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:var(--s4);align-items:start}
+.evidence{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:var(--s4)}
+.evidence th,.evidence td{border-bottom:1px solid var(--rule);padding:8px 10px;text-align:left;vertical-align:top}
+.evidence th{font-size:12.5px;color:var(--ink-3);font-weight:650}
+.note{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper-2);padding:14px 16px;font-size:13.5px;color:var(--ink-2);line-height:1.55}
+.note b{color:var(--ink)}
+@media (max-width:900px){.board-head,.cols,.appear2,.shot>figcaption{grid-template-columns:1fr}.setbody{grid-template-columns:1fr}.nav{display:none}.page{padding:18px}}
+</style>
+</head>
+<body>
+<div class="board">
+  <header class="board-head">
+    <div>
+      <div class="wordmark">Connections <mark>and graph</mark></div>
+      <p class="lede">One master switch you can find, dependencies answered in place, and a preview of what each switch buys on the Graph and in Connections. Spec: <a href="../docs/spec/specs/connections-settings.md">connections-settings.md</a>.</p>
+    </div>
+    <ul class="head-side">
+      <li><span>Recommendation</span><b>Option A — on by intention</b></li>
+      <li><span>Download</span><span>30 MB once, on tap, in place</span></li>
+      <li><span>Idle cost when on</span><span>0 % CPU · model in RAM only</span></li>
+      <li><span>Second part</span><span>Appearance previews (§7)</span></li>
+    </ul>
+  </header>
+  <div class="board-tools">
+    <button class="btn" id="themeBtn" type="button">Flip to dark</button>
+    <span class="hint">Every frame flips. Phone frames are 390 wide. Switches in the mockup really toggle their previews.</span>
+  </div>
+
+  <figure class="shot">
+    <figcaption><h2>0 · Before: today</h2><p class="cap">Four rows repeat “Turn on earlier-note search first.” with no control. Status is drawn as a setting. “Folders left out” shows text you cannot change. Nothing shows what the switches do.</p></figcaption>
+    <div class="win">
+      <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Settings › <b>Connections and graph</b></span><span class="x">✕</span></div>
+      <div class="setbody">
+        <nav class="nav"><div class="back">← Back to note</div><div class="it">General</div><div class="it">Delu AI</div><div class="it sel">Connections and graph</div><div class="it">Appearance</div><div class="it">Sync</div></nav>
+        <div class="page">
+          <h2>Connections and graph</h2>
+          <p class="intro">How notes link up, and what Delu looks for between them.</p>
+          <div class="grp" style="margin-top:18px">
+            <div class="row"><div class="tx"><div class="lb">The graph</div><div class="hp">2,014 notes · 41 areas · Ready</div></div></div>
+          </div>
+          <div class="grp">
+            <div class="grp-t">What Delu looks for</div>
+            <div class="row held"><div class="tx"><div class="lb">Find similar notes</div><div class="hp">Uses the earlier-note search model. Turn on earlier-note search first.</div></div><div class="ctl"><button class="switch" type="button" aria-label="Find similar notes (off)"></button></div></div>
+            <div class="row held"><div class="tx"><div class="lb">Same-question detection</div><div class="hp">Uses the earlier-note search model. Sentences ending in a question mark, compared by meaning. Turn on earlier-note search first.</div></div><div class="ctl"><button class="switch" type="button" aria-label="Same-question detection (off)"></button></div></div>
+            <div class="row"><div class="tx"><div class="lb">How many similar notes per note</div><div class="hp">3 to 10. Turn on earlier-note search first.</div></div><div class="ctl"><span class="stepper"><button type="button">−</button><span class="val">5</span><button type="button">+</button></span></div></div>
+            <div class="row"><div class="tx"><div class="lb">Folders left out of similar and same question</div><div class="hp">Notes stay on the graph, with links only. Turn on earlier-note search first.</div></div><div class="ctl" style="font-size:12.5px;color:var(--ink-3)">Journal/</div></div>
+          </div>
+          <div class="grp">
+            <div class="grp-t">Relations from your model</div>
+            <div class="row"><div class="tx"><div class="lb">Status</div><div class="hp">Ready · 0/6 checks this hour</div></div></div>
+            <div class="row"><div class="tx"><div class="lb">Confirming writes to the note</div><div class="hp">One frontmatter key per relation you confirm, never Delu’s words</div></div><div class="ctl" style="font-size:12.5px;color:var(--ink-3)">always on</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>1 · Option A (recommended), desktop: model not downloaded yet</h2><p class="cap">Master switch on by intention. The one thing missing — the 30&nbsp;MB download — has its button <b>in this row</b>. Details below wait visibly; they do not apologise four times. Status is one state line, not a row.</p></figcaption>
+    <div class="figcap"><h3>Settings › Connections and graph</h3><span>desktop · model missing · light (flip for dark)</span></div>
+    <div class="win">
+      <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Settings › <b>Connections and graph</b></span><span class="x">✕</span></div>
+      <div class="setbody">
+        <nav class="nav"><div class="back">← Back to note</div><div class="it">General</div><div class="it">Delu AI</div><div class="it sel">Connections and graph</div><div class="it">Appearance</div><div class="it">Sync</div></nav>
+        <div class="page">
+          <h2>Connections and graph</h2>
+          <p class="intro">See how your notes connect. Delu suggests; it never writes your words.</p>
+          <p class="state"><span class="dot"></span><span>Waiting for one download · 2,014 notes · 41 areas</span></p>
+          <div class="cols">
+            <div>
+              <div class="grp">
+                <div class="grp-t">Notes about the same thing · on this device</div>
+                <div class="row master">
+                  <div class="tx"><div class="lb">Find notes about the same thing</div><div class="hp">Notes that mean something similar, and questions you asked twice. Found here, no network.</div></div>
+                  <div class="ctl"><button class="btn btn-primary" type="button">Download (30 MB, once)</button><button class="switch on" type="button" aria-label="Find related notes" data-master></button></div>
+                </div>
+                <p class="hp" style="font-size:12px;color:var(--ink-3);padding:2px 0 6px">Then it stays on this device. No network after that. The three settings below turn on when it arrives.</p>
+                <div class="row held"><div class="tx"><div class="lb">Similar <svg class="sample-line" width="30" height="6" viewBox="0 0 30 6"><line x1="1" y1="3" x2="29" y2="3" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3"/></svg></div><div class="hp">Notes about the same topic, in different words.</div></div><div class="ctl"><button class="switch held" type="button" aria-label="Similar"></button></div></div>
+                <div class="row held"><div class="tx"><div class="lb">Same question</div><div class="hp">Questions asked again in different words (sentences ending in ?).</div></div><div class="ctl"><button class="switch held" type="button" aria-label="Same question"></button></div></div>
+                <div class="row held"><div class="tx"><div class="lb">How many similar notes per note</div><div class="hp">Closest matches shown for each note, 3 to 10.</div></div><div class="ctl"><span class="stepper held"><button type="button">−</button><span class="val">5</span><button type="button">+</button></span></div></div>
+                <div class="row"><div class="tx"><div class="lb">Folders left out</div><div class="hp">These notes still appear on the Graph by links. They get no similar or same-question lines.</div></div><div class="ctl"><span class="chipfold">Journal <span class="x">×</span></span><button class="btn" type="button">Add folder</button></div></div>
+                <figure class="preview">
+                  <div class="pt">What it looks like</div>
+                  <svg width="100%" height="118" viewBox="0 0 520 118" role="img" aria-label="Mini graph: current note linked by a dotted similar line and a question line">
+                    <line x1="260" y1="58" x2="130" y2="30" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3"/>
+                    <line x1="260" y1="58" x2="395" y2="28" stroke="var(--ink-3)" stroke-width="1.5"/>
+                    <line x1="260" y1="62" x2="400" y2="92" stroke="var(--contra)" stroke-width="1.5"/>
+                    <line x1="266" y1="68" x2="404" y2="96" stroke="var(--contra)" stroke-width="1.5"/>
+                    <circle cx="260" cy="60" r="10" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                    <circle cx="128" cy="30" r="6" fill="var(--ink-3)"/>
+                    <circle cx="397" cy="28" r="6" fill="var(--ink-3)"/>
+                    <circle cx="402" cy="94" r="6" fill="var(--ink-3)"/>
+                    <rect x="315" y="18" width="18" height="18" rx="4" fill="var(--paper-3)" stroke="var(--rule-2)"/>
+                    <text x="324" y="31" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">?</text>
+                    <rect x="322" y="66" width="18" height="18" rx="4" fill="var(--contra-tint)" stroke="var(--contra)"/>
+                    <text x="331" y="79" text-anchor="middle" font-size="11" fill="var(--contra-ink)" font-family="var(--font-ui)">≠</text>
+                    <text x="260" y="88" text-anchor="middle" font-size="11" fill="var(--ink-2)" font-family="var(--font-ui)">this note</text>
+                    <text x="128" y="16" text-anchor="middle" font-size="11" fill="var(--ink-3)" font-family="var(--font-ui)">similar</text>
+                    <text x="397" y="14" text-anchor="middle" font-size="11" fill="var(--ink-3)" font-family="var(--font-ui)">same question</text>
+                    <text x="402" y="112" text-anchor="middle" font-size="11" fill="var(--contra-ink)" font-family="var(--font-ui)">pulls against</text>
+                  </svg>
+                  <figcaption><b>Same thing (left group):</b> dotted line = similar · “?” on a solid line = same question. <b>How they relate (right group):</b> purple double line = pulls against · dashed line = Delu proposes, not yet confirmed. Delu only checks pairs that are already similar.</figcaption>
+                </figure>
+              </div>
+            </div>
+            <div>
+              <div class="grp">
+                <div class="grp-t">How notes relate · suggested by Delu</div>
+                <div class="row"><div class="tx"><div class="lb">Suggest how notes relate</div><div class="hp">First, notes must be about the same thing (left group). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do.</div></div><div class="ctl"><button class="switch" type="button" aria-label="Suggest how notes relate"></button></div></div>
+                <div class="row held"><div class="tx"><div class="lb">Pairs compared per hour</div><div class="hp">Turn on above to set this. The cost counts toward Delu’s daily limit in Settings › Delu AI.</div></div><div class="ctl"><span class="stepper held"><button type="button">−</button><span class="val">6</span><button type="button">+</button></span></div></div>
+                <div class="row"><div class="tx"><div class="lb">Check the whole library</div><div class="hp">About 1,240 pairs, up to $0.31. It never starts on its own.</div></div><div class="ctl"><button class="btn" type="button">Check pairs</button></div></div>
+                <p class="helpfoot">When you confirm a suggestion, Delupad adds one line to that note’s header (for example <code>supports:</code>). Your sentences are never changed. You can undo.</p>
+              </div>
+              <div class="grp">
+                <div class="grp-t">The graph</div>
+                <div class="row"><div class="tx"><div class="lb">Show connections count in the top bar</div><div class="hp">“12 connections · 1 tension”, in the top bar.</div></div><div class="ctl"><button class="switch on" type="button" aria-label="Show connections count"></button></div></div>
+                <div class="row"><div class="tx"><div class="lb">First lines when zoomed in</div><div class="hp">The first two lines of a note under its label, close up.</div></div><div class="ctl"><button class="switch on" type="button" aria-label="First lines when zoomed in"></button></div></div>
+                <div class="row"><div class="tx"><div class="lb">Tidy the graph on battery power</div><div class="hp">Off: new notes appear beside their neighbours until you press Tidy on the Graph.</div></div><div class="ctl"><button class="switch" type="button" aria-label="Tidy the graph on battery power"></button></div></div>
+                <div class="row"><div class="tx"><div class="lb">Rebuild the graph</div><div class="hp">Deletes Delupad’s saved working copy and rebuilds it from your notes. Your notes and decisions are kept.</div></div><div class="ctl"><button class="btn" type="button">Rebuild</button></div></div>
+              </div>
+              <p class="helpfoot">Links and tags are worked out on this device. Nothing leaves this device here.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>2 · Option A, ready state</h2><p class="cap">Same page after the download. The button is gone; the details are live. With a provider connected the ready line gains one sentence naming where matched passages can go — the consent sheet still governs every send.</p></figcaption>
+    <div class="figcap"><h3>Find related notes — ready</h3><span>download finished · <span style="font-family:var(--font-mono)">Ready. Search runs on this device.</span></span></div>
+    <div class="win"><div class="page" style="padding-top:18px">
+      <div class="row master" style="max-width:760px">
+        <div class="tx"><div class="lb">Find related notes</div><div class="hp">Ready · search runs on this device. Matched passages can go with a Delu read to api.openai.com.</div></div>
+        <div class="ctl"><button class="switch on" type="button" aria-label="Find related notes"></button></div>
+      </div>
+      <div class="row" style="max-width:760px"><div class="tx"><div class="lb">Similar</div><div class="hp">A dotted line on the Graph, and a group in Connections.</div></div><div class="ctl"><button class="switch on" type="button" aria-label="Similar"></button></div></div>
+      <div class="row" style="max-width:760px"><div class="tx"><div class="lb">Same question</div><div class="hp">Sentences ending in ?, compared by meaning.</div></div><div class="ctl"><button class="switch on" type="button" aria-label="Same question"></button></div></div>
+      <div class="row" style="max-width:760px"><div class="tx"><div class="lb">How many similar notes per note</div></div><div class="ctl"><span class="stepper"><button type="button">−</button><span class="val">5</span><button type="button">+</button></span></div></div>
+      <p class="helpfoot" style="padding-top:6px">Downloading reads “Downloading from huggingface.co · 42%”, then “Checking the model on this device…”. Turning the master off drops the model and vectors: 0 MB again.</p>
+    </div></div>
+  </figure>
+
+
+  <figure class="shot">
+    <figcaption><h2>3 · Option B, desktop: off until asked</h2><p class="cap">Identical page; the only difference is the factory default. “Turn on” is in the row — it flips earlier-note search and starts the download. B keeps today’s consent shape exactly; A removes the extra step because the cost is measured tiny (§5 of the spec).</p></figcaption>
+    <div class="figcap"><h3>Find related notes — off</h3><span>one tap here, not on another page</span></div>
+    <div class="win"><div class="page" style="padding-top:18px">
+      <div class="row master" style="max-width:760px">
+        <div class="tx"><div class="lb">Find related notes</div><div class="hp">Notes that mean something similar, and questions you asked twice. Runs on this device.</div></div>
+        <div class="ctl"><button class="btn btn-primary" type="button">Turn on</button><button class="switch" type="button" aria-label="Find related notes"></button></div>
+      </div>
+      <div class="row held" style="max-width:760px"><div class="tx"><div class="lb">Similar</div><div class="hp">Turn on above to use this.</div></div><div class="ctl"><button class="switch held" type="button" aria-label="Similar"></button></div></div>
+      <p class="helpfoot" style="padding-top:6px">After “Turn on”, the button becomes “Download (30 MB, once)” and the page continues as frame 1. The Graph notice strip keeps pointing here until it is on.</p>
+    </div></div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>8 · Getting started: the download offer (new screen 5 of 7)</h2><p class="cap">Right after the Graph screen, before Add AI: the picture just showed connected notes; this screen adds the dotted “same thing” lines on that same picture. One primary <b>Download</b>, one quiet <b>Not now</b> (turn it on later in Settings). Progress inline; Continue stays possible. Not now and Skip both advance; Not now answers this screen’s offer.</p></figcaption>
+    <div class="figcap"><h3>Getting started · Notes about the same thing</h3><span>desktop card · still footer (Back · dots · Continue)</span></div>
+    <div class="win" style="max-width:720px;margin:0 auto">
+      <div style="padding:28px 32px 8px">
+        <p style="font-family:var(--font-mono);font-size:11px;color:var(--ink-3)">5 of 7</p>
+        <h3 style="font-size:30px;font-weight:750;letter-spacing:-0.02em;margin-top:10px">Notes about the same thing</h3>
+        <p style="font-size:16px;color:var(--ink-2);margin-top:10px;max-width:44ch">Finds notes that mean something similar, on this device. Offline after one download.</p>
+        <svg width="100%" height="150" viewBox="0 0 640 150" role="img" aria-label="Mini graph: dotted lines join notes about the same thing" style="margin-top:16px;border:1px solid var(--rule-2);border-radius:10px;background:var(--paper)">
+          <line x1="320" y1="75" x2="170" y2="40" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3"/>
+          <line x1="320" y1="75" x2="480" y2="42" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3"/>
+          <line x1="320" y1="75" x2="465" y2="115" stroke="var(--ink-3)" stroke-width="1.5"/>
+          <circle cx="320" cy="75" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+          <rect x="384" y="86" width="18" height="18" rx="4" fill="var(--paper-3)" stroke="var(--rule-2)"/>
+          <text x="393" y="99" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">?</text>
+          <text x="320" y="102" text-anchor="middle" font-size="11" fill="var(--ink-2)" font-family="var(--font-ui)">this note</text>
+          <text x="168" y="26" text-anchor="middle" font-size="11" fill="var(--ink-3)" font-family="var(--font-ui)">similar</text>
+          <text x="482" y="28" text-anchor="middle" font-size="11" fill="var(--ink-3)" font-family="var(--font-ui)">similar</text>
+          <text x="467" y="136" text-anchor="middle" font-size="11" fill="var(--ink-3)" font-family="var(--font-ui)">same question</text>
+        </svg>
+        <p style="font-size:12px;color:var(--ink-3);margin-top:8px">Dotted line = similar · “?” on a solid line = same question</p>
+        <p style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);margin-top:12px">30 MB once · stays on this device · works offline after</p>
+        <p style="display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap">
+          <button class="btn btn-primary" type="button" style="min-height:40px" disabled>Downloading · 42%</button>
+          <button class="btn" type="button" style="border-color:transparent;background:none;color:var(--ink-3)">Not now</button>
+          <span style="font-size:12.5px;color:var(--ink-3)">You can turn this on later in Settings › Connections and graph.</span>
+        </p>
+        <p style="font-size:12.5px;color:var(--ink-3);margin-top:10px">You can Continue; it finishes in the background.</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;padding:14px 32px 20px;border-top:1px solid var(--rule)">
+        <button class="btn" type="button">Back</button>
+        <span style="margin:0 auto;display:flex;gap:6px"><i style="width:7px;height:7px;border-radius:50%;background:var(--ink-4);display:block"></i><i style="width:7px;height:7px;border-radius:50%;background:var(--ink-4);display:block"></i><i style="width:7px;height:7px;border-radius:50%;background:var(--ink-4);display:block"></i><i style="width:7px;height:7px;border-radius:50%;background:var(--ink-4);display:block"></i><i style="width:7px;height:7px;border-radius:50%;background:var(--ink);display:block"></i><i style="width:7px;height:7px;border-radius:50%;background:var(--ink-4);display:block"></i><i style="width:7px;height:7px;border-radius:50%;background:var(--ink-4);display:block"></i></span>
+        <span style="color:var(--ink-3);font-size:13px">Skip</span>
+        <button class="btn btn-primary" type="button">Continue</button>
+      </div>
+    </div>
+    <div class="phone" style="margin-top:24px">
+      <div class="pbar"><span>Getting started</span><b style="margin-left:auto">5 of 7</b></div>
+      <div class="pbody">
+        <h2 style="font-size:26px">Notes about the same thing</h2>
+        <p style="color:var(--ink-2);margin-top:8px">Finds notes that mean something similar, on this device. Offline after one download.</p>
+        <svg width="100%" height="92" viewBox="0 0 320 92" role="img" aria-label="Mini graph on phone" style="margin-top:14px;border:1px solid var(--rule-2);border-radius:10px;background:var(--paper)">
+          <line x1="160" y1="46" x2="70" y2="24" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3"/>
+          <line x1="160" y1="46" x2="250" y2="26" stroke="var(--ink-3)" stroke-width="1.5"/>
+          <circle cx="160" cy="46" r="9" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+          <circle cx="68" cy="24" r="6" fill="var(--ink-3)"/>
+          <circle cx="252" cy="26" r="6" fill="var(--ink-3)"/>
+          <rect x="196" y="28" width="16" height="16" rx="4" fill="var(--paper-3)" stroke="var(--rule-2)"/>
+          <text x="204" y="40" text-anchor="middle" font-size="11" fill="var(--ink-2)" font-family="var(--font-ui)">?</text>
+          <text x="160" y="68" text-anchor="middle" font-size="10.5" fill="var(--ink-2)" font-family="var(--font-ui)">this note</text>
+          <text x="68" y="12" text-anchor="middle" font-size="10.5" fill="var(--ink-3)" font-family="var(--font-ui)">similar</text>
+          <text x="252" y="12" text-anchor="middle" font-size="10.5" fill="var(--ink-3)" font-family="var(--font-ui)">same question</text>
+        </svg>
+        <p style="font-size:12px;color:var(--ink-3);margin-top:6px">Dotted line = similar · “?” on a solid line = same question</p>
+        <p style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);margin-top:12px">30 MB once · stays on this device · works offline after</p>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:16px">
+          <button class="btn btn-primary" type="button" style="min-height:48px;justify-content:center">Download</button>
+          <button class="btn" type="button" style="min-height:48px;justify-content:center;border-color:transparent;background:none;color:var(--ink-3)">Not now</button>
+        </div>
+        <p style="font-size:12.5px;color:var(--ink-3);margin-top:10px">You can turn this on later in Settings › Connections and graph.</p>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:18px;border-top:1px solid var(--rule);padding-top:14px">
+          <button class="btn" type="button" style="min-height:44px">Back</button>
+          <span style="margin:0 auto;color:var(--ink-3);font-size:13px">Skip</span>
+          <button class="btn btn-primary" type="button" style="min-height:44px">Continue</button>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>4 · Option A on a phone</h2><p class="cap">Pushed Settings screen, one column. Master first; details fold under it; preview full width. Flip the board to dark to check the dark phone — same tokens, pear current note, plum tension.</p></figcaption>
+    <div class="figcap"><h3>‹ Settings · Connections and graph</h3><span>390 × 844 · touch rows 48</span></div>
+    <div class="phone">
+      <div class="pbar"><span>‹ Settings</span><b style="margin-left:2px">Connections and graph</b></div>
+      <div class="pbody">
+        <h2>Connections and graph</h2>
+        <p class="intro">See how your notes connect. Delu never writes in your notes.</p>
+        <p class="state"><span class="dot"></span><span>Ready · 2,014 notes · 41 areas</span></p>
+        <div class="grp-t" style="margin-top:16px">Find related notes</div>
+        <div class="row master"><div class="tx"><div class="lb">Find related notes</div><div class="hp">Runs on this device.</div></div><div class="ctl"><button class="switch on" type="button" aria-label="Find related notes"></button></div></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary" type="button" style="min-height:44px">Download (30 MB, once)</button></div>
+        <p class="hp" style="font-size:12px;color:var(--ink-3);margin-top:6px">Then it stays on this device. No network after that.</p>
+        <div class="row held"><div class="tx"><div class="lb">Similar</div><div class="hp">Waiting for the download above</div></div><div class="ctl"><button class="switch held" type="button" aria-label="Similar"></button></div></div>
+        <div class="row held"><div class="tx"><div class="lb">Same question</div><div class="hp">Waiting for the download above</div></div><div class="ctl"><button class="switch held" type="button" aria-label="Same question"></button></div></div>
+        <div class="grp-t" style="margin-top:16px">Delu suggests relations</div>
+        <div class="row"><div class="tx"><div class="lb">Suggest relations between notes</div><div class="hp">You confirm; nothing is added until you do.</div></div><div class="ctl"><button class="switch" type="button" aria-label="Suggest relations"></button></div></div>
+        <p class="helpfoot">When you confirm, Delupad adds one line to that note’s header (for example <code>supports:</code>). Your sentences are never changed. Undo works.</p>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>5 · Evidence: earlier-note search on vs off</h2><p class="cap">Measured 14 Dec 2026 (`embeddings.md` real-model numbers; `delu-graph` benches at 150 / 2,000 / 20,000 synthetic notes). Full table in spec §2.</p></figcaption>
+    <table class="evidence">
+      <tr><th>Cost</th><th>150 notes</th><th>2,000 notes</th><th>20,000 notes</th></tr>
+      <tr><td>Download</td><td colspan="3">30,456,450 B once (model.safetensors + vocab.txt), SHA-256 pinned, no note text sent</td></tr>
+      <tr><td>First index (background, sliced)</td><td>&lt;0.1 s</td><td>~0.2 s</td><td>~3 s (embed ~0.5 s + similar build 2.2 s)</td></tr>
+      <tr><td>One query (p95, embedding included)</td><td>~6 µs</td><td>~82 µs @5k</td><td>~334 µs; repeat ~0.1 µs</td></tr>
+      <tr><td>RAM while on</td><td>~31 MB</td><td>~33 MB</td><td>~57 MB</td></tr>
+      <tr><td>RAM / CPU while off or idle</td><td colspan="3">0 MB · 0 % (model dropped on switch-off; loads lazily)</td></tr>
+    </table>
+    <p class="note" style="margin-top:14px"><b>Reading:</b> CPU and latency cost the recommendation nothing — seconds once, sub-millisecond queries, zero at rest. The real costs are the one-off 30 MB download and ~31–57 MB resident while on, which is why Option A defaults the <i>wish</i> on but still waits for one tap to fetch. Web lands the same files in browser storage (evictable; “Try again” covers it). Android defers the full index on battery.</p>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>6 · Appearance: previews for effects you cannot see</h2><p class="cap">Same rule as Connections: if the switch changes a surface elsewhere, show that surface here, static at rest. Try the switches — previews follow. The sample page on the right is the existing live preview; Outline and Dim join it.</p></figcaption>
+    <div class="figcap"><h3>Settings › Appearance</h3><span>rows 460 + sample · flip for dark</span></div>
+    <div class="win">
+      <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Settings › <b>Appearance</b></span><span class="x">✕</span></div>
+      <div class="setbody">
+        <nav class="nav"><div class="back">← Back to note</div><div class="it">General</div><div class="it">Delu AI</div><div class="it">Appearance</div><div class="it sel" style="background:var(--paper-3);color:var(--ink);font-weight:650">Appearance</div></nav>
+        <div class="page">
+          <div class="appear2" style="margin-top:0">
+            <div>
+              <div class="grp">
+                <div class="row"><div class="tx"><div class="lb">Appearance</div></div><div class="ctl"><span class="seg"><button type="button" class="on">System</button><button type="button">Light</button><button type="button">Dark</button></span></div></div>
+                <div class="row held"><div class="tx"><div class="lb">Dark style</div><div class="hp">Used when the look is dark.</div></div><div class="ctl"><span class="swatch" style="background:oklch(18.5% 0.008 80)"></span><span class="swatch" style="background:#000"></span><span class="seg"><button type="button" disabled>Warm</button><button type="button" disabled>Black</button></span></div></div>
+                <div class="row"><div class="tx"><div class="lb">Motion</div><div class="hp">Tap a choice to see it once, here. Nothing moves at rest.</div></div><div class="ctl"><span class="seg" data-motion><button type="button">Off</button><button type="button">Gentle</button><button type="button" class="on">Playful</button></span></div></div>
+                <div class="row"><div class="tx"><div class="lb">Paper mode</div><div class="hp">Auto: stops motion when the device saves power or runs hot.</div></div><div class="ctl"><span class="swatch" style="background:var(--paper)"></span><span class="swatch" style="background:#fff"></span><span class="seg"><button type="button">Off</button><button type="button" class="on">Auto</button><button type="button">On</button></span></div></div>
+              </div>
+              <div class="grp">
+                <div class="grp-t">Document</div>
+                <div class="row"><div class="tx"><div class="lb">Dim other paragraphs</div></div>
+                  <div class="ctl">
+                    <div class="mini" style="display:flex;width:150px" aria-hidden="true"><div class="pg" style="font-size:11px"><p class="dimpara" data-dim>Others fade…</p><p><b style="font-family:var(--font-ui)">This one stays.</b></p><p class="dimpara" data-dim>…when you write here.</p></div></div>
+                    <button class="switch on" type="button" aria-label="Dim other paragraphs" data-dimswitch></button>
+                  </div></div>
+                <div class="row"><div class="tx"><div class="lb">Outline</div><div class="hp">Headings listed beside the page. A note without headings has nothing to list.</div></div>
+                  <div class="ctl">
+                    <div class="mini" style="display:flex;width:168px" aria-hidden="true">
+                      <div class="rail" data-rail><b>Plan</b><br>Costs<br>Next steps</div>
+                      <div class="pg"><div class="h1">Plan</div><p>Body text…</p><div class="h2">Costs</div><p>More text…</p></div>
+                    </div>
+                    <button class="switch on" type="button" aria-label="Outline" data-outline></button>
+                  </div></div>
+                <div class="row"><div class="tx"><div class="lb">Document theme</div><div class="hp">The sample page is the preview.</div></div><div class="ctl"><button class="btn" type="button">Craft ▾</button></div></div>
+              </div>
+              <p class="helpfoot">Healthy rows need no preview: Appearance, interface font/size and text size change the page you are looking at. Typewriter scrolling lives in General › Editing — same miniature treatment (frame 7).</p>
+            </div>
+            <div>
+              <div class="sample">
+                <div style="display:flex;gap:16px">
+                  <div data-sample-rail style="border-right:1px solid var(--rule);padding-right:12px;font-size:12px;line-height:1.9;color:var(--ink-2);flex:none"><b style="color:var(--ink)">Plan</b><br>Costs<br>Next steps</div>
+                  <div style="min-width:0">
+                    <div style="font-weight:750;font-size:19px">Plan</div>
+                    <p class="dimpara" data-dim2 style="font-family:var(--font-prose);margin-top:6px">A good reading face keeps long text easy on the eyes, even at small sizes.</p>
+                    <p style="font-family:var(--font-prose);margin-top:6px">Headings follow the document font; code keeps the theme’s monospace face.</p>
+                    <div style="font-weight:700;font-size:15px;margin-top:10px">Costs</div>
+                    <p class="dimpara" data-dim2 style="font-family:var(--font-prose);margin-top:6px">Write for a while and a clear page is the best place to think.</p>
+                  </div>
+                </div>
+              </div>
+              <p class="cap2">document theme Craft · text size default · outline rail and dimmed paragraphs follow their switches</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>7 · Appearance and typewriter on a phone</h2><p class="cap">Outline mini plus the Typewriter miniature (its home is General › Editing). On a phone the real outline opens from ⋯ › Outline; focus mode hides it entirely — the caption says so, the row stays one line.</p></figcaption>
+    <div class="figcap"><h3>‹ Settings · Appearance</h3><span>390 wide · touch</span></div>
+    <div class="two-col">
+      <div class="phone">
+        <div class="pbar"><span>‹ Settings</span><b>Appearance</b></div>
+        <div class="pbody">
+          <div class="row"><div class="tx"><div class="lb">Outline</div><div class="hp">Headings beside the page. On a phone: ⋯ › Outline.</div></div>
+            <div class="ctl"><div class="mini" style="display:flex;width:140px" aria-hidden="true"><div class="rail" data-rail2><b>Plan</b><br>Costs</div><div class="pg"><div class="h1">Plan</div><p>Body…</p></div></div><button class="switch on" type="button" aria-label="Outline (phone)" data-outline2></button></div></div>
+          <div class="row"><div class="tx"><div class="lb">Dim other paragraphs</div></div>
+            <div class="ctl"><div class="mini" style="display:flex;width:140px" aria-hidden="true"><div class="pg" style="font-size:11px"><p class="dimpara" data-dim3>Others fade…</p><p><b style="font-family:var(--font-ui)">This stays.</b></p></div></div><button class="switch on" type="button" aria-label="Dim other paragraphs (phone)" data-dimswitch3></button></div></div>
+        </div>
+      </div>
+      <div class="phone">
+        <div class="pbar"><span>‹ Settings</span><b>General › Editing</b></div>
+        <div class="pbody">
+          <div class="row"><div class="tx"><div class="lb">Typewriter scrolling</div><div class="hp">Keeps the current line centred.</div></div>
+            <div class="ctl"><div class="mini" style="width:140px;height:64px;position:relative" aria-hidden="true"><div style="position:absolute;left:10px;right:10px;top:6px;font-family:var(--font-prose);font-size:11px;line-height:1.5;color:var(--ink-3)">line above<br><span style="color:var(--ink);font-weight:700" data-twline>current line</span><br>line below</div><div style="position:absolute;left:0;right:0;top:30px;border-top:1px dashed var(--rule-3)" data-twrule></div></div><button class="switch on" type="button" aria-label="Typewriter scrolling" data-tw></button></div></div>
+          <p class="helpfoot">On: the line you edit sits in the middle of the note. Off: it stays where the scroll left it.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>9 · Leaving Settings: one exit, inside the page</h2><p class="cap">Today two exits compete: “← Back to note” in the sidebar and a lone ✕ in the title bar that reads as closing the window. Proposal: the ✕ leaves the title bar; one labelled exit lives in the page header. The window keeps only window controls.</p></figcaption>
+    <div class="two-col">
+      <div>
+        <div class="figcap"><h3>Before</h3><span>two exits · ✕ in chrome</span></div>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Settings › <b>Connections and graph</b></span><span class="x">✕</span></div>
+          <div style="padding:16px 20px"><p style="color:var(--ink-3);font-size:13px">Sidebar first row: ← Back to note</p><p style="font-weight:750;font-size:22px;margin-top:8px">Connections and graph</p><p style="color:var(--ink-2);font-size:13.5px;margin-top:4px">See how your notes connect…</p></div>
+        </div>
+      </div>
+      <div>
+        <div class="figcap"><h3>After</h3><span>one exit · in the page · Esc</span></div>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb" style="margin-left:8px">Connections and graph</span></div>
+          <div style="padding:16px 20px">
+            <div style="display:flex;align-items:center;gap:12px">
+              <button class="btn" type="button">‹ Back to note</button>
+              <span style="font-weight:750;font-size:22px">Connections and graph</span>
+              <button class="btn btn-primary" type="button" style="margin-left:auto">Done</button>
+            </div>
+            <p style="color:var(--ink-2);font-size:13.5px;margin-top:10px">See how your notes connect. Delu suggests; it never writes your words.</p>
+            <p style="color:var(--ink-3);font-size:12px;margin-top:6px">Sidebar row and this button are the same action. Esc does the same.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="phone" style="margin-top:20px">
+      <div style="padding:10px 0 2px;text-align:center"><span style="display:inline-block;width:36px;height:5px;border-radius:3px;background:var(--rule-2)"></span></div>
+      <div class="pbar"><span>‹ Settings</span><b>Connections and graph</b><button class="btn btn-primary" type="button" style="margin-left:auto;min-height:36px">Done</button></div>
+      <div class="pbody"><p style="color:var(--ink-2);font-size:13.5px">Phone: grabber to dismiss · Done top-right · system Back does the same.</p></div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption><h2>Decision needed</h2></figcaption>
+    <div class="note"><b>Decided 14 Dec: keep the download.</b> Option A (frames 1–2: master on by intention, 30 MB download offered in place, never at install) plus the Getting started screen (frame 8, new screen 5 of 7). Bundling spike in one line: int8-8M is near-lossless at 6.9 MB compressed (MIT confirmed) — a future shrink, not now. Appearance minis are built. Connections and Getting started app code waits for approval of this proposal.</div>
+  </figure>
+</div>
+<script>
+(function(){
+  var root=document.documentElement, btn=document.getElementById('themeBtn');
+  btn.addEventListener('click',function(){
+    var dark=root.getAttribute('data-theme')!=='dark';
+    root.setAttribute('data-theme',dark?'dark':'light');
+    btn.textContent=dark?'Flip to light':'Flip to dark';
+  });
+  function wire(sw,fn){ if(sw) sw.addEventListener('click',function(){ sw.classList.toggle('on'); fn(sw.classList.contains('on')); }); }
+  document.querySelectorAll('.switch:not([data-outline]):not([data-outline2]):not([data-dimswitch]):not([data-dimswitch3]):not([data-tw])').forEach(function(s){
+    s.addEventListener('click',function(){ s.classList.toggle('on'); });
+  });
+  wire(document.querySelector('[data-outline]'),function(on){
+    document.querySelectorAll('[data-rail],[data-sample-rail]').forEach(function(el){ el.style.display=on?'':'none'; });
+  });
+  wire(document.querySelector('[data-outline2]'),function(on){
+    var el=document.querySelector('[data-rail2]'); if(el) el.style.display=on?'':'none';
+  });
+  function dimWire(sw,sel){ wire(sw,function(on){ document.querySelectorAll(sel).forEach(function(el){ el.classList.toggle('dimmed',on); }); }); }
+  dimWire(document.querySelector('[data-dimswitch]'),'[data-dim],[data-dim2]');
+  dimWire(document.querySelector('[data-dimswitch3]'),'[data-dim3]');
+  wire(document.querySelector('[data-tw]'),function(on){
+    var r=document.querySelector('[data-twrule]'); if(r) r.style.borderTopColor=on?'var(--rule-3)':'transparent';
+  });
+  document.querySelectorAll('[data-motion]').forEach(function(seg){
+    seg.querySelectorAll('button').forEach(function(b){ b.addEventListener('click',function(){
+      seg.querySelectorAll('button').forEach(function(x){x.classList.remove('on');}); b.classList.add('on');
+    });});
+  });
+})();
+</script>
+</body>
+</html>
