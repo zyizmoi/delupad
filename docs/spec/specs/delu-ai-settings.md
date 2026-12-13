@@ -1,0 +1,577 @@
+# Delu AI settings: three ways to connect
+
+Status: spec for owner approval, 13 Dec 2026. No app code changes in
+this step. Mockup:
+[`design/mockup-delu-ai-settings.html`](../../../design/mockup-delu-ai-settings.html).
+The Getting started flow gains a matching step the same day:
+[`getting-started.md`](getting-started.md) §3 (screen 4 of 5).
+Same-day owner update: one OpenCode option (decision 2 below).
+
+Owner decisions, 13 Dec 2026:
+
+1. The Settings section that holds the reader's connection is renamed
+   from "Delu" to **"Delu AI"** everywhere it appears as a section name
+   (sidebar, headings, palette-adjacent labels, docs). The reader
+   persona keeps the name Delu in sentences ("Delu asks questions",
+   Check me); only the section name changes. See §7 for the exact
+   surfaces and the deliberate exclusions.
+2. The screen shows three ways to connect: ChatGPT sign-in, OpenAI
+   with the user's own API key, and one **OpenCode** option with the
+   user's own Console API key (`oc_sk_…`): Delupad reads the key's
+   model list, so pay-as-you-go models appear, plus Go-plan models
+   when the key's workspace has Go — used only for decision calls
+   until OpenCode confirms note-critique use (same-day owner update;
+   Raycast's single API Key field is the precedent,
+   `provider-terms.md` §7). Users never need the words Zen or Go.
+   In internal alpha builds only, OpenCode instead shows connected
+   with the owner's built-in Go key (Muse Ember 1.1 Free at high
+   effort over the Responses API) and no key field; beta and release
+   builds never have the built-in form. The OpenCode model picker
+   offers the free models alongside the paid ones, each with its
+   real terms beside it (§4.3). Every other provider is hidden from
+   the UI for now; its code stays, compiles and is tested. §5
+   records the hidden list and how to bring each back.
+3. The consent sheet, the spend caps, the per-model privacy notes
+   (`docs/research/provider-terms.md` §8) and the key-in-keychain
+   behaviour stay as they are. §2 inventories today's screen element
+   by element and says where each cut element goes.
+
+Design read: redesign-preserve. Existing Delupad tokens win
+(`design/design-notes.md` §3, `DESIGN.md` §7 "Settings rows", §9
+motion); this spec adds no new visual language. Mockup frames reuse
+the board pattern of `design/mockup-getting-started.html`.
+
+## 1. The decision in one page
+
+Settings › **Delu AI** answers one question for a first-time user:
+which account pays for the questions, and where do my words go? The
+screen therefore shows three connect choices, the connection control
+for the chosen one, when it reads, today's spend against the daily
+cap, and one privacy line. Everything else sits behind one **More**
+disclosure (today's "Advanced", renamed: "More" is the plainer word
+and the one a first-time user expects).
+
+| Row in Connect list | How the user connects | Where the words go | Builds |
+|---|---|---|---|
+| ChatGPT | "Continue with ChatGPT" sign-in (SIWC plan usage: Go, Plus, Pro, Business plans; Free signs in but has no plan usage) | OpenAI (`api.openai.com`), under the user's ChatGPT data-controls setting | Desktop only; hidden on web and on phone (§4.1, open question 1) |
+| OpenAI | The user's own API key, pasted or typed | OpenAI (`api.openai.com`), API terms: no training, abuse logs up to 30 days by default | Everywhere |
+| OpenCode | The user's own Console API key (`oc_sk_…`), pasted or typed; Delupad reads the key's model list. In internal alpha builds it arrives connected with the build's own key instead (§4.3) | OpenCode (`opencode.ai`), then the model maker's terms per model | Everywhere the web build can call it (CORS checked in the dev slice, §4.3); the built-in form only in internal alpha builds |
+
+Nothing is connected by default. With no row chosen, the reader runs
+the mock on this device and sends nothing, exactly as today
+(`Provider::Mock` stays the stored default; it simply stops being a
+row in the list — "no row selected" is its screen shape). Picking a
+row or connecting never sends a draft: the consent sheet still gates
+the first send, once ever, as today (§6). The Getting started AI
+step reuses these same three choices and the same controls.
+
+## 2. Inventory: today's screen, element by element
+
+Today: `apps/delu-pad/src/delu_settings.rs::Workspace::reader_page`
+(heading, provider list, key field, model field, privacy line, when
+it reads, daily line, one Advanced disclosure), the settings chrome
+in `settings.rs` (`Page::Reader`, `title_en`, `NAV`) and
+`delu_settings.rs::settings_nav` / `settings_bar` /
+`phone_settings_list`, the consent sheet in `delu_consent.rs`, and
+the palette mirrors in `delu_palette.rs`. The page already runs in
+two tiers (ux-simplify slice 10, `DESIGN.md` §7). This spec shrinks
+tier 1 to what connecting needs and renames the disclosure.
+
+| Element today | New home | Why |
+|---|---|---|
+| Section name "Delu" (sidebar row, crumb, phone list, page heading) | "Delu AI" in all four places (§7) | Owner decision 1; "Delu" alone does not say it is the AI connection |
+| Lead line "Reads your draft, writes only in the margin, never in your text." | "Delu asks questions about your writing. It never writes for you." (64 chars, the `DESIGN.md` §7 intro limit) | Says the one promise a first-time user needs before any provider name |
+| Provider list: 11 rows (Sample notes, Anthropic, OpenAI, ChatGPT subscription, Google, OpenRouter, OpenCode Go, Vercel AI Gateway, Ollama, LM Studio, Local fake server) plus five "via dev proxy" rows in dev-proxy builds | Connect list: ChatGPT, OpenAI, OpenCode (one row; in alpha builds it shows connected with the built-in key). Sample notes row deleted (no selection = Sample notes). Dev rows unchanged, still dev-gated (§5) | Owner decision 2; a first-time user chooses between three things they may already pay for |
+| Row state copy (`provider_tile_copy`: "No key yet", "Saved, not tested", model name, "Sign in") | New per-state copy per provider (§4 tables); the fixed-vocabulary rules survive (facts, never moods; a sign-in never reads "No key yet") | ChatGPT rows must read as sign-in and plan states, not key states |
+| Key field for API-key providers: masked saved key, Paste button, Test key, Remove with confirm, built-in label instead of a field | Stays for OpenAI and OpenCode, same shape (OpenCode's placeholder shows the `oc_sk_` shape). In alpha builds OpenCode keeps the built-in label and never shows a field (§4.3) | Connecting is the screen's one job; OpenAI and OpenCode differ in label, host, model list and privacy note |
+| OpenCode Go terms box ("I have read the terms" gate before pasting) | Split by form (§4.3): user-key OpenCode carries a "Decision calls only" tag on Go-plan models instead of a gate; the alpha built-in form keeps the terms box before first use | Go chat for note critique is still unclear-permitted for reads; the built-in alpha key is the owner's own |
+| ChatGPT sign-in block: button, "Waiting for the browser…", "Signed in as …", inline error, Sign out | Kept and completed to the SIWC conditions (§4.1): first-use confirmation, "Using ChatGPT plan" indicator, Manage usage link, Free identity-only state, limit state | Signing in already works (`delu-native` PKCE flow); what is missing is product behaviour, per `provider-terms.md` §11 |
+| Model field with popover menu (every provider, even one-model ones) | A static line when the provider lists one model (ChatGPT, OpenAI today). A picker only where a choice exists: OpenCode, whose picker carries the paid models, the free models with their terms, and the Not available state (§4.3) | A one-item menu is a control that says nothing; OpenCode's picker carries privacy and entitlement choices, so it stays |
+| "Earlier-note search" row attached under the model field (desktop; the embeddings switch from `delu_sync/ui.rs`) | More | It downloads a 30 MB model and feeds the Contradiction kind; both facts live in More already. It is a Sync feature sitting on the reader page, not part of connecting |
+| One privacy line under the provider list (held / sends paragraphs and passages / nothing leaves) | Stays in tier 1, same three states | The held state must be visible before any send can happen |
+| Per-provider privacy text | Short note in tier 1 under the connection control (§4 copy); full text in the privacy block in More | `provider-terms.md` §8.4/§14 facts are needed at the moment of connecting, in two sentences; the long form stays one tap away |
+| "When it reads" cadence (After each paragraph / Every 5 minutes / Only when I ask, with consequence line and held branch) | Stays in tier 1, unchanged | It is the spend and privacy throttle, the SIWC background-reads consent surface (§4.1), and the palette mirrors it; a first-time user must see it before the first send |
+| Daily line ("4 runs today · $0.0021 of $1.00 · cache hit 82%") | Stays in tier 1, unchanged for every remote provider; ChatGPT adds the Manage usage link beside it | Spend caps stay (§6); the line is a fact, not a control |
+| Advanced disclosure: Daily limit stepper, At most notes stepper, On battery switch, "Never mid-sentence · always on", What it looks for (five kinds), full "What leaves this device" block (goes-to, key line, never-sends line, Network and privacy link, Forget consent) | Same contents, same closed-by-default behaviour, renamed **More**. Daily limit stepper joins the list; its facts were already split (line in tier 1, stepper behind the disclosure) | Owner decision 3 keeps caps and privacy facts; `DESIGN.md` §7 allows one disclosure and no second one |
+| Consent sheet (`delu_consent.rs`): provider, host, what is sent, key line, cadence choice, Turn on Delu / Not now | Unchanged, plus one line when ChatGPT is chosen: the plan indicator (§4.1) | Asked once ever, before anything leaves; the flow and this screen both end at its door, never through it |
+| Settings chrome: 216 section list, 44 bar with crumb, phone pushed list | Unchanged mechanics; the Reader row, crumb word and phone row read "Delu AI" via `title_en` (§7) | One rename point (`title_en`) already feeds all three |
+
+Cut from tier 1, in total: the provider list shrinks from eleven rows
+to three (six hidden per §5, the Sample notes row deleted, and the
+single OpenCode row replacing today's Go row — there is no Zen row
+in code today to remove), plus the one-item model menus and the
+Earlier-note search row, which moves to More. Nothing is deleted;
+every cut row of controls moves to More or to its existing home (the
+embeddings switch stays a Sync-owned row, now under More on this
+page, as today).
+
+## 3. The screen
+
+Desktop: the existing two-column settings page (`DESIGN.md` §7,
+Delu AI row of the page-shape table). Section column 216 with
+"Delu AI" selected; bar crumb "Settings › Delu AI"; heading 28/750
+"Delu AI" with the 64-character intro; left column 300: label
+"Connect", the provider rows, then the one privacy line; right
+column: connection detail for the chosen provider, "When it reads",
+daily line, More.
+
+Phone (Compact): the existing pushed Settings screens. Page list
+row "Delu AI"; the page stacks: heading, provider cards two by two
+(ChatGPT, OpenAI, then OpenCode across the second row; in alpha
+builds OpenCode arrives connected), connection detail, cadence,
+daily line, More. Touch sizes as today (48 px rows, key field 48
+high).
+
+Web: the same page minus rows that cannot run there. ChatGPT is
+hidden, not disabled (today's `caps().runs` rule). OpenCode follows
+the same rule: its key field appears on web once CORS is verified
+for the inference endpoints (dev slice, §4.3); until then the
+existing Unknown rule hides it. The alpha built-in form never
+appears on web. The mockup says so in its caption.
+
+Copy rules for this screen (DESIGN.md §2): sentence case, full stops
+only in help sentences, facts over adjectives, Delupad named where
+the reader acts ("in Delupad", never "in the app" where a name
+fits). Every string below is final proposed copy; the dev slices
+ship them verbatim or come back through this spec.
+
+| Where | Copy |
+|---|---|
+| Heading | Delu AI |
+| Intro | Delu asks questions about your writing. It never writes for you. |
+| List label | Connect |
+| Row: ChatGPT | ChatGPT |
+| Row: OpenAI | OpenAI |
+| Row: OpenCode | OpenCode |
+| Saved hidden provider row (§5) | The provider's existing name, plus state text as today |
+| Detail title: ChatGPT | ChatGPT |
+| Detail title: OpenAI | OpenAI API key |
+| Detail title: OpenCode | OpenCode API key |
+| Detail title: OpenCode, alpha built-in form | OpenCode |
+| Cadence label + segments | When it reads · After each paragraph · Every 5 minutes · Only when I ask |
+| Disclosure | More |
+| Daily line | As today: "4 runs today · $0.0021 of $1.00 · cache hit 82%" |
+
+Provider-specific copy lives in §4 with its states. Platform facts
+keep today's exact sentences where they exist: the key line
+(`Provider::key_line`: "Lives in the macOS Keychain. It goes only to
+api.openai.com." and its per-platform variants) and the held lines
+("Delu is held. Confirm where your draft goes." / "No draft leaves
+this device until you choose.") are unchanged.
+
+## 4. The three ways to connect
+
+State vocabulary is the same four states everywhere: **Not
+connected**, **Connecting**, **Connected**, **Error or limit**.
+Status is text plus the existing check-icon rule (ink check, never
+green; `design-notes` §3). Nothing pulses or spins while connecting:
+the state is a text change ("Waiting for the browser…"), per
+`DESIGN.md` §9.
+
+### 4.1 ChatGPT (SIWC plan usage)
+
+Conditions and guidance: `provider-terms.md` §11 (binding SIWC Terms
+§3.1) and §15.3 (OpenAI's UI/UX guidelines). The plumbing already
+follows the open-source SIWC flow (dynamic registration, PKCE,
+loopback callback, required `chatgpt.tokens.use.direct` scope,
+tokens in the OS secret store, `store: false`); this section adds
+the missing product behaviour.
+
+| Condition (§11/§15) | On this screen |
+|---|---|
+| Local runtime only; desktop sign-in, hidden on web | Row and detail exist only where `caps().runs` allows; the web build never lists ChatGPT. Phone: desktop only per owner decision (open question 1) |
+| Plans Go, Plus, Pro, Business may share plan usage; Free gets identity sign-in only | Free state below: sign-in completes, no plan requests are attempted, and the detail offers the OpenAI API key field instead |
+| Express consent before background use | Two gates, both existing machinery: the first-use confirmation (below) names automatic reads before sign-in finishes, and the consent sheet still holds every automatic read until accepted (§6). "After each paragraph" and "Every 5 minutes" send nothing while held |
+| First-sign-in confirmation, shown once ("You're using your ChatGPT plan… Got it") | A confirmation card over the detail, once per signed-in account: "You're using your ChatGPT plan in Delupad" + one line "Delupad sends paragraphs it reads, automatically or when you press Check me, only after you confirm where they go." + button "Got it". Stored per account beside the tokens; declining signs out |
+| Persistent "Using ChatGPT plan" indicator near the model selector | The static model line reads "GPT-6.1 Terra · Using ChatGPT plan" whenever ChatGPT is chosen and connected. It is text beside the model, in ink, at every width |
+| "Manage usage" link to `https://chatgpt.com/settings/usage` | In the connected detail and on the daily line; a plan-limit error leads with it (state table below) |
+| Button wording and branding | "Continue with ChatGPT" as the connect button (OpenAI's guideline wording; open question 4 covers the change from today's "Sign in with ChatGPT"). Delupad's own name in the flow; no implied OpenAI endorsement anywhere on the page |
+| User's own requests only; connected-app only; no charge for plan use | Product rules, stated in the spec so the dev slices keep them: tokens live in this device's keychain under Delupad's service name, made only through this flow, never lent to another tool, and plan use is never gated behind a Delupad purchase |
+| Tokens local, under the user's control; never a password | Today's copy stays: "Delupad never asks for your ChatGPT password." in the full privacy text (More) |
+
+States:
+
+| State | Row sub / detail | Copy |
+|---|---|---|
+| Not connected | Sub: "Sign in with your ChatGPT plan". Detail: button "Continue with ChatGPT"; one line "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain." | Plus the privacy note below |
+| Connecting | Button becomes "Waiting for the browser…" and is inert; nothing else moves | The browser holds OpenAI's sign-in pages; Delupad shows no spinner (§9) |
+| Connected | Row sub becomes the model name. Detail: "Signed in as {name}" with check; indicator beside the model line; "Manage usage" link; button "Sign out" | Privacy note below stays visible |
+| Free, identity only | Connected shape, but the detail says: "Signed in as {name}. A Free plan has no plan usage to share in Delupad." + the OpenAI API key field offered in its place ("Use your own OpenAI API key instead") | No plan request is ever attempted on this account |
+| Error or limit | Inline fact line under the button, as today. Plan limit leads with the link: "ChatGPT plan limit reached. Manage usage in ChatGPT settings." then the cap fact | Declined scope, network failure and limit are three different sentences; never one generic error |
+
+Privacy note (tier 1, under the detail, §14 consequence):
+"On personal plans, OpenAI may use what you send to improve its
+models unless you turn that off in ChatGPT data controls. ChatGPT
+and API billing are separate." The full §15.4 text ("Delupad talks
+to OpenAI directly from this device; your sign-in tokens stay in
+your device keychain and are never sent to us…") is the More
+privacy block's ChatGPT form.
+
+### 4.2 OpenAI (the user's own API key)
+
+Allowed expressly as BYOK (`provider-terms.md` §13); the screen's
+job is the key's safety facts. The existing key-field machinery is
+reused verbatim: masked saved key, Paste from the clipboard, Test
+key, Remove with its confirm ("Remove this key? Delu stops until
+you add another."), store-failure line ("The keychain did not take
+the change. Nothing was saved; try again.").
+
+| State | Copy |
+|---|---|
+| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one, then test it." |
+| Connecting (saving) | The save is local and instant; no connecting state is drawn. Test key keeps today's honesty: it makes no network call, so its outcomes read "Saved, not tested." / "No key yet…" exactly as now. A live key check would be a network call and belongs behind consent, not on this button |
+| Connected (saved) | Status "Saved, not tested." until a consented read succeeds; the row sub becomes the model name |
+| Error or limit | Store failure line above. A rejected key surfaces only on a consented read, as today's reader errors do; the detail then reads "OpenAI did not accept this key." with Remove beside it |
+
+Privacy note (tier 1): "Billed by OpenAI per token, separately from
+ChatGPT. OpenAI does not train on what you send; abuse-monitoring
+logs are kept up to 30 days by default." Key line (§3) names the
+keychain and `api.openai.com`.
+
+### 4.3 OpenCode (one Console key)
+
+One option, one key field (`oc_sk_…`); users never need the words
+Zen or Go. Precedent: Raycast's single API Key preference, where Go
+models appear when the key belongs to a Go workspace
+(`provider-terms.md` §7), and OpenCode's own harness docs publish
+the same shape. Offered as documented BYOK (`provider-terms.md`
+§8.1): pay-as-you-go models through a personal Console key.
+
+The dev slice adds the unified provider: `Provider::OpenCode` and
+`ProviderKind::OpenCode` in `delu-ai` (secret name
+`reader.opencode`, frozen on creation per A06-12). Today's
+`OpenCodeGo` user-key path is superseded by it; a saved Go choice
+keeps working through the saved-hidden rule (§5) until the slice
+migrates it, and the tier machinery (light/heavy/decision routing)
+stays. Endpoints are already in OpenCode's published docs (checked
+13 Dec 2026: Console models page,
+`https://opencode.ai/docs/console/models/`): pay-as-you-go list at
+`https://opencode.ai/inference/v1/models`, Go list at
+`https://opencode.ai/inference/go/v1/models`, per-model native
+endpoints under `https://opencode.ai/inference/…`. Caps: `ApiKey`
+auth; web support starts Unknown (hidden on web) until CORS is
+checked for the inference endpoints, then Yes.
+
+How it connects:
+
+- **Steer to a Models-only key.** One line over the field: "Use a
+  personal Console API key with Models access." (§8.1). The field
+  placeholder shows the shape: "Paste your oc_sk_ key".
+- **Delupad reads the key's model list.** Saving a key is local.
+  Opening the model picker with a saved key fetches the list with
+  that key (the Connecting state below) — the request carries the
+  key only, no draft; it is the owner's own metadata, and consent
+  still gates every draft (§6). Until a fetch lands, the picker
+  shows the bundled known models (§below). No fetch happens on
+  page open, in Getting started (no picker there), or ever without
+  a saved key.
+- **What the list means.** Paid (Console) chat models read notes.
+  Models that ride only a Go plan never read notes under a user's
+  own key: Delupad uses Go-plan models only for its decision calls
+  (the Jev gate, which any client may call with a Go key,
+  `provider-terms.md` §2) until OpenCode confirms note-critique
+  use. In the picker such a model carries the tag "Decision calls
+  only" and cannot be picked for reads. Free-tier chat models
+  appear with their real terms beside them; whether a given key
+  may call them is answered by the call itself and shown honestly
+  (Not available state below).
+
+**The model picker and its terms.** A picker, because here a choice
+exists. Two free models are always offered beside the paid models
+the key's list returned (ids confirmed on OpenCode's Console
+models page, 13 Dec 2026):
+
+- `muse-ember-1.1-free` (Muse Ember 1.1 Free, Responses API): tag
+  "Free for a limited time · No training · Retained 30 days · Some
+  regions · Daily limit" (Console models page, Privacy exceptions
+  and Free models list, and the Go page's privacy note; the
+  no-training claim is attributed to OpenCode's docs per
+  `provider-terms.md` §5).
+- `deepseek-v4.1-flash-free` (DeepSeek V4.1 Flash Free, Chat
+  Completions): tag "Free for a limited time · Zero retention · No
+  training" (Console models page, Free models list: its provider
+  follows a zero-retention policy and does not train; it is absent
+  from the Privacy exceptions list, so the zero-retention default
+  applies).
+
+Paid rows carry the same style of tag from the bundled privacy
+table ("No training · Zero retention" where OpenCode publishes it;
+"Trains on your content" where it does not). A trains-on-content
+model needs the warning box before it becomes the saved model
+("This model trains on what you send. Pick it only for notes you
+are happy to share." + button "Use this model"), as before. The
+default when a key first connects is the first paid no-training
+chat model from the key's list (open question 3).
+
+**Not available with this key.** OpenCode's docs say free-tier chat
+models answer 403 to third-party clients on a pay-as-you-go key,
+while our live alpha test got 200 for Ember 1.1 Free on a Go key
+over the Responses API. Delupad therefore never promises a free
+model before trying: when a call answers that this key cannot use
+the picked free model, the detail shows, in place of an error
+code: "This model is free inside OpenCode. Your key cannot use it
+here yet." plus the model's terms line again, plus button "Use
+{paid model} instead" (the current paid default). One press reaches
+a working model, and the picker row gains the tag "Not available
+with this key". The same state covers a Go-plan chat model under a
+key without Go. Listing is never entitlement
+(`provider-terms.md` §5); this state is how the UI says so.
+
+**Alpha builds (built-in key, no field).** Only where the build
+supplies the owner's key (today's `builtin::present` conditions:
+`dev-keys` with debug assertions, or the `personal` baked-key
+build) does OpenCode show connected with no key field: the
+existing built-in label ("Built into this personal build" / "From
+dev keychain"), the model line naming Muse Ember 1.1 Free at high
+effort over the Responses API (the live-tested alpha path), status
+"Built in · not tested.", and no Paste, Test or Remove anywhere.
+The `GO_WARNING` terms box still stands before first alpha use.
+Beta and release builds never have this form; a saved alpha choice
+there falls back to the mock through `effective_provider`
+(X05-03), and the web build never has it. The shipped page never
+prints the word alpha; mockup captions carry the gate for the
+owner's review.
+
+States:
+
+| State | Copy |
+|---|---|
+| Not connected | Field placeholder "Paste your oc_sk_ key"; status "No key yet. Paste one, then test it." |
+| Connecting | Picker opening with a saved key: the model line reads "Reading your key's models…" — the one network wait on this screen, carrying the key only. Saving the key itself is local and draws no wait (as OpenAI) |
+| Connected (saved key) | Model line shows the picked model; picker rows carry their tags (§above). Status "Saved, not tested." until a consented read succeeds |
+| Connected (alpha built-in) | Built-in label instead of a field; "Muse Ember 1.1 Free · high" as the model line; "Built in · not tested." |
+| Error or limit | Store failure line as OpenAI. Free model refused for this key: the Not available state (§above). Go-plan limit facts ride the daily line; usage-endpoint detail (`provider-terms.md` §8.3) stays in reader errors |
+
+Privacy note (tier 1, §8.4 shortened — no blanket zero-retention
+claim): "Your key stays in your device keychain and goes only to
+opencode.ai. How long OpenCode and the model maker keep what you
+send depends on the model. Check the note beside each model." The
+full §8.4 paragraph, updated to the one OpenCode option, is the
+More privacy block's form.
+
+## 5. Hidden for now: the rows that leave the list
+
+Code, key names, tests and saved preferences for every provider
+below stay exactly as they are. Hiding is a listing rule
+(`Provider::listed` gains a shown-set for the user-facing list), not
+a deletion: `effective_provider`, the client builders, the consent
+sheet and the reader keep working for a saved hidden provider.
+
+| Hidden row | Code that stays | Bring back by |
+|---|---|---|
+| Anthropic | `Provider::Anthropic`, `ProviderKind::Anthropic`, key field, models | Add to the shown set; row copy exists in `provider_tile_copy` |
+| Google | `Provider::Google`, `ProviderKind::Google` | Same |
+| OpenRouter (reseller/aggregator class) | `Provider::OpenRouter`, upstream-vendor privacy lines | Same; re-check §8-style privacy copy for its model list first |
+| Vercel AI Gateway (reseller class) | `Provider::VercelAiGateway` | Same; web support is still Unknown, so it stays off web either way |
+| Ollama | `Provider::Ollama`, local-server rows, address copy | Same; its row needs the server-running state copy it has today |
+| LM Studio | `Provider::LmStudio` | Same |
+| Sample notes | `Provider::Mock` remains the stored default and the no-selection state | No row to restore; no-selection is its shape |
+| OpenAI-compatible custom endpoints | No app row exists today (`ProviderKind::OpenAiCompatible` is kind-only in `delu-ai`) | A future row would be new work, like OpenCode (§4.3), not an unhide |
+
+Not in this table: the dev-only rows (Local fake server and the
+five "via dev proxy" entries). They are already gated by
+`dev_options` and the `dev-proxy` feature; this spec does not
+change their gates, and bringing a user-facing row back must not
+mention them.
+
+**Saved hidden provider.** A library whose saved provider is hidden
+keeps reading with it (consent, caps and key are already in place).
+On this screen its row still appears, after the three, with its
+existing name and state text, so the user can see what is connected
+and switch away deliberately. Picking any shown row switches; the
+hidden row carries no "new" badge and no upsell copy. A saved
+hidden provider with no key shows its row with "No key yet" as
+today. This rule is the migration path; removing it strands
+existing libraries.
+
+## 6. What does not change
+
+- **Consent sheet.** Once-ever answer (`consent_once`), asked by
+  Check me, Review, Argue back or a key save plus
+  `provider_ready` (today's `key_saved` triggers), naming provider,
+  host, what is sent, the key line and the cadence choice; primary
+  "Turn on Delu", secondary "Not now". Automatic reads never open
+  it. The one addition is ChatGPT's plan line (§4.1) in the sheet's
+  provider facts. Forgetting consent (More › privacy block) and
+  removing a key clear it, as today.
+- **Spend caps.** Daily cap in cents (default $1.00, 25-cent steps,
+  $0–$50), spend persisted per day (`spent_day`/`spent_micro`/
+  `spent_runs`), automatic reads stop at the cap, Check me never
+  does. The tier-1 daily line and the More stepper are today's
+  components with today's ids.
+- **Keys.** OS keychain on native (`Secrets::Native`, service
+  `pad.delu.reader`), session memory on web; secret names frozen
+  (`secret_key()`, A06-12: renaming a display name never orphans a
+  saved key — the section rename touches no secret name). Settings
+  never shows a built-in key. Preferences other than secrets stay
+  in `preferences.json` under `reader`.
+- **Reader behaviour.** Cadences, kinds, battery rule, "never
+  mid-sentence", token/sign-in handling in `delu_reader` and
+  `delu-llm` are untouched. This spec changes what the settings
+  screen lists and says, plus the unified OpenCode provider and the
+  ChatGPT product states in §4.1.
+
+## 7. The rename: exact surfaces
+
+Dev-slice work (this step changes docs and mockups only):
+
+| Surface | Today | Becomes |
+|---|---|---|
+| `settings.rs::Page::title_en` for `Page::Reader` | "Delu" | "Delu AI" (one point; sidebar row, crumb, phone list and web hash titles follow) |
+| `delu_settings.rs::reader_page` heading | "Delu" | "Delu AI" |
+| `delu_settings.rs` module doc + `settings.rs` Reader doc/subtitle references to the section | "Settings > Delu", "the Delu page" | "Settings > Delu AI", "the Delu AI page" (comments only) |
+| `delu_palette.rs` doc comments naming the section ("Settings › Delu") | Delu | Delu AI (comments only; no palette row names the section — the cadence rows say "When Delu reads", which names the persona and stays) |
+| `DESIGN.md` §7 page-shape table + settings intro lines | "Delu" page | "Delu AI" page |
+| `design/design-notes.md` §5, §11.3 ("Settings › Delu") | Delu | Delu AI |
+| `docs/spec/BRIEF.md`, `spec-checklist.md` and other docs naming the section | "Settings › Delu" | Swept by grep in the dev slice; this spec is the sweep list's source |
+
+Deliberate exclusions, so the sweep does not overreach: the
+document theme named Delu (`theme` preference, Getting started
+screen 5 thumbs); the persona in sentences ("Delu reads…", "Check
+me", status text); Delu Sync (its own section); code identifiers
+and file names (`delu_settings.rs`, `Page::Reader`, `Provider::*`);
+secret names; the `delu-mark` icon name. `DESIGN.md` §2 says "Don't
+say AI where Delu fits" — the section name is the owner's stated
+exception, scoped to the section name only.
+
+## 8. Motion, accessibility, cost
+
+- **Motion** (`DESIGN.md` §9, same tokens as Getting started §6):
+  provider detail swaps are opacity-only crossfades (120 ms exit /
+  160 ms entry is the menu/switch token; the swap itself uses the
+  120 ms leaving fade, no travel, no stagger); More opens on the
+  160 ms token; the consent sheet keeps its 240 ms card arrival;
+  the field's focus ring is instant. Connecting draws no spinner,
+  pulse or loop in any state — the button label is the state.
+  Motion Off, OS reduced motion and Paper mode draw every state
+  instantly and request no frame.
+- **Keyboard.** Tab order: Connect rows (roving, arrow keys move,
+  Enter picks — the existing list pattern), connection control
+  (field or button), cadence segments, More, then More's controls
+  in reading order when open. Focus lands on the chosen row's
+  control when the page opens from Check me without a key (today's
+  `open_reader_settings(key)` behaviour). Esc layers as today
+  (phone list, then leave Settings).
+- **Screen readers.** Rows announce name + state text; the plan
+  indicator is part of the model line's label ("Using ChatGPT
+  plan"); the first-use confirmation is a labelled card with one
+  button; held privacy line keeps its Review action name. Sample
+  and decorative tiles stay unfocusable, as in Settings today.
+- **Cost** (CONSTITUTION Articles 1–2). Opening the page fetches
+  nothing. The one network wait this screen can draw is OpenCode's
+  model-list fetch, requested by opening the picker with a saved
+  key, carrying the key only; the bundled privacy table is static
+  data in the binary. ChatGPT's waiting state rides the existing
+  sign-in callback, and the built-in-key presence check keeps
+  today's few-seconds cache. Idle cost after leaving the page is
+  zero; no timer, subscription or wake-up is added.
+
+## 9. Tests
+
+Next to the code (`#[cfg(test)]` in `delu_settings.rs`, `delu-ai`)
+and in `app/render_tests/` (settings, palette, phone suites),
+following today's patterns (`draw`, `debug_bounds`). Scoped checks
+per slice: `cargo clippy -p delu-pad --all-targets -- -D warnings`,
+`cargo test -p delu-pad`, plus `cargo test -p delu-ai` for the OpenCode
+kind. The TMPDIR-in-repo `top_folders` failure is environmental and
+excluded by name where it appears.
+
+1. `shown_rows_are_the_three` — the user-facing list is ChatGPT,
+   OpenAI and OpenCode; web builds drop ChatGPT (and OpenCode until
+   its CORS check passes); dev builds keep their dev rows behind
+   `dev_options`.
+2. `hidden_provider_code_still_runs` — a saved Anthropic (and one
+   local-server) preference still builds its reader choice and
+   sends under consent; its row appears after the three (§5 rule).
+3. `chatgpt_first_use_confirmation_once` — first connected sign-in
+   shows the card; Got it dismisses for that account; a second
+   sign-in on the same account does not re-show it; declining
+   signs out and stores no confirmation.
+4. `using_plan_indicator_follows_state` — the model line carries
+   "Using ChatGPT plan" exactly while ChatGPT is chosen, connected
+   and plan-eligible; a Free identity-only sign-in shows no such
+   indicator (§4.1), and no other provider shows one.
+5. `free_identity_only_offers_api_key` — a Free sign-in lands in
+   the identity-only state, attempts no plan request (mock counter
+   zero), and shows the OpenAI key field path.
+6. `manage_usage_link_in_connected_and_limit_states` — link target
+   is `https://chatgpt.com/settings/usage`; limit copy leads with
+   it.
+7. `opencode_picker_offers_free_models_with_terms` — with a saved
+   key (test store), the picker lists `muse-ember-1.1-free` with
+   tag "Free for a limited time · No training · Retained 30 days ·
+   Some regions · Daily limit" and `deepseek-v4.1-flash-free` with
+   "Free for a limited time · Zero retention · No training"
+   verbatim; a trains-on-content model needs its warning acceptance
+   before it becomes the saved model; a Go-plan chat model carries
+   "Decision calls only" and cannot become the read model.
+8. `opencode_not_available_state` — a free model whose call answers
+   that this key cannot use it lands in the Not available state
+   (plain copy, terms line, "Use {paid} instead" button), tags its
+   picker row "Not available with this key", and never leaves the
+   failed pick stored as usable; the offered paid pick clears it.
+9. `opencode_alpha_builtin_only_in_alpha_builds` — without a
+   built-in key the user-key field shows; with one (dev/personal
+   shapes) OpenCode shows connected, the built-in label, the Ember
+   1.1 Free model line, and no key field, Paste, Test or Remove in
+   its subtree, with the terms gate before first use; a release
+   shape never shows the built-in form.
+10. `rename_reads_delu_ai_everywhere` — sidebar row, crumb, phone
+    list row and page heading all render "Delu AI"; the document
+    theme thumb still reads "Delu".
+11. `consent_still_holds_all_three` — each shown provider ready to
+    send with `consent_once` false is held; nothing is sent; the
+    sheet names the right provider, host and (ChatGPT) plan line.
+12. `more_holds_what_moved` — daily stepper, kinds, caps, battery,
+    full privacy block, Forget consent and Earlier-note search are
+    absent closed, present open, under the one disclosure; tier 1
+    keeps cadence, daily line and privacy line.
+13. `screen_fits_1280_and_390` — page bounds inside the window at
+    1280 and 390, both themes token-checked (`Token::Raised` cards,
+    `Token::Rule2` borders); Compact controls ≥ 48 px.
+14. `keyboard_only_connect_path` — Tab/arrow/Enter reaches and
+    completes each provider's connect control from the list;
+    Esc layers unchanged.
+
+## 10. Dev slices after approval
+
+Half a day each; each ends green on its named tests. Order matters
+only where noted: slice 3 (OpenCode) before the Getting started AI step
+(`getting-started.md` §9), which reuses these controls.
+
+| Slice | Work | Acceptance |
+|---|---|---|
+| 1. Rename + shown set | `title_en` and heading to Delu AI; `listed()` gains the shown set (three + saved-hidden row rule); Sample notes row gone from the list; copy sweep per §7 docs table | Tests 1, 2, 10 |
+| 2. ChatGPT product states | First-use confirmation, plan indicator, Manage usage link, Free identity-only state, limit copy, "Continue with ChatGPT" button | Tests 3, 4, 5, 6 |
+| 3. OpenCode provider | `Provider::OpenCode` + `ProviderKind::OpenCode` (one `oc_sk_` key; model list read from `https://opencode.ai/inference/v1/models` and the Go list, bundled privacy table with the two free models' ids and tags pinned from the live Console models page as in §4.3), Not available state, Decision-calls-only Go models, web CORS check | Tests 1 (OpenCode rows), 7, 8; `cargo test -p delu-ai` green |
+| 4. OpenCode alpha built-in form | Row form gated on `builtin::present`: connected, label, Ember 1.1 Free (high, Responses) model line, no field; terms gate kept; beta/release/web absence proven | Test 9 |
+| 5. More restructure | Advanced → More; Earlier-note search under it; tier-1 copy per §3/§4 (privacy notes short forms, full forms in the privacy block); consent sheet plan line | Tests 11, 12 |
+| 6. QA | Web build in Orca at 1280 and 390 against `design/mockup-delu-ai-settings.html`, light and dark; keyboard walk; reduced-motion walk; `cargo xtask guard brand` clean | This spec's §3/§8 verified by eye |
+
+## 11. Open questions for the owner
+
+1. ChatGPT on Android phones: today the caps allow desktop and
+   Android. This spec follows your "desktop only" and hides the row
+   on phone (the mockup card says "Sign in on desktop"). Preferred,
+   or should Android show the sign-in?
+2. ChatGPT and automatic reads: Plus plan usage is shared with
+   other apps and capped there (`provider-terms.md` §11). Should
+   picking ChatGPT default the cadence to "Only when I ask" (saved
+   choice otherwise untouched), or keep today's saved default?
+3. OpenCode default model: when a key's list is first read, Delupad
+   preselects the first paid no-training chat model (§4.3). Prefer
+   a named default instead — DeepSeek V4.1 Flash's paid id
+   `deepseek-v4.1-flash` is cheap — or first-listed?
+4. Button words: OpenAI's guidelines say "Continue with ChatGPT";
+   the app today says "Sign in with ChatGPT" (and Getting started
+   error copy says "Sign in with ChatGPT in Settings"). Adopt the
+   guideline wording everywhere, or keep today's?
+5. Trains-on-content OpenCode models: warn-and-accept in the picker
+   (this spec), or not list them at all until a model qualifies?
+6. Saved hidden provider (§5): an extra row after the three, as
+   specified, or a one-line banner under Connect ("Connected with
+   Anthropic — More providers are not shown yet")?
+7. Intro line: "Delu asks questions about your writing. It never
+   writes for you." (exactly 64 chars). Keep, or prefer today's
+   margin wording even though it runs two characters over the
+   §7 limit?

@@ -1,8 +1,11 @@
 # Getting started: a first-run pop-up flow
 
-Status: spec for owner approval, 13 Dec 2026. Replaces the joyride tour
-(`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) once approved; the
-joyride stays in the tree until the dev step. Mockup:
+Status: spec for owner approval, 13 Dec 2026. Five screens: the AI
+step (screen 4) added 13 Dec 2026 by owner decision, reusing the
+four connect choices in [`delu-ai-settings.md`](delu-ai-settings.md).
+Replaces the joyride tour (`docs/plans/joyride.md`,
+`apps/delu-pad/src/joyride.rs`) once approved; the joyride stays in
+the tree until the dev step. Mockup:
 [`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
 
 Owner, 13 Dec 2026: scrap the joyride; a full pop-up "getting started" flow
@@ -12,21 +15,30 @@ stuffed in; let the UI do the talking.
 
 ## 1. The decision in one page
 
-Four screens, one pop-up, under a minute. No account, no key, no library
-choice, no AI call. Every pick applies at once through the same preference
-writes Settings already uses, so skipping keeps what was already picked.
+Five screens, one pop-up, under a minute. No account, no key and no
+library choice stands between first launch and the first typed
+word: screen 4 offers AI connection in place, but nothing is sent
+until the consent sheet is accepted (§5.4) and the flow itself
+makes no AI call. Every pick applies at once through the same
+preference writes Settings already uses, so skipping keeps what was
+already picked.
 
 | # | Screen | Idea it teaches | Live preview |
 |---|---|---|---|
 | 1 | Getting started | Delupad asks questions while you write | The pad mark beside six lines of page, one phrase underlined |
 | 2 | Start typing | The page is blocks; `#` and `/` are the doors | Tappable `#` / `/` chips change the sample page |
 | 3 | It asks, you answer | The reader underlines and asks; it never writes | A margin card on a dashed underline, your pear fill beside it |
-| 4 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
+| 4 | Add AI | The questions come from a model you connect — or skip | Connect rows; picking one opens sign-in or a key field in place |
+| 5 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
 
-Controls on every screen: a close affordance, **Not now** (skip, ghost),
-**Back** (outline, absent on screen 1) and one primary control — Begin,
-Continue, Continue, then **Start writing** on screen 4. Screen 4's primary
-label is the exit the whole flow promises: a caret in the open note.
+Controls on every screen: a close affordance, **Not now** (skip,
+ghost), **Back** (outline, absent on screen 1) and one primary
+control — Begin, Continue, Continue, Continue, then **Start
+writing** on screen 5. Screen 5's primary label is the exit the
+whole flow promises: a caret in the open note. One exception, on
+screen 4 only: **Not now** there means "not this step" and advances
+to screen 5 (§5.2); the close affordance, Esc and system Back still
+leave the whole flow from screen 4 as from every screen.
 
 ## 2. Research notes
 
@@ -48,9 +60,10 @@ Shortcuts and tips) are the depth layer and remain importable from
 Settings › About. The flow is the pointer layer over the already-open
 start note; it repeats none of their text beyond the two facts a first
 screen cannot show (§3). The consent sheet (`delu_consent.rs`) also stays:
-it is asked just in time, before anything leaves the device, and this
-flow never sends anything, so it never triggers or waits on consent
-beyond sitting underneath it (§5).
+it is asked just in time, before anything leaves the device. Screen
+4 can save a sign-in or a key, but the flow sends nothing and opens
+no sheet: consent is still asked at the first send, whenever that
+happens (§5.4).
 
 **Every appearance setting that exists today** (Settings › Appearance,
 `settings.rs::appearance_page`):
@@ -97,22 +110,25 @@ defaults do the work); iA and Bear set the tone (page and type first);
 the rest were refused for needing an account, a team, a library or a
 questionnaire Delupad does not have.
 
-## 3. The four screens
+## 3. The five screens
 
 Copy budget, hard limits: title ≤ 6 words; one line ≤ 15 words, only
-where the line carries a fact the preview cannot show; ≤ 50 words of
-instructional copy in the whole flow. Sample text inside previews does
-not count, and stays under 30 words per preview. Tone follows DESIGN.md
-§2: sentence case, plain, a little dreamy, no exclamation marks, no
-full stop on titles or labels. English only in this flow (open
-question 3). The shipped copy is 49 words in total (titles and lines; `#` and `/` each count as a word):
+where the line carries a fact the preview cannot show; ≤ 65 words
+of instructional copy in the whole flow (raised from 50 for the AI
+screen). Sample text inside previews does not count, and stays
+under 30 words per preview. Tone follows DESIGN.md §2: sentence
+case, plain, a little dreamy, no exclamation marks, no full stop on
+titles or labels. English only in this flow (open question 3). The
+shipped copy is 62 words in total (titles and lines; `#` and `/`
+each count as a word):
 
 | Screen | Title | Line | Why the line earns its place |
 |---|---|---|---|
 | 1 Getting started | Getting started | You write. Delupad asks questions. | The order of operations — writing before questions — is the one fact the cover image only implies |
 | 2 Start typing | Start typing | Type # for a heading, or / to add a list, a to-do and more. | The two invisible keystrokes; the preview shows the keys, the line says what they make |
 | 3 It asks, you answer | It asks, you answer | Delupad asks questions about your writing. It never writes for you. | Promise 3 (BRIEF §1). The preview shows underlines; it cannot show the absence of a write path |
-| 4 How it looks | How it looks | Change any of these later in Settings. | Picking applies immediately and Settings remains the home — a plumbing fact the controls cannot state |
+| 4 Add AI | Add AI | Pick one now, or later in Settings. Nothing is sent yet. | The fact the rows cannot say: connecting now changes nothing sent — consent still gates the first send — and Settings remains the home |
+| 5 How it looks | How it looks | Change any of these later in Settings. | Picking applies immediately and Settings remains the home — a plumbing fact the controls cannot state |
 
 What each preview shows, and why no more words are needed:
 
@@ -132,9 +148,21 @@ What each preview shows, and why no more words are needed:
    Tapping Fair point in the sample ticks and closes the card, still
    inside the sample. Typeface tells you who is speaking (DESIGN.md
    §1): the question is sans, your text serif, even here.
-4. **How it looks.** §4.
+4. **Add AI.** Three connect rows (ChatGPT, OpenAI, OpenCode; in
+   internal alpha builds OpenCode arrives connected with the
+   built-in key), each a row like Settings › Delu AI's list.
+   Tapping a row selects it and opens its
+   control in place: "Continue with ChatGPT", or the API-key field
+   with its Paste button. A connected row shows the same check and
+   state text Settings shows. No model picker, cadence or caps here
+   — connecting is the step's whole job (§5.4). A separate screen,
+   not folded into screen 3: screen 3 teaches the promise, this
+   screen is a task with credential controls and platform variance
+   (ChatGPT absent on web and phone), and mixing them would put a
+   key field inside the teaching image.
+5. **How it looks.** §4.
 
-There is no final "that's everything" screen. Screen 4's primary
+There is no final "that's everything" screen. Screen 5's primary
 control, **Start writing**, is the ending.
 
 ## 4. The appearance screen
@@ -186,9 +214,11 @@ Graph in place); the slash-menu catalogue and Markdown table (screen 2
 shows the two doors; Markdown basics note holds the rest); the
 shortcuts list (key caps in situ, Shortcuts and tips note); Your files
 and Network and privacy beyond one file chip (the welcome notes and
-the just-in-time consent sheet own both); voice, sync, import, reader
-schedule and provider/key setup (each has a just-in-time moment of its
-own, and none of them is needed to write the first line).
+the just-in-time consent sheet own both); voice, sync, import and
+the reader schedule (each has a just-in-time moment of its own).
+Provider and key setup has its own step now (screen 4, owner
+decision 13 Dec 2026) and stays optional: none of them is needed to
+write the first line.
 
 ## 5. Behaviour
 
@@ -211,27 +241,34 @@ closed/open), one renderer.
   showing it until closed.
 - It is a pop-up over the app: a centred card on a flat scrim token
   (desktop, medium layouts) or a bottom sheet (Compact). It opens no
-  panel, drawer, sheet or note, calls no provider live or mock, and
-  writes nothing except the preferences in §4 and §7.
+  panel, drawer, sheet or note, makes no AI call, and writes nothing
+  except the preferences in §4 and §7 and any credential saved on
+  screen 4 (§5.4).
 - **It never blocks writing.** There is no required step: Not now, the
   close affordance, Esc and system Back all leave the flow from any
-  screen, landing in the editor with the caret where it was. No
-  account, key, provider or folder choice stands between first launch
-  and the first typed word. What the flow demos lives in its own
-  sample page; it never edits, selects in or borrows the user's note
-  (the joyride's temporary-selection machinery is not carried over).
+  screen (screen 4's Not now advances instead, §5.2), landing in the
+  editor with the caret where it was. No account, key, provider or
+  folder choice stands between first launch and the first typed
+  word — screen 4's sign-in and key entry are optional credential
+  saves in place, never a gate (§5.4). What the flow demos lives in
+  its own sample page; it never edits, selects in or borrows the
+  user's note (the joyride's temporary-selection machinery is not
+  carried over).
 
 ### 5.2 Skip, finish, resume, reopen
 
-- **Finish** (Start writing on screen 4) and **skip** (Not now, close,
+- **Finish** (Start writing on screen 5) and **skip** (Not now, close,
   Esc, system Back, from any screen) both write
   `getting_started_seen = true` at the moment of the press. Already-made
-  appearance picks stay made (§4). Nothing else writes it: a crash or
-  window close mid-flow leaves it false.
+  appearance picks stay made (§4), and a credential saved on screen 4
+  stays saved (§5.4). Nothing else writes it: a crash or window close
+  mid-flow leaves it false. The one exception to the skip rule is
+  screen 4's **Not now**, which advances to screen 5 and writes
+  nothing: it skips the step, not the flow (open question 6).
 - **Not resumable.** A mid-flow quit restarts at Welcome next launch.
-  Four screens are cheaper than resume state, and a restarted flow
-  preselects the current stored preferences, so nothing picked is lost
-  or mis-shown.
+  Five screens are cheaper than resume state, and a restarted flow
+  preselects the current stored preferences and connection state, so
+  nothing picked is lost or mis-shown.
 - **Reopen** later, starting at screen 2 (Write) with current
   preferences preselected: the palette command **Getting started**
   (no key caps; a command with no binding shows none, the existing
@@ -253,13 +290,57 @@ same layout the shell already resolved, adding no threshold.
 | | Desktop / docked | Medium | Compact (phone) |
 |---|---|---|---|
 | Form | Centred card, ≤ 720 px wide, pop shadow, radius 10–14 | Centred card, ≤ 640 px | Bottom sheet, top radius 22, max 92% of viewport height |
-| Screen 4 layout | Controls left, sample page right | Sample on top, controls below | Sample on top, controls below, sheet scrolls |
+| Screen 5 layout | Controls left, sample page right | Sample on top, controls below | Sample on top, controls below, sheet scrolls |
+| Screen 4 layout | Rows stack full width; the picked row's control opens in place under it | Same, key field and buttons at 44 px | Same at 48 px; the sheet scrolls and the field keeps the caret visible |
 | Controls | 28 px pointer height | 44 px touch rows | 48 px hit rows |
 | Key hints | Palette key via `shortcuts::hint` where shown | Same | None shown; tap wording (§3) |
 | Back | Esc closes (skip semantics) | Esc | System Back closes, same semantics |
 
 Screens 1–3 previews centre under the title at every width; only
-screen 4 uses the two-column arrangement, and only where it fits.
+screen 5 uses the two-column arrangement, and only where it fits.
+Screen 4 is one column at every width.
+
+### 5.4 The AI screen (screen 4)
+
+Between It asks, you answer and How it looks. A separate screen, not
+folded into screen 3: screen 3's job is the promise (it asks, it
+never writes) and its image is a sample page; connecting is a task
+with credential controls and platform variance, and mixing them
+would put a key field inside the teaching image.
+
+- **What it shows.** Title "Add AI", the §3 line, then the same
+  connect choices as Settings › Delu AI
+  ([`delu-ai-settings.md`](delu-ai-settings.md) §4): one row per
+  choice that can run here. Tapping a row selects it and opens its
+  connection control in place — "Continue with ChatGPT", or the
+  API-key field with Paste — reusing the Settings controls, not
+  copies. A saved credential shows the same check and state text as
+  Settings. No model picker, cadence or caps here, and no Test key
+  (a live check would be a network call; Settings' test makes
+  none): connecting is the step's whole job.
+- **Nothing is sent.** Picking saves the credential through the same
+  paths Settings uses (key to the keychain, sign-in tokens
+  likewise) and the SIWC first-use confirmation may appear
+  (`delu-ai-settings.md` §4.1). The flow makes no AI call, opens no
+  consent sheet and writes no consent answer: the first send is
+  still gated just in time, whenever it happens. Sign-in's browser
+  trip is authentication, not a reader call, and it is the user's
+  own press that starts it.
+- **Skipping.** Not now on this screen advances to screen 5 without
+  connecting; Continue with a row picked does the same with the
+  credential saved. Back returns to screen 3. Esc, the close
+  affordance and system Back leave the whole flow with the usual
+  skip semantics (§5.2).
+- **Platform variance is the Settings rule, not a second one.** Rows
+  that cannot run here are absent: ChatGPT on web and on phone. The
+  OpenCode key field works everywhere it can run; alpha builds
+  arrive with OpenCode already connected (built-in key, no field,
+  `delu-ai-settings.md` §4.3). On web the screen shows OpenAI and
+  OpenCode (once its CORS support is verified), never ChatGPT.
+- **Reopen.** Starting at screen 2 (§5.2), the flow passes through
+  this screen with the current connection preselected. The flow
+  never removes a saved key or sign-in; disconnecting stays in
+  Settings › Delu AI.
 
 ## 6. Motion, accessibility, cost
 
@@ -269,15 +350,21 @@ screen 4 uses the two-column arrangement, and only where it fits.
   crossfades. Reduced motion (OS override, Motion Off, Paper mode
   stillness) draws every state instantly and requests no frame.
   Nothing loops, pulses or blinks; the samples hold still at rest.
-  Fog obeys its shipped rule: no veil under Motion Off or reduced
-  motion, in the preview exactly as in the editor.
+  On screen 4, a picked row's detail swaps on the 120 ms leaving
+  fade, opacity only, and a waiting sign-in changes the button's
+  label and nothing else: there is no spinner to loop. Fog obeys its
+  shipped rule: no veil under Motion Off or reduced motion, in the
+  preview exactly as in the editor.
 - **Keyboard.** The card holds focus in a `focus::Scope` (the consent
-  pattern): Tab order is close, Back, primary — and the segmented
-  groups and switch on screen 4 in reading order — with focus landing
-  on the primary control at open, so Enter advances unaided. Esc
-  closes; arrow keys work inside the segmented controls through the
-  existing component. Keyboard-only completion is a tested path (§8);
-  a pointer is never required and hover is never the only way in.
+  pattern): Tab order is close, Back, primary — and, on screen 4,
+  the connect rows and their open control, and on screen 5 the
+  segmented groups and switch, each in reading order — with focus
+  landing on the primary control at open, so Enter advances unaided
+  (on screen 4, Enter on a row picks it and opens its control; Enter
+  on Continue advances). Esc closes; arrow keys work inside the
+  segmented controls and the connect list through the existing
+  components. Keyboard-only completion is a tested path (§8); a
+  pointer is never required and hover is never the only way in.
 - **Screen readers.** Native builds expose what `crate::design`
   controls already expose; the flow adds labels, not surfaces: the
   card is labelled by its screen title, each group by its Settings
@@ -294,7 +381,7 @@ screen 4 uses the two-column arrangement, and only where it fits.
   window, read during renders already happening. Previews reuse the
   Settings sample-page rendering and theme styles rather than a
   second renderer; the four bundled themes load lazily on first
-  reaching screen 4, as the Settings picker already does, and user
+  reaching screen 5, as the Settings picker already does, and user
   themes are not enumerated. No asset, font or icon beyond what ships
   today (`delu-mark` and Nucleo icons already in the tree). Idle cost
   after dismiss is exactly the dismissed cost: nothing drawn, nothing
@@ -315,14 +402,20 @@ pub getting_started_seen: bool,
   it teaches this device's layout. Same reasoning as `joyride_seen`.
 - **No `PREFS_SCHEMA` bump.** Per `apps/delu-pad/AGENTS.md`: a new key
   needs no bump (a missing key takes the current default), and no
-  existing default changes in this flow — every screen-4 control
+  existing default changes in this flow — every screen-5 control
   writes the value it already defaults to in Settings. If the dev step
   changes any existing default, it bumps `PREFS_SCHEMA` and adds the
   `migrate_prefs` step then, per the rule.
-- Screen 4 writes only `appearance`, `theme` (with `feishu` via the
+- Screen 5 writes only `appearance`, `theme` (with `feishu` via the
   picker handler), `doc_size` (preset values only: `"small"`, `""`,
   `"large"`) and `paragraph_focus` — all existing keys, all also
   written by Settings › Appearance.
+- Screen 4 writes no new preference key and needs no
+  `PREFS_SCHEMA` change: the pick writes the existing
+  `reader.provider` through `pick_provider`, and the credential
+  itself goes to the secret store (service `pad.delu.reader`)
+  through the same `put_key` and sign-in paths Settings uses. It
+  sets no consent answer (see `delu-ai-settings.md` §6).
 - Migration for existing users (§5.2) is a read of the still-stored
   `joyride_seen` at load: `joyride_seen && !getting_started_seen`
   writes `getting_started_seen = true` once. The dev step decides
@@ -342,13 +435,15 @@ selection-bar suites must stay green untouched.
 2. `joyride_seen_marks_getting_started_seen` — a stored
    `joyride_seen = true` yields seen, writes the new key once, and the
    flow never opens.
-3. `flow_makes_no_ai_call` — start, advance, pick on screen 4, skip
-   and finish record zero calls on the `MockLlm` counter and zero
-   consent prompts.
+3. `flow_makes_no_ai_call` — start, advance, connect on screen 4
+   (a key save; sign-in's OAuth trip is faked and is not a reader
+   call), pick on screen 5, skip and finish record zero reader
+   calls on the `MockLlm` counter and zero consent prompts.
 4. `skip_and_done_write_seen_from_every_screen` — table-driven over
-   Not now, close, Esc and Start writing at each of the four screens;
-   system Back on Compact included.
-5. `appearance_picks_write_the_settings_keys` — each screen-4 control
+   Not now, close, Esc and Start writing at each of the five
+   screens; system Back on Compact included. Screen 4's Not now
+   advancing instead of finishing is test 13.
+5. `appearance_picks_write_the_settings_keys` — each screen-5 control
    writes its §7 key with the picker's exact value mapping, and the
    preview state follows (fog on veils the non-caret paragraphs in the
    sample; off clears it at once).
@@ -362,14 +457,32 @@ selection-bar suites must stay green untouched.
    the window and clear of top bar, dock and status strip at each
    width; Compact controls ≥ 48 px.
 9. `keyboard_only_completion` — focus lands on the primary control;
-   Tab order as §6; Enter walks all four screens to Start writing;
-   seen written. Esc from screen 3 also ends it (covered in 4).
+   Tab order as §6; Enter walks all five screens to Start writing
+   (on screen 4, Enter on a row picks it, Enter on Continue
+   advances); seen written. Esc from screen 3 also ends it
+   (covered in 4).
 10. `reduced_motion_draws_every_screen_without_travel` — with the OS
     override on, each screen is at its placed bounds on the first
     frame, no animation frame requested, and the fog preview shows no
     veil while the switch still writes `paragraph_focus`.
 11. `dark_and_light_cards_use_theme_tokens` — card fill `Token::Raised`,
     border `Token::Rule2`, in both looks.
+12. `ai_step_pick_saves_credential_and_sends_nothing` — picking
+    OpenAI on screen 4 and pasting the sample key saves it to the
+    (test) secret store and sets `reader.provider`; zero reader
+    calls and zero consent prompts are recorded; Continue reaches
+    screen 5.
+13. `ai_step_not_now_advances_without_connecting` — Not now on
+    screen 4 lands on screen 5 with the provider still the mock,
+    no key saved, and `getting_started_seen` still false until an
+    exit control writes it.
+14. `ai_step_rows_follow_platform` — the web shape has no ChatGPT
+    row; an alpha shape shows OpenCode connected with its built-in
+    label and no key field; other shapes show the `oc_sk_` field.
+15. `consent_still_gates_first_read_after_flow` — after connecting
+    on screen 4 and finishing, the first automatic read is held
+    and the consent sheet names the provider; Check me opens the
+    sheet instead of sending.
 
 Scoped checks per slice: `cargo clippy -p delu-pad --all-targets --
 -D warnings`, `cargo test -p delu-pad getting_started`, plus the
@@ -385,15 +498,16 @@ pop-up needs none of it.
 |---|---|---|
 | 1. State, prefs, entries | `getting_started_seen`, the joyride_seen migration, per-window flow state, palette command and Settings row wired to open/close with no drawing yet | Tests 1, 2, 6 (state half) |
 | 2. Card and tutorial screens | Centred card + Compact sheet from the consent sheet's layer pattern, screens 1–3 with live samples, focus scope, layering under consent | Tests 4, 7, 8, 9, 11 |
-| 3. Appearance screen | Screen 4 reusing the Settings segmented/switch/sample components and picker handlers; bundled-only theme thumbs; fog preview | Tests 3, 5 |
-| 4. Remove the joyride | Delete `joyride.rs`, its render tests, anchor cells and `Act::Tour`; retarget the Settings › General row and palette command; update FEATURES/DESIGN pointers | Joyride suites gone, consent/selection/settings/phone suites green; `cargo xtask guard brand` clean |
-| 5. QA | Web build in Orca at 1440 and 390 against the mockup; idle-probe spot check (dismissed flow draws nothing, requests no frame); reduced-motion walk | This spec's §5–§6 verified by eye and probe |
+| 3. Appearance screen | Screen 5 reusing the Settings segmented/switch/sample components and picker handlers; bundled-only theme thumbs; fog preview | Tests 3, 5 |
+| 4. AI screen | Screen 4 reusing Delu AI's connect controls (`delu-ai-settings.md` slices 1–3 land first: shown set, ChatGPT states, OpenCode provider); in-place sign-in/key save, no-send rule, platform row variance, Not-now advance | Tests 12, 13, 14, 15 |
+| 5. Remove the joyride | Delete `joyride.rs`, its render tests, anchor cells and `Act::Tour`; retarget the Settings › General row and palette command; update FEATURES/DESIGN pointers | Joyride suites gone, consent/selection/settings/phone suites green; `cargo xtask guard brand` clean |
+| 6. QA | Web build in Orca at 1440 and 390 against both mockups; idle-probe spot check (dismissed flow draws nothing, requests no frame; screen 4's waiting state requests none either); reduced-motion walk | This spec's §5–§6 verified by eye and probe |
 
 ## 10. Open questions for the owner
 
 1. Desktop form: centred card over a flat scrim (chosen, like the
    consent sheet) — or a full-window page like settings apps use?
-2. Screen 4 swaps page width out entirely for the four bundled page
+2. Screen 5 swaps page width out entirely for the four bundled page
    themes. Would you rather width (Standard / Wide / Full) appear and
    one theme go?
 3. English only for the flow, though the app is bilingual elsewhere —
@@ -403,3 +517,10 @@ pop-up needs none of it.
    one-time offer of the new flow instead?
 5. Reopen entries are the palette command and Settings › General. Add
    the welcome note ("Start here") as a third door, or keep two?
+6. Screen 4's **Not now** advances instead of leaving the flow
+   (§5.2) — the one screen where the word changes meaning. Keep
+   this, or should it leave the flow like every other screen, with
+   Continue-with-nothing-picked as the advance?
+7. Reopening the flow passes the AI screen with the current
+   connection preselected (§5.4). Prefer reopen to skip screen 4
+   entirely when a provider is already connected?
