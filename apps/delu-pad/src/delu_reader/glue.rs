@@ -1297,53 +1297,21 @@ impl Workspace {
         out
     }
 
-    /// What a context-sensitive Check me would read right now (for the button's label):
-    /// the selection when one is open, else from the caret, else the whole note.
-    pub(crate) fn reader_check_kind(&self, cx: &gpui::App) -> CheckKind {
-        let Some(ed) = self.editor.as_ref() else {
-            return CheckKind::Whole;
-        };
-        let e = ed.read(cx);
-        if e.core.block_sel.is_some() || e.core.cell_sel.is_some() || !e.core.sel.is_collapsed() {
-            return CheckKind::Selection;
-        }
-        let id = e.core.sel.head.block;
-        let mut found = false;
-        e.core.doc.for_each_block(|b| {
-            if b.id == id {
-                found = true;
-            }
-        });
-        if found {
-            CheckKind::FromHere
-        } else {
-            CheckKind::Whole
-        }
-    }
-
-    /// The Check me button's words for `reader_check_kind`.
-    pub(crate) fn reader_check_label(&self, cx: &gpui::App) -> &'static str {
-        match self.reader_check_kind(cx) {
-            CheckKind::Whole => "Check me",
-            CheckKind::Selection => "Check selection",
-            CheckKind::FromHere => "Check from here",
-        }
-    }
-
     /// The blocks a scoped check reads, as (plain text, inside-of-it) windows for
-    /// `Bridge::check_scoped`, and the kind they came from. `force` names the scope
-    /// (the palette's scoped commands); `None` is context-sensitive. A forced selection
-    /// with nothing selected falls back to from-the-caret, then the whole note.
+    /// `Bridge::check_scoped`, and the kind they came from. `kind` is the caller's
+    /// explicit scope: whole note for Check me, selection or from-the-caret for the
+    /// palette's scoped commands. A selection with nothing selected falls back to
+    /// from-the-caret, then the whole note.
     fn reader_scope_windows(
         &self,
         cx: &gpui::App,
-        force: Option<CheckKind>,
+        kind: CheckKind,
     ) -> (CheckKind, Option<Vec<(String, Option<String>)>>) {
         let blocks = self.reader_editor_blocks(cx);
         if blocks.is_empty() {
             return (CheckKind::Whole, None);
         }
-        let mut kind = force.unwrap_or_else(|| self.reader_check_kind(cx));
+        let mut kind = kind;
         let mut windows = None;
         if kind == CheckKind::Selection {
             windows = self.reader_selection_windows(cx, &blocks);
@@ -1449,21 +1417,23 @@ impl Workspace {
         }
     }
 
-    /// ⌘↵ and the Check me button, context-sensitive (F11): the selection when one is
-    /// open, else from the caret to the end, else the whole note.
+    /// ⌘↵ and the Check me button: the whole note, always (BRIEF §5.2 lists it apart
+    /// from "select text and ask"). The palette's scoped commands are the explicit
+    /// choices; a leftover selection never narrows Check me, and its label never
+    /// changes (the mockup's top bar is a fixed-width "Check me").
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
-        self.reader_check_from(0, None, cx)
+        self.reader_check_from(0, CheckKind::Whole, cx)
     }
 
     /// The palette's "Check selection": only the selected text (from-the-caret when
     /// nothing is selected).
     pub(crate) fn reader_check_selection(&mut self, cx: &mut Context<Self>) {
-        self.reader_check_from(0, Some(CheckKind::Selection), cx)
+        self.reader_check_from(0, CheckKind::Selection, cx)
     }
 
     /// The palette's "Check from cursor to end".
     pub(crate) fn reader_check_from_here(&mut self, cx: &mut Context<Self>) {
-        self.reader_check_from(0, Some(CheckKind::FromHere), cx)
+        self.reader_check_from(0, CheckKind::FromHere, cx)
     }
 
     /// An explicit save landed (⌘S, `EditorEvent::Save`): when "Also check when I save"
@@ -1513,7 +1483,7 @@ impl Workspace {
 
     /// The same, with how many times this intent has already been resumed: a person's own press
     /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
-    fn reader_check_from(&mut self, resumes: u8, force: Option<CheckKind>, cx: &mut Context<Self>) {
+    fn reader_check_from(&mut self, resumes: u8, kind: CheckKind, cx: &mut Context<Self>) {
         if self.reader.path.is_none() {
             return;
         }
@@ -1573,7 +1543,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let (_, windows) = self.reader_scope_windows(cx, force);
+        let (_, windows) = self.reader_scope_windows(cx, kind);
         let run = self.reader.bridge.as_mut().map(|b| match windows.as_ref() {
             Some(w) => b.check_scoped(&path, w),
             None => b.check_me(&path),
@@ -1641,7 +1611,7 @@ impl Workspace {
         }
         // No path in the log line (X05-04): a folder or note name can say what the note is about.
         log::info!("reader: resumed the check the last app left");
-        self.reader_check_from(Interrupted::MAX_RESUMES, None, cx);
+        self.reader_check_from(Interrupted::MAX_RESUMES, CheckKind::Whole, cx);
     }
 
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
@@ -1883,7 +1853,6 @@ impl Workspace {
         let ui = crate::delu_mobile::CheckUi {
             reading: self.reader.busy(),
             troubled: self.reader.troubled(),
-            label: self.reader_check_label(cx),
         };
         if self.mobile.check_ui.get() == ui {
             return;

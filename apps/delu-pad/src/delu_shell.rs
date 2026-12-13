@@ -2561,7 +2561,7 @@ impl Workspace {
                             w.dismiss_soft_keyboard(window, cx);
                             w.reader_check_me(cx)
                         }))
-                        .child(self.reader_check_label(cx))
+                        .child("Check me")
                         .children(
                             (!touch || env.layout.docked() || env.input.hardware_keyboard()).then(
                                 || {

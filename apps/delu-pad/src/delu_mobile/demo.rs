@@ -153,7 +153,6 @@ fn bottom_bar_stills() -> AnyElement {
         speak_up: Rc::new(|_, _| {}),
         listening: false,
         troubled: false,
-        check_label: "Check me",
         joyride_check: Rc::default(),
         joyride_search: Rc::default(),
     };
