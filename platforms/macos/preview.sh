@@ -2,7 +2,8 @@
 # Replace the running hand-test build (dist-preview) with target/release. It
 # runs as dist-preview/Delupad Preview.app (so it is never mistaken for the installed app) on the
 # saved preview library, or the default one (the old default name in Documents if it is there, else
-# ~/Documents/Delu Notes, as the app picks). The app initializes the
+# the previous default when it is a library, else ~/Documents/Delupad/notes, as the app picks; a stranger's
+# folder at that path takes the next free name). The app initializes the
 # bundled welcome notes on first launch, just like an installed build.
 # When that library is the one an installed build opens (the default place, or where
 # library.json says), the preview runs as installed: no DELU_HOME, so it finds the
@@ -16,7 +17,18 @@
 set -e
 cd "$(dirname "$0")/../.."
 old_default="$HOME/Documents/Delu"" Pad"  # the pre-rename default folder, as it is on disk
-default_library="$HOME/Documents/Delu Notes"; [ -d "$old_default" ] && default_library="$old_default"
+prev_default="$HOME/Documents/Delu Notes"
+default_library="$HOME/Documents/Delupad/notes"
+if [ -d "$old_default" ]; then
+  default_library="$old_default"
+elif [ -f "$prev_default/.delu/library/format.json" ]; then
+  default_library="$prev_default"
+else
+  n=2
+  while [ -e "$default_library" ] && [ ! -f "$default_library/.delu/library/format.json" ]; do
+    default_library="$HOME/Documents/Delupad/notes $n"; n=$((n + 1))
+  done
+fi
 preview_library="${DELU_HOME:-$(cat dist-preview/library-path 2>/dev/null || printf '%s' "$default_library")}"
 # An empty path would put the library in the current directory.
 [ -n "$preview_library" ] || { echo "preview.sh: no preview library" >&2; exit 1; }
