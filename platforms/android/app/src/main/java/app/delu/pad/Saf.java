@@ -174,12 +174,31 @@ final class Saf {
                 return false;
             }
             String id = child(r, tree, parent, name);
-            if (Build.VERSION.SDK_INT >= 29) {
-                if (id != null && !DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, id))) {
-                    return false;
+            // Replace whole where the provider allows it (M1 review): only
+            // delete the target when a rename is supported, and catch a
+            // rename (or delete) that throws — the verified temp is then
+            // copied across instead, so the shared note is never left
+            // deleted with only the hidden temp behind. Without rename
+            // support (or below API 29) the copy below truncates in place:
+            // the temp survives such a failure for the next push's retry.
+            if (Build.VERSION.SDK_INT >= 29 && (id == null || supportsRename(r, tree, id))) {
+                boolean cleared = true;
+                if (id != null) {
+                    try {
+                        cleared = DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, id));
+                    } catch (Exception ignored) {
+                        cleared = false;
+                    }
                 }
-                if (DocumentsContract.renameDocument(r, tmp, name) != null) return true;
-                id = null;
+                if (cleared) {
+                    Uri renamed = null;
+                    try {
+                        renamed = DocumentsContract.renameDocument(r, tmp, name);
+                    } catch (Exception ignored) {
+                    }
+                    if (renamed != null) return true;
+                    id = null;
+                }
             }
             Uri doc;
             if (id == null) {
@@ -206,6 +225,17 @@ final class Saf {
         try {
             DocumentsContract.deleteDocument(r, doc);
         } catch (Exception ignored) {
+        }
+    }
+
+    /** Whether the provider says this document can be renamed (M1). */
+    private static boolean supportsRename(ContentResolver r, Uri tree, String docId) {
+        Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+        try (Cursor q = r.query(doc, new String[] {DocumentsContract.Document.COLUMN_FLAGS}, null, null, null)) {
+            return q != null && q.moveToFirst() && !q.isNull(0)
+                && (q.getInt(0) & DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0;
+        } catch (Exception e) {
+            return false;
         }
     }
 
