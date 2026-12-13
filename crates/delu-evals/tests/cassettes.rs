@@ -94,7 +94,14 @@ fn a_mock_run_records_and_replays_to_the_same_report() {
     let c = cassettes.to_str().unwrap();
     let (r1, r2) = (dir.path().join("r1.json"), dir.path().join("r2.json"));
 
-    let rec = evals(&["--record", c, "--out", r1.to_str().unwrap()]);
+    let rec = evals(&[
+        "--client",
+        "mock",
+        "--record",
+        c,
+        "--out",
+        r1.to_str().unwrap(),
+    ]);
     assert!(
         rec.status.success(),
         "{}",
@@ -103,7 +110,14 @@ fn a_mock_run_records_and_replays_to_the_same_report() {
     assert_eq!(json_files(&cassettes).len(), dataset().len());
     assert_no_secrets(&cassettes);
 
-    let rep = evals(&["--replay", c, "--out", r2.to_str().unwrap()]);
+    let rep = evals(&[
+        "--client",
+        "mock",
+        "--replay",
+        c,
+        "--out",
+        r2.to_str().unwrap(),
+    ]);
     assert!(
         rep.status.success(),
         "{}",
@@ -122,7 +136,7 @@ fn a_mock_run_records_and_replays_to_the_same_report() {
 #[test]
 fn a_replay_with_no_cassettes_or_the_wrong_ones_fails_loudly() {
     let dir = tempfile::tempdir().unwrap();
-    let out = evals(&["--replay", dir.path().to_str().unwrap()]);
+    let out = evals(&["--client", "mock", "--replay", dir.path().to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("no cassettes"));
 
@@ -132,7 +146,7 @@ fn a_replay_with_no_cassettes_or_the_wrong_ones_fails_loudly() {
         r#"{"version":1,"key":"other","model":"m","text":"{}","usage":{"input":1,"cache_read":0,"cache_write":0,"cache_write_1h":0,"output":1,"reasoning":0,"reported_cost":null}}"#,
     )
     .unwrap();
-    let out = evals(&["--replay", dir.path().to_str().unwrap()]);
+    let out = evals(&["--client", "mock", "--replay", dir.path().to_str().unwrap()]);
     assert!(out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("call"),

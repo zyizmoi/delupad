@@ -1,7 +1,7 @@
 //! `delu-evals`: run the eval dataset against a client, print a table, write JSON.
 //!
 //! ```text
-//! cargo run -p delu-evals -- [--client mock|live] [--split all|dev|held_out] [--data DIR]
+//! cargo run -p delu-evals -- --client mock|live [--split all|dev|held_out] [--data DIR]
 //!     [--out report.json] [--compare baseline.json] [--tolerance 0.02]
 //!     [--provider ID --model NAME] [--max-usd 0.50] [--record DIR | --replay DIR]
 //!     [--usage-out runs.jsonl] [--price-as MODEL]
@@ -199,7 +199,7 @@ mod cli {
     use crate::live;
 
     const USAGE: &str =
-        "usage: delu-evals [--client mock|live] [--split all|dev|held_out] [--data DIR]
+        "usage: delu-evals --client mock|live [--split all|dev|held_out] [--data DIR]
                   [--out report.json] [--compare baseline.json] [--tolerance 0.02]
                   [--provider ID --model NAME] [--max-usd 0.50]
                   [--record DIR | --replay DIR] [--usage-out runs.jsonl] [--price-as MODEL]
@@ -237,7 +237,7 @@ mod cli {
 
     #[derive(Clone, Debug)]
     struct Args {
-        client: String,
+        client: Option<String>,
         split: Option<Split>,
         data: PathBuf,
         out: Option<PathBuf>,
@@ -270,7 +270,7 @@ mod cli {
     impl Default for Args {
         fn default() -> Self {
             Self {
-                client: "mock".into(),
+                client: None,
                 split: None,
                 data: crate::paths::evals("data"),
                 out: None,
@@ -310,7 +310,7 @@ mod cli {
                     .ok_or_else(|| CliError::Usage(format!("{flag} needs a value")))
             };
             match flag.as_str() {
-                "--client" => a.client = value()?,
+                "--client" => a.client = Some(value()?),
                 "--data" => a.data = value()?.into(),
                 "--out" => a.out = Some(value()?.into()),
                 "--compare" => a.compare = Some(value()?.into()),
@@ -398,21 +398,24 @@ mod cli {
     /// Flag combinations that make no sense, refused before anything runs.
     fn check(a: &Args) -> Result<(), CliError> {
         let usage = |m: &str| Err(CliError::Usage(m.to_owned()));
-        match a.client.as_str() {
-            "mock" => {
+        match a.client.as_deref() {
+            Some("mock") => {
                 if a.provider.is_some() || a.model.is_some() {
                     return usage("--provider and --model belong to --client live");
                 }
             }
-            "live" => {
+            Some("live") => {
                 if a.provider.is_none() || a.model.is_none() {
                     return usage("--client live needs --provider and --model");
                 }
             }
-            other => {
+            Some(other) => {
                 return Err(CliError::Usage(format!(
                     "unknown client {other:?}; use mock or live"
                 )));
+            }
+            None => {
+                return usage("--client mock|live is required; there is no default client");
             }
         }
         if a.record.is_some() && a.replay.is_some() {
@@ -584,7 +587,7 @@ mod cli {
     type Source = (ModelRef, Box<dyn LlmClient + Send + Sync>);
 
     fn source(a: &Args) -> Result<Source, CliError> {
-        if a.client == "mock" {
+        if a.client.as_deref() == Some("mock") {
             let model = ModelRef {
                 provider: ProviderKind::Anthropic,
                 model: "mock".into(),
@@ -623,7 +626,7 @@ mod cli {
 
         // Only a call that costs money is capped: the reader's, the decision gate's, or both
         // (one budget shared by the two, so --max-usd covers every paid call).
-        let reader_live = a.client == "live" && a.replay.is_none();
+        let reader_live = a.client.as_deref() == Some("live") && a.replay.is_none();
         let jev_live = a.gate_jev && a.jev_replay.is_none();
         let budget = (reader_live || jev_live)
             .then(|| {
@@ -892,14 +895,18 @@ mod cli {
 
         #[test]
         fn defaults_and_flags() {
-            let a = args(&[]).unwrap().unwrap();
+            // No client is a usage error: there is no default client, mock included.
+            assert!(matches!(args(&[]), Err(CliError::Usage(_))));
+            let a = args(&["--client", "mock"]).unwrap().unwrap();
             assert_eq!(
-                (a.client.as_str(), a.split, a.tolerance, a.max_usd),
-                ("mock", None, 0.02, 0.50)
+                (a.client.as_deref(), a.split, a.tolerance, a.max_usd),
+                (Some("mock"), None, 0.02, 0.50)
             );
             // The default dataset is the one under the tree the binary runs in.
             assert_eq!(a.data, crate::paths::evals("data"));
             let a = args(&[
+                "--client",
+                "mock",
                 "--split",
                 "held_out",
                 "--out",
@@ -916,14 +923,18 @@ mod cli {
 
         #[test]
         fn enforce_budgets_belongs_to_app_mode() {
-            assert!(args(&["--enforce-budgets"]).is_err());
-            let a = args(&["--app", "--enforce-budgets"]).unwrap().unwrap();
+            assert!(args(&["--client", "mock", "--enforce-budgets"]).is_err());
+            let a = args(&["--client", "mock", "--app", "--enforce-budgets"])
+                .unwrap()
+                .unwrap();
             assert!(a.enforce_budgets);
         }
 
         #[test]
         fn an_explicit_data_flag_wins() {
-            let a = args(&["--data", "elsewhere"]).unwrap().unwrap();
+            let a = args(&["--client", "mock", "--data", "elsewhere"])
+                .unwrap()
+                .unwrap();
             assert_eq!(a.data, PathBuf::from("elsewhere"));
         }
 
@@ -1004,7 +1015,7 @@ mod cli {
         #[test]
         fn an_unknown_provider_is_refused_before_any_key_is_read() {
             let a = Args {
-                client: "live".into(),
+                client: Some("live".into()),
                 provider: Some("nope".into()),
                 model: Some("m".into()),
                 ..Args::default()

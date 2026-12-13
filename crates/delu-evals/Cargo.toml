@@ -12,14 +12,14 @@ name = "delu-evals"
 path = "src/main.rs"
 
 [features]
-# Live providers for `--client live` (delu-llm; the key comes from the dev keychain, debug builds
-# only). Off by default, so the CI evals gate links no provider code: the binary has mock and
-# cassette replay of mock runs only. `cargo run -p delu-evals --features live` turns it on.
+# The `mock` feature of delu-ai is on for this harness only (the CI baseline run names
+# `--client mock` explicitly; there is no default client). The binary links no provider code
+# unless the `live` feature is on: `cargo run -p delu-evals --features live` turns it on.
 default = []
 live = ["dep:delu-llm", "dep:delu-native", "dep:tokio"]
 
 [dependencies]
-delu-ai = { path = "../delu-ai" }
+delu-ai = { path = "../delu-ai", features = ["mock"] }
 delu-annot = { path = "../delu-annot" }
 delu-embed = { path = "../delu-embed" }
 delu-graph = { path = "../delu-graph" }
