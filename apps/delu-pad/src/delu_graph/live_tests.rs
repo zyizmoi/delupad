@@ -7,6 +7,7 @@
 //!
 //! `cargo test -p delu-pad --bin delu-pad delu_graph::live_tests`
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -509,6 +510,63 @@ fn the_graph_on_screen_is_the_fresh_layout_and_its_rings_do_not_touch(cx: &mut T
     let mut b = fresh_pos;
     b.sort_by(|x, y| x.0.cmp(&y.0));
     assert_eq!(a, b, "the window shows the layout a fresh load makes");
+    let _ = std::fs::remove_dir_all(lib);
+}
+
+/// Item 6 (review round 2/3): a shape change after the first layout warm-starts
+/// from the places already on screen — existing notes stay put (within a loose
+/// bound), instead of the whole graph being laid out cold again.
+#[gpui::test]
+fn adding_one_note_keeps_existing_places_warm(cx: &mut TestAppContext) {
+    let lib = demo_copy();
+    let (ws, cx) = graph_open(cx, &lib);
+    let before: HashMap<String, [f32; 2]> = ws.update(cx, |w, cx| {
+        w.graph
+            .read(cx)
+            .positions()
+            .iter()
+            .map(|(k, p)| (k.as_str().to_owned(), *p))
+            .collect()
+    });
+    assert!(!before.is_empty(), "a layout landed");
+    std::fs::write(
+        lib.join("Essays/Warm start note.md"),
+        "# Warm start note\n\nA new note linking back to [[Stop making cities build parking]] with more words.\n",
+    )
+    .unwrap();
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.paths_changed(cx));
+    });
+    run(cx, &ws, 30_000, |_| {});
+    let after: HashMap<String, [f32; 2]> = ws.update(cx, |w, cx| {
+        w.graph
+            .read(cx)
+            .positions()
+            .iter()
+            .map(|(k, p)| (k.as_str().to_owned(), *p))
+            .collect()
+    });
+    assert!(
+        after.contains_key("Essays/Warm start note.md"),
+        "the new note is laid out"
+    );
+    let mut worst = 0f32;
+    let mut total = 0f32;
+    let mut common = 0usize;
+    for (k, p) in &before {
+        if let Some(q) = after.get(k) {
+            let d = (p[0] - q[0]).hypot(p[1] - q[1]);
+            worst = worst.max(d);
+            total += d;
+            common += 1;
+        }
+    }
+    assert!(common > 100, "most notes carry over: {common}");
+    let mean = total / common.max(1) as f32;
+    assert!(
+        mean < 40. && worst < 250.,
+        "warm start keeps places (mean {mean:.1}px, worst {worst:.1}px)"
+    );
     let _ = std::fs::remove_dir_all(lib);
 }
 

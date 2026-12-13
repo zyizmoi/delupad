@@ -16,7 +16,7 @@
 
 use delu_embed::{Embedder, HashingEmbedder};
 use delu_graph::{
-    AreaConfig, Decisions, EdgeType, ExtractConfig, GraphData, GraphEngine, Layout, LayoutConfig,
+    AreaConfig, Decisions, ExtractConfig, GraphData, GraphEngine, Layout, LayoutConfig,
     LayoutInput, LayoutProgress, NeighbourQuery, NodeId, NoteTexts, PathQuery, PetGraphEngine,
     SimilarConfig, SimilarityBuilder, StemResolver, TextIndex, detect_areas, embed_notes, ingest,
     synthetic_vault,
@@ -132,38 +132,19 @@ fn main() {
             .with_areas(areas)
             .with_similarity(index);
 
-        let edges: Vec<(u32, u32, f32)> = g2
-            .edges()
-            .iter()
-            .filter(|e| e.status.is_visible() && e.ty != EdgeType::Tagged)
-            .filter(|e| g2.note(e.from).is_some() && g2.note(e.to).is_some())
-            .map(|e| {
-                (
-                    u32::try_from(e.from.index()).unwrap_or(0),
-                    u32::try_from(e.to.index()).unwrap_or(0),
-                    e.weight.get(),
-                )
-            })
-            .collect();
-        let area_of: Vec<Option<u32>> = (0..g2.node_count())
-            .map(|i| {
-                engine
-                    .area_of(
-                        &v.notes
-                            .get(i)
-                            .map_or_else(|| v.notes[0].key.clone(), |x| x.key.clone()),
-                    )
-                    .map(|a| a.0)
-            })
-            .collect();
+        // Note-level layout rows only (layout_data_for): idea/tag/source nodes never
+        // enter the layout the app runs, so the bench measures the same thing (review B3).
+        let layout_data = delu_graph::layout_data_for(&g2, &|k| engine.area_of(k), &|_| None);
+        let edges: &[(u32, u32, f32)] = &layout_data.edges;
+        let area_of: &[Option<u32>] = &layout_data.area_of;
         let (layout, ms) = best(|| {
             let mut l = Layout::start(
                 &LayoutInput {
-                    n: g2.node_count(),
-                    edges: &edges,
-                    area_of: &area_of,
+                    n: layout_data.n,
+                    edges,
+                    area_of,
                     saved: &[],
-                    seed: 1,
+                    seed: layout_data.seed,
                 },
                 LayoutConfig::default(),
             );
@@ -181,11 +162,11 @@ fn main() {
         let (_, ms) = best(|| {
             let mut w = Layout::start(
                 &LayoutInput {
-                    n: g2.node_count(),
-                    edges: &edges,
-                    area_of: &area_of,
+                    n: layout_data.n,
+                    edges,
+                    area_of,
                     saved: &saved,
-                    seed: 1,
+                    seed: layout_data.seed,
                 },
                 LayoutConfig::default(),
             );
