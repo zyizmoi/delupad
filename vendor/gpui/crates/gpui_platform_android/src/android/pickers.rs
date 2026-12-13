@@ -227,35 +227,6 @@ fn launch_open_document_tree<'local>(
         super::picker_initial::EXTRA_SHOW_ADVANCED,
         true,
     )?;
-    // TEMP-DEBUG(gaps-android): read the extras back so a device log shows
-    // what was actually put on the intent.
-    {
-        let key = env
-            .new_string(super::picker_initial::EXTRA_INITIAL_URI)
-            .context("alloc debug key")?;
-        match env
-            .call_method(
-                &intent,
-                jni_str!("getParcelableExtra"),
-                jni_sig!(
-                    (name: "java.lang.String") -> "android.os.Parcelable"
-                ),
-                &[JValue::Object(&key)],
-            )
-            .and_then(|v| v.l())
-        {
-            Ok(uri) => {
-                let shown = uri.is_null().then(|| "null".to_owned()).or_else(|| {
-                    env.call_method(&uri, jni_str!("toString"), jni_sig!(() -> "java.lang.String"), &[])
-                        .and_then(|v| v.l())
-                        .ok()
-                        .and_then(|o| java_string_to_rust(env, o).ok())
-                });
-                log::info!("picker initial URI read back: {:?}", shown);
-            }
-            Err(e) => log::info!("picker initial URI read back failed: {e:#}"),
-        }
-    }
     start_activity_for_result(env, activity, &intent, request_code)
 }
 
