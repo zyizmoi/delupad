@@ -868,6 +868,13 @@ impl Workspace {
         let path = save_path(&format!("{}.md", file_name(&doc)), cx);
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = path.await else { return };
+            // L2: an export picked over a library note keeps what it replaces.
+            let _ = this.update(cx, |w, _| {
+                let _ = w.store.with(Some(&id), |s| {
+                    s.snapshot_at(&path);
+                    Ok(())
+                });
+            });
             let written = crate::markdown::export_to(&doc, &path, &subs, all, &root);
             let missing = *written.as_ref().unwrap_or(&0);
             if written.is_err() {
