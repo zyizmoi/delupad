@@ -12,4 +12,4 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the four core values) and [spe
 | [releases/](releases/) | Release notes per version and their budgets |
 | [screenshots/](screenshots/) | Evidence screenshots that a doc embeds (every file must be named by a doc) |
 | [development/](development/) | The dev machine: [build budget](development/build-budget.md), [build queue](development/build-queue.md), [Perf HUD](development/perf-hud.md), [ports](development/ports.md), [personal builds](development/personal-builds.md), [demo seed](development/demo-seed.md), [versioning](development/versioning.md), [worktree warming](development/worktree-warming.md) |
-| [beta/](beta/) | The closed-beta [tester guide](beta/tester-guide.md): installing the unsigned Mac and Linux builds, what the beta does not do yet (no sync), and how to report a bug |
+| [beta/](beta/) | The closed-beta [tester guide](beta/tester-guide.md) and [hosting notes](beta/hosting.md): installing the unsigned Mac build from beta.example.com with the one-line installer and the Linux build by hand, what the beta does not do yet (no sync in beta builds), and how to report a bug |
