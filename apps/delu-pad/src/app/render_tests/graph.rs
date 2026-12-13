@@ -3366,6 +3366,15 @@ fn landing_on_an_idea_with_motion_off_still_selects(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
+    // Restore even if an assert below panics: the flag is thread-global and the
+    // harness may reuse this thread for the paper tests (review round 6).
+    struct CameraOffGuard;
+    impl Drop for CameraOffGuard {
+        fn drop(&mut self) {
+            crate::delu_graph::ui::canvas::force_camera_off(false);
+        }
+    }
+    let _camera_off_guard = CameraOffGuard;
     crate::delu_graph::ui::canvas::force_camera_off(true);
     zoom_graph_on(&ws, cx, "Harbour.md", 6.);
     draw(cx, &ws, (1440., 900.));
