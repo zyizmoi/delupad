@@ -102,7 +102,7 @@ impl AxumState {
                 IpAddr::V6(v6) => v6.to_canonical(),
                 v4 @ IpAddr::V4(_) => v4,
             }),
-            cors_origins: Arc::new(default_cors_origins()),
+            cors_origins: Arc::new(default_cors_origins().to_vec()),
         }
     }
 

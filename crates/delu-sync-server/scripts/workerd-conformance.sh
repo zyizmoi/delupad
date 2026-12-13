@@ -73,4 +73,25 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
+# CORS on the DO path (review H1): a Durable Object response has immutable
+# headers in workerd, so stamping in place throws and the browser gets an
+# opaque failure. Assert both a preflight (entry-built) and an actual
+# vault-route answer (DO-built) carry the allow-origin header.
+VAULT="11111111-1111-4111-8111-111111111111"
+preflight_headers=$(curl -s -i -X OPTIONS "http://127.0.0.1:$PORT/v1/vaults" \
+  -H "Origin: http://localhost:8840" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: x-delu-device,content-type" | tr -d '\r' | tr 'A-Z' 'a-z')
+case "$preflight_headers" in
+  *"204"*"access-control-allow-origin: http://localhost:8840"*) ;;
+  *) echo "CORS preflight failed (want 204 + allow-origin):" >&2; echo "$preflight_headers" >&2; exit 1 ;;
+esac
+slot_headers=$(curl -s -i "http://127.0.0.1:$PORT/v1/vaults/$VAULT/slot" \
+  -H "Origin: http://localhost:8840" | tr -d '\r' | tr 'A-Z' 'a-z')
+case "$slot_headers" in
+  *"access-control-allow-origin: http://localhost:8840"*) ;;
+  *) echo "CORS header missing on DO response (review H1):" >&2; echo "$slot_headers" >&2; exit 1 ;;
+esac
+echo "workerd CORS: preflight + DO response carry allow-origin"
+
 SYNC_PORT="$PORT" SYNC_ORIGIN="http://127.0.0.1:$PORT" node tests/workerd_conformance.mjs
