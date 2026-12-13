@@ -6184,6 +6184,24 @@ impl Store {
         }
     }
 
+    /// L2: if `path` is a note of this library, keeps its current text as a
+    /// version first (a Markdown export about to replace it at the picked
+    /// path), as a save keeps what it replaces. True when a note matched.
+    pub fn snapshot_at(&self, path: &std::path::Path) -> bool {
+        let Some(id) = self
+            .index
+            .iter()
+            .find(|(id, _)| same_file_at(&self.path(id), path))
+            .map(|(id, _)| id.clone())
+        else {
+            return false;
+        };
+        if let Ok(text) = crate::vfs::read_to_string(path) {
+            self.keep_version(&id, &text, true, true);
+        }
+        true
+    }
+
     /// The text `id`'s editor loaded (its save baseline), if one is held. The base
     /// of a three-way merge when a save refuses with [`ChangedOnDisk`] (H1).
     pub fn baseline_text(&self, id: &str) -> Option<String> {
@@ -9208,6 +9226,28 @@ mod tests {
                 .unwrap()
                 .plain_text()
                 .contains("Typed before it vanished.")
+        );
+    }
+
+    /// L2: an export over a library note keeps the replaced text in History
+    /// first, and the export itself lands whole (atomic write).
+    #[test]
+    fn exporting_over_a_note_keeps_what_it_replaces() {
+        let lib = Lib::new("export-over-note");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Original words.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        assert!(s.snapshot_at(&file));
+        assert!(!s.snapshot_at(&lib.0.join("Elsewhere.md")));
+        let out = crate::markdown::parse_file("Exported words.\n", "Note", None);
+        crate::markdown::export_to(&out, &file, &[], false, &lib.0).unwrap();
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        assert!(landed.contains("Exported words."), "{landed}");
+        assert!(
+            kept(&s, &id).iter().any(|t| t.contains("Original words.")),
+            "{:?}",
+            kept(&s, &id)
         );
     }
 
