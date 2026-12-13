@@ -223,7 +223,7 @@ queue_group() {
 # Slots a group is created with when it does not exist yet: the live worker lanes are heavy (2) and
 # light (3, docs/development/build-queue.md); gate and any other group get one.
 group_parallel() {
-  case $1 in light) printf '2\n' ;; *) printf '1\n' ;; esac
+  case $1 in light) printf '3\n' ;; heavy) printf '2\n' ;; *) printf '1\n' ;; esac
 }
 
 # The value a lane sets for one cap variable (CARGO_BUILD_JOBS or RUST_TEST_THREADS), or nothing when
