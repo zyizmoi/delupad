@@ -2415,9 +2415,17 @@ impl Workspace {
                 .child(div().flex_none().w(px(chrome::TITLE_GAP)))
                 .into_any_element()
         } else if phone {
-            // The phone list's leading control is the one exit (a page's
-            // leading control above goes back to this list).
-            self.settings_back_button(cx)
+            // The phone list keeps the sidebar toggle in its one place
+            // (DESIGN.md: the toggle never moves between screens); the
+            // one exit, Back to note, sits beside it. A page's leading
+            // control above goes back to this list.
+            div()
+                .flex()
+                .items_center()
+                .gap(chrome::gap())
+                .child(chrome::leading(self, toggle, false, false, group_dx, cx))
+                .child(self.settings_back_button(cx))
+                .into_any_element()
         } else {
             chrome::leading(self, toggle, !phone, true, group_dx, cx).into_any_element()
         };
