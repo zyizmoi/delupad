@@ -2720,16 +2720,9 @@ impl Workspace {
                 .and_then(|(i, _)| texts.get(*i))
                 .map(|(id, _)| *id);
             if c.state == State::Uncertain {
-                c.hint = Some(
-                    match c.block.and_then(|b| self.reader_heading_above(b, cx)) {
-                        Some(h) => {
-                            format!(
-                                "Two paragraphs read alike. This may belong under \u{201c}{h}\u{201d}."
-                            )
-                        }
-                        None => "Two paragraphs read alike.".to_string(),
-                    },
-                );
+                c.hint = Some(Self::uncertain_hint(
+                    c.block.and_then(|b| self.reader_heading_above(b, cx)),
+                ));
             }
         }
         // cards in reading order
@@ -2779,8 +2772,22 @@ impl Workspace {
         found.filter(|n| *n > 0)
     }
 
-    /// The heading above block `id` (its own text when it is one): the "may belong under"
-    /// hint of a doubtful anchor (BRIEF §4.3).
+    /// The hint on a doubtful anchor's card. It names where the note sits now (the heading
+    /// above the best candidate), not where it belongs: the runner-up candidate is not
+    /// known here, so promising the note belongs under this heading would mislead.
+    fn uncertain_hint(heading: Option<String>) -> String {
+        match heading {
+            Some(h) => crate::localized_format!(
+                "它当前位于\u{201c}{}\u{201d}之下；相似段落另有其处。",
+                "Shown under \u{201c}{}\u{201d}; a lookalike paragraph is elsewhere.",
+                h
+            ),
+            None => crate::settings::tr("两段文字很像。", "Two paragraphs read alike.").to_string(),
+        }
+    }
+
+    /// The heading above block `id` (its own text when it is one): where a doubtful
+    /// anchor currently sits (BRIEF §4.3).
     fn reader_heading_above(&self, id: u64, cx: &gpui::App) -> Option<String> {
         let ed = self.editor.as_ref()?;
         let (mut heading, mut found) = (None::<String>, None::<Option<String>>);
@@ -3718,6 +3725,24 @@ mod wake_tests {
         assert_eq!(
             wake_delay("", Some(15), 10, false, true),
             Some(Duration::from_millis(5))
+        );
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+
+    #[test]
+    fn uncertain_hint_names_where_the_note_sits_now() {
+        assert_eq!(
+            Workspace::uncertain_hint(Some("The objection I keep dodging".into())),
+            "Shown under \u{201c}The objection I keep dodging\u{201d}; \
+             a lookalike paragraph is elsewhere."
+        );
+        assert_eq!(
+            Workspace::uncertain_hint(None),
+            "Two paragraphs read alike."
         );
     }
 }
