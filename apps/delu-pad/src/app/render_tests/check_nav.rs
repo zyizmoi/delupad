@@ -317,7 +317,7 @@ fn a_note_never_checked_never_reads_it(cx: &mut TestAppContext) {
                 w.reader.live().count(),
                 w.reader.reading().then_some(w.reader.read_to.unwrap_or(1)),
             ),
-            "No notes",
+            "0 notes",
             "B shows its own count, not A's read"
         );
     });
@@ -425,7 +425,7 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
                 w.reader.live().count(),
                 w.reader.reading().then_some(w.reader.read_to.unwrap_or(1)),
             ),
-            "No notes",
+            "0 notes",
             "it shows its own empty count"
         );
     });
