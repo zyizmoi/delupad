@@ -287,7 +287,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 }
 
 fn apply_cors(response: &mut Response, origin: &str) -> Result<()> {
-    let headers = response.headers_mut()?;
+    let headers = response.headers_mut();
     headers.set("access-control-allow-origin", origin)?;
     headers.set("access-control-allow-methods", CORS_ALLOW_METHODS)?;
     headers.set("access-control-allow-headers", CORS_ALLOW_HEADERS)?;
