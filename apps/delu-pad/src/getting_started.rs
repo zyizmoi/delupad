@@ -225,7 +225,7 @@ pub(crate) fn has_markdown_top2(dir: &std::path::Path) -> bool {
 /// The fog preview's veil factor part-way through a switch flip: Playful crossfades on
 /// `--dur-medium` (the editor's `FOG_FADE`), Gentle jumps, Off shows no veil at all (the
 /// editor's rule, preview included). Pure, so the three settles are a test.
-fn fog_factor_at(
+pub(crate) fn fog_factor_at(
     from: bool,
     to: bool,
     elapsed: std::time::Duration,
@@ -246,7 +246,7 @@ fn fog_factor_at(
 
 /// How far the dashed underline has been drawn along its words since the screen arrived:
 /// 1 at rest and at Off, eased over `--dur-medium` while arriving. Pure.
-fn draw_factor(age: std::time::Duration, level: crate::design::motion::Level) -> f32 {
+pub(crate) fn draw_factor(age: std::time::Duration, level: crate::design::motion::Level) -> f32 {
     if level == crate::design::motion::Level::Off {
         return 1.;
     }

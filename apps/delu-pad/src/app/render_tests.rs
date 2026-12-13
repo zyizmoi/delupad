@@ -24,6 +24,7 @@ mod editor;
 
 mod formatting;
 
+mod getting_started;
 mod graph;
 
 mod history_scrub;
