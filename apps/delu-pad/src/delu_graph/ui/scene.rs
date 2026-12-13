@@ -274,6 +274,12 @@ pub(crate) struct Scene {
     pub(crate) edges: Vec<SEdge>,
     /// Idea-to-idea lines (slice 6), drawn only while an end's note is expanded.
     pub(crate) idea_edges: Vec<SIdeaEdge>,
+    /// (note, idea index) pairs with a drawn idea edge, computed once at build
+    /// (slice 6 review S6-3: the ring pass must not rebuild this per frame).
+    pub(crate) idea_touched: std::collections::HashSet<(u32, usize)>,
+    /// The last highlighted path's idea set, cached by path identity (S6-3).
+    pub(crate) path_idea_cache:
+        std::cell::RefCell<Option<(Vec<u32>, Vec<u32>, std::collections::HashSet<(u32, usize)>)>>,
     pub(crate) areas: Vec<SArea>,
     pub(crate) by_path: HashMap<String, u32>,
     pub(crate) adj: Vec<Vec<u32>>,
@@ -505,6 +511,11 @@ impl Scene {
             });
         }
         let mut sums: HashMap<u32, ([f32; 2], usize)> = HashMap::new();
+        s.idea_touched = s
+            .idea_edges
+            .iter()
+            .flat_map(|e| [(e.a_note, e.a_ix), (e.b_note, e.b_ix)])
+            .collect();
         for n in &s.nodes {
             if let Some(a) = n.area {
                 let e = sums.entry(a).or_insert(([0., 0.], 0));
@@ -1741,19 +1752,29 @@ impl Scene {
             push_note(focus.iter().min().copied());
         }
         push_note(p.excerpts.as_ref().and_then(|e| e.hover));
-        let path_ideas: std::collections::HashSet<(u32, usize)> =
-            p.path.map_or_else(std::collections::HashSet::new, |m| {
-                self.idea_edges
-                    .iter()
-                    .filter(|e| m.nodes.contains(&e.a_note) && m.nodes.contains(&e.b_note))
-                    .flat_map(|e| [(e.a_note, e.a_ix), (e.b_note, e.b_ix)])
-                    .collect()
-            });
-        let edge_touch: std::collections::HashSet<(u32, usize)> = self
-            .idea_edges
-            .iter()
-            .flat_map(|e| [(e.a_note, e.a_ix), (e.b_note, e.b_ix)])
-            .collect();
+        let edge_touch = &self.idea_touched;
+        let path_ideas: std::collections::HashSet<(u32, usize)> = match p.path {
+            None => std::collections::HashSet::new(),
+            Some(m) => {
+                let mut cache = self.path_idea_cache.borrow_mut();
+                let hit = cache
+                    .as_ref()
+                    .is_some_and(|(ns, es, _)| ns == &m.nodes && es == &m.edges);
+                if !hit {
+                    let set: std::collections::HashSet<(u32, usize)> = self
+                        .idea_edges
+                        .iter()
+                        .filter(|e| m.nodes.contains(&e.a_note) && m.nodes.contains(&e.b_note))
+                        .flat_map(|e| [(e.a_note, e.a_ix), (e.b_note, e.b_ix)])
+                        .collect();
+                    *cache = Some((m.nodes.clone(), m.edges.clone(), set));
+                }
+                match cache.as_ref() {
+                    Some((_, _, set)) => set.clone(),
+                    None => std::collections::HashSet::new(),
+                }
+            }
+        };
         let mut drawn_at: HashMap<(u32, usize), [f32; 2]> = HashMap::new();
         let mut selected_label: Option<DrawLabel> = None;
         let mut idea_labels: Vec<DrawLabel> = Vec::new();
