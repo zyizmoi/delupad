@@ -34,6 +34,35 @@ const PAGE_THEMES: [(&str, &str); 4] = [
     ("notion", "Notion"),
     ("obsidian", "Obsidian"),
 ];
+/// One screen of the flow, as data. The ordered list is what the eyebrow, the progress
+/// dots and the walk count from, so a further screen (the specced AI-connection step)
+/// joins as one entry here plus its builder arm in `gs_screen`; nothing else counts.
+struct Screen {
+    title: fn() -> &'static str,
+    /// Entering this screen loads the bundled page themes (the appearance screen).
+    bundled: bool,
+}
+
+const SCREENS: [Screen; 4] = [
+    Screen {
+        title: || tr("开始使用", "Getting started"),
+        bundled: false,
+    },
+    Screen {
+        title: || tr("开始输入", "Start typing"),
+        bundled: false,
+    },
+    Screen {
+        title: || tr("它问，你答", "It asks, you answer"),
+        bundled: false,
+    },
+    Screen {
+        title: || tr("界面外观", "How it looks"),
+        bundled: true,
+    },
+];
+const SCREEN_COUNT: usize = SCREENS.len();
+const LAST_SCREEN: usize = SCREEN_COUNT - 1;
 
 /// How the screen-3 sample card ends: open, ticked by "Fair point", or dismissed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,7 +116,7 @@ impl Flow {
     /// clock, refreshes the folder line and plays Delu's peek where it fits.
     pub(crate) fn start(&mut self, step: usize, first_run: bool) {
         self.open = true;
-        self.step = step.min(3);
+        self.step = step.min(LAST_SCREEN);
         self.first_run = first_run;
         self.heading_on = false;
         self.menu_on = false;
@@ -101,7 +130,7 @@ impl Flow {
 
     /// Advances one screen. False on the last screen, where the primary control ends the flow.
     pub(crate) fn next(&mut self) -> bool {
-        if self.open && self.step < 3 {
+        if self.open && self.step < LAST_SCREEN {
             self.prev_step = Some(self.step);
             self.step += 1;
             self.dir = 1;
@@ -273,7 +302,7 @@ impl Workspace {
         if step == 0 && crate::design::motion::playful() {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
-        if self.getting_started.step == 3 {
+        if SCREENS[self.getting_started.step].bundled {
             self.gs_ensure_bundled(cx);
         }
         cx.notify();
@@ -300,14 +329,14 @@ impl Workspace {
 
     /// Next (or, on screen 4, Start writing, which ends the flow and writes seen).
     pub(crate) fn gs_next(&mut self, cx: &mut Context<Self>) {
-        if self.getting_started.step >= 3 {
+        if self.getting_started.step >= LAST_SCREEN {
             self.gs_end(cx);
             return;
         }
         if self.getting_started.next() {
             self.getting_started.prev_at = Some(crate::design::motion::now());
             self.getting_started.since = Some(crate::design::motion::now());
-            if self.getting_started.step == 3 {
+            if SCREENS[self.getting_started.step].bundled {
                 self.gs_ensure_bundled(cx);
             }
             cx.notify();
@@ -476,16 +505,17 @@ impl Workspace {
                 self.gs_end(cx);
                 true
             }
-            "right" if self.getting_started.step != 3 => {
+            "right" if self.getting_started.step != LAST_SCREEN => {
                 self.gs_next(cx);
                 true
             }
-            "left" if self.getting_started.step != 3 => {
+            "left" if self.getting_started.step != LAST_SCREEN => {
                 self.gs_back(cx);
                 true
             }
             "enter"
-                if !(self.getting_started.step == 3 && crate::design::focus::on_button(window)) =>
+                if !(self.getting_started.step == LAST_SCREEN
+                    && crate::design::focus::on_button(window)) =>
             {
                 self.gs_next(cx);
                 true
@@ -764,7 +794,7 @@ impl Workspace {
                 .into_any_element()
         };
         let pad = if compact {
-            18.
+            14.
         } else if medium {
             16.
         } else {
@@ -835,11 +865,11 @@ impl Workspace {
                             w.gs_end(cx);
                             cx.stop_propagation();
                         }
-                        "right" if w.getting_started.step != 3 => {
+                        "right" if w.getting_started.step != LAST_SCREEN => {
                             w.gs_next(cx);
                             cx.stop_propagation();
                         }
-                        "left" if w.getting_started.step != 3 => {
+                        "left" if w.getting_started.step != LAST_SCREEN => {
                             w.gs_back(cx);
                             cx.stop_propagation();
                         }
@@ -914,13 +944,8 @@ impl Workspace {
             .line_height(px(15.))
             .text_color(c(Token::Ink3))
             .mb(px(12.))
-            .child(format!("{} of 4", step + 1));
-        let title = match step {
-            0 => tr("开始使用", "Getting started"),
-            1 => tr("开始输入", "Start typing"),
-            2 => tr("它问，你答", "It asks, you answer"),
-            _ => tr("界面外观", "How it looks"),
-        };
+            .child(format!("{} of {SCREEN_COUNT}", step + 1));
+        let title = (SCREENS[step].title)();
         let head = div().relative().child(eyebrow).child(
             div()
                 .when(live, |d| d.debug_selector(|| "gs-title".into()))
@@ -948,6 +973,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(div().relative().child(head).when(live, |d| d.child(close)));
+        // One arm per screen in SCREENS order; a new screen inserts its arm here.
         col = match step {
             0 => col.child(self.gs_screen1(compact, live, window, cx)),
             1 => col.child(self.gs_screen2(live, window, cx)),
@@ -961,7 +987,7 @@ impl Workspace {
     /// The footer: progress dots (the active one pops at Playful), Not now, Back, primary.
     fn gs_footer(&self, step: usize, btn_h: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut dots = div().flex().items_center().gap(px(6.)).mr_auto();
-        for i in 0..4 {
+        for i in 0..SCREEN_COUNT {
             let dot = div().size(px(8.)).rounded_full().bg(if i == step {
                 c(Token::Ink)
             } else {
@@ -978,7 +1004,7 @@ impl Workspace {
         }
         let primary = match step {
             0 => tr("开始", "Begin"),
-            3 => tr("开始写作", "Start writing"),
+            LAST_SCREEN => tr("开始写作", "Start writing"),
             _ => tr("继续", "Continue"),
         };
         let mut row = div()
@@ -986,7 +1012,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .flex_wrap()
-            .mt(px(24.));
+            .mt(px(if btn_h >= 48. { 16. } else { 24. }));
         row = row.child(dots);
         row = row.child(gs_button(
             cx,
@@ -1781,7 +1807,7 @@ impl Workspace {
         let groups = div()
             .flex()
             .flex_col()
-            .gap(px(20.))
+            .gap(px(if compact { 14. } else { 20. }))
             .child(look)
             .child(page_group)
             .child(size_group)
@@ -1828,7 +1854,7 @@ impl Workspace {
                     .border_1()
                     .border_color(c(Token::Rule2))
                     .rounded(px(10.))
-                    .p(px(24.))
+                    .p(px(if compact { 16. } else { 24. }))
                     .flex()
                     .flex_col()
                     .gap(px(12.))
@@ -1899,7 +1925,7 @@ impl Workspace {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(24.))
+                .gap(px(if compact { 16. } else { 24. }))
                 .child(sample)
                 .child(groups)
         } else {
