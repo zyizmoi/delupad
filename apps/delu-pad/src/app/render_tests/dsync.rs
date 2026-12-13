@@ -341,6 +341,13 @@ fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
         cx.debug_bounds("epoch-raise-dialog").is_some(),
         "the prompt stands behind the gate"
     );
+    // At phone width the same prompt is the bottom sheet (frame 2).
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("epoch-raise-dialog").is_some(),
+        "the sheet stands at phone width"
+    );
+    draw(cx, &ws, (1100., 820.));
     // "Not now" puts it off for this launch.
     let b = cx
         .debug_bounds("epoch-raise-not-now")
