@@ -48,6 +48,10 @@ pub(crate) enum Act {
     Settings,
     /// The Trash page.
     Trash,
+    /// The Today page (the sidebar's sun row).
+    Today,
+    /// The Inbox page (the sidebar's tray row).
+    Inbox,
     /// A new note.
     NewNote,
     /// Link the selected text.
@@ -140,7 +144,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 41] = [
+pub(crate) const COMMANDS: [Cmd; 43] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -340,6 +344,22 @@ pub(crate) const COMMANDS: [Cmd; 41] = [
         icon: "bin",
         keys: &[],
         act: Act::Trash,
+        action: None,
+    },
+    Cmd {
+        title: "Go to Today",
+        sub: Some("notes edited today"),
+        icon: "today",
+        keys: &[],
+        act: Act::Today,
+        action: None,
+    },
+    Cmd {
+        title: "Go to Inbox",
+        sub: Some("unfiled notes"),
+        icon: "inbox",
+        keys: &[],
+        act: Act::Inbox,
         action: None,
     },
     Cmd {
@@ -1189,6 +1209,12 @@ impl Workspace {
                     // handler (QA 47 item 2: Open settings stayed on the Graph)
                     Act::Settings => self.open_settings(crate::settings::Page::General, cx),
                     Act::Trash => self.show_view(crate::app::View::Trash, cx),
+                    Act::Today => {
+                        self.show_view(crate::app::View::Quick(crate::delu_shell::Quick::Today), cx)
+                    }
+                    Act::Inbox => {
+                        self.show_view(crate::app::View::Quick(crate::delu_shell::Quick::Inbox), cx)
+                    }
                     // not a dispatched action: the editor of a hidden note took the focus back, and an action
                     // dispatched from there reaches no handler on the Trash or a folder page
                     Act::NewNote => self.new_doc(window, cx),
@@ -2047,6 +2073,21 @@ mod tests {
             .map(|i| COMMANDS[i].title)
             .collect();
         assert_eq!(found.first(), Some(&"Trash"));
+    }
+
+    /// "go to today" / "go to inbox" find the quick-page commands, in any context.
+    #[test]
+    fn today_and_inbox_are_palette_commands() {
+        for (q, title) in [
+            ("go to today", "Go to Today"),
+            ("go to inbox", "Go to Inbox"),
+        ] {
+            let found: Vec<_> = matching_commands(q)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect();
+            assert!(found.contains(&title), "{q}: {found:?}");
+        }
     }
 
     #[test]
