@@ -6174,8 +6174,15 @@ impl Store {
     /// Refuses with [`ChangedOnDisk`] when the file moved on since `expected_disk`
     /// was read, so a merge never lands over a third change. The caller keeps the
     /// editor's own text as a version first (`keep_unsaved`), so both sides of
-    /// the merge survive in History.
-    pub fn adopt_merged(&mut self, id: &str, merged: &str, expected_disk: &str) -> Result<Meta> {
+    /// the merge survive in History. Returns the meta and the text now on
+    /// disk (the serialized merge, which may differ from `merged`): a later
+    /// adopt over this write, Undo above all, must expect those bytes.
+    pub fn adopt_merged(
+        &mut self,
+        id: &str,
+        merged: &str,
+        expected_disk: &str,
+    ) -> Result<(Meta, String)> {
         let _lock = self.begin_write()?;
         let disk = self.read_doc_text(id)?;
         if disk != expected_disk {
@@ -6199,7 +6206,12 @@ impl Store {
             .borrow_mut()
             .insert(id.to_string(), disk.clone());
         let doc = self.parse_doc(id, merged)?;
-        self.write_doc_against(id, &doc, Some(disk), false)
+        let meta = self.write_doc_against(id, &doc, Some(disk.clone()), false)?;
+        // The text on disk now: the baseline the write left (the serialized
+        // merge, which normalizes `merged`, or the disk text when nothing
+        // needed writing).
+        let written = self.loaded.borrow().get(id).cloned().unwrap_or(disk);
+        Ok((meta, written))
     }
 
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
@@ -9012,6 +9024,40 @@ mod tests {
         let back = crate::vfs::read_to_string(&file).unwrap();
         assert!(back.contains("typed here."), "{back}");
         assert!(!back.contains("edited outside"), "{back}");
+    }
+
+    /// F4 (H1 review): adopt_merged returns the text actually written (the
+    /// serialized merge), which a later adopt (Undo) must expect verbatim:
+    /// the computed merge string is normalized by the write, so expecting
+    /// it would refuse a sound Undo.
+    #[test]
+    fn adopt_merged_returns_the_written_text() {
+        let lib = Lib::new("adopt-returns-written");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Second line.", "* Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, edited here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        let merged =
+            delu_sync::merge_markdown(&base, &ours, &outside, ("Delu Pad", "outside")).text;
+        let (_, written) = s.adopt_merged(&id, &merged, &outside).unwrap();
+        assert_eq!(written, crate::vfs::read_to_string(&file).unwrap());
+        // Expecting the computed merge string refuses once the write
+        // normalized it; expecting the written text lands (Undo).
+        if written != merged {
+            let err = s.adopt_merged(&id, &ours, &merged).unwrap_err();
+            assert!(err.downcast_ref::<ChangedOnDisk>().is_some(), "{err:?}");
+        }
+        s.adopt_merged(&id, &ours, &written).unwrap();
+        let back = crate::vfs::read_to_string(&file).unwrap();
+        assert!(back.contains("edited here."), "{back}");
     }
 
     /// M5: the note is deleted elsewhere while open (the listing drops its
