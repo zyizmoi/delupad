@@ -21,6 +21,27 @@ export async function requestPersist() {
   } catch (_) {}
   return false;
 }
+
+// M3: one tab leads the saver for this origin's library. The first tab to
+// ask holds an exclusive Web Lock for its lifetime; a second tab's
+// ifAvailable request resolves null, and it runs read-only (the Rust side
+// disables saving there). Without navigator.locks (an older browser)
+// every tab leads, as before this guard.
+export async function claimLibraryLock() {
+  if (!navigator.locks) return true;
+  return await new Promise((resolve) => {
+    navigator.locks
+      .request("delu-pad-library", { mode: "exclusive", ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          resolve(false);
+          return;
+        }
+        resolve(true);
+        await new Promise(() => {}); // held until the tab goes away
+      })
+      .catch(() => resolve(true));
+  });
+}
 export function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
