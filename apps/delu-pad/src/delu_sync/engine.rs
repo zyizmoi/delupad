@@ -49,8 +49,13 @@ pub(crate) fn sync_once(
     // or a true delete is decided after the pull, by id, in the
     // shared pass below — never here.
     let hook_history = history.clone();
-    let on_presync =
-        move |path: &str, bytes: &[u8]| hook_history.snapshot_presync_path(path, bytes).map(|_| ());
+    let on_presync = move |path: &str, bytes: &[u8]| {
+        let outcome = hook_history.snapshot_presync_path(path, bytes);
+        if let Ok(id) = &outcome {
+            hook_history.record_hint(path, bytes, id.clone());
+        }
+        outcome.map(|_| ())
+    };
     let result = vault.sync(
         creds,
         &SyncContext {
@@ -60,20 +65,21 @@ pub(crate) fn sync_once(
             on_presync: Some(&on_presync),
         },
     );
-    // Post-round pass (sync-removed-notes §2.3): runs whether the pull
-    // landed or refused (liveness is re-derived from disk, so a
-    // refused pull classifies everything live and no-ops); its
-    // failures are logged, never turned into a sync error.
-    let now_ms = u64::try_from(now_secs).unwrap_or(0).saturating_mul(1000);
-    match history.finish_sync_removed(now_ms) {
-        Ok(report) => {
-            for (id, why) in &report.failed {
-                eprintln!("[delu-sync] sync-removed pass failed for {id}: {why}");
-            }
-        }
-        Err(e) => eprintln!("[delu-sync] sync-removed pass failed: {e}"),
-    }
+    // Post-round pass (sync-removed-notes §2.3, R3-B1): only when the
+    // pull landed. A refused/failed pull applied nothing — no
+    // checkout deleted anything — so the pass must not run at all
+    // (notes missing from disk for other reasons are never trashed).
+    // Its failures are logged, never turned into a sync error.
     if result.is_ok() {
+        let now_ms = u64::try_from(now_secs).unwrap_or(0).saturating_mul(1000);
+        match history.finish_sync_removed(now_ms) {
+            Ok(report) => {
+                for (id, why) in &report.failed {
+                    eprintln!("[delu-sync] sync-removed pass failed for {id}: {why}");
+                }
+            }
+            Err(e) => eprintln!("[delu-sync] sync-removed pass failed: {e}"),
+        }
         history.fit_budget();
     }
     result
@@ -245,6 +251,18 @@ mod tests {
             "# Plan\n\nLaptop.\n",
             "A's side untouched on the remote path"
         );
+        // R3-B1: a refused pull applied nothing, so the post-round pass
+        // must not run at all — the note stays live, nothing is trashed.
+        {
+            let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+            assert!(
+                store_b.list_trash().is_empty(),
+                "refused pull trashes nothing"
+            );
+            assert!(store_b.list().iter().any(|e| e.id == plan_id), "still live");
+            let internal = b.join(delu_doc::store::INTERNAL);
+            assert!(delu_doc::versions::list(&internal, &plan_id, true).is_empty());
+        }
         for d in [remote, a, b] {
             let _ = std::fs::remove_dir_all(d);
         }

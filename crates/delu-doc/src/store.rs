@@ -6911,19 +6911,22 @@ impl Store {
         }
     }
     /// The shared post-sync pass (docs/spec/specs/sync-removed-notes.md
-    /// §2–§3): after a sync round has landed, classify every note id
-    /// indexed before the round against a fresh rescan — live ids
-    /// (renames/moves with synced meta) untouched, exact/similar/
-    /// case-fold re-pairings carried to their new path under the old
-    /// id, ambiguous pairings reported and left alone, and only true
-    /// deletes trashed, from the newest pinned pre-sync snapshot
-    /// (whose hash matches the hint, else the newest snapshot). The
-    /// rescan runs before the lock (it locks for itself; holding
-    /// `begin_write` across it would self-deadlock on the flock);
-    /// every apply rechecks liveness under `begin_write()` and rolls
-    /// back per id on failure, so a failed id is retried next round.
-    /// `hints` are advisory evidence only. Flat libraries are out of
-    /// scope (D3): an empty report. `now_ms` is an input.
+    /// §2–§3): after a sync round has landed, classify the hinted
+    /// notes (the paths the round's hooks recorded as removed)
+    /// against a fresh rescan — live ids (renames/moves with synced
+    /// meta) untouched, exact/similar/case-fold re-pairings carried
+    /// to their new path under the old id, ambiguous pairings
+    /// reported and left alone, and only true deletes trashed, from
+    /// the newest pinned pre-sync snapshot (whose hash matches the
+    /// hint, else the newest snapshot). The rescan runs before the
+    /// lock (it locks for itself; holding `begin_write` across it
+    /// would self-deadlock on the flock); every apply rechecks
+    /// liveness under `begin_write()` and rolls back per id on
+    /// failure, so a failed id is retried next round. Hints are the
+    /// trigger (R3-B1), never trusted for identity: classification
+    /// re-derives it by id/hash under the lock. Notes missing from
+    /// disk without a hint are never classified. Flat libraries are
+    /// out of scope (D3): an empty report. `now_ms` is an input.
     pub fn finish_sync_removed(
         &mut self,
         hints: &[crate::sync_removed::VanishedHint],
@@ -6932,6 +6935,15 @@ impl Store {
         use crate::sync_removed::{Classification, NoteSnap, RemovedReport, hash_bytes, line_set};
         let mut report = RemovedReport::default();
         if self.flat {
+            return Ok(report);
+        }
+        // R3-B1: the trigger is the hints — paths this round's hooks
+        // recorded as removed (landed removes / presync paths) — never
+        // a whole-index diff. A note missing from disk for any other
+        // reason (folder unmounted, another app's sync, a paused or
+        // refused round) is not this pass's business: with no hints
+        // the pass is a no-op and does not even rescan.
+        if hints.is_empty() {
             return Ok(report);
         }
         let base = self.history_base();
@@ -6948,6 +6960,14 @@ impl Store {
         let mut before_snaps: Vec<NoteSnap> = vec![];
         for (id, meta) in &self.index {
             if meta.folder.is_some() || meta.local() {
+                continue;
+            }
+            // Only hinted notes classify (hints are the trigger; the
+            // rescan below still decides rename vs delete by id).
+            let hinted = hints
+                .iter()
+                .any(|h| h.id.as_deref() == Some(id.as_str()) || h.path == meta.rel);
+            if !hinted {
                 continue;
             }
             before_meta.insert(id.clone(), meta.clone());

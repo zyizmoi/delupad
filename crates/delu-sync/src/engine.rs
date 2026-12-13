@@ -114,6 +114,11 @@ pub trait HistoryHook {
     /// # Errors
     /// Returning `Err` skips the path dirty, untouched.
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
+    /// Called after `path`'s conditional delete has landed (the file
+    /// is gone), with the same bytes `before_remove` saw. Default: no-op.
+    /// The app records a removed-note hint here — the post-round pass
+    /// acts only on paths whose delete actually landed (R3-B1).
+    fn after_remove(&mut self, _path: &str, _old_bytes: &[u8]) {}
     /// Called before a clash merge is written to `path`, with both whole
     /// sides: the local bytes about to be replaced and the other device's
     /// whole text, plus that device's name. The app snapshots both (the
@@ -1819,7 +1824,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .remove_if_unchanged(&vault_path, expected_hash)
             .await
         {
-            Ok(()) => Ok(Ok(())),
+            Ok(()) => {
+                self.history.after_remove(path, &old_bytes);
+                Ok(Ok(()))
+            }
             Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
             Err(_) => Ok(Err(SkipReason::UnwritablePath)),
         }
