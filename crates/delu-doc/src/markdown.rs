@@ -1338,6 +1338,33 @@ pub fn find_md_id(doc: &Document, anchor: &str) -> Option<BlockId> {
     found
 }
 
+/// The id to mint for `target` when a link picks it: `b{in-memory id}`, uniquified
+/// against the ids already in the document (the in-memory counter restarts each
+/// session, so the bare form can already be taken by an earlier session's block).
+/// The target's own current id, if any, does not count as taken.
+pub fn fresh_md_id(doc: &Document, target: BlockId) -> String {
+    let base = format!("b{}", target.0);
+    let mut taken: Vec<String> = vec![];
+    doc.for_each_block(|b| {
+        if b.id != target
+            && let Some(id) = &b.md_id
+        {
+            taken.push(id.clone());
+        }
+    });
+    if !taken.contains(&base) {
+        return base;
+    }
+    let mut n = 2;
+    loop {
+        let cand = format!("{base}-{n}");
+        if !taken.contains(&cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
 /// Relative and `file://` image sources made absolute against `base`.
 pub fn resolve_images(blocks: &mut [Block], base: &Path) {
     for b in blocks.iter_mut() {
@@ -4291,6 +4318,14 @@ mod tests {
         let mut doc2 = doc.clone();
         doc2.blocks[0] = fresh;
         assert_eq!(write_file(&doc2, "", None), "e = mc ^2\n");
+        // Minting uniquifies against ids already in the note: the in-memory counter
+        // restarts each session, so b5 may already be taken by an earlier session's block.
+        let mut doc = parse_file("A ^b5\n\nB\n\nC ^b5-2\n", "t", None);
+        doc.blocks[1].id = BlockId(5);
+        assert_eq!(fresh_md_id(&doc, doc.blocks[1].id), "b5-3");
+        // The target's own id does not block itself.
+        doc.blocks[0].id = BlockId(5);
+        assert_eq!(fresh_md_id(&doc, doc.blocks[0].id), "b5");
     }
 
     #[test]
