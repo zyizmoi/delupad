@@ -521,8 +521,8 @@ pub(crate) fn reason_ok(s: &str) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use delu_ai::ProviderKind;
-    use delu_graph::RelationGate;
+    use delu_ai::{CompletionResponse, LlmClient, LlmError, LlmFuture, ProviderKind, Usage};
+    use delu_graph::{MAX_QUOTE_CHARS, RelationGate};
 
     use super::*;
     use crate::delu_graph::core::tests::{build, library};
