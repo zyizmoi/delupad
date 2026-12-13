@@ -820,6 +820,10 @@ pub(crate) struct CardParams {
     /// Canvas-local y of the editor pane's top (slice 4): the page rect the
     /// card grows to starts there, under the Graph's chips row on desktop.
     pub(crate) page_dy: f32,
+    /// The canvas's latched idea target (slice 7, review S7-2): once a card
+    /// stage picks an idea, it stays the target until the zoom falls under
+    /// PAGE_ZOOM, exactly like the note target above.
+    pub(crate) idea: Option<delu_graph::IdeaId>,
 }
 
 /// What is drawn this frame.
@@ -1479,27 +1483,46 @@ impl Scene {
                 let n = &self.nodes[target as usize];
                 // Idea target (slice 7): the drawn disc of the target note nearest
                 // the zoom focus, within its disc plus slop, when one is under it.
-                let idea = f
-                    .ideas
-                    .iter()
-                    .filter(|i| i.note == target)
-                    .min_by_key(|i| {
-                        let d2 = (i.p[0] - cp.focus[0]).powi(2) + (i.p[1] - cp.focus[1]).powi(2);
-                        (d2 * 1024.) as u64
-                    })
-                    .filter(|i| {
-                        let d = ((i.p[0] - cp.focus[0]).powi(2) + (i.p[1] - cp.focus[1]).powi(2))
+                // Idea target (slice 7): the latched disc stays the target while it
+                // is drawn (review S7-2); otherwise the drawn disc nearest the zoom
+                // focus, within its disc plus slop, when one is under it.
+                let latched = cp.idea.as_ref().and_then(|want| {
+                    f.ideas
+                        .iter()
+                        .find(|i| i.note == target && &i.id == want)
+                        .map(|i| {
+                            let bytes = self.nodes[target as usize]
+                                .ideas
+                                .iter()
+                                .find(|x| x.id == i.id)
+                                .map_or(0..0, |x| x.bytes.clone());
+                            (i.id.clone(), bytes)
+                        })
+                });
+                let idea = latched.or_else(|| {
+                    f.ideas
+                        .iter()
+                        .filter(|i| i.note == target)
+                        .min_by_key(|i| {
+                            let d2 =
+                                (i.p[0] - cp.focus[0]).powi(2) + (i.p[1] - cp.focus[1]).powi(2);
+                            (d2 * 1024.) as u64
+                        })
+                        .filter(|i| {
+                            let d = ((i.p[0] - cp.focus[0]).powi(2)
+                                + (i.p[1] - cp.focus[1]).powi(2))
                             .sqrt();
-                        d <= i.r + 12.
-                    })
-                    .map(|i| {
-                        let bytes = self.nodes[target as usize]
-                            .ideas
-                            .iter()
-                            .find(|x| x.id == i.id)
-                            .map_or(0..0, |x| x.bytes.clone());
-                        (i.id.clone(), bytes)
-                    });
+                            d <= i.r + 12.
+                        })
+                        .map(|i| {
+                            let bytes = self.nodes[target as usize]
+                                .ideas
+                                .iter()
+                                .find(|x| x.id == i.id)
+                                .map_or(0..0, |x| x.bytes.clone());
+                            (i.id.clone(), bytes)
+                        })
+                });
                 let (dot, r) = match &idea {
                     // The card grows from the idea disc itself (mockup frame 7).
                     Some((id, _)) if let Some(d) = f.ideas.iter().find(|i| &i.id == id) => {
@@ -3388,6 +3411,7 @@ mod tests {
             target,
             focus: [500., 350.],
             page_dy: 0.,
+            idea: None,
         });
         p
     }
@@ -3778,6 +3802,7 @@ mod tests {
             target: None,
             focus: [500., 350. - ring_r],
             page_dy: 0.,
+            idea: None,
         });
         let f = s.frame(&p);
         let card = f.card.expect("card past PAGE_ZOOM");
@@ -3794,8 +3819,17 @@ mod tests {
             target: None,
             focus: [500., 350.],
             page_dy: 0.,
+            idea: Some(idea_ids[0].clone()),
         });
         let f = s.frame(&p);
-        assert!(f.card.expect("card").idea.is_none());
+        assert_eq!(
+            f.card
+                .expect("card")
+                .idea
+                .as_ref()
+                .map(|(id, _)| id.clone()),
+            Some(idea_ids[0].clone()),
+            "the latched idea stays the target even with the focus back on the note (S7-2)"
+        );
     }
 }

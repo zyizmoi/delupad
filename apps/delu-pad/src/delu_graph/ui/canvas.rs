@@ -252,6 +252,9 @@ pub(crate) struct GraphCanvas {
     card_tasks: Vec<(u64, Task<()>)>,
     card_seq: u64,
     card_key: Option<String>,
+    /// The latched zoom-card idea per note (slice 7, review S7-2): stays the card's
+    /// idea until the zoom falls under PAGE_ZOOM, like `card_key` for the note.
+    card_idea: Option<(String, delu_graph::IdeaId)>,
     card_shaped: Option<((String, Option<(u32, u32)>), Rc<CardText>)>,
     zoom_focus: Option<[f32; 2]>,
     #[cfg(test)]
@@ -310,6 +313,7 @@ impl GraphCanvas {
             card_tasks: Vec::new(),
             card_seq: 0,
             card_key: None,
+            card_idea: None,
             card_shaped: None,
             zoom_focus: None,
             #[cfg(test)]
@@ -1110,6 +1114,7 @@ impl GraphCanvas {
         });
         if cam.zoom < PAGE_ZOOM {
             self.card_key = None;
+            self.card_idea = None;
             self.card_shaped = None;
             self.land_told = false;
             self.pre_card_cam = None;
@@ -1265,6 +1270,11 @@ impl GraphCanvas {
                             .and_then(|k| scene.by_path.get(k.as_str()).copied()),
                         focus: self.zoom_focus.unwrap_or([size[0] / 2., size[1] / 2.]),
                         page_dy: inp.page_dy,
+                        idea: self
+                            .card_idea
+                            .as_ref()
+                            .filter(|(rel, _)| self.card_key.as_deref() == Some(rel.as_str()))
+                            .map(|(_, id)| id.clone()),
                     }),
                     ideas: idea_params,
                 };
@@ -1298,6 +1308,9 @@ impl GraphCanvas {
             let rel = n.key.as_str().to_owned();
             if self.card_key.as_deref() != Some(rel.as_str()) {
                 self.card_key = Some(rel.clone());
+            }
+            if let Some((id, _)) = &dc.idea {
+                self.card_idea = Some((rel.clone(), id.clone()));
             }
             let root = inp.root.clone();
             self.ask_card(&rel, root, cx);

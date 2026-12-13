@@ -493,6 +493,7 @@ fn frame_cost_with_card() {
             target: None,
             focus: [600., 400.],
             page_dy: 0.,
+            idea: None,
         }),
         ..params(cam)
     };
