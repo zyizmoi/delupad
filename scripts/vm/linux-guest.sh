@@ -594,7 +594,7 @@ run_all() {
       || warn "usage extract failed"
     cat "$OUT/usage-totals.txt" 2>/dev/null || true
     stop_pid "$fwd_pid"
-    seed_prefs "$WORK/home" mock
+    seed_prefs "$WORK/home" not_connected
   fi
 
   # ---- shots + probes (own launch on the demo library)

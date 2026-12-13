@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""A fake LLM server for checking Delupad's provider path without a real key (development only).
+"""A fake LLM server for tests only: it backs `scripts/test-dev-keys.sh`, the manual check that
+the dev proxy adds the keychain key. No app build points at it any more (the app's local fake
+provider is gone; app runs and QA use live AI through the dev proxy).
 
 It speaks two wire formats on 127.0.0.1:8819 (CORS open, so the web build can call it):
-
   POST /anthropic/v1/messages   Anthropic Messages  (the "Local fake server" > fake-anthropic model)
   POST /v1/chat/completions     OpenAI chat         (the "Local fake server" > fake-openai-compatible model)
 
