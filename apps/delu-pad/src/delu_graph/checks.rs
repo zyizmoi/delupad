@@ -343,11 +343,14 @@ pub(crate) fn pair_of(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> Option<Pair
             let pa = texts
                 .get(a)
                 .and_then(|t| t.get(ra.clone()))
-                .map(delu_graph::plain_text);
+                .map(str::to_owned);
             let pb = texts
                 .get(b)
                 .and_then(|t| t.get(rb.clone()))
-                .map(delu_graph::plain_text);
+                // Source slice, not plain text (review S5-2): quotes ground verbatim in
+                // the source, so a reply quoting what it was sent grounds by construction
+                // even when the idea carries **bold** or links.
+                .map(str::to_owned);
             if let (Some(pa), Some(pb)) = (pa, pb) {
                 return Some(Pair {
                     a: a.clone(),
@@ -766,6 +769,59 @@ mod tests {
             checked.add(k);
         }
         assert!(candidates(&core, &prefs, None, &checked, &model().to_string(), 5).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// S5-2 (review round 4): idea passages are sent as source slices, so a reply
+    /// quoting the passage (markup included) grounds instead of dropping.
+    #[test]
+    fn delu_a_mocked_proposal_on_a_markup_idea_grounds_end_to_end() {
+        let dir = crate::delu_graph::build::tests::temp("markup");
+        std::fs::write(
+            dir.join("Essay.md"),
+            "# Essay\n\n**Parking mandates are a hidden tax** on every renter in the city and they raise rents for housing today.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Lots.md"),
+            "# Lots\n\n**Parking mandates are a hidden tax** on every renter in the city and they raise housing rents too today.\n",
+        )
+        .unwrap();
+        for (i, t) in [
+            "Tomato plants need sun and water in July.",
+            "The orchestra tuned before the violin solo began.",
+            "Glaciers carve valleys over many thousands of years.",
+            "Sourdough bread rises slowly in a cold kitchen.",
+            "The ferry crosses the harbour every half hour.",
+            "Chess openings reward patience and careful study.",
+            "Rain gardens soak up water from a roof gutter.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            std::fs::write(
+                dir.join(format!("Other{i}.md")),
+                format!("# Other {i}\n\n{t}\n"),
+            )
+            .unwrap();
+        }
+        let mut core = crate::delu_graph::core::GraphCore::new(
+            dir.clone(),
+            dir.join(".cache"),
+            "lib",
+            crate::delu_graph::core::tests::Seq::boxed(),
+        );
+        let emb: Arc<dyn delu_embed::Embedder> = Arc::new(delu_embed::HashingEmbedder::new(256));
+        build(&mut core, Some(emb));
+        let prefs = GraphPrefs::default();
+        let checked = Checked::default();
+        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+            .expect("the two notes are similar candidates");
+        assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
+        let reply =
+            futures::executor::block_on(RelationMock.complete(plan.request.clone())).unwrap();
+        let out = apply_reply(&mut core, &plan, &reply.text, "mock", 99).unwrap();
+        assert_eq!(out.proposed, 1, "dropped: {:?}", out.dropped);
         let _ = std::fs::remove_dir_all(dir);
     }
 
