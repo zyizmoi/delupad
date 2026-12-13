@@ -27,7 +27,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::client::{ProviderKind, Thinking};
-use crate::schema::Severity;
+use crate::schema::{Kind, Severity};
 
 /// The decision model on OpenCode Go (Jev, "System One").
 pub const GO_DECISION_MODEL: &str = "jev-1.14";
@@ -156,6 +156,17 @@ impl TierSettings {
 
 /// The severity cut-off of the light tier's model on automatic runs: the one number to change.
 const LIGHT_MIN_SEVERITY: Severity = Severity::Minor;
+
+/// The kinds a local-tier model may raise (BRIEF §5.6 tier 1: questions, assumptions,
+/// evidence gaps, ambiguity only). Small local models name fallacies close to chance, so a
+/// local run never names one: the prompt asks only for these kinds and a reply in any other
+/// kind is dropped, never relabelled.
+pub const LOCAL_TIER_KINDS: [Kind; 4] = [
+    Kind::Question,
+    Kind::Assumption,
+    Kind::EvidenceGap,
+    Kind::Ambiguity,
+];
 
 /// A model and the effort to ask of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

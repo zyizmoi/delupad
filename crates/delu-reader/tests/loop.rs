@@ -37,7 +37,7 @@ fn p(s: &str) -> VaultPath {
 
 fn model() -> ModelRef {
     ModelRef {
-        provider: ProviderKind::Ollama,
+        provider: ProviderKind::Anthropic,
         model: "mock".into(),
     }
 }
@@ -149,7 +149,7 @@ fn full_loop_anchors_notes_on_the_exact_quoted_text() {
             assert_eq!(
                 a.author,
                 Author::Ai {
-                    model: "ollama/mock".into()
+                    model: "anthropic/mock".into()
                 }
             );
             assert_eq!(a.state, State::Open);
@@ -168,6 +168,39 @@ fn full_loop_anchors_notes_on_the_exact_quoted_text() {
         assert!(ws.note(&path).unwrap().id.is_some());
         // The blocks are reviewed now: nothing more to do.
         assert!(r.tick(&ws, 500_000, ENV).is_empty());
+    });
+}
+
+/// BRIEF §5.6 tier 1 through the whole session: with a local (Ollama) model config, even
+/// the mock's fallacy readings never reach the margin — only tier-1 kinds do.
+#[test]
+fn a_local_model_session_never_shows_a_fallacy() {
+    block_on(async {
+        let (mut ws, llm, mut r, _path) = essay().await;
+        r.set_llm(
+            Arc::clone(&llm),
+            ModelRef {
+                provider: ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+        );
+        let outcome = first_run(&mut ws, &mut r, 2_000).await;
+        let created = outcome.created();
+        assert!(!created.is_empty(), "tier-1 readings still show");
+        for a in created {
+            assert!(
+                matches!(
+                    a.kind,
+                    StoredKind::Question
+                        | StoredKind::Assumption
+                        | StoredKind::EvidenceGap
+                        | StoredKind::Ambiguity
+                ),
+                "a local model showed {:?}",
+                a.kind
+            );
+            assert!(a.fallacy_name.is_none());
+        }
     });
 }
 

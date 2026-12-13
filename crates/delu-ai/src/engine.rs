@@ -96,6 +96,10 @@ pub struct RunPlan {
     /// Kinds allowed in the reply: the enabled kinds narrowed by the gate (all enabled kinds on
     /// a manual run).
     pub kinds: Vec<Kind>,
+    /// The answering model is local (see [`ProviderKind::is_local`](crate::ProviderKind::is_local)):
+    /// only [`LOCAL_TIER_KINDS`](crate::LOCAL_TIER_KINDS) may be shown, whatever `kinds` asks for.
+    /// Set by the host, which knows the model; the engine itself never picks a provider.
+    pub local_limit: bool,
     /// Cap per run.
     pub max_per_run: usize,
     /// Cap per block.
@@ -122,6 +126,7 @@ impl RunPlan {
     /// let mut plan = RunPlan {
     ///     run_id: 1, note_id: NoteId::new("n"), blocks: vec![BlockText::new("b", "Text.")],
     ///     manual: false, kinds: vec![Kind::Fallacy], max_per_run: 3, max_per_block: 1,
+    ///     local_limit: false,
     ///     min_confidence_auto: Confidence::Medium, min_severity_auto: Severity::Minor,
     ///     started_at_ms: 0,
     /// };
@@ -131,6 +136,7 @@ impl RunPlan {
     pub fn request_contradiction(&mut self, enabled: &[Kind], found_earlier: bool) {
         if !found_earlier
             || self.manual
+            || self.local_limit
             || !enabled.contains(&Kind::Contradiction)
             || self.kinds.contains(&Kind::Contradiction)
         {
@@ -737,6 +743,7 @@ impl ReaderEngine {
             blocks,
             manual,
             kinds,
+            local_limit: false,
             max_per_run: self.settings.max_per_run,
             max_per_block: self.settings.max_per_block,
             min_confidence_auto: self.settings.min_confidence_auto,

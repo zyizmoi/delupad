@@ -83,7 +83,7 @@ pub use schema::{
 pub use text::strip_url_schemes;
 pub use tiers::{
     AiTask, GO_BUILTIN_KEY_MODEL, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_HY4_MODEL, GO_LIGHT_MODEL,
-    ModelTier, TierModel, TierSettings, thinking_headroom, wire_effort,
+    LOCAL_TIER_KINDS, ModelTier, TierModel, TierSettings, thinking_headroom, wire_effort,
 };
 pub use usage::Usage;
 pub use voice::{

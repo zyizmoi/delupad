@@ -299,6 +299,7 @@ async fn decide(
         min_confidence_auto: policy.min_confidence,
         min_severity_auto: policy.min_severity,
         started_at_ms: 0,
+        local_limit: config.model.provider.is_local(),
     };
     plan.request_contradiction(&config.enabled_kinds, !p.earlier.is_empty());
     Verdict {
@@ -461,7 +462,7 @@ mod tests {
 
     fn config() -> RunConfig {
         RunConfig::new(ModelRef {
-            provider: ProviderKind::Ollama,
+            provider: ProviderKind::Anthropic,
             model: "mock".into(),
         })
     }
@@ -477,7 +478,7 @@ mod tests {
     fn mock_finds_the_planted_fallacy_and_leaves_the_control_alone() {
         let d = Dataset::from_jsonl(P, L).unwrap();
         let r = block_on(run(&MockLlm::new(), &d, &config()));
-        assert_eq!(r.model, "ollama/mock");
+        assert_eq!(r.model, "anthropic/mock");
         assert_eq!(r.headline.recall, Some(1.0));
         assert_eq!(r.headline.precision, Some(1.0));
         assert_eq!(r.headline.clean_false_alarm_rate, Some(0.0));

@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use delu_ai::{
-    AiTask, BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind, LlmClient,
-    LlmError, ModelRef, NoteId, PromptInput, ReaderEngine, ReaderSettings, Thinking, TierSettings,
-    build_prompt, try_process_response,
+    AiTask, BlockText, CompletionResponse, EnvState, Feedback, FeedbackAction, Kind,
+    LOCAL_TIER_KINDS, LlmClient, LlmError, ModelRef, NoteId, PromptInput, ReaderEngine,
+    ReaderSettings, Thinking, TierSettings, build_prompt, try_process_response,
 };
 use delu_annot::{Annotation, AnnotationId, ReplyId};
 use delu_core::{Author, State, Workspace};
@@ -758,9 +758,16 @@ impl<L: LlmClient> ReaderSession<L> {
         } else {
             AiTask::Critique
         };
+        // A local model asks questions only (BRIEF §5.6 tier 1): narrow the run's kinds and
+        // flag the plan, so post-processing drops anything else the reply names. Done after
+        // `request_contradiction`, which could otherwise put contradiction back.
         let (model, thinking) = self.model_for(task);
         // Models rate severity differently: an automatic run keeps what its own model's cut-off allows.
         plan.min_severity_auto = self.min_severity_for(task);
+        if model.provider.is_local() {
+            plan.local_limit = true;
+            plan.kinds.retain(|k| LOCAL_TIER_KINDS.contains(k));
+        }
         let request = build_prompt(&PromptInput {
             model,
             // The run's kinds go in the volatile tail, so they never change the cached prefix.

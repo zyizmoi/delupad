@@ -124,6 +124,49 @@ impl ProviderKind {
             WebSupport::Yes | WebSupport::DependsOnServer
         )
     }
+    /// True when the provider runs on the user's own machine: Ollama, LM Studio, or an
+    /// OpenAI-compatible endpoint on a loopback address. Local tiers ask questions only
+    /// (BRIEF §5.6 tier 1; see [`LOCAL_TIER_KINDS`](crate::LOCAL_TIER_KINDS)).
+    ///
+    /// ```
+    /// use delu_ai::ProviderKind;
+    /// assert!(ProviderKind::Ollama.is_local());
+    /// assert!(ProviderKind::LmStudio.is_local());
+    /// assert!(!ProviderKind::Anthropic.is_local());
+    /// let local = ProviderKind::OpenAiCompatible { base_url: "http://127.0.0.1:11434/v1".into() };
+    /// assert!(local.is_local());
+    /// let remote = ProviderKind::OpenAiCompatible { base_url: "https://api.example.com/v1".into() };
+    /// assert!(!remote.is_local());
+    /// ```
+    pub fn is_local(&self) -> bool {
+        match self {
+            Self::Ollama | Self::LmStudio => true,
+            Self::OpenAiCompatible { base_url } => loopback_host(base_url),
+            _ => false,
+        }
+    }
+}
+
+/// Whether `url` names a loopback host: `localhost`, a `127.0.0.0/8` address or `::1`,
+/// with any userinfo, port and path ignored. A name that merely starts with one of those
+/// (`127.0.0.1.example`) is not loopback.
+fn loopback_host(url: &str) -> bool {
+    let after = url.split("://").nth(1).unwrap_or(url);
+    let authority = after.split('/').next().unwrap_or("");
+    let hostport = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(rest) = hostport.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        hostport.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host.strip_prefix("127.").is_some_and(|rest| {
+            !rest.is_empty()
+                && rest
+                    .split('.')
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 /// Why a [`ProviderConfig`] cannot be used.

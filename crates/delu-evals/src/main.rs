@@ -586,7 +586,7 @@ mod cli {
     fn source(a: &Args) -> Result<Source, CliError> {
         if a.client == "mock" {
             let model = ModelRef {
-                provider: ProviderKind::Ollama,
+                provider: ProviderKind::Anthropic,
                 model: "mock".into(),
             };
             let client: Box<dyn LlmClient + Send + Sync> = match &a.replay {
