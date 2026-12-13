@@ -618,11 +618,12 @@ impl Workspace {
         } else {
             (1, path.len().saturating_sub(1))
         };
-        let folds = if fold {
-            !path.is_empty()
-        } else {
-            path.len() > 2
-        };
+        // In a tight header (fold) the breadcrumb is the current folder's name alone
+        // (design-notes 11.3: Compact shows "Back chevron and folder name"): the root
+        // crumb, the parent links and the "…" all fold away, because at phone widths
+        // they ate the whole middle slot and the name itself got nothing (QA 45/46).
+        // Folding never applies on a wide header beyond a long path's middle.
+        let folds = !fold && path.len() > 2;
         let mut more = folds.then(|| {
             let hidden: Vec<Crumb> = path[from..to]
                 .iter()
@@ -682,34 +683,41 @@ impl Workspace {
             .text_size(px(crate::ui::crumb_size()))
             .line_height(px(20.))
             .when(shown, |d| d.child(first));
-        for (i, e) in path.iter().enumerate() {
-            if folds && i >= from && i < to {
-                if let Some(m) = more.take() {
-                    if shown {
-                        crumbs = crumbs.child(sep());
+        if !fold {
+            for (i, e) in path.iter().enumerate() {
+                if folds && i >= from && i < to {
+                    if let Some(m) = more.take() {
+                        if shown {
+                            crumbs = crumbs.child(sep());
+                        }
+                        crumbs = crumbs.child(m);
+                        shown = true;
                     }
-                    crumbs = crumbs.child(m);
-                    shown = true;
+                    continue;
                 }
-                continue;
+                if shown {
+                    crumbs = crumbs.child(sep());
+                }
+                crumbs = crumbs.child(link(
+                    e.id.clone(),
+                    display_title(&e.title),
+                    Some(e.id.clone()),
+                ));
+                shown = true;
             }
-            if shown {
-                crumbs = crumbs.child(sep());
-            }
-            crumbs = crumbs.child(link(
-                e.id.clone(),
-                display_title(&e.title),
-                Some(e.id.clone()),
-            ));
-            shown = true;
         }
         crumbs.when(shown, |d| d.child(sep())).child(
+            // flex_1: the current folder is the crumb that matters, so it takes whatever
+            // width the row has left and ellipsizes into it (at 360 it otherwise collapsed
+            // to nothing behind the "…" and the header actions, QA 45/46).
             div()
+                .flex_1()
                 .min_w_0()
                 .px(px(4.))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .debug_selector(|| "folder-crumb-title".into())
                 .text_color(crate::ui::crumb_page())
                 .child(ui_text(title).optical()),
         )
