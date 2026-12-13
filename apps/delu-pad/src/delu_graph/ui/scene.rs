@@ -92,6 +92,31 @@ pub(crate) struct SNode {
     pub(crate) loose: bool,
     /// The local day it was last edited (days since the epoch), when the library knows.
     pub(crate) edited: Option<u32>,
+    /// The note's ideas in reading order (slice 6; empty when the note has none).
+    pub(crate) ideas: Vec<SIdea>,
+}
+
+/// One idea inside a note, as the scene holds it (graph-idea-nodes slice 6): its range
+/// and whether anything links to it. The label is derived from the note text when drawn.
+#[derive(Debug, Clone)]
+pub(crate) struct SIdea {
+    pub(crate) id: delu_graph::IdeaId,
+    pub(crate) bytes: std::ops::Range<u32>,
+    pub(crate) heading_block: u32,
+    pub(crate) list_item: bool,
+    /// No visible or proposed edge touches this idea.
+    pub(crate) loose: bool,
+}
+
+/// One idea-to-idea line: scene note indexes and idea indexes within each note.
+#[derive(Debug, Clone)]
+pub(crate) struct SIdeaEdge {
+    pub(crate) a_note: u32,
+    pub(crate) a_ix: usize,
+    pub(crate) b_note: u32,
+    pub(crate) b_ix: usize,
+    pub(crate) ty: delu_graph::EdgeType,
+    pub(crate) proposed: bool,
 }
 
 /// One line: every relation between two notes, merged.
@@ -247,6 +272,8 @@ pub(crate) struct Scene {
     pub(crate) id: u64,
     pub(crate) nodes: Vec<SNode>,
     pub(crate) edges: Vec<SEdge>,
+    /// Idea-to-idea lines (slice 6), drawn only while an end's note is expanded.
+    pub(crate) idea_edges: Vec<SIdeaEdge>,
     pub(crate) areas: Vec<SArea>,
     pub(crate) by_path: HashMap<String, u32>,
     pub(crate) adj: Vec<Vec<u32>>,
@@ -360,6 +387,7 @@ impl Scene {
                 area: area_of(&n.key),
                 loose: true,
                 edited: modified_day.get(&n.key).copied(),
+                ideas: Vec::new(),
             });
         }
         let mut pair: HashMap<(u32, u32), usize> = HashMap::new();
@@ -429,6 +457,53 @@ impl Scene {
         s.loose = (0..s.nodes.len() as u32)
             .filter(|i| s.nodes[*i as usize].loose)
             .collect();
+        // Ideas per note (slice 6): reading order from the graph; an idea is loose when
+        // no visible or proposed edge touches it.
+        let mut touched: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        for e in data.edges() {
+            if e.status.is_visible() || e.status == delu_graph::Status::Proposed {
+                touched.insert(e.from.index());
+                touched.insert(e.to.index());
+            }
+        }
+        let mut idea_at: HashMap<delu_graph::IdeaId, (u32, usize)> = HashMap::new();
+        for (ix, n) in s.nodes.iter_mut().enumerate() {
+            let note_node = data.note_id(&n.key);
+            if let Some(note_node) = note_node {
+                for (nid, idea) in data.ideas_of(note_node) {
+                    let at = n.ideas.len();
+                    idea_at.insert(idea.id.clone(), (ix as u32, at));
+                    n.ideas.push(SIdea {
+                        id: idea.id.clone(),
+                        bytes: idea.bytes.clone(),
+                        heading_block: idea.heading_block,
+                        list_item: idea.list_item,
+                        loose: !touched.contains(&nid.index()),
+                    });
+                }
+            }
+        }
+        for e in data.edges() {
+            if !e.status.is_visible() && e.status != delu_graph::Status::Proposed {
+                continue;
+            }
+            let (Some(ia), Some(ib)) = (data.idea(e.from), data.idea(e.to)) else {
+                continue;
+            };
+            let (Some(&(a_note, a_ix)), Some(&(b_note, b_ix))) =
+                (idea_at.get(&ia.id), idea_at.get(&ib.id))
+            else {
+                continue;
+            };
+            s.idea_edges.push(SIdeaEdge {
+                a_note,
+                a_ix,
+                b_note,
+                b_ix,
+                ty: e.ty,
+                proposed: e.status == delu_graph::Status::Proposed,
+            });
+        }
         let mut sums: HashMap<u32, ([f32; 2], usize)> = HashMap::new();
         for n in &s.nodes {
             if let Some(a) = n.area {
@@ -640,6 +715,29 @@ pub(crate) struct DrawNode {
     pub(crate) style: NodeStyle,
 }
 
+/// How an idea disc is drawn (slice 6, mockup frame 3): paper with ink-3 stroke, pear
+/// when selected, ink on a highlighted path, hollow when loose. No new hues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdeaStyle {
+    Normal,
+    Selected,
+    OnPath,
+    Loose,
+}
+
+/// An idea disc to draw: screen position and radius are the ring's, computed per frame.
+#[derive(Debug, Clone)]
+pub(crate) struct DrawIdea {
+    /// Scene note index of the parent.
+    pub(crate) note: u32,
+    /// The idea's durable id (selection and hit-testing).
+    pub(crate) id: delu_graph::IdeaId,
+    pub(crate) p: [f32; 2],
+    pub(crate) r: f32,
+    pub(crate) style: IdeaStyle,
+    pub(crate) alpha: f32,
+}
+
 /// What a label is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LabelStyle {
@@ -651,6 +749,8 @@ pub(crate) enum LabelStyle {
     Count,
     /// A close-zoom excerpt line under a note label (graph-zoom slice 1).
     Excerpt,
+    /// An idea's label: the writer's own first words, serif (slice 6).
+    Idea,
 }
 
 /// A label to draw: its anchor is the top centre for areas and keywords, the left middle for notes.
@@ -731,6 +831,10 @@ pub(crate) struct Frame {
     pub(crate) drawn: Vec<(usize, f32)>,
     pub(crate) edges: Vec<DrawEdge>,
     pub(crate) nodes: Vec<DrawNode>,
+    /// Idea discs drawn this frame (slice 6), in expansion order.
+    pub(crate) ideas: Vec<DrawIdea>,
+    /// Idea-to-idea lines drawn this frame (screen points, like `edges`).
+    pub(crate) idea_edges: Vec<DrawEdge>,
     pub(crate) labels: Vec<DrawLabel>,
     /// Open areas' rings: centre and radius.
     pub(crate) rings: Vec<([f32; 2], f32)>,
@@ -752,6 +856,17 @@ pub(crate) struct PathMark {
     pub(crate) edges: Vec<u32>,
 }
 
+/// What the idea-ring pass reads (slice 6): the selected idea, the density caps for
+/// this surface (global Graph, local graph, phone — plan 6.3), and note texts for
+/// labels (read on this device only, for expanded notes only).
+pub(crate) struct IdeaParams<'a> {
+    pub(crate) text_of: &'a dyn Fn(&delu_graph::NoteKey) -> Option<String>,
+    pub(crate) selected: Option<delu_graph::IdeaId>,
+    pub(crate) max_expanded: usize,
+    pub(crate) max_discs: usize,
+    pub(crate) max_labels: usize,
+    pub(crate) max_edges: usize,
+}
 /// What the frame depends on besides the scene and camera.
 pub(crate) struct Params<'a> {
     /// Extra pixels round the canvas inside which lines are still collected (see [DrawEdge::vis]).
@@ -785,6 +900,9 @@ pub(crate) struct Params<'a> {
     /// The zoom card (slice 3); `None` keeps the stage off (tests and benches
     /// that do not exercise it). The baseline picture never draws it.
     pub(crate) zoom_card: Option<CardParams>,
+    /// Idea rings inside expanded notes (slice 6); `None` turns them off (the
+    /// preference, the Table layout, tests that do not exercise them).
+    pub(crate) ideas: Option<IdeaParams<'a>>,
 }
 
 /// A ready excerpt the canvas holds: its two wrapped lines and how far its late fade
@@ -1524,9 +1642,209 @@ impl Scene {
             }
             f.card = zoom_card;
         }
+        self.place_ideas(&mut f, p, &on, &mut occupied);
         declutter(&mut f.labels, w, h, &occupied, p.card);
         self.place_excerpts(&mut f, p, &occupied);
         f
+    }
+
+    /// The idea rings (graph-idea-nodes slice 6): past the excerpt zoom, expanded notes
+    /// (by priority: selected, zoom target, scoped/focused, hovered) open into a ring of
+    /// idea discs in reading order — a pure function of the parent disc, never layout
+    /// output, so nothing is stored and collapsing restores today's picture exactly.
+    /// Drawn ideas per note: those with a visible edge, the selected idea, then reading
+    /// order, within the surface caps; the rest are one count chip under the note label.
+    fn place_ideas(
+        &self,
+        f: &mut Frame,
+        p: &Params<'_>,
+        on: &dyn Fn(f32, f32) -> bool,
+        occupied: &mut Vec<[f32; 4]>,
+    ) {
+        let Some(ip) = &p.ideas else { return };
+        if baseline_frame_on() || p.cam.zoom < EXCERPT_ZOOM {
+            return;
+        }
+        let alpha = stage(p.cam.zoom, EXCERPT_ZOOM);
+        if alpha <= 0. {
+            return;
+        }
+        let by_ix: HashMap<u32, &DrawNode> = f.nodes.iter().map(|d| (d.ix, d)).collect();
+        let mut priority: Vec<u32> = Vec::new();
+        let mut push_note = |n: Option<u32>| {
+            if let Some(n) = n
+                && !priority.contains(&n)
+                && by_ix.contains_key(&n)
+            {
+                priority.push(n);
+            }
+        };
+        push_note(p.selected);
+        push_note(p.zoom_card.as_ref().and_then(|c| c.target));
+        if let Some(focus) = p.focus {
+            push_note(focus.iter().min().copied());
+        }
+        push_note(p.excerpts.as_ref().and_then(|e| e.hover));
+        let path_ideas: std::collections::HashSet<(u32, usize)> =
+            p.path.map_or_else(std::collections::HashSet::new, |m| {
+                self.idea_edges
+                    .iter()
+                    .filter(|e| m.nodes.contains(&e.a_note) && m.nodes.contains(&e.b_note))
+                    .flat_map(|e| [(e.a_note, e.a_ix), (e.b_note, e.b_ix)])
+                    .collect()
+            });
+        let edge_touch: std::collections::HashSet<(u32, usize)> = self
+            .idea_edges
+            .iter()
+            .flat_map(|e| [(e.a_note, e.a_ix), (e.b_note, e.b_ix)])
+            .collect();
+        let mut drawn_at: HashMap<(u32, usize), [f32; 2]> = HashMap::new();
+        let mut selected_label: Option<DrawLabel> = None;
+        let mut idea_labels: Vec<DrawLabel> = Vec::new();
+        let mut expanded = 0usize;
+        for &note_ix in &priority {
+            if expanded >= ip.max_expanded || f.ideas.len() >= ip.max_discs {
+                break;
+            }
+            let Some(dn) = by_ix.get(&note_ix) else {
+                continue;
+            };
+            let sn = &self.nodes[note_ix as usize];
+            if sn.ideas.is_empty() {
+                continue;
+            }
+            expanded += 1;
+            let total = sn.ideas.len();
+            let room = ip.max_discs - f.ideas.len();
+            let mut order: Vec<usize> = Vec::new();
+            for (ix, _) in sn.ideas.iter().enumerate() {
+                if edge_touch.contains(&(note_ix, ix)) {
+                    order.push(ix);
+                }
+            }
+            if let Some(sel) = &ip.selected
+                && let Some(pos) = sn.ideas.iter().position(|i| &i.id == sel)
+                && !order.contains(&pos)
+            {
+                order.push(pos);
+            }
+            let rest_order: Vec<usize> = (0..total).filter(|ix| !order.contains(ix)).collect();
+            order.extend(rest_order);
+            let shown = order.len().min(room);
+            let ring_r = dn.r + 14. + 6. * (total as f32).sqrt();
+            let disc_r = (dn.r * 0.55).clamp(2.2, 5.);
+            let center = dn.p;
+            let mut drawn_here = 0usize;
+            for (slot, &ix) in order.iter().take(shown).enumerate() {
+                let idea = &sn.ideas[ix];
+                let ang = -std::f32::consts::FRAC_PI_2
+                    + (slot as f32) * std::f32::consts::TAU / total.max(1) as f32;
+                let wp = [
+                    self.pos(note_ix as usize)[0] + ring_r * ang.cos() / p.cam.zoom.max(0.001),
+                    self.pos(note_ix as usize)[1] + ring_r * ang.sin() / p.cam.zoom.max(0.001),
+                ];
+                let sp = p.cam.to_screen(wp, p.size);
+                if !on(sp[0], sp[1]) {
+                    continue;
+                }
+                let is_selected = ip.selected.as_ref() == Some(&idea.id);
+                let style = if is_selected {
+                    IdeaStyle::Selected
+                } else if path_ideas.contains(&(note_ix, ix)) {
+                    IdeaStyle::OnPath
+                } else if idea.loose {
+                    IdeaStyle::Loose
+                } else {
+                    IdeaStyle::Normal
+                };
+                f.ideas.push(DrawIdea {
+                    note: note_ix,
+                    id: idea.id.clone(),
+                    p: sp,
+                    r: disc_r,
+                    style,
+                    alpha,
+                });
+                drawn_at.insert((note_ix, ix), sp);
+                occupied.push([
+                    sp[0] - disc_r - 2.,
+                    sp[1] - disc_r - 2.,
+                    sp[0] + disc_r + 2.,
+                    sp[1] + disc_r + 2.,
+                ]);
+                drawn_here += 1;
+                if idea_labels.len() + usize::from(selected_label.is_some()) < ip.max_labels
+                    && let Some(text) = (ip.text_of)(&sn.key).and_then(|t| {
+                        delu_graph::idea_label(
+                            &t,
+                            idea.bytes.start as usize..idea.bytes.end as usize,
+                        )
+                    })
+                {
+                    let label = DrawLabel {
+                        text: text.chars().take(40).collect(),
+                        p: [sp[0] + disc_r + 4., sp[1]],
+                        style: LabelStyle::Idea,
+                        scoped: is_selected,
+                        alpha,
+                        node: None,
+                        excerpt: None,
+                        excerpt_alpha: 0.,
+                    };
+                    if is_selected {
+                        selected_label = Some(label);
+                    } else {
+                        idea_labels.push(label);
+                    }
+                }
+            }
+            let rest = total - drawn_here;
+            if rest > 0 {
+                f.labels.push(DrawLabel {
+                    text: format!("+{rest} more"),
+                    p: [center[0], center[1] + dn.r + 20.],
+                    style: LabelStyle::Count,
+                    scoped: false,
+                    alpha,
+                    node: None,
+                    excerpt: None,
+                    excerpt_alpha: 0.,
+                });
+            }
+        }
+        let expanded_notes: std::collections::HashSet<u32> =
+            drawn_at.keys().map(|(n, _)| *n).collect();
+        let mut drawn_edges = 0usize;
+        for e in &self.idea_edges {
+            if drawn_edges >= ip.max_edges {
+                break;
+            }
+            if !expanded_notes.contains(&e.a_note) && !expanded_notes.contains(&e.b_note) {
+                continue;
+            }
+            let (Some(&pa), Some(&pb)) = (
+                drawn_at.get(&(e.a_note, e.a_ix)),
+                drawn_at.get(&(e.b_note, e.b_ix)),
+            ) else {
+                continue;
+            };
+            f.idea_edges.push(DrawEdge {
+                a: pa,
+                b: pb,
+                style: edge_style(e.ty, false),
+                proposed: e.proposed,
+                arrow: e.ty.is_directed(),
+                tile: None,
+                count: 1,
+                src: None,
+                vis: true,
+            });
+            drawn_edges += 1;
+        }
+        if let Some(label) = selected_label {
+            f.labels.insert(0, label);
+        }
+        f.labels.extend(idea_labels);
     }
 
     /// The second declutter pass (graph-zoom slice 1): after the labels are placed, up to
@@ -1617,6 +1935,21 @@ pub(crate) fn rects_meet(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
     a[0] - pad < b[2] && b[0] - pad < a[2] && a[1] - pad < b[3] && b[1] - pad < a[3]
 }
 
+/// The idea disc under `at` within slop, nearest first (slice 6).
+pub(crate) fn hit_idea(f: &Frame, at: [f32; 2], slop: f32) -> Option<(u32, delu_graph::IdeaId)> {
+    f.ideas
+        .iter()
+        .map(|i| {
+            (
+                i,
+                ((i.p[0] - at[0]).powi(2) + (i.p[1] - at[1]).powi(2)).sqrt(),
+            )
+        })
+        .filter(|(i, d)| *d <= i.r.max(slop))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| (i.note, i.id.clone()))
+}
+
 /// Places a label block `r` inside `bounds`: it is nudged sideways to fit, and refused (`None`) when it still
 /// leaves the bounds or runs into a block already `kept`. Returns the sideways shift to apply.
 pub(crate) fn fit_block(r: [f32; 4], bounds: [f32; 4], kept: &[[f32; 4]]) -> Option<f32> {
@@ -1676,6 +2009,7 @@ fn label_rect(l: &DrawLabel) -> [f32; 4] {
         LabelStyle::Keywords => (n * 6.6, 14., 6., true),
         LabelStyle::Count => (n * 6., 14., 0., true),
         LabelStyle::Excerpt => (n * 6.5, 16., 0., false),
+        LabelStyle::Idea => (n * 6.5, 16., 0., false),
     };
     let x0 = if centred { l.p[0] - w / 2. } else { l.p[0] };
     let y = l.p[1] + dy;
@@ -1907,6 +2241,7 @@ mod tests {
             card: None,
             excerpts: None,
             zoom_card: None,
+            ideas: None,
         }
     }
 
@@ -1992,6 +2327,7 @@ mod tests {
             card: None,
             excerpts: None,
             zoom_card: None,
+            ideas: None,
         };
         let f = s.frame(&p);
         for n in &f.nodes {
@@ -3259,6 +3595,143 @@ mod tests {
         assert!(
             !f.labels.iter().any(|l| l.style == LabelStyle::Excerpt),
             "pending excerpts draw nothing yet"
+        );
+    }
+
+    fn idea_scene() -> (Scene, Vec<delu_graph::IdeaId>) {
+        let mut g = GraphData::default();
+        let mut pos = Vec::new();
+        let mut ids = Vec::new();
+        for i in 0..2 {
+            let k = NoteKey::new(format!("n{i}.md")).unwrap();
+            pos.push((k.clone(), [i as f32 * 300., 0.]));
+            ids.push(g.add_note(k, format!("Note {i}"), 10, i as u64, false));
+        }
+        let mut idea_ids = Vec::new();
+        for (ni, note) in ids.iter().enumerate() {
+            for j in 0..5u64 {
+                let key = NoteKey::new(format!("n{ni}.md")).unwrap();
+                let id = delu_graph::IdeaId::derive(&key, 100 + j, 0);
+                idea_ids.push(id.clone());
+                let start = u32::try_from(j * 20).unwrap_or(0);
+                g.add_idea(delu_graph::IdeaNode::new(
+                    id,
+                    *note,
+                    start..start + 10,
+                    100 + j,
+                    u32::MAX,
+                    false,
+                ));
+            }
+        }
+        g.add_edge(Edge::new(
+            EdgeType::LinksTo,
+            ids[0],
+            ids[1],
+            Origin::Authored,
+            EdgeId::derive(EdgeType::LinksTo, "n0", "n1", ""),
+        ));
+        (
+            Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new()),
+            idea_ids,
+        )
+    }
+
+    fn idea_params<'a>(sel: Option<delu_graph::IdeaId>, max_discs: usize) -> IdeaParams<'a> {
+        IdeaParams {
+            text_of: &|_| None,
+            selected: sel,
+            max_expanded: 4,
+            max_discs,
+            max_labels: 12,
+            max_edges: 256,
+        }
+    }
+
+    #[test]
+    fn expanded_note_draws_its_ring_within_caps_and_a_chip() {
+        let (s, _idea_ids) = idea_scene();
+        let mut p = params(1.0);
+        p.selected = Some(0);
+        p.ideas = Some(idea_params(None, 96));
+        assert!(s.frame(&p).ideas.is_empty(), "below 1.6 nothing");
+        let mut p = params(2.0);
+        p.selected = Some(0);
+        p.ideas = Some(idea_params(None, 2));
+        let f = s.frame(&p);
+        assert_eq!(f.ideas.len(), 2, "cap bounds discs");
+        assert!(f.ideas.iter().all(|i| i.note == 0));
+        assert!(
+            f.labels.iter().any(|l| l.text == "+3 more"),
+            "chip counts the rest: {:?}",
+            f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
+        );
+        let mut p = params(2.0);
+        p.selected = Some(0);
+        assert!(
+            s.frame(&p).ideas.is_empty(),
+            "collapsed draws today's picture"
+        );
+    }
+
+    #[test]
+    fn selected_idea_is_drawn_selected_with_its_label_first() {
+        let (s, idea_ids) = {
+            let mut g = GraphData::default();
+            let k0 = NoteKey::new("n0.md").unwrap();
+            let k1 = NoteKey::new("n1.md").unwrap();
+            let n0 = g.add_note(k0.clone(), "Note 0", 10, 0, false);
+            let n1 = g.add_note(k1.clone(), "Note 1", 10, 1, false);
+            g.add_edge(Edge::new(
+                EdgeType::LinksTo,
+                n0,
+                n1,
+                Origin::Authored,
+                EdgeId::derive(EdgeType::LinksTo, "n0", "n1", ""),
+            ));
+            let id = delu_graph::IdeaId::derive(&k0, 7, 0);
+            g.add_idea(delu_graph::IdeaNode::new(
+                id.clone(),
+                n0,
+                0..44,
+                7,
+                u32::MAX,
+                false,
+            ));
+            let pos = vec![(k0, [0., 0.]), (k1, [300., 0.])];
+            (
+                Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new()),
+                vec![id],
+            )
+        };
+        let text = "First idea sentence with enough words here. Second idea follows it now.";
+        let text_of = |_: &NoteKey| Some(text.to_owned());
+        let mut p = params(2.0);
+        p.selected = Some(0);
+        p.ideas = Some(IdeaParams {
+            text_of: &text_of,
+            selected: Some(idea_ids[0].clone()),
+            max_expanded: 4,
+            max_discs: 96,
+            max_labels: 12,
+            max_edges: 256,
+        });
+        let f = s.frame(&p);
+        let sel = f
+            .ideas
+            .iter()
+            .find(|i| i.id == idea_ids[0])
+            .expect("selected idea drawn");
+        assert_eq!(sel.style, IdeaStyle::Selected);
+        let first_idea_label = f
+            .labels
+            .iter()
+            .find(|l| l.style == LabelStyle::Idea)
+            .expect("idea label placed");
+        assert!(
+            first_idea_label.text.starts_with("First idea sentence"),
+            "label derived from the note text: {}",
+            first_idea_label.text
         );
     }
 }
