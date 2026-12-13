@@ -2070,10 +2070,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         listed.len(),
         "every listed provider row was exercised"
     );
-    // back to the keyed remote: held again, with its sheet if a key save opened it
+    // back to the keyed remote (OpenAI, still listed): held again, with its sheet if a
+    // key save opened it. The originally keyed Anthropic is hidden for now, so the
+    // saved-hidden row rule no longer shows it once another provider is picked.
     let b = cx
-        .debug_bounds(Provider::Anthropic.name())
-        .expect("Anthropic row");
+        .debug_bounds(Provider::OpenAi.name())
+        .expect("OpenAI row");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1360., 900.));
     assert!(held(cx), "the keyed remote holds again");

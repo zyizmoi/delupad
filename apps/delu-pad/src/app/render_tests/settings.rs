@@ -1098,3 +1098,205 @@ fn delu_advanced_is_closed_by_default_and_opens_the_caps_and_kinds(cx: &mut Test
         );
     }
 }
+
+/// Releases an Enter GPUI activates on key-up (a focused button's Enter/Space): the
+/// test platform's keystroke dispatch sends only the press (as in getting_started.rs).
+fn key_up_enter(cx: &mut VisualTestContext) {
+    let keystroke = gpui::Keystroke::parse("enter").expect("a named key");
+    cx.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Review B3: the static model line (one-model providers) drew collapsed (~20 px)
+/// because its flex_1 face sat in a column. It is the picker face in a row now: full
+/// height (34 desktop, 48 touch) at both widths.
+#[gpui::test]
+fn static_model_line_is_full_height(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h, min_h) in [(1440., 1500., 34.), (390., 2100., 48.)] {
+        ws.update(cx, |x, cx| {
+            x.open_settings(Page::Reader, cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        let b = cx
+            .debug_bounds("reader-model-static")
+            .unwrap_or_else(|| panic!("the static model line at {w}"));
+        assert!(
+            b.size.height >= px(min_h),
+            "the static model line is full height at {w}: {b:?} (want >= {min_h})"
+        );
+        assert!(
+            b.origin.x >= px(0.) && b.origin.x + b.size.width <= px(w),
+            "the static model line fits the width at {w}: {b:?}"
+        );
+    }
+}
+
+/// Spec §9.12: More holds what moved — daily stepper, kinds, caps, battery, full
+/// privacy block, Forget consent and Earlier-note search are absent closed and
+/// present open; tier 1 keeps cadence, daily line and privacy line.
+#[gpui::test]
+fn more_holds_what_moved(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |x, cx| {
+        x.open_settings(Page::Reader, cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 2100.));
+    for sel in [
+        "reader-battery",
+        "reader-kind-0",
+        "reader-cap-more",
+        "reader-cap-less",
+        "privacy-guide",
+        "search-meaning",
+    ] {
+        assert!(
+            cx.debug_bounds(sel).is_none(),
+            "{sel} hides behind More while closed"
+        );
+    }
+    for sel in [
+        "reader-privacy-line",
+        "reader-usage-line",
+        "reader-cadence-paragraph",
+    ] {
+        assert!(cx.debug_bounds(sel).is_some(), "{sel} stays in tier 1");
+    }
+    let b = cx.debug_bounds("reader-advanced").expect("the More row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 2100.));
+    for sel in [
+        "reader-battery",
+        "reader-kind-0",
+        "reader-cap-more",
+        "reader-cap-less",
+        "privacy-guide",
+        "search-meaning",
+    ] {
+        assert!(
+            cx.debug_bounds(sel).is_some(),
+            "{sel} is present under More once open"
+        );
+    }
+}
+
+/// Spec §9.13: the Delu AI page fits inside the window at 1280 and 390 (bounds of the
+/// painted controls stay within the frame; compact controls are full touch height).
+#[gpui::test]
+fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1280., 1500.), (390., 2100.)] {
+        ws.update(cx, |x, cx| {
+            x.open_settings(Page::Reader, cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        for sel in [
+            "reader-model-static",
+            "reader-advanced",
+            "reader-usage-line",
+        ] {
+            let b = cx
+                .debug_bounds(sel)
+                .unwrap_or_else(|| panic!("{sel} at {w}"));
+            assert!(
+                b.origin.x >= px(0.)
+                    && b.origin.y >= px(0.)
+                    && b.origin.x + b.size.width <= px(w)
+                    && b.origin.y + b.size.height <= px(h),
+                "{sel} fits inside {w}x{h}: {b:?}"
+            );
+        }
+        if w < 600. {
+            let b = cx.debug_bounds("reader-model-static").expect("static line");
+            assert!(
+                b.size.height >= px(48.),
+                "compact controls are at least 48 high at {w}: {b:?}"
+            );
+        }
+    }
+}
+
+/// Spec §9.14: the keyboard-only connect path — arrows move between the Connect rows
+/// without picking, Enter picks the focused row, Tab moves on without picking, and
+/// Esc leaves Settings from the page (desktop).
+#[gpui::test]
+fn keyboard_only_connect_path(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Cadence, Provider};
+    let (ws, cx) = open_with_note(cx);
+    // Isolate from shared on-disk preferences (review H3): other suites in the same
+    // process leave a provider and cadence saved, which changes the roving group's
+    // picked stop and the probe's starting row. Reset both here and restore below.
+    let reset = |w: &mut Workspace, cx: &mut gpui::Context<Workspace>| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::Mock;
+                p.reader.model.clear();
+                p.reader.cadence = Cadence::Paragraph;
+            },
+            cx,
+        );
+    };
+    ws.update(cx, |x, cx| {
+        reset(x, cx);
+        x.open_settings(Page::Reader, cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 1200.));
+    let picked = || crate::settings::prefs().reader.provider;
+    assert_eq!(picked(), Provider::Mock, "no row chosen yet");
+    // Tab through the stops; whenever focus is on the Connect list, Down + Enter
+    // picks the row below the stop. Other stops (cadence) ignore the provider, so
+    // the loop walks on until OpenAI is picked. No click is used.
+    let probe =
+        |ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext, key: &str, want: Provider| {
+            for _ in 0..48 {
+                cx.simulate_keystrokes("tab");
+                cx.run_until_parked();
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                cx.simulate_keystrokes("enter");
+                key_up_enter(cx);
+                draw(cx, ws, (1440., 1200.));
+                if picked() == want {
+                    return true;
+                }
+                if ws.read_with(cx, |w, _| w.view != View::Settings) {
+                    ws.update(cx, |x, cx| {
+                        x.open_settings(Page::Reader, cx);
+                        cx.notify();
+                    });
+                    draw(cx, ws, (1440., 1200.));
+                }
+            }
+            false
+        };
+    assert!(
+        probe(&ws, cx, "down", Provider::OpenAi),
+        "Tab + arrows + Enter reached and picked OpenAI"
+    );
+    #[cfg(not(target_family = "wasm"))]
+    assert!(
+        probe(&ws, cx, "up", Provider::ChatGpt),
+        "Tab + Up + Enter reached and picked the row above OpenAI"
+    );
+    let before_tab = picked();
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(picked(), before_tab, "Tab moves on without picking");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        ws.read_with(cx, |w, _| w.view != View::Settings),
+        "Esc leaves Settings from the Delu AI page"
+    );
+    // Restore the shared defaults so later tests in this process start clean.
+    ws.update(cx, reset);
+}

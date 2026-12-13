@@ -431,9 +431,11 @@ would put a key field inside the teaching image.
 - **Reopen.** Starting at screen 2 (§5.2), the flow passes through
   this screen with the current connection preselected — unless a
   provider is already connected, when reopen skips this screen
-  entirely (screen 3 advances to screen 4, and on to screen 6; owner decision
-  13 Dec 2026). The flow never removes a saved key or sign-in;
-  disconnecting stays in Settings › Delu AI.
+  entirely (screen 4 advances on to screen 6; owner decision 13 Dec 2026). The
+  same skip applies on a first run that already has a connection (a library
+  opened with a key saved), harmlessly.
+  The flow never removes a saved key or sign-in; disconnecting stays in
+  Settings › Delu AI.
 
 ## 6. Motion, accessibility, cost
 

@@ -103,6 +103,8 @@ pub async fn list_models(
         .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
     let ids = if parse_google {
         google_ids(&value)
+    } else if matches!(provider, ProviderKind::OpenCode) {
+        chat_data_ids(&value)
     } else {
         data_ids(&value)
     };
@@ -144,6 +146,10 @@ fn list_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(String,
             ),
             false,
         ),
+        ProviderKind::OpenCode => (
+            join(base, "https://opencode.ai/inference", "/v1/models"),
+            false,
+        ),
         ProviderKind::VercelAiGateway => (
             join(base, "https://ai-gateway.vercel.sh/v1", "/models"),
             false,
@@ -180,6 +186,84 @@ fn data_ids(value: &Value) -> Vec<String> {
                 .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
                 .collect()
         })
+}
+
+/// OpenCode's list: chat models only (`"type": "chat"`; decision, image and embedding
+/// rows never read notes). Rows without a type still count, for older shapes.
+fn chat_data_ids(value: &Value) -> Vec<String> {
+    value
+        .get("data")
+        .and_then(Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter(|m| {
+                    m.get("type")
+                        .and_then(Value::as_str)
+                        .is_none_or(|t| t == "chat")
+                })
+                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+}
+
+/// The Go-plan model ids at `https://opencode.ai/inference/go/v1/models`, with `auth`'s
+/// key (no draft text). The picker reads the Console list and this list together: a chat
+/// model only here rides a Go plan and, under a user's own key, may serve decision calls
+/// only. Any failure is the caller's to treat as "no Go list".
+///
+/// # Errors
+/// As [`list_models`].
+pub async fn list_opencode_go_models(
+    http: &dyn HttpClient,
+    auth: &Auth,
+) -> Result<Vec<String>, LlmError> {
+    let url = "https://opencode.ai/inference/go/v1/models";
+    if let Err(e) = crate::endpoint::check_endpoint(url) {
+        return Err(LlmError::Unsupported(e.to_string()));
+    }
+    let mut request = HttpRequest::new(HttpMethod::Get, url).timeout_ms(TIMEOUT_MS);
+    if let Some(k) = auth
+        .api_key
+        .as_ref()
+        .or(auth.bearer.as_ref())
+        .map(|s| s.expose().to_owned())
+    {
+        request = request.header("authorization", format!("Bearer {k}"));
+    }
+    for (name, value) in &auth.extra_headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = http
+        .send(request)
+        .await
+        .map_err(|e| LlmError::Network(e.to_string()))?;
+    if response.status >= 500 {
+        return Err(LlmError::Unavailable {
+            status: response.status,
+        });
+    }
+    if response.status == 401 || response.status == 403 {
+        return Err(LlmError::Auth);
+    }
+    if !response.is_success() {
+        return Err(LlmError::InvalidResponse(format!(
+            "Go model list failed with status {}",
+            response.status
+        )));
+    }
+    let value: Value = serde_json::from_slice(&response.body)
+        .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
+    let mut out: Vec<String> = Vec::new();
+    for id in chat_data_ids(&value) {
+        if !id.is_empty() && !out.contains(&id) {
+            out.push(id);
+        }
+        if out.len() >= MAX_MODELS {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// Google's list: `{"models": [{"name": "models/<id>", ...}]}` (chat models only).
@@ -374,5 +458,44 @@ mod tests {
             stub.seen.lock().expect("lock").is_none(),
             "nothing was sent"
         );
+    }
+
+    #[test]
+    fn opencode_lists_chat_models_from_the_console_endpoint() {
+        let stub = Stub::ok(
+            r#"{"data":[
+                {"id":"muse-ember-1.1-free","type":"chat"},
+                {"id":"jev-1.14","type":"decision"},
+                {"id":"gpt-image-x","type":"image"},
+                {"id":"deepseek-v4.1-flash","type":"chat"}]}"#,
+        );
+        let out = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::OpenCode),
+            &Auth::api_key("oc_sk_test"),
+        ))
+        .expect("listed");
+        assert_eq!(out, ["muse-ember-1.1-free", "deepseek-v4.1-flash"]);
+        let sent = stub.seen.lock().expect("lock").clone().expect("sent");
+        assert_eq!(sent.url, "https://opencode.ai/inference/v1/models");
+        assert_eq!(
+            sent.header_value("authorization"),
+            Some("Bearer oc_sk_test")
+        );
+    }
+
+    #[test]
+    fn opencode_go_list_reads_the_go_endpoint() {
+        let stub = Stub::ok(
+            r#"{"data":[{"id":"hy4-flash","type":"chat"},{"id":"jev-1.14","type":"decision"}]}"#,
+        );
+        let out = futures::executor::block_on(list_opencode_go_models(
+            &stub,
+            &Auth::api_key("oc_sk_test"),
+        ))
+        .expect("listed");
+        assert_eq!(out, ["hy4-flash"]);
+        let sent = stub.seen.lock().expect("lock").clone().expect("sent");
+        assert_eq!(sent.url, "https://opencode.ai/inference/go/v1/models");
     }
 }

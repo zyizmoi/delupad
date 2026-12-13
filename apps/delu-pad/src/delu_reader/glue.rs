@@ -1577,6 +1577,9 @@ impl Workspace {
                 cx.notify();
             }
             Some(Err(e)) => {
+                if let super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(le)) = &e {
+                    self.reader_note_model_refused(le, cx);
+                }
                 self.reader_trouble_at(&key, e.friendly(), cx);
                 cx.notify();
             }
@@ -1846,6 +1849,19 @@ impl Workspace {
         }
     }
 
+    /// OpenCode Not available state (spec §4.3): a typed
+    /// [`delu_ai::LlmError::ModelRefused`] for the picked free model persists the
+    /// refusal, so Settings tags its picker row and shows its card — even after a
+    /// restart. Decided here from the typed error, never from friendly text.
+    fn reader_note_model_refused(&mut self, err: &delu_ai::LlmError, cx: &mut Context<Self>) {
+        let choice = crate::delu_settings::reader_choice(cx);
+        if let Some(model) =
+            crate::delu_settings::opencode_refused_free_model(choice.provider, &choice.model, err)
+        {
+            crate::delu_settings::note_opencode_unavailable(self, cx, model);
+        }
+    }
+
     /// The phone's Check me controls follow the reader. The keyboard toolbar is a view of its own
     /// (the touch layer's), so it is told when a read starts or ends: its Delu mark thinks while a
     /// read is out and is the worried one after a failure.
@@ -2009,6 +2025,9 @@ impl Workspace {
         // A note deleted while its check was out has no line left and no result to store: the run
         // is settled as failed (nothing is written, no note file is made again).
         let live = self.entries.iter().any(|e| e.id == key);
+        if let Err(e) = &result {
+            self.reader_note_model_refused(e, cx);
+        }
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         let mut trouble = None;
         let mut empty_validated: Option<usize> = None;
@@ -2353,6 +2372,7 @@ impl Workspace {
         match reply {
             Some(Ok(o)) => match o.ai_error {
                 Some(e) => {
+                    self.reader_note_model_refused(&e, cx);
                     self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
                 }
                 None => self.reader.set_line_at(key, None),

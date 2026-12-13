@@ -55,7 +55,7 @@ pub use factory::{
 pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
-pub use models::list_models;
+pub use models::{list_models, list_opencode_go_models};
 
 /// Per-call timeout. (Not on wasm: tokio has no timer in the browser; the page's `fetch` and the
 /// user's cancel button are the limits there.)
@@ -137,7 +137,7 @@ impl RigClient {
             Err(_) => return Err((LlmError::Network("request timed out".into()), false)),
             Ok(Err(e)) => {
                 return Err((
-                    errors::map(&e),
+                    errors::map_model(&e, &req.model.provider, &req.model.model),
                     errors::model_unavailable(&e, &req.model.model),
                 ));
             }
@@ -147,7 +147,7 @@ impl RigClient {
         let reply = match fut.await {
             Err(e) => {
                 return Err((
-                    errors::map(&e),
+                    errors::map_model(&e, &req.model.provider, &req.model.model),
                     errors::model_unavailable(&e, &req.model.model),
                 ));
             }
@@ -198,6 +198,7 @@ impl RigClient {
         sink: &mut delu_ai::StreamSink<'_>,
     ) -> Result<CompletionResponse, (LlmError, bool, usize)> {
         let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0))?;
+        let provider = req.model.provider.clone();
         let model = req.model.model.clone();
         #[cfg(not(target_family = "wasm"))]
         {
@@ -209,7 +210,7 @@ impl RigClient {
             let counter = std::sync::Arc::clone(&emitted);
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
             let task = offload(async move {
-                drive(built, model, move |e| {
+                drive(built, provider, model, move |e| {
                     counter.fetch_add(1, Ordering::SeqCst);
                     let _ = tx.unbounded_send(e);
                 })
@@ -231,7 +232,7 @@ impl RigClient {
         #[cfg(target_family = "wasm")]
         {
             let emitted = std::cell::Cell::new(0usize);
-            let result = drive(built, model, |e| {
+            let result = drive(built, provider, model, |e| {
                 emitted.set(emitted.get() + 1);
                 sink(e);
             })
@@ -262,16 +263,19 @@ fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
 /// event for [`TIMEOUT`]) is an error; reasoning arrives as events too, so a long think is not a stall.
 async fn drive(
     built: plan::Built,
+    provider: delu_ai::ProviderKind,
     model: String,
     mut emit: impl FnMut(delu_ai::StreamEvent),
 ) -> Result<CompletionResponse, (LlmError, bool)> {
     use futures::StreamExt;
     use rig_core::streaming::{Item, StreamEvent as Rig};
 
-    let mut stream = built
-        .model
-        .stream(built.request)
-        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
+    let mut stream = built.model.stream(built.request).map_err(|e| {
+        (
+            errors::map_model(&e, &provider, &model),
+            errors::model_unavailable(&e, &model),
+        )
+    })?;
     loop {
         #[cfg(not(target_family = "wasm"))]
         let next = tokio::time::timeout(TIMEOUT, stream.next())
@@ -287,7 +291,10 @@ async fn drive(
         match next {
             None => break,
             Some(Err(e)) => {
-                return Err((errors::map(&e), errors::model_unavailable(&e, &model)));
+                return Err((
+                    errors::map_model(&e, &provider, &model),
+                    errors::model_unavailable(&e, &model),
+                ));
             }
             Some(Ok(Item::Event(Rig::Text { text, .. }))) => emit(delu_ai::StreamEvent::Text(text)),
             Some(Ok(Item::Event(Rig::Reasoning { text, .. }))) => {
@@ -298,10 +305,12 @@ async fn drive(
             Some(Ok(_)) => {}
         }
     }
-    let reply = stream
-        .finish()
-        .await
-        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
+    let reply = stream.finish().await.map_err(|e| {
+        (
+            errors::map_model(&e, &provider, &model),
+            errors::model_unavailable(&e, &model),
+        )
+    })?;
     errors::finish(&reply, &built.usage).map_err(|e| (e, false))
 }
 

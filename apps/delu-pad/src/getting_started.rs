@@ -35,32 +35,63 @@ const PAGE_THEMES: [(&str, &str); 4] = [
     ("obsidian", "Obsidian"),
 ];
 /// One screen of the flow, as data. The ordered list is what the eyebrow, the progress
-/// dots and the walk count from, so a further screen (the specced AI-connection step)
-/// joins as one entry here plus its builder arm in `gs_screen`; nothing else counts.
+/// dots and the walk count from, so a further screen joins as one entry here plus its
+/// builder arm in `gs_screen`; nothing else counts. Behaviour keys on `id`, never on
+/// the step index, so inserting a screen ahead (Graph, then AI) cannot retarget it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenId {
+    Welcome,
+    Typing,
+    Asks,
+    Graph,
+    Ai,
+    Looks,
+}
+
 struct Screen {
+    id: ScreenId,
     title: fn() -> &'static str,
     /// Entering this screen loads the bundled page themes (the appearance screen).
     bundled: bool,
 }
 
-const SCREENS: [Screen; 5] = [
+/// The index of the screen with `id` in [`SCREENS`].
+fn screen_index(id: ScreenId) -> usize {
+    SCREENS
+        .iter()
+        .position(|s| s.id == id)
+        .unwrap_or(LAST_SCREEN)
+}
+
+const SCREENS: [Screen; 6] = [
     Screen {
+        id: ScreenId::Welcome,
         title: || tr("开始使用", "Getting started"),
         bundled: false,
     },
     Screen {
+        id: ScreenId::Typing,
         title: || tr("开始输入", "Start typing"),
         bundled: false,
     },
     Screen {
+        id: ScreenId::Asks,
         title: || tr("它问，你答", "It asks, you answer"),
         bundled: false,
     },
     Screen {
+        id: ScreenId::Graph,
         title: || tr("你的笔记，连成图", "Your notes, connected"),
         bundled: false,
     },
     Screen {
+        // Screen 5: connect in place, reusing Settings › Delu AI's controls (spec §5.4).
+        id: ScreenId::Ai,
+        title: || tr("添加 AI", "Add AI"),
+        bundled: false,
+    },
+    Screen {
+        id: ScreenId::Looks,
         title: || tr("界面外观", "How it looks"),
         bundled: true,
     },
@@ -82,7 +113,7 @@ pub(crate) enum SampleEnd {
 pub(crate) struct Flow {
     /// The card is up (or held under a higher layer such as consent).
     pub open: bool,
-    /// 0 welcome, 1 start typing, 2 it asks, 3 the Graph, 4 how it looks.
+    /// 0 welcome, 1 start typing, 2 it asks, 3 the Graph, 4 add AI, 5 how it looks.
     pub step: usize,
     /// The card's keyboard scope, kept across screens.
     pub scope: Option<crate::design::focus::Scope>,
@@ -155,6 +186,22 @@ impl Flow {
         if self.open && self.step < LAST_SCREEN {
             self.prev_step = Some(self.step);
             self.step += 1;
+            self.dir = 1;
+            self.seq = self.seq.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Advances to just past the screen with `id` (the reopen-skip over Add AI):
+    /// keyed by screen id, never a step index, so inserting a screen ahead of it
+    /// cannot retarget the skip. False when already past it or closed.
+    pub(crate) fn next_past(&mut self, id: ScreenId) -> bool {
+        let target = screen_index(id) + 1;
+        if self.open && self.step < target && target < SCREEN_COUNT {
+            self.prev_step = Some(self.step);
+            self.step = target;
             self.dir = 1;
             self.seq = self.seq.wrapping_add(1);
             true
@@ -354,7 +401,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Next (or, on screen 4, Start writing, which ends the flow and writes seen).
+    /// Next (or, on screen 5, Start writing, which ends the flow and writes seen).
     /// Continuing past screen 1 on a beta first run creates the notes folder there and
     /// then (chosen place or the default), never silently at launch.
     pub(crate) fn gs_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -369,7 +416,25 @@ impl Workspace {
         {
             return;
         }
-        if self.getting_started.next() {
+        // Reopen skip (spec §5.4), keyed by screen id (review H2): when the next
+        // screen is Add AI and the user already connected a provider themselves,
+        // step straight past it to How it looks. An alpha built-in key does not
+        // skip: that screen shows OpenCode connected instead. No step index is
+        // compared, so inserting a screen ahead of Add AI cannot retarget this.
+        let next_is_ai = SCREENS
+            .get(self.getting_started.step + 1)
+            .is_some_and(|s| s.id == ScreenId::Ai);
+        let connected = next_is_ai && {
+            let prefs = crate::settings::prefs().reader;
+            let p = crate::delu_settings::effective_provider(&prefs);
+            p.is_remote() && crate::delu_settings::user_connected(cx, p)
+        };
+        let advanced = if connected {
+            self.getting_started.next_past(ScreenId::Ai)
+        } else {
+            self.getting_started.next()
+        };
+        if advanced {
             self.getting_started.prev_at = Some(crate::design::motion::now());
             self.getting_started.since = Some(crate::design::motion::now());
             if SCREENS[self.getting_started.step].bundled {
@@ -388,7 +453,7 @@ impl Workspace {
         }
     }
 
-    /// Loads the four bundled page themes for screen 4, once per window: the Settings
+    /// Loads the four bundled page themes for screen 5, once per window: the Settings
     /// picker's lazy load, bounded to the bundled catalogue (user themes stay Settings').
     fn gs_ensure_bundled(&mut self, cx: &mut Context<Self>) {
         if self.getting_started.bundled_loaded {
@@ -399,7 +464,7 @@ impl Workspace {
         crate::themes::load_bundled(&id, || cx.text_system().all_font_names());
     }
 
-    // -- screen 4's picks, each through the Settings handlers' own writes --
+    // -- screen 5's picks, each through the Settings handlers' own writes --
 
     /// Look: System / Light / Dark, the `appearance` key.
     pub(crate) fn gs_set_look(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -1693,14 +1758,15 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(div().relative().child(head).when(live, |d| d.child(close)));
-        // One arm per screen in SCREENS order; a new screen inserts its arm here. The AI
-        // step (spec screen 5) joins between the Graph arm and the appearance arm.
-        col = match step {
-            0 => col.child(self.gs_screen1(compact, live, window, cx)),
-            1 => col.child(self.gs_screen2(live, window, cx)),
-            2 => col.child(self.gs_screen3(compact, live, window, cx)),
-            3 => col.child(self.gs_graph(compact, live, window, cx)),
-            _ => col.child(self.gs_screen4(compact, medium, live, window, cx)),
+        // One arm per screen id; a new screen inserts its entry in SCREENS and its
+        // arm here, keyed by id so reordering cannot retarget an arm (review H2).
+        col = match SCREENS[step].id {
+            ScreenId::Welcome => col.child(self.gs_screen1(compact, live, window, cx)),
+            ScreenId::Typing => col.child(self.gs_screen2(live, window, cx)),
+            ScreenId::Asks => col.child(self.gs_screen3(compact, live, window, cx)),
+            ScreenId::Graph => col.child(self.gs_graph(compact, live, window, cx)),
+            ScreenId::Ai => col.child(self.gs_ai_screen(compact, live, window, cx)),
+            ScreenId::Looks => col.child(self.gs_screen4(compact, medium, live, window, cx)),
         };
         col.into_any_element()
     }
@@ -2521,7 +2587,40 @@ impl Workspace {
             .child(panel)
     }
 
-    /// The appearance screen (step 4 until the AI step joins ahead of it): Look, Page, Text size and Dim other paragraphs, picked by eye against one
+    /// Screen 5 (spec §5.4): Add AI — the same connect rows and connection control as
+    /// Settings › Delu AI, in place under the picked row. Picking saves the credential
+    /// only: no AI call, no consent sheet, no model picker, cadence or caps here.
+    fn gs_ai_screen(
+        &self,
+        compact: bool,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let line = div()
+            .text_size(px(if compact { 15. } else { 16. }))
+            .line_height(px(22.))
+            .text_color(c(Token::Ink2))
+            .mt(px(8.))
+            .child(tr(
+                "之后可在设置中更改。现在尚未发送任何内容。",
+                "Pick one now, or later in Settings. Nothing is sent yet.",
+            ));
+        let rows = self.gs_connect_list(window, cx);
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .when(live, |d| d.debug_selector(|| "gs-connect-rows".into()))
+            .children(rows);
+        div().flex().flex_col().child(line).child(
+            div()
+                .mt(px(20.))
+                .child(crate::design::focus::Roving::new("gs-connect", list)),
+        )
+    }
+
+    /// Screen 6: Look, Page, Text size and Dim other paragraphs, picked by eye against one
     /// sample page. Every control writes its Settings key at once.
     fn gs_screen4(
         &self,

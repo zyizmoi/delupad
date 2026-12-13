@@ -65,10 +65,11 @@ pub fn credential_id(provider: &ProviderKind) -> String {
 /// The provider ids that dev keys, live tests and live evals use (the names of `scripts/keys.sh`).
 /// Each is [`credential_id`] of a [`ProviderKind`], except `deepseek`, which is the OpenAI-compatible
 /// endpoint at `https://api.deepseek.com/v1`.
-pub const DEV_PROVIDER_IDS: [&str; 7] = [
+pub const DEV_PROVIDER_IDS: [&str; 8] = [
     "anthropic",
     "openai",
     "openrouter",
+    "opencode",
     "opencode-go",
     "vercel-ai-gateway",
     "google",
@@ -93,6 +94,7 @@ pub fn config_for_id(id: &str, model: &str) -> Option<ProviderConfig> {
         "anthropic" => ProviderKind::Anthropic,
         "openai" => ProviderKind::OpenAi,
         "openrouter" => ProviderKind::OpenRouter,
+        "opencode" => ProviderKind::OpenCode,
         "opencode-go" => ProviderKind::OpenCodeGo,
         "vercel-ai-gateway" | "vercel-gateway" => ProviderKind::VercelAiGateway,
         "google" => ProviderKind::Google,
@@ -458,6 +460,7 @@ mod tests {
             ProviderKind::OpenAiChatGpt,
             ProviderKind::OpenRouter,
             ProviderKind::OpenCodeGo,
+            ProviderKind::OpenCode,
             ProviderKind::VercelAiGateway,
             ProviderKind::Ollama,
             ProviderKind::LmStudio,
