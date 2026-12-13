@@ -924,6 +924,82 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
     );
 }
 
+/// The picked segment sits inside its track by the track padding on every side (owner,
+/// 14 Dec 2026: the Playful pill pressed against the track's right edge, no gap). For each
+/// pick in the Motion row, the segment element (whose bounds are the pill's art) is
+/// `seg_pad` from the track's top and bottom; the first segment is `seg_pad` from the left
+/// edge and the last from the right. (The segments are as wide as their labels, per
+/// DESIGN.md's Settings rows; only the inset is asserted.)
+#[gpui::test]
+fn selected_segment_sits_inside_the_track_by_the_inset(cx: &mut TestAppContext) {
+    use crate::design::paper::{PaperPref, PowerSignals};
+    crate::design::paper::set(PaperPref::Off, PowerSignals::NONE);
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1280., 900.));
+    let pad = crate::design::geo().seg_pad;
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.;
+    let track = cx
+        .debug_bounds("motion")
+        .expect("the Motion segmented track is drawn");
+    let sels = ["motion-0", "motion-1", "motion-2"];
+    let segs: Vec<_> = sels
+        .iter()
+        .map(|s| cx.debug_bounds(s).expect("a Motion segment is drawn"))
+        .collect();
+    assert!(
+        near(
+            f32::from(segs[0].size.height),
+            f32::from(track.size.height) - 2. * pad
+        ),
+        "the segment height leaves the padding top and bottom: {track:?} {segs:?}"
+    );
+    for (i, sel) in sels.iter().enumerate() {
+        // The bounds are re-read each round: picking a segment can move the rows below
+        // the picked one (its hint changes), so a bound from an earlier frame is stale.
+        let target = cx.debug_bounds(sel).expect("a Motion segment is drawn");
+        cx.simulate_click(target.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1280., 900.));
+        assert_eq!(
+            crate::settings::prefs().motion,
+            ["off", "low", ""][i],
+            "the click at segment {i} picked it"
+        );
+        let track = cx
+            .debug_bounds("motion")
+            .expect("the Motion segmented track is drawn");
+        let picked = cx.debug_bounds(sel).expect("the picked segment is drawn");
+        let top = f32::from(picked.origin.y - track.origin.y);
+        let bottom = f32::from(track.bottom() - picked.bottom());
+        assert!(
+            near(top, pad) && near(bottom, pad),
+            "picked #{i} sits {pad} from the track's top and bottom: track {track:?} picked {picked:?}"
+        );
+        if i == 0 {
+            let left = f32::from(picked.origin.x - track.origin.x);
+            assert!(
+                near(left, pad),
+                "the first segment sits {pad} from the track's left edge: track {track:?} picked {picked:?}"
+            );
+        }
+        if i == sels.len() - 1 {
+            let right = f32::from(track.right() - picked.right());
+            assert!(
+                near(right, pad),
+                "the last segment sits {pad} from the track's right edge: track {track:?} picked {picked:?}"
+            );
+        }
+    }
+    cx.update(|_, _cx| {
+        let mut p = crate::settings::prefs();
+        p.motion = String::new();
+        crate::settings::save(&p).ok();
+    });
+    crate::design::paper::set(PaperPref::Auto, PowerSignals::NONE);
+    crate::delu_reader::env::set_power_for_test(None);
+    crate::settings::reset_paper_refresh_for_test();
+}
+
 /// UX slice 7 (A), moved by slice 10 (F): Typewriter scrolling's Settings home
 /// (General › Editing, first row): the switch is there at both widths and
 /// turns the global preference both ways.

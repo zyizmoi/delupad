@@ -284,7 +284,8 @@ impl RenderOnce for Segmented {
             .rounded(px(g.seg_r))
             .bg(color::muted())
             .flex()
-            .items_center();
+            .items_center()
+            .p(px(g.seg_pad));
         d.style().refine(&caller);
         match self.name {
             // The track's own name as its debug selector, so tests can click a segment by the
@@ -300,12 +301,15 @@ impl RenderOnce for Segmented {
     }
 }
 
-/// One segment (`TabsTrigger`: the track's height less 1, `rounded-md`, px-2, gap-1.5, a clear 1pt
-/// border; `foreground/60`, `muted-foreground` in the dark, `foreground` under the pointer). Picked:
-/// `background` with shadow-sm and `foreground`; in the dark `input/30` on an `input` border.
+/// One segment (`TabsTrigger`: the track's height less the track's padding top and bottom, px-2,
+/// gap-1.5, a clear 1pt border; `foreground/60`, `muted-foreground` in the dark, `foreground`
+/// under the pointer). Its corners are concentric with the track's: track radius less the
+/// padding between them. Picked: `background` with shadow-sm and `foreground`; in the dark
+/// `input/30` on an `input` border.
 #[derive(IntoElement)]
 pub struct Segment {
     base: Stateful<Div>,
+    sel: ElementId,
     label: SharedString,
     icon: Option<SharedString>,
     selected: bool,
@@ -316,8 +320,10 @@ pub struct Segment {
 element!(Segment);
 impl Segment {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        let id: ElementId = id.into();
         Segment {
-            base: div().id(id),
+            base: div().id(id.clone()),
+            sel: id,
             label: label.into(),
             icon: None,
             selected: false,
@@ -363,7 +369,8 @@ impl RenderOnce for Segment {
             self.disabled,
             crate::theme::dark(),
         );
-        let seg_h = self.h.unwrap_or(g.seg_h - 2. * g.seg_pad - 1.);
+        let seg_h = self.h.unwrap_or(g.seg_h - 2. * g.seg_pad);
+        let seg_r = (g.seg_r - g.seg_pad).max(0.);
         let fg = if on {
             color::foreground()
         } else if dark {
@@ -372,8 +379,10 @@ impl RenderOnce for Segment {
             super::alpha(color::foreground(), 0.6)
         };
         let pick = self.pick;
+        let sel = self.sel.clone();
         under(self.base, |d| {
-            let d = super::focus::member(d, g.button_r, on, off, pick, window, cx);
+            let d = d.debug_selector(move || sel.to_string());
+            let d = super::focus::member(d, seg_r, on, off, pick, window, cx);
             let d = d
                 .flex_1()
                 .h(px(seg_h))
@@ -382,7 +391,7 @@ impl RenderOnce for Segment {
                 .items_center()
                 .justify_center()
                 .gap(px(6.))
-                .rounded(px(g.button_r))
+                .rounded(px(seg_r))
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .whitespace_nowrap()
