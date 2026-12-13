@@ -97,6 +97,21 @@ impl Store {
             self.write_file(&p, b)?;
             made.push(p);
         }
+        // Pictures the notes embed (`![alt](harbour-bench.png)`): written beside
+        // the notes, never indexed as pages.
+        for (n, b) in files.iter().filter(|(n, _)| {
+            !n.starts_with('.')
+                && ["png", "jpg", "jpeg", "gif", "webp"]
+                    .iter()
+                    .any(|ext| n.to_ascii_lowercase().ends_with(&format!(".{ext}")))
+        }) {
+            let p = top.join(n);
+            if let Some(up) = p.parent() {
+                crate::vfs::create_dir_all(up)?;
+            }
+            self.write_file(&p, b)?;
+            made.push(p);
+        }
         // The folders and pages, in the bundle's order.
         let mut rels: Vec<String> = vec![];
         for (n, _) in &pages {
