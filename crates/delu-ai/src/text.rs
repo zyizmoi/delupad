@@ -140,6 +140,7 @@ pub(crate) fn new_word_count(prev: &str, cur: &str) -> usize {
     new
 }
 
+#[cfg(feature = "mock")]
 /// Trimmed sentence byte ranges. Splits after `. ! ?` followed by whitespace or end, and on newlines.
 pub(crate) fn sentences(s: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -160,7 +161,7 @@ pub(crate) fn sentences(s: &str) -> Vec<(usize, usize)> {
     push_trimmed(s, start, s.len(), &mut out);
     out
 }
-
+#[cfg(feature = "mock")]
 fn push_trimmed(s: &str, a: usize, b: usize, out: &mut Vec<(usize, usize)>) {
     let Some(seg) = s.get(a..b) else { return };
     let t = seg.trim();
