@@ -35,37 +35,63 @@ const PAGE_THEMES: [(&str, &str); 4] = [
     ("obsidian", "Obsidian"),
 ];
 /// One screen of the flow, as data. The ordered list is what the eyebrow, the progress
-/// dots and the walk count from, so a further screen (the specced AI-connection step)
-/// joins as one entry here plus its builder arm in `gs_screen`; nothing else counts.
+/// dots and the walk count from, so a further screen joins as one entry here plus its
+/// builder arm in `gs_screen`; nothing else counts. Behaviour keys on `id`, never on
+/// the step index, so inserting a screen ahead (Graph, then AI) cannot retarget it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenId {
+    Welcome,
+    Typing,
+    Asks,
+    Graph,
+    Ai,
+    Looks,
+}
+
 struct Screen {
+    id: ScreenId,
     title: fn() -> &'static str,
     /// Entering this screen loads the bundled page themes (the appearance screen).
     bundled: bool,
 }
 
+/// The index of the screen with `id` in [`SCREENS`].
+fn screen_index(id: ScreenId) -> usize {
+    SCREENS
+        .iter()
+        .position(|s| s.id == id)
+        .unwrap_or(LAST_SCREEN)
+}
+
 const SCREENS: [Screen; 6] = [
     Screen {
+        id: ScreenId::Welcome,
         title: || tr("开始使用", "Getting started"),
         bundled: false,
     },
     Screen {
+        id: ScreenId::Typing,
         title: || tr("开始输入", "Start typing"),
         bundled: false,
     },
     Screen {
+        id: ScreenId::Asks,
         title: || tr("它问，你答", "It asks, you answer"),
         bundled: false,
     },
     Screen {
+        id: ScreenId::Graph,
         title: || tr("你的笔记，连成图", "Your notes, connected"),
         bundled: false,
     },
     Screen {
         // Screen 5: connect in place, reusing Settings › Delu AI's controls (spec §5.4).
+        id: ScreenId::Ai,
         title: || tr("添加 AI", "Add AI"),
         bundled: false,
     },
     Screen {
+        id: ScreenId::Looks,
         title: || tr("界面外观", "How it looks"),
         bundled: true,
     },
@@ -160,6 +186,22 @@ impl Flow {
         if self.open && self.step < LAST_SCREEN {
             self.prev_step = Some(self.step);
             self.step += 1;
+            self.dir = 1;
+            self.seq = self.seq.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Advances to just past the screen with `id` (the reopen-skip over Add AI):
+    /// keyed by screen id, never a step index, so inserting a screen ahead of it
+    /// cannot retarget the skip. False when already past it or closed.
+    pub(crate) fn next_past(&mut self, id: ScreenId) -> bool {
+        let target = screen_index(id) + 1;
+        if self.open && self.step < target && target < SCREEN_COUNT {
+            self.prev_step = Some(self.step);
+            self.step = target;
             self.dir = 1;
             self.seq = self.seq.wrapping_add(1);
             true
@@ -374,18 +416,25 @@ impl Workspace {
         {
             return;
         }
-        // Reopen skip (spec §5.4): from "It asks, you answer" straight to "How it
-        // looks" when the user already connected a provider themselves. An alpha
-        // built-in key does not skip: that screen shows OpenCode connected instead.
-        let skip_ai = self.getting_started.step == 2 && {
+        // Reopen skip (spec §5.4), keyed by screen id (review H2): when the next
+        // screen is Add AI and the user already connected a provider themselves,
+        // step straight past it to How it looks. An alpha built-in key does not
+        // skip: that screen shows OpenCode connected instead. No step index is
+        // compared, so inserting a screen ahead of Add AI cannot retarget this.
+        let next_is_ai = SCREENS
+            .get(self.getting_started.step + 1)
+            .is_some_and(|s| s.id == ScreenId::Ai);
+        let connected = next_is_ai && {
             let prefs = crate::settings::prefs().reader;
             let p = crate::delu_settings::effective_provider(&prefs);
             p.is_remote() && crate::delu_settings::user_connected(cx, p)
         };
-        if skip_ai {
-            self.getting_started.next();
-        }
-        if self.getting_started.next() {
+        let advanced = if connected {
+            self.getting_started.next_past(ScreenId::Ai)
+        } else {
+            self.getting_started.next()
+        };
+        if advanced {
             self.getting_started.prev_at = Some(crate::design::motion::now());
             self.getting_started.since = Some(crate::design::motion::now());
             if SCREENS[self.getting_started.step].bundled {
@@ -1709,15 +1758,15 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(div().relative().child(head).when(live, |d| d.child(close)));
-        // One arm per screen in SCREENS order; a new screen inserts its arm here. The AI
-        // step (spec screen 5) joins between the Graph arm and the appearance arm.
-        col = match step {
-            0 => col.child(self.gs_screen1(compact, live, window, cx)),
-            1 => col.child(self.gs_screen2(live, window, cx)),
-            2 => col.child(self.gs_screen3(compact, live, window, cx)),
-            3 => col.child(self.gs_graph(compact, live, window, cx)),
-            4 => col.child(self.gs_ai_screen(compact, live, window, cx)),
-            _ => col.child(self.gs_screen4(compact, medium, live, window, cx)),
+        // One arm per screen id; a new screen inserts its entry in SCREENS and its
+        // arm here, keyed by id so reordering cannot retarget an arm (review H2).
+        col = match SCREENS[step].id {
+            ScreenId::Welcome => col.child(self.gs_screen1(compact, live, window, cx)),
+            ScreenId::Typing => col.child(self.gs_screen2(live, window, cx)),
+            ScreenId::Asks => col.child(self.gs_screen3(compact, live, window, cx)),
+            ScreenId::Graph => col.child(self.gs_graph(compact, live, window, cx)),
+            ScreenId::Ai => col.child(self.gs_ai_screen(compact, live, window, cx)),
+            ScreenId::Looks => col.child(self.gs_screen4(compact, medium, live, window, cx)),
         };
         col.into_any_element()
     }
