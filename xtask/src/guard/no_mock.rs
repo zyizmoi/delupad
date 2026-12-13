@@ -3,16 +3,25 @@
 //! delu-evals harness only; the app (desktop, Android, web; alpha, beta and release) never does,
 //! so a fresh install with no provider connected makes no reads instead of showing canned notes.
 //!
-//! 1. The app's normal+build feature graph has no `delu-ai` `mock` feature, in the default set
-//!    and in every feature set a build script passes (beta, the dev recipes, personal). A
-//!    positive control (`--features delu-ai/mock`) proves the check can fail.
-//! 2. No app manifest enables the feature in a normal dependency (dev-dependencies may).
+//! 1. The app's normal+build feature graph has no `delu-ai` `mock` feature: the default set,
+//!    every shipped feature combination, and every single feature in the manifest's
+//!    `[features]` table walked on its own (so a new feature forwarding `delu-ai/mock` fails
+//!    even before any build script uses it). A positive control (`--features delu-ai/mock`)
+//!    proves the check can fail.
+//! 2. No app manifest line outside dev-dependencies enables the feature (a dependency's
+//!    `features = ["mock"]`, a `[features]` forwarding entry like `samples = ["delu-ai/mock"]`).
 //! 3. `MockLlm` appears in `apps/delu-pad/src` only in test code (render-test modules and
-//!    `#[cfg(test)] mod tests`), never behind a production fallback.
+//!    `#[cfg(test)] mod` blocks, recognised by scope tracking). This scan is a heuristic backstop:
+//!    the feature gate itself is what keeps the type out of app builds.
 //! 4. No script, CI file or justfile recipe passes the feature to cargo.
+//!
+//! delu-evals enables the feature as a normal dependency for its own binary; a build selecting
+//! delu-pad and delu-evals together therefore unifies `mock` on for delu-ai. That is safe only
+//! because no non-test app code names `MockLlm` (check 3): the type may be linked, never built.
 
 use crate::util::{self, Report, cargo};
 use anyhow::Result;
+use toml_edit::DocumentMut;
 
 /// The app feature sets shipped builds use: the default graph (release and the release web
 /// build), beta, the dev recipes' sets, and the owner's personal (alpha) builds.
@@ -45,6 +54,18 @@ fn mock_in_tree(extra: &[&str]) -> Result<bool> {
         .any(|l| l.contains("delu-ai feature \"mock\"")))
 }
 
+/// True when a manifest line outside dev-dependencies turns delu-ai's `mock` feature on: the
+/// quoted `"mock"` on a `delu-ai` dependency line, or a `delu-ai/mock` / `delu-ai?/mock`
+/// forwarding entry in a `[features]` table.
+fn manifest_line_enables_mock(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with('#') {
+        return false;
+    }
+    line.contains("delu-ai/mock")
+        || line.contains("delu-ai?/mock")
+        || (line.contains("delu-ai") && line.contains("\"mock\""))
+}
 /// True when a line passes delu-ai's `mock` feature to cargo (`--features delu-ai/mock`,
 /// `--features mock` on a crate that has one, `-Fmock`), or turns every feature on.
 fn passes_mock(line: &str) -> bool {
@@ -54,6 +75,7 @@ fn passes_mock(line: &str) -> bool {
     }
     line.contains("--all-features")
         || line.contains("delu-ai/mock")
+        || line.contains("delu-ai?/mock")
         || ["--features mock", "--features=mock", "-F mock", "-Fmock"]
             .iter()
             .any(|n| line.contains(n))
@@ -69,7 +91,8 @@ fn in_test_code(path: &str, line_no: usize, test_mod_at: Option<usize>) -> bool 
 pub fn run() -> Result<()> {
     let mut report = Report::new("guard no-mock");
 
-    // 1. The feature graph of every shipped app configuration.
+    // 1. The feature graph of every shipped app configuration, then every single feature the
+    // manifest declares (so a forwarding entry fails here even if no script passes it yet).
     for extra in APP_FEATURE_SETS {
         let joined = extra.join(",");
         let args: Vec<&str> = if extra.is_empty() {
@@ -83,12 +106,23 @@ pub fn run() -> Result<()> {
             ));
         }
     }
+    let manifest_text = util::read("apps/delu-pad/Cargo.toml")?;
+    let manifest_doc: DocumentMut = manifest_text.parse()?;
+    if let Some(features) = manifest_doc.get("features").and_then(|f| f.as_table()) {
+        for (name, _) in features.iter() {
+            if name != "default" && mock_in_tree(&["--features", name])? {
+                report.bad(format!(
+                    "app feature {name} brings delu-ai's mock feature into the delu-pad graph"
+                ));
+            }
+        }
+    }
     if !mock_in_tree(&["--features", "delu-ai/mock"])? {
         report.bad("sanity: --features delu-ai/mock shows no mock feature (this check is stale)");
     }
 
     // 2. The app manifest may enable it only as a dev-dependency (tests).
-    let manifest = util::read("apps/delu-pad/Cargo.toml")?;
+    let manifest = &manifest_text;
     let mut table = "";
     for (n, line) in manifest.lines().enumerate() {
         let t = line.trim();
@@ -100,7 +134,7 @@ pub fn run() -> Result<()> {
         {
             continue;
         }
-        if line.contains("delu-ai") && line.contains("\"mock\"") {
+        if manifest_line_enables_mock(line) {
             report.bad(format!(
                 "apps/delu-pad/Cargo.toml:{} enables delu-ai/mock outside dev-dependencies",
                 n + 1
@@ -117,10 +151,19 @@ pub fn run() -> Result<()> {
         let Ok(text) = std::fs::read_to_string(root.join(&f)) else {
             continue;
         };
+        // Scope tracking: a `#[cfg(test)]` attribute counts only when the next nonblank line
+        // opens a `mod`, so a cfg(test) import or helper above production code does not exempt it.
+        let lines: Vec<&str> = text.lines().collect();
         let mut test_mod_at: Option<usize> = None;
-        for (n, line) in text.lines().enumerate() {
+        for (n, line) in lines.iter().enumerate() {
             if line.contains("#[cfg(test)]") {
-                test_mod_at.get_or_insert(n);
+                let opens_mod = lines[n + 1..]
+                    .iter()
+                    .find(|l| !l.trim().is_empty())
+                    .is_some_and(|l| l.trim_start().starts_with("mod "));
+                if opens_mod {
+                    test_mod_at.get_or_insert(n);
+                }
             }
             if line.contains("MockLlm") && !in_test_code(&f, n, test_mod_at) {
                 report.bad(format!(
@@ -166,13 +209,13 @@ pub fn run() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::passes_mock;
+    use super::{manifest_line_enables_mock, passes_mock};
 
     #[test]
     fn finds_the_mock_feature_in_every_passing_form() {
         for line in [
             "cargo build --features delu-ai/mock",
-            "cargo build -p delu-pad --features=delu-ai/mock",
+            "cargo build --features delu-ai?/mock",
             "cargo run -p delu-evals --all-features",
         ] {
             assert!(passes_mock(line), "missed: {line}");
@@ -192,6 +235,24 @@ mod tests {
                 !passes_mock(line) || line.contains("guard no-mock"),
                 "false positive: {line}"
             );
+        }
+    }
+
+    #[test]
+    fn a_feature_forwarding_the_mock_fails_the_manifest_check() {
+        for line in [
+            "samples = [\"delu-ai/mock\"]",
+            "samples = [\"delu-ai?/mock\"]",
+            "delu-ai = { workspace = true, features = [\"mock\"] }",
+        ] {
+            assert!(manifest_line_enables_mock(line), "missed: {line}");
+        }
+        for line in [
+            "delu-ai.workspace = true",
+            "hotpatch = [\"gpui/hot-reload\"]",
+            "# samples = [\"delu-ai/mock\"] is tests only, in dev-dependencies",
+        ] {
+            assert!(!manifest_line_enables_mock(line), "false positive: {line}");
         }
     }
 }
