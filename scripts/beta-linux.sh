@@ -8,9 +8,9 @@
 #   scripts/beta-linux.sh                     x86_64 tarball and AppImage
 #   scripts/beta-linux.sh --arch aarch64      the same for arm64 Linux
 #
-# DELU_APP_FEATURES makes linux-build.sh treat the run as a feature variant: the packaged
-# binaries skip its no-dev-keys scan, so run that guard on the artefacts before sending them
-# out (cargo xtask guard no-dev-keys --no-build <binaries>).
+# DELU_APP_FEATURES=beta is the one feature variant linux-build.sh scans: the packaged
+# binaries run through cargo xtask guard no-dev-keys --no-build exactly like the plain
+# release build, and a scan failure stops the run (no tester artefact ships unscanned).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 exec env DELU_APP_FEATURES=beta scripts/linux-build.sh "$@"
