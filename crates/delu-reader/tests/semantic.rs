@@ -101,7 +101,7 @@ fn open(files: &[(&str, &str)]) -> Ws {
 
 fn session() -> Session {
     let model = ModelRef {
-        provider: ProviderKind::Ollama,
+        provider: ProviderKind::Anthropic,
         model: "mock".into(),
     };
     ReaderSession::new(Arc::new(MockLlm::new()), model, ReaderSettings::default())

@@ -649,6 +649,32 @@ impl<L: LlmClient> ReaderSession<L> {
         Ok(self.prepare(ws, path, plan))
     }
 
+    /// An explicit save of `path` landed and "Also check when I save" is on: reads every
+    /// dirty block of the note now, under the automatic gates (see
+    /// [`delu_ai::ReaderEngine::on_save_request`]). `None` when the trigger is off, a gate
+    /// holds it, or nothing is dirty.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoteNotOpen`] is impossible after `open_note`; the error type is the
+    /// session's, for the sync.
+    pub fn on_save<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        now: u64,
+        env: EnvState,
+    ) -> Result<Option<PendingRun>, ReaderError> {
+        self.open_note(ws, path)?;
+        self.sync(ws, path, None, now)?;
+        let plan = self
+            .notes
+            .get_mut(path)
+            .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?
+            .engine
+            .on_save_request(now, env);
+        Ok(plan.map(|plan| self.prepare(ws, path, plan)))
+    }
+
     /// Advances every open note's engine. Returns the runs that should start now: none
     /// unless the window is focused, power allows, the cooldown and hourly cap are clear and
     /// a paragraph has settled.
