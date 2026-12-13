@@ -835,6 +835,7 @@ fn sample_para(
                 &rects,
                 delu_annot::Kind::Assumption,
                 false,
+                false,
                 fade,
                 drawn,
                 px(line),
