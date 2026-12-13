@@ -765,8 +765,8 @@ Also add a sentence under the table: `Browser speech is the browser's own networ
 
 `?debug` and the dev providers are development-only. A release web build shows no `Dev` row, no local fake server, no "via dev proxy" provider, and ignores `?debug`. The README row says `dev builds only`; the release page has no dev copy.
 
-- In dev builds, the dev rows keep the `Dev` chip and the label `Local fake server (dev)` / `<Provider> via dev proxy`.
-- In release, `Provider::listed(false)` already hides `LocalFake`; the `?debug` flag must not turn it back on. The gate is compiled, not runtime: `dev-seed` / `dev-proxy` features, per D6.
+- In dev builds, the dev rows keep the `Dev` chip and the label `<Provider> via dev proxy`.
+- There is no local fake server provider in any build: `Provider::listed(false)` has no fake row to hide, and the `?debug` flag must not turn dev rows back on in release. The gate is compiled, not runtime: `dev-seed` / `dev-proxy` features, per D6. (Tests use loopback fakes; the fake LLM server script backs `test-dev-keys.sh` only.)
 - In dev builds the dev-proxy rows borrow their real provider's sheet, since the proxy adds the key; that is how QA exercises the flow without a key. Release builds have neither the rows nor that path.
 - No privacy copy is needed for a surface that does not ship. The only visible change is the absence of the rows.
 - If a release user opens a shared `?debug` link, nothing happens: the URL param is ignored, and the provider list is the normal one.

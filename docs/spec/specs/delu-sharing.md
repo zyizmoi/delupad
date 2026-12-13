@@ -265,7 +265,7 @@ The owner's `.md` on disk is the merge target and stays plain Markdown throughou
 
 Recipient edits are human edits. They travel the human path: a person typed them in the editor, block by block. Nothing in this spec gives the AI a path into a shared note, a recipient session, or an owner's file:
 
-- The web recipient session runs the same `delu-ai` code with the mock by default and no API returning replacement text (Constitution Article 5). A recipient who adds their own key in the browser gets margin notes locally. Those notes are not synced by the share (annotations are out of v1 scope, §1.6), and they cannot write into the shared note.
+- The web recipient session runs the same `delu-ai` code, makes no reads until the recipient connects a provider, and has no API returning replacement text (Constitution Article 5). A recipient who adds their own key in the browser gets margin notes locally. Those notes are not synced by the share (annotations are out of v1 scope, §1.6), and they cannot write into the shared note.
 - The merge code takes note text from devices, never from a model. There is no new API that returns text for a note.
 - A recipient's margin notes, if they save a copy (§1.2), stay in their copy. The owner's file receives only what a person typed into the note.
 

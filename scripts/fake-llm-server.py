@@ -4,8 +4,8 @@ the dev proxy adds the keychain key. No app build points at it any more (the app
 provider is gone; app runs and QA use live AI through the dev proxy).
 
 It speaks two wire formats on 127.0.0.1:8819 (CORS open, so the web build can call it):
-  POST /anthropic/v1/messages   Anthropic Messages  (the "Local fake server" > fake-anthropic model)
-  POST /v1/chat/completions     OpenAI chat         (the "Local fake server" > fake-openai-compatible model)
+  POST /anthropic/v1/messages   Anthropic Messages  (the fake-anthropic dialect)
+  POST /v1/chat/completions     OpenAI chat         (the fake-openai-compatible dialect)
 
 Every reply is a canned critique in the reader's JSON schema, with quotes copied verbatim from the
 blocks the request asks to be reviewed (the reader drops a note whose quote is not in the text).
