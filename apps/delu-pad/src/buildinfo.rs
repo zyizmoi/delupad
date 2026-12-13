@@ -64,8 +64,29 @@ pub(crate) fn user_agent() -> String {
     format!("delu-pad/{}", version())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only channel override (the gate/support pattern): the epoch
+    /// tests pin Stable so a prerelease-baked test build (DELU_PRERELEASE
+    /// exported, e.g. after `version.sh nightly-env`) still exercises the
+    /// raise behind the gate.
+    static TEST_CHANNEL: std::cell::Cell<Option<delu_annot::Channel>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Overrides the format channel for one test thread. None restores the
+/// channel of the version this build reports.
+#[cfg(test)]
+pub(crate) fn set_channel_for_test(channel: Option<delu_annot::Channel>) {
+    TEST_CHANNEL.with(|c| c.set(channel));
+}
+
 /// Whether the data format epoch rules treat this build as a pre-release (it never advances an epoch).
 pub(crate) fn format_channel() -> delu_annot::Channel {
+    #[cfg(test)]
+    if let Some(channel) = TEST_CHANNEL.with(std::cell::Cell::get) {
+        return channel;
+    }
     delu_annot::Channel::of_version(&version())
 }
 
@@ -145,6 +166,17 @@ mod tests {
         assert_eq!(version(), CRATE_VERSION);
         assert!(user_agent().starts_with("delu-pad/0."));
         assert!(!user_agent().contains('+'));
+    }
+
+    #[test]
+    fn the_channel_test_hook_overrides_the_version_channel() {
+        let baked = delu_annot::Channel::of_version(&version());
+        set_channel_for_test(Some(delu_annot::Channel::Stable));
+        assert_eq!(format_channel(), delu_annot::Channel::Stable);
+        set_channel_for_test(Some(delu_annot::Channel::Prerelease));
+        assert_eq!(format_channel(), delu_annot::Channel::Prerelease);
+        set_channel_for_test(None);
+        assert_eq!(format_channel(), baked);
     }
 
     #[test]
