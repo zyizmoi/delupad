@@ -281,14 +281,14 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
 .ph-dock .dock-pill{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:var(--r-pill);border:1px solid var(--rule-2);background:var(--raised);font-size:12.5px;font-weight:650}
 
 /* ---------- zoom sequence (frame 7) ---------- */
-.zseq{display:flex;gap:20px;width:max-content;padding:4px;align-items:flex-start}
-.zfrm{flex:none;width:520px}
+.zseq{display:flex;flex-wrap:wrap;gap:20px;width:auto;max-width:1640px;padding:4px;align-items:flex-start}
+.zfrm{flex:0 1 520px;width:auto;min-width:0}
 .zfrm .win{overflow:hidden}
-.zcap{display:grid;grid-template-columns:24px minmax(0,1fr);gap:2px 8px;margin-top:10px;align-items:baseline}
-.zcap .zn{font:600 12px var(--font-mono);color:var(--ink-3)}
-.zcap h4{font-size:13.5px;font-weight:700}
-.zcap h4 .zval{font-family:var(--font-mono);font-size:11px;font-weight:500;color:var(--ink-3);margin-left:6px}
-.zcap p{font-size:12.5px;line-height:1.5;color:var(--ink-2);grid-column:2}
+.zcap{display:grid;grid-template-columns:24px minmax(0,1fr);gap:2px 8px;margin-top:10px;align-items:baseline;color:var(--b-ink2)}
+.zcap .zn{font:600 12px var(--font-mono);color:var(--b-ink3)}
+.zcap h4{font-size:13.5px;font-weight:700;color:var(--b-ink)}
+.zcap h4 .zval{font-family:var(--font-mono);font-size:11px;font-weight:500;color:var(--b-ink3);margin-left:6px}
+.zcap p{font-size:12.5px;line-height:1.5;color:var(--b-ink2);grid-column:2}
 .zcanvas{background:var(--paper);position:relative}
 .zcanvas svg{display:block;width:100%;height:auto}
 .zcard{background:var(--raised);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-note);margin:26px 34px;padding:18px 22px 14px}
@@ -298,9 +298,10 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
 .zpage{padding:16px 22px}
 .zpage h4{font-size:19px;font-weight:700;letter-spacing:-0.01em;margin:2px 0 2px}
 .zpage .folder{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3)}
-.zstrip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:max-content;max-width:1180px;margin-top:18px;padding:10px 14px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper-2);color:var(--ink-2);font-size:13px}
+.zstrip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:auto;max-width:1180px;margin-top:18px;padding:10px 14px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper-2);color:var(--ink-2);font-size:13px}
 .zstrip b{color:var(--ink)}
 .zstrip .arr{color:var(--ink-4)}
+:root{--b-ink:var(--ink);--b-ink2:var(--ink-2);--b-ink3:var(--ink-3)}
 </style>
 </head>
 <body>
@@ -914,9 +915,7 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
             <div class="graph-top"><span class="scope">Graph</span><span class="search" style="min-width:120px">Find in graph&hellip;</span><span style="flex:1"></span><span class="mono">zoom 2.4×</span></div>
             <div class="zcanvas">
               <svg viewBox="0 0 520 300" role="img" aria-label="Zooming toward the selected idea disc of Parking and the bill">
-                <line x1="352" y1="120" x2="448" y2="86" stroke="var(--ink-3)" stroke-width="1.5"/>
-                <line x1="388" y1="160" x2="448" y2="96" stroke="var(--k-contra)" stroke-width="1.5"/>
-                <line x1="388" y1="172" x2="448" y2="104" stroke="var(--k-contra)" stroke-width="1.5"/>
+                <line x1="326" y1="110" x2="440" y2="95" stroke="var(--ink-3)" stroke-width="1.5"/>
                 <line x1="150" y1="60" x2="230" y2="120" stroke="var(--rule-2)"/>
                 <line x1="300" y1="240" x2="440" y2="230" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
                 <circle cx="260" cy="150" r="17" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
@@ -933,7 +932,7 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
                 <text class="nlbl nlbl--cur" x="260" y="182" text-anchor="middle">Parking and the bill</text>
                 <text class="ilbl ilbl--sel" x="260" y="66" text-anchor="middle">The bill arrives monthly…</text>
                 <text class="ilbl" x="332" y="106">Rent is the honest…</text>
-                <text class="elbl" x="396" y="128">target</text>
+                <text class="elbl" x="278" y="80">target</text>
                 <text class="count-chip" x="260" y="252" text-anchor="middle">+9 more</text>
               </svg>
             </div>
@@ -1051,7 +1050,7 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
                   <circle cx="130" cy="200" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
                   <circle cx="185" cy="238" r="5" fill="var(--paper)" stroke="var(--rule-3)"/>
                   <circle cx="312" cy="78" r="8" fill="var(--ink-3)"/>
-                  <text class="nlbl nlbl--cur" x="185" y="200" text-anchor="middle">Parking and the bill</text>
+                  <text class="nlbl nlbl--cur" x="185" y="220" text-anchor="middle">Parking and the bill</text>
                   <text class="ilbl ilbl--sel" x="185" y="74" text-anchor="middle">The bill arrives monthly…</text>
                   <text class="count-chip" x="185" y="268" text-anchor="middle">+9 more</text>
                 </svg>
