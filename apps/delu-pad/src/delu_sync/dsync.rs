@@ -591,11 +591,12 @@ impl Vault for VfsVault {
 // History hook: a replaced or removed note becomes a local version first
 // ---------------------------------------------------------------------------
 
-/// Snapshots the outgoing bytes into the note's version history before the
-/// engine overwrites or deletes them, at the library's own history limit
-/// (the same store git sync's clash snapshots use). A `.md` path with no
-/// snapshot refuses the write (the path stays dirty); other files have no
-/// version history to keep.
+/// Snapshots the outgoing bytes into History as a protected pre-sync
+/// version before the engine overwrites or deletes them, at the
+/// library's own history limit (the same store git sync's clash
+/// snapshots use). A snapshot that cannot be taken refuses the write
+/// (the path stays dirty) instead of letting the change land with no
+/// copy kept.
 #[derive(Clone)]
 pub(crate) struct AppHistory {
     store: Option<std::sync::Arc<std::sync::Mutex<delu_doc::store::Store>>>,
@@ -869,7 +870,7 @@ fn ext_of(path: &str) -> String {
         !ext.is_empty()
             && ext.len() <= 8
             && ext != "name"
-            && ext != "presync"
+            && ext != "pin"
             && ext
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -1447,6 +1448,46 @@ mod tests {
             Ok::<(), PortError>(())
         });
         runtime.expect("state store round trip");
+    }
+
+    #[test]
+    fn presync_snapshot_restores_a_sync_deleted_sidecar() {
+        // A `.delu/` sidecar has no document id: its pre-sync snapshot
+        // lands in History under the path-derived id, byte-exact, so the
+        // copy a sync deletes stays recoverable from History.
+        let dir = std::env::temp_dir().join(format!("delu-sidecar-pin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(delu_doc::store::INTERNAL)).expect("library");
+        let history = AppHistory::open(&dir);
+        let sidecar = ".delu/annotations/abc.jsonl";
+        let bytes: &[u8] = b"{\"event\":1}\n{\"event\":2}\n";
+        history
+            .snapshot_presync_path(sidecar, bytes)
+            .expect("pin the sidecar");
+        let internal = dir.join(delu_doc::store::INTERNAL);
+        let id = derived_id(sidecar);
+        let versions = delu_doc::versions::list(&internal, &id, false);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(
+            delu_doc::versions::read_bytes(&internal, &id, &versions[0].name, false)
+                .expect("read the pinned copy"),
+            bytes
+        );
+        // The same bytes again dedupe: still one copy, no new file.
+        history
+            .snapshot_presync_path(sidecar, bytes)
+            .expect("pin again");
+        assert_eq!(delu_doc::versions::list(&internal, &id, false).len(), 1);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        // Without a library store the snapshot refuses, so a sync round
+        // blocks instead of applying its change unsnapshotted.
+        let bare = std::env::temp_dir().join(format!("delu-sidecar-bare-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&bare).expect("bare dir");
+        assert!(
+            AppHistory::open(&bare)
+                .snapshot_presync_path(sidecar, bytes)
+                .is_err()
+        );
+        std::fs::remove_dir_all(&bare).expect("cleanup");
     }
 
     #[test]

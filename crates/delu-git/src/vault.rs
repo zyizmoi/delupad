@@ -81,6 +81,24 @@ fn is_temp(path: &Path) -> bool {
     })
 }
 
+/// Blob ids by slash path for one tree (empty for no tree). Paths that
+/// are not valid UTF-8 are skipped: they cannot be vault paths.
+fn tree_oids(
+    tree: Option<&git2::Tree<'_>>,
+) -> Result<std::collections::BTreeMap<String, git2::Oid>, Error> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(tree) = tree else { return Ok(out) };
+    tree.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
+        if entry.kind() == Some(git2::ObjectType::Blob)
+            && let Ok(name) = entry.name()
+        {
+            out.insert(format!("{root}{name}"), entry.id());
+        }
+        git2::TreeWalkResult::Ok
+    })?;
+    Ok(out)
+}
+
 /// Adds one merge's results to the report. A retried sync (the push was refused) adds to what an
 /// earlier attempt merged: its conflict copies are in the tree too, and the banner must still
 /// name them.
@@ -436,25 +454,10 @@ impl GitVault {
         let Some(hook) = on_presync else {
             return Ok(());
         };
-        fn oids(
-            tree: Option<&git2::Tree<'_>>,
-        ) -> Result<std::collections::BTreeMap<String, git2::Oid>, Error> {
-            let mut out = std::collections::BTreeMap::new();
-            let Some(tree) = tree else { return Ok(out) };
-            tree.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
-                if entry.kind() == Some(git2::ObjectType::Blob)
-                    && let Ok(name) = entry.name()
-                {
-                    out.insert(format!("{root}{name}"), entry.id());
-                }
-                git2::TreeWalkResult::Ok
-            })?;
-            Ok(out)
-        }
         let head = head_commit(&self.repo)?;
-        let head_tree = head.as_ref().map(|c| c.tree()).transpose()?;
-        let ours = oids(head_tree.as_ref())?;
-        let theirs = oids(Some(target))?;
+        let head_tree = head.as_ref().map(git2::Commit::tree).transpose()?;
+        let ours = tree_oids(head_tree.as_ref())?;
+        let theirs = tree_oids(Some(target))?;
         let workdir = self.repo.workdir().map(std::path::Path::to_path_buf);
         let working = |path: &str| -> Option<Vec<u8>> {
             let dir = workdir.as_deref()?;
