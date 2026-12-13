@@ -4090,8 +4090,30 @@ impl Workspace {
             group("group-editing", Some(tr("编辑", "Editing")), vec![
                 // Typewriter scrolling's home since ux-simplify slice 7: the ⋯ menu row is
                 // gone; ⌘⇧T still turns it, and no View preset touches it.
-                row(tr("打字机模式滚动", "Typewriter scrolling"), desc(tr("当前行停在窗口中间。", "Keeps the current line centred.")),
-                    switch("pref-typewriter", p.typewriter).on_click(cx.listener(|w, _, _, cx| w.set_typewriter(!crate::settings::typewriter(), false, cx)))).into_any_element(),
+                row(tr("把我正在写的行放在中间", "Keep my line in the middle"), desc(tr("你正在写的行会停在正文中间。", "The line you are writing stays centred as you type.")),
+                    div().flex().items_center().gap(px(12.))
+                        .child(
+                            div()
+                                .debug_selector(|| "pref-typewriter-preview".into())
+                                .flex_none()
+                                .w(px(140.))
+                                .h(px(52.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+                                .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .px(px(10.))
+                                .gap(px(2.))
+                                .when(!p.typewriter, |d| d.justify_start().pt(px(6.)))
+                                .child(div().font_family(crate::theme::PROSE_FONT).text_size(px(11.)).text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3)).child(tr("上一行", "line above")))
+                                .child(div().font_family(crate::theme::PROSE_FONT).text_size(px(11.)).font_weight(FontWeight(700.)).text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink)).child(tr("正在写的行", "current line")))
+                                .child(div().font_family(crate::theme::PROSE_FONT).text_size(px(11.)).text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3)).child(tr("下一行", "line below"))),
+                        )
+                        .child(switch("pref-typewriter", p.typewriter).on_click(cx.listener(|w, _, _, cx| w.set_typewriter(!crate::settings::typewriter(), false, cx))))).into_any_element(),
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("第一段文字并入标题。关闭后光标留在正文。", "The first paragraph joins the title. Off: the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("普通、插入和可视模式。", "Normal, Insert and Visual modes.").into()),
@@ -4521,9 +4543,12 @@ impl Workspace {
                     } else {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
-                        segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
+                        div().flex().items_center().gap(px(8.))
+                            .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0x15120f)))
+                            .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0x000000)))
+                            .child(segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
                             !dark_look, None,
-                            |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx)).into_any_element()
+                            |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx))).into_any_element()
                 },
                 row(tr("动画", "Motion"), Some(if crate::design::paper::still() {
                     tr("纸面模式开启时为关。", "Off while Paper mode is on.").into()
@@ -4533,7 +4558,7 @@ impl Workspace {
                     segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match pr.motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
                         crate::design::paper::still(), None,
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
-                row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the device saves power or runs hot.").into()), {
+                row(tr("纸面模式", "Paper mode"), Some(tr("静止画面，黑白墨色。自动：设备省电或发热时停止动画。", "Still screen, black on white. Auto: stops moving things when the device saves power or runs hot.").into()), {
                     let pref = crate::design::paper::PaperPref::from_setting(&pr.paper);
                     let words = paper_setting_words();
                     let sel = words.iter().position(|w| *w == pref.to_setting()).unwrap_or(0);
@@ -4543,30 +4568,65 @@ impl Workspace {
                     #[cfg(not(target_family = "wasm"))]
                     let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("自动", "Auto"), tr("开启", "On")], sel,
                         |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
-                    control
+                    div().flex().items_center().gap(px(8.))
+                        .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0xffffff)))
+                        .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(crate::delu_theme::color(crate::delu_theme::Token::Paper)))
+                        .child(control)
                 }).into_any_element(),
-                row(tr("标题随行", "Titles travel"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
+                row(tr("标题滑入", "Title glides in"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
                     "打开笔记时，标题会从列表滑到页面上。"
                 } else {
                     "需要把动画设为活泼。"
                 }, if crate::design::motion::level() == crate::design::motion::Level::Playful {
-                    "A note's title glides from the list to the page when you open it."
+                    "When you open a note, its title slides from the list to the page."
                 } else {
                     "Needs Motion set to Playful."
                 }).into()), {
                     let on = title_travel_on();
                     let enabled = crate::design::motion::level() == crate::design::motion::Level::Playful;
-                    switch("pref-title-travel", on)
-                        .disabled(!enabled)
-                        .when(enabled, |s| s.on_click(cx.listener(|w, _, _, cx| {
-                            let next = if title_travel_on() { "off" } else { "" };
-                            w.set_pref(|p| p.title_travel = next.into(), cx);
-                        })))
+                    let mini_color = if enabled {
+                        crate::delu_theme::color(crate::delu_theme::Token::Ink2)
+                    } else {
+                        crate::delu_theme::color(crate::delu_theme::Token::Ink4)
+                    };
+                    let mini = |label: &'static str, bold: bool| {
+                        div()
+                            .flex_none()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+                            .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+                            .px(px(6.))
+                            .py(px(2.))
+                            .text_size(px(11.))
+                            .when(bold, |d| d.font_weight(FontWeight(700.)))
+                            .text_color(mini_color)
+                            .child(label)
+                    };
+                    div().flex().items_center().gap(px(12.))
+                        .child(
+                            div()
+                                .debug_selector(|| "pref-title-travel-preview".into())
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(mini(tr("标题", "Title"), false))
+                                .child(div().text_size(px(12.)).text_color(mini_color).child("\u{2192}"))
+                                .child(mini(tr("标题", "Title"), true)),
+                        )
+                        .child(
+                            switch("pref-title-travel", on)
+                                .disabled(!enabled)
+                                .when(enabled, |s| s.on_click(cx.listener(|w, _, _, cx| {
+                                    let next = if title_travel_on() { "off" } else { "" };
+                                    w.set_pref(|p| p.title_travel = next.into(), cx);
+                                }))),
+                        )
                 }).into_any_element(),
             ]))
             // 界面, then 文档: each font before its size, and the document theme last.
             .child(group("group-interface", Some(tr("界面", "Interface")), vec![
-                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), "", cx).into_any_element(),
+                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), tr("界面按钮和菜单。你的正文仍用自己的字体。", "Buttons and menus. Your writing keeps its own font."), cx).into_any_element(),
                 row(tr("界面字号", "Interface size"), None, {
                     let sel = match pr.ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
                     segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
