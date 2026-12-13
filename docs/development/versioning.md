@@ -186,6 +186,94 @@ artefact can never be confused with a development build; two release builds of o
 their time. Nightlies are never releases: their stamp is
 `X.Y.Z-nightly.YYYYMMDD+YYYYMMDDTHHMMZ.sha`.
 
+## Owner releases
+
+Two channels, both numbered pre-releases of the next minor, with **separate counters** on the
+same minor line:
+
+| Channel | Who | Key inside | Distribution | Example |
+| --- | --- | --- | --- | --- |
+| `alpha` (default) | the owner, on their own devices (Mac, Pixel, Surface) | embedded | **Local only**: built here, delivered over the tailnet, never uploaded or hosted anywhere, never in a feed | `0.2.0-alpha.1`, `0.2.0-alpha.2`, ... |
+| `beta` | closed-beta testers | none, ever | the only hosted channel, through the release feed once it exists | `0.2.0-beta.1`, `0.2.0-beta.2`, ... |
+
+The counters do not reset each other: after `v0.2.0-alpha.1` the next alpha is `alpha.2` and
+the next beta is still `beta.1`, on the same `0.2.0` line. [Semantic Versioning
+2.0.0](https://semver.org/spec/v2.0.0.html) orders them (section 11: identifiers compare
+lexically, then numerically), so `alpha.9` < `beta.1` < `0.2.0`, and within a channel
+`beta.10` is above `beta.2`. `update::newer` already follows this. The channel is decided by
+the audience and the key, not by maturity alone: anything carrying the embedded key is alpha
+and stays off every host; anything for testers is beta and carries no key.
+
+The Pixel test APKs agents install while testing are **neither** channel: they keep the plain
+build stamp (version, build time, commit) with no tag and no version bump. Their `versionCode`
+still grows with every commit, so they install over each other, and a tag per test build would
+say nothing and flood the tag list. Nightlies are unchanged too.
+
+### Cutting one
+
+```sh
+just owner-release --dry-run          # alpha plan, nothing changes
+just owner-release                    # alpha: the owner's own devices
+just owner-release --beta             # closed beta for testers
+just owner-release --beta --dry-run
+```
+
+The script refuses a checkout that is not on `main`, a tree with tracked changes (untracked
+and ignored files do not block, the build stamp's rule), an existing tag, or a tree with no
+commits since the last tag. It then, in order:
+
+1. computes the next version on the channel from the `v*` tags
+   (`scripts/version.sh owner-next [--alpha|--beta]`; a pre-release line whose core already
+   has its stable tag is finished and never reused);
+2. prepends that version's section to `CHANGELOG.md`, in
+   [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape (`Added`, `Changed`,
+   `Fixed`, newest version first). It is generated from the Conventional Commits since the
+   last tag by [git-cliff](https://git-cliff.org/docs/usage/examples/)
+   (`--unreleased --tag`, with `cicd/cliff-owner.toml`) when git-cliff is installed, else by a
+   small built-in parser with the same rules. Both prefer a commit's `Release-Note:` footer
+   (VERSIONING.md section 8) over the stripped subject, and both hide internal commits
+   (`chore`, `ci`, `docs`, `style`, `test`, `refactor`, merges). Set `GIT_CLIFF` to a missing
+   path to force the built-in parser;
+3. rewrites every copy of the version (`scripts/version.sh set`, which runs the drift check);
+4. commits only those files as `chore(release): 0.2.0-alpha.1` (or `-beta.1` on the beta
+   channel), with a `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer;
+5. makes the annotated local tag `v0.2.0-alpha.1` ("Delupad 0.2.0-alpha.1").
+
+It never pushes, publishes, uploads or deploys. That is the whole distribution rule for
+alpha: local tag, local build, tailnet delivery, nothing hosted. A beta is likewise only
+tagged locally here; hosting it in the release feed is the feed's own separate step
+([release-feed.md](../spec/specs/release-feed.md)), and an alpha artefact must never be
+attached to a feed, a release or a host. If the script fails partway the changes stay
+uncommitted for inspection (`git status`); the preflight refuses to run again until the tree
+is clean.
+
+### Building from the tag
+
+```sh
+git checkout v0.2.0-alpha.1
+scripts/release.sh   # -> delu-pad-0.2.0-alpha.1+20261213T0412Z-macos-arm64.dmg
+```
+
+At the tag the stamp drops the commit as for any release (`0.2.0-alpha.1+<build time>`), so
+artefact names, About and `delu version` carry the full channel version; the Linux names do
+the same (`delu-pad-0.2.0-alpha.1+<build time>-x86_64.AppImage`), and a beta tag reads
+`0.2.0-beta.1+<build time>` the same way. The bundle and Android numbers are untouched by the
+suffix: `CFBundleShortVersionString` is the numeric core (`0.2.0`, Apple's three-integer
+rule), and `CFBundleVersion` and the Android `versionCode` stay `1_000_000 + commit count`,
+strictly increasing, so any of these builds installs over the previous one with no downgrade
+refusal.
+
+Promoting to stable is the existing flow, not this script: `scripts/version.sh set 0.2.0`,
+a stable changelog section, and the annotated `v0.2.0` tag (VERSIONING.md section 9). The
+promotion ends both channels' `0.2.0` line; the next pre-releases are `0.3.0-alpha.1` and
+`0.3.0-beta.1`.
+
+Sources: [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) (pre-release
+identifiers and precedence), [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/),
+[git-cliff usage](https://git-cliff.org/docs/usage/examples/) (`--unreleased --tag`),
+[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/); the local
+decisions are in [VERSIONING.md](../spec/VERSIONING.md) sections 5, 7 and 8.
+
 ## The check
 
 `cargo xtask guard version` (CI's `version-drift` step; `scripts/version.sh check`) fails when:
@@ -214,5 +302,8 @@ the packaged desktop entry. `scripts/test-version.sh` (CI's `version-stamp` step
 repository, proves the clock default and the `DELU_BUILD_TIME` / `SOURCE_DATE_EPOCH` overrides, the
 dirty and untracked rules, the release tag's time-without-commit stamp, the nightly's stamp and
 `nightly-env` lines, the container's `DELU_STAMP` read-back, and that the versionCode stays above the
-floor and grows by one per commit. `scripts/check-shell.sh` runs shellcheck over the same scripts in
+floor and grows by one per commit. It also proves the owner-release flow in a throwaway
+repository: the next-N computation from tags, the dirty-tree and non-`main` refusals, the
+dry run, the beta tag's clean stamp and artefact names, and both changelog generators
+(git-cliff and the built-in fallback). `scripts/check-shell.sh` runs shellcheck over the same scripts in
 CI.
