@@ -3068,10 +3068,16 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// Getting started's Add AI screen rows (spec §5.4): the same listed rows and
-    /// saved-hidden extra row as Settings, through the same `provider_row`. The
-    /// caller wraps them in its roving group.
-    pub(crate) fn gs_connect_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Getting started's Add AI list (spec §5.4): the same listed rows and
+    /// saved-hidden extra row as Settings, through the same `provider_row`, with
+    /// the picked row's connection control opening in place under that row — as
+    /// the mockup nests each `.aidetail` in its `.airow` (review H1). The caller
+    /// wraps the list in its roving group; only the row heads are members.
+    pub(crate) fn gs_connect_list(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
         let (secrets, signed_in) = {
@@ -3087,10 +3093,30 @@ impl Workspace {
                 matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy()
             });
         }
-        order
-            .into_iter()
-            .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, cx))
-            .collect()
+        let picked = effective_provider(&prefs);
+        let mut out: Vec<AnyElement> = Vec::new();
+        for q in order {
+            out.push(self.provider_row(q, &prefs, &secrets, signed_in, cx));
+            if q == picked && picked != Provider::Mock {
+                out.push(
+                    div()
+                        .id("reader-gs-detail")
+                        .debug_selector(|| "reader-gs-detail".into())
+                        .pt(px(10.))
+                        .pb(px(6.))
+                        .child(
+                            crate::design::motion::arrive(
+                                format!("gs-ai-detail-{q:?}"),
+                                self.gs_connect_detail(window, cx),
+                            )
+                            .from(0., 0.)
+                            .over(crate::design::motion::SHORT),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+        out
     }
 
     /// Getting started's connection control for the effective provider: the Settings

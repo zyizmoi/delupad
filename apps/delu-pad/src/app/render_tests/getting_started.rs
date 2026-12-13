@@ -1163,6 +1163,18 @@ fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
             "the ChatGPT row on desktop"
         );
         assert!(cx.debug_bounds("OpenCode").is_some(), "the OpenCode row");
+        // H1: the picked row's detail opens under that row, not below the list.
+        click(cx, "OpenAI");
+        draw(cx, &ws, (1440., 900.));
+        let ai_row = cx.debug_bounds("OpenAI").expect("the OpenAI row");
+        let oc_row = cx.debug_bounds("OpenCode").expect("the OpenCode row");
+        let det = cx
+            .debug_bounds("reader-gs-detail")
+            .expect("the detail under the picked row");
+        assert!(
+            det.origin.y >= ai_row.bottom() && det.origin.y < oc_row.origin.y,
+            "the detail sits under OpenAI, above OpenCode: {det:?} between {ai_row:?} and {oc_row:?}"
+        );
         click(cx, "OpenCode");
         draw(cx, &ws, (1440., 900.));
         assert!(
