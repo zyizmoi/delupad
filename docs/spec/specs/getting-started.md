@@ -1,15 +1,16 @@
 # Getting started: a first-run pop-up flow
 
-Status: built 13 Dec 2026 (four screens in code; this branch adds
-the Graph screen). Six screens in the spec: the Graph screen
-(screen 4) and the AI step (screen 5) added 13 Dec 2026 by owner
+Status: five screens built in code (the Graph screen is screen 4),
+including the folder step on screen 1 (§11). Six screens in the
+spec: the AI step (screen 5) added 13 Dec 2026 by owner
 decisions, reusing the four connect choices in
 [`delu-ai-settings.md`](delu-ai-settings.md); the AI step is
 specced below and not built yet. The joyride tour
-(`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) is removed
-entirely by this dev step. Mockup:
+(`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) is removed:
+neither file is in the tree. Mockup:
 [`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
-§12 records the motion proposal of 13 Dec 2026, awaiting owner approval; the build waits for that approval and for the Delu AI branch to merge.
+§12 records the transition redesign approved by the owner on
+13 Dec 2026.
 
 Owner, 13 Dec 2026: scrap the joyride; a full pop-up "getting started" flow
 like other apps; a brief tutorial plus selected appearance settings
