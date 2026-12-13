@@ -431,4 +431,13 @@ mod tests {
         let lagging = Support::new(e(3), e(2), e(1)).expect("table");
         assert_eq!(lagging.raise_to(e(1), Channel::Stable), Some(e(2)));
     }
+
+    #[test]
+    fn the_beta_and_its_stable_raise_differently() {
+        // VERSIONING.md 6.3.5 and section 7: 0.2.0-beta.1 is a pre-release
+        // channel build and never advances an epoch; the 0.2.0 stable does.
+        let s = Support::new(e(2), e(2), e(1)).expect("table");
+        assert_eq!(s.raise_to(e(1), Channel::of_version("0.2.0-beta.1")), None);
+        assert_eq!(s.raise_to(e(1), Channel::of_version("0.2.0")), Some(e(2)));
+    }
 }
