@@ -352,9 +352,10 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-folder">
-                <p class="folder-line">Your notes are saved in <span class="mono" id="demoFolderPath">Documents/Notes</span></p>
+                <p class="folder-line">Your notes will be saved in <span class="mono" id="demoFolderPath">Documents/Delupad/notes</span></p>
+                <button type="button" class="btn btn-outline folder-btn" id="demoPlaceBtn">Choose another place…</button>
                 <button type="button" class="btn btn-outline folder-btn" id="demoFolderBtn">Use a folder I already have…</button>
-                <p class="folder-help">Pick the folder that holds your Markdown (.md) notes. Delupad opens it where it is. Nothing is copied.</p>
+                <p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p>
                 <p class="folder-note" id="demoFolderNote" hidden>No Markdown notes in this folder yet. You can keep this folder, or pick again.</p>
                 <div class="try-row" id="demoFolderActs" hidden>
                   <button type="button" class="btn btn-primary" id="demoFolderKeep">Keep this folder</button>
@@ -556,7 +557,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
-            <div class="gs-folder"><p class="folder-line">Your notes are saved in <span class="mono">Documents/Notes</span></p><span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Pick the folder that holds your Markdown (.md) notes. Delupad opens it where it is. Nothing is copied.</p></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -689,7 +690,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
-            <div class="gs-folder"><p class="folder-line">Your notes are saved in <span class="mono">Documents/Notes</span></p><span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Pick the folder that holds your Markdown (.md) notes. Delupad opens it where it is. Nothing is copied.</p></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -923,6 +924,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   var fKeep=document.getElementById("demoFolderKeep"), fAgain=document.getElementById("demoFolderAgain"), fPath=document.getElementById("demoFolderPath");
   if(fKeep) fKeep.addEventListener("click",function(){ fNote.hidden=true; fActs.hidden=true; fPath.textContent="Documents/Existing notes"; });
   if(fAgain) fAgain.addEventListener("click",function(){ fNote.hidden=true; fActs.hidden=true; });
+  var fPlace=document.getElementById("demoPlaceBtn");
+  if(fPlace) fPlace.addEventListener("click",function(){ fNote.hidden=true; fActs.hidden=true; fPath.textContent="Documents/Existing notes"; });
 
   /* screen 5 appearance */
   var sample=document.getElementById("heroSample"), cap=document.getElementById("heroCap"), wrap=document.getElementById("heroSampleWrap");
