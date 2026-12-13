@@ -50,7 +50,7 @@ The sheet is asked once ever, per library. "Remote" means `Provider::caps().auth
 
 It does not open at launch, while the library is in front, or for a provider with no key. It may open in Settings immediately after a key is saved or a provider with a key is picked. A library that already answered before this upgrade carries that answer over and does not get the hold; one with a key but no answer gets the hold and the banner (§3), and the sheet opens when the user next sends or presses Review, not at launch.
 
-The sheet is never shown again on this library after **Turn on Delu** is confirmed — not for another provider or note, and not when the daily cap is crossed. It is shown again only after a key is removed and a new one is saved, or after **Forget this choice** in Settings › Delu.
+The sheet is never shown again on this library after **Turn on Delu** is confirmed — not for another provider or note, and not when the daily cap is crossed. It is shown again only after a key is removed and a new one is saved, or after **Forget this choice** in Settings › Delu AI.
 
 ### 2.2 Copy
 
@@ -332,7 +332,7 @@ Use `held`, not "paused", "blocked", "disabled" or "off". `Held` says the app is
 
 ### 3.4 The settings control
 
-In Settings › Delu, "When it reads" shows `Only when I ask` selected while held, with a lock glyph in the segment, even if the stored cadence is `After each paragraph`. The hint under the control is:
+In Settings › Delu AI, "When it reads" shows `Only when I ask` selected while held, with a lock glyph in the segment, even if the stored cadence is `After each paragraph`. The hint under the control is:
 
 ```
 Automatic reads are held. Nothing is sent until you confirm where
@@ -351,7 +351,7 @@ The top bar's cadence menu behaves the same way: `Only when I ask` is checked, a
 - Do not say "Delu is off"; the reader still answers Check me after consent.
 - Do not use a red dot, a warning triangle or an exclamation mark. The hold is a choice, not an error.
 
-## 4. Settings › Delu
+## 4. Settings › Delu AI
 
 The page keeps its two-column shape (300 + rest, gap 48) on desktop, one column on compact, per `DESIGN.md` §7. The provider list and key stay on the left; the privacy block replaces the old single sentence under the list.
 
@@ -623,7 +623,7 @@ New file: `apps/delu-pad/welcome/Learn/Network and privacy.md`. It is an ordinar
 The page sits in the library beside the other guides, and the same note is what Settings opens:
 
 ```
-Sidebar                         Settings › Delu
+Sidebar                         Settings › Delu AI
 Delupad Welcome                 ...
   Welcome to Delupad            [ Network and privacy ]  ← opens this note
   Learn                          ...
@@ -676,7 +676,7 @@ The mock reader makes no network call.
 
 Before the first read, a sheet names the provider and the host and asks when Delu should read. Until you choose, automatic reads wait and Check me opens the sheet. The same hold covers relation checks and the voice filing question "Ask your model which note".
 
-To stop it: Settings › Delu, choose Only when I ask, or pick Mock or a local model. To remove a key, use Remove beside the key field.
+To stop it: Settings › Delu AI, choose Only when I ask, or pick Mock or a local model. To remove a key, use Remove beside the key field.
 
 ## Earlier-note search
 

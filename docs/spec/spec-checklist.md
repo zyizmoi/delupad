@@ -48,7 +48,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 
 **Biggest gaps, in order of how far they are from the spec:**
 
-1. No real AI provider code at all. Only `MockLlm` exists, so the whole of section 5 below (adapters, keys, cost, evals) and the Delu settings page are missing.
+1. No real AI provider code at all. Only `MockLlm` exists, so the whole of section 5 below (adapters, keys, cost, evals) and the Delu AI settings page are missing.
 2. No command palette, no status bar, no Today/Inbox, and several keyboard shortcuts differ from the brief (Cmd+K, Cmd+/, Alt+Up/Down, Alt+]/[).
 3. No writer highlights or margin comments, no stale/detached UI, focus mode does not hide notes.
 4. Nothing exists for phones, tablets or Android.
@@ -235,13 +235,13 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
-| SET-01 | Settings shell: nav General, Editor, Appearance, Delu, Vault and files, Shortcuts, About; the exit row "‹ *place*" as the first row of the nav (navigation.md §9.2; it replaces "esc back to writing") | mockup Settings, mockup-navigation | Desktop, Web | partial | Quiet pages General, Appearance, Agent, Shortcuts, Documents, About (settings.rs). Nav and page set differ from mockup. |
-| SET-02 | Delu page exists | mockup Settings, BRIEF §5 | All | missing | No such page. parity.md lists BYOK as planned. |
+| SET-01 | Settings shell: nav General, Editor, Appearance, Delu AI, Vault and files, Shortcuts, About; the exit row "‹ *place*" as the first row of the nav (navigation.md §9.2; it replaces "esc back to writing") | mockup Settings, mockup-navigation | Desktop, Web | partial | Quiet pages General, Appearance, Agent, Shortcuts, Documents, About (settings.rs). Nav and page set differ from mockup. |
+| SET-02 | Delu AI page exists | mockup Settings, BRIEF §5 | All | missing | No such page. parity.md lists BYOK as planned. |
 | SET-03 | Provider list: Anthropic, OpenAI, Google, OpenRouter, Ollama, LM Studio with status (Connected / No key yet / N models / not running) | mockup Settings | All | partial | List built with Mock (default) first and a dev-only fake server (`?debug` on web, `reader.dev` on desktop). Status is key-present only; no connection test. |
 | SET-04 | API key field masked, Paste, Test key, result line ("Key works. Model list refreshed just now") | mockup Settings | All | missing | Not started. |
 | SET-05 | Key-location copy ("lives in the macOS Keychain, never in your notes folder"; local models send nothing) | mockup Settings, BRIEF §9 | All | missing | Not started; copy must match the real store per platform. |
 | SET-06 | Model picker fed by provider model list | mockup Settings | All | missing | Not started. |
-| SET-07 | Earlier-note search switch ("on this device, no network") | mockup Settings | All | done-unverified | Earlier-note search switch in Settings > Vault and files ("Search by meaning", on this device, no network after the one-time download). Mockup puts it on the Delu page; it is in its own section to keep that page free for the provider work. |
+| SET-07 | Earlier-note search switch ("on this device, no network") | mockup Settings | All | done-unverified | Earlier-note search switch in Settings > Vault and files ("Search by meaning", on this device, no network after the one-time download). Mockup puts it on the Delu AI page; it is in its own section to keep that page free for the provider work. |
 | SET-08 | When it reads: After each paragraph / Every 5 minutes / Only when I ask, with "never while mid-sentence" note | mockup Settings | All | missing | Core `Mode` exists; no control. |
 | SET-09 | "On battery, read only when I ask" switch; "at most N notes per read" stepper; per-kind switches with underline samples | mockup Settings | All | missing | Core settings exist; no UI. |
 | SET-10 | Reader settings persisted per vault or app | mockup Settings | All | missing | No persistence of ReaderSettings. |
@@ -426,7 +426,7 @@ Touches: `crates/delu-ai/src/client.rs`, `prompt.rs`, `schema.rs`, new `anthropi
 Covers: AI-07, AI-08, AI-09, AI-11, AI-24, AI-25, AI-26, AI-31, AI-32, SEC-04, SEC-05.
 Touches: new `crates/delu-auth` (Credential, PKCE, token refresh, OpenRouter exchange, ChatGPT plan flow builders), new `crates/delu-evals` and `evals/` (dataset, cassettes, record/replay HttpClient adapters, scorers), new `crates/delu-gate` (heuristics G0, local classifier hook, optional Jev gate), `crates/delu-ports/src/secret.rs` and new `crates/delu-native/src/keychain*.rs` (macOS, Windows, Linux Secret Service, encrypted-file fallback), root `Cargo.toml` members. Live-key runs stay deferred.
 
-### Batch 3. Reader runtime and Delu settings
+### Batch 3. Reader runtime and Delu AI settings
 
 Covers: RD-02, RD-04 to RD-10, RD-26, RD-31, RD-32, SET-01 to SET-10, SET-12, SET-13 to SET-16, AN-30.
 Touches: `crates/delu-ai/src/engine.rs` (on-save mode, selection runs, daily-cap hook, tier restrictions), `crates/delu-reader/src/session.rs`, `apps/delu-pad/src/delu_reader/bridge.rs`, `vault.rs`, `clock.rs`, new `apps/delu-pad/src/delu_reader/env.rs` (real focus, battery, low-power), new `apps/delu-pad/src/delu_settings.rs`, `apps/delu-pad/src/settings.rs` (Page list and nav only), delete `apps/delu-pad/src/agent_connect.rs`. After Batch 1 for provider/model lists; build against `MockLlm` first.
