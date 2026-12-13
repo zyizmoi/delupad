@@ -1398,7 +1398,7 @@ impl Page {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
-            Page::Graph => "How notes connect, and what Delu looks for.",
+            Page::Graph => "See how your notes connect. Delu suggests; it never writes your words.",
             Page::Voice => "Speak a note instead of typing it.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
             #[cfg(feature = "perf-hud")]
