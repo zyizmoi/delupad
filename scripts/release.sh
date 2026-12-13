@@ -8,6 +8,12 @@
 # pattern as scripts/keys.sh, never a file or an environment variable. The script stops before the long
 # build when the key is missing, and never signs a release with the debug key (privacy audit F10).
 # Not allowed with SIGNING_IDENTITY=-, which is the unpublished CI package.
+# WITH_UPDATER=1 (dev only, ad-hoc only): also compile the `updater` feature, embed the
+# vendored Sparkle framework, and inject SUFeedURL/SUPublicEDKey plus the feed URL and
+# release public key from the untracked `.release-feed-local.sh` config (template:
+# scripts/release-feed.local.example.sh). The build fails without that config. Shipped
+# builds never set it: the updater stays off until Developer ID signing exists (owner
+# decision, 14 Dec 2026; `cargo xtask guard no-updater` proves beta/release keep it out).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The whole build (dist cargo, signing, packaging, notarization and the optional Android builds) is
@@ -56,6 +62,29 @@ if [ "$with_android" = 1 ]; then
   [ "$SIGNING_IDENTITY" != - ] || { echo "WITH_ANDROID=1 needs a real SIGNING_IDENTITY: the ad-hoc CI package is never published" >&2; exit 1; }
   scripts/android-keystore.sh check
 fi
+with_updater=${WITH_UPDATER:-0}
+# The dev updater build: ad-hoc only until Developer ID signing can carry it (see the
+# header). It fails before the long build when the untracked local feed config is missing
+# or still carries the template placeholder: a beta/release build must never guess a host.
+if [ "$with_updater" = 1 ]; then
+  [ "$SIGNING_IDENTITY" = - ] || { echo "release.sh: WITH_UPDATER=1 needs SIGNING_IDENTITY=- (dev updater builds are ad-hoc until Developer ID signing ships the feature)" >&2; exit 1; }
+  [ -f .release-feed-local.sh ] || { echo "release.sh: WITH_UPDATER=1 needs the untracked .release-feed-local.sh config (copy scripts/release-feed.local.example.sh and fill it in)" >&2; exit 1; }
+  . ./.release-feed-local.sh
+  case "${DELU_FEED_BASE:-}" in
+    *\<* | '') echo "release.sh: .release-feed-local.sh DELU_FEED_BASE must be a real https URL with no placeholder (see scripts/release-feed.local.example.sh)" >&2; exit 1 ;;
+  esac
+  case "${DELU_FEED_BASE:-}" in
+    https://*) ;;
+    *) echo "release.sh: .release-feed-local.sh DELU_FEED_BASE must be https (the feed is signature-checked, but the transport is TLS too)" >&2; exit 1 ;;
+  esac
+  case "${DELU_RELEASE_PUBKEY_B64:-}" in
+    *[!A-Za-z0-9+/=]*|'') echo "release.sh: .release-feed-local.sh DELU_RELEASE_PUBKEY_B64 must be the base64 Ed25519 public key (44 chars with padding, no placeholder)" >&2; exit 1 ;;
+  esac
+  [ ${#DELU_RELEASE_PUBKEY_B64} -eq 44 ] || { echo "release.sh: DELU_RELEASE_PUBKEY_B64 must be 44 base64 characters (an Ed25519 public key)" >&2; exit 1; }
+  export DELU_FEED_URL="$DELU_FEED_BASE/beta.json"
+  export DELU_RELEASE_PUBKEY_B64
+  echo "release.sh: WITH_UPDATER=1 (dev updater build; feed injected from .release-feed-local.sh)"
+fi
 export MACOSX_DEPLOYMENT_TARGET=13.0
 target=${MACOS_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}
 case "$target" in
@@ -91,6 +120,16 @@ if [ -n "${DELU_APP_FEATURES:-}" ]; then
   feature_args=(--features "$DELU_APP_FEATURES")
   echo "release.sh: DELU_APP_FEATURES=$DELU_APP_FEATURES (beta tester package, ad-hoc signed)"
 fi
+# The one other feature this script may add, and only through the WITH_UPDATER gate above
+# (ad-hoc dev builds with the local feed config): never through DELU_APP_FEATURES, which
+# stays beta-only, and never in a shipped build.
+if [ "$with_updater" = 1 ]; then
+  if [ ${#feature_args[@]} -eq 0 ]; then
+    feature_args=(--features updater)
+  else
+    feature_args[1]="${feature_args[1]},updater"
+  fi
+fi
 # The dist profile (root Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
 if [ -n "${MACOS_TARGET:-}" ]; then
@@ -111,6 +150,13 @@ out=$(mktemp -d "$PWD/dist-release.XXXXXX")
 app="$out/Delupad.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$cli" "$app/Contents/MacOS/"
+# The dev updater build embeds Sparkle (vendor/sparkle, pinned there) with symlinks
+# preserved; shipped builds never carry the framework. Nested code is re-signed ad-hoc
+# further below, before the app seal.
+if [ "$with_updater" = 1 ]; then
+  mkdir -p "$app/Contents/Frameworks"
+  ditto "vendor/sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+fi
 # Kept beside the package, not in it: resolves the addresses a panic logs
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/$(scripts/version.sh artifact macos --arch "$arch" --format dsym)"
@@ -126,6 +172,21 @@ for size in 16 32 128 256 512; do
   sips -z "$double" "$double" apps/delu-pad/assets/branding/app-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
+# Sparkle's keys, only in a WITH_UPDATER dev build: the feed URL and public key come from
+# the untracked local config above, never from a tracked file. Automatic checks stay off
+# in the plist (Sparkle must not prompt); our Settings switch is the only consent, and
+# the shared cadence calls Sparkle's background check, so the plist interval is a backstop.
+sparkle_plist=""
+if [ "$with_updater" = 1 ]; then
+  sparkle_plist="<key>SUFeedURL</key><string>$DELU_FEED_BASE/appcast.xml</string>
+<key>SUPublicEDKey</key><string>$DELU_RELEASE_PUBKEY_B64</string>
+<key>SUEnableAutomaticChecks</key><false/>
+<key>SUScheduledCheckInterval</key><integer>86400</integer>
+<key>SUAutomaticallyUpdate</key><false/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SUEnableInstallerLauncherService</key><true/>
+"
+fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -159,7 +220,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleURLName</key><string>app.delu.pad.open</string>
     <key>CFBundleURLSchemes</key><array><string>delu</string></array>
   </dict></array>
-</dict></plist>
+$sparkle_plist</dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 # The nested tool first: notarization wants every executable signed.
@@ -167,6 +228,20 @@ plutil -lint "$app/Contents/Info.plist"
 # gets none: unsandboxed, so it runs from Terminal and reads the folders as the user (a sandboxed or
 # `inherit` tool is killed outside the app). A Mac App Store build must drop it
 # (docs/architecture/SANDBOX.md, "Command-line tool").
+# Sparkle's nested code, re-signed ad-hoc (WITH_UPDATER is ad-hoc only today) before the
+# app seal below: helpers first, framework last, never --deep (Sparkle's sandboxing
+# guide). The framework was copied in above, so its seal is fresh again.
+if [ "$with_updater" = 1 ]; then
+  fw="$app/Contents/Frameworks/Sparkle.framework"
+  for xpc in "$fw"/Versions/B/XPCServices/*.xpc; do
+    [ -d "$xpc" ] || continue
+    codesign --force --sign - "$xpc"
+  done
+  codesign --force --sign - "$fw/Versions/B/Autoupdate"
+  codesign --force --sign - "$fw/Versions/B/Updater.app"
+  codesign --force --sign - "$fw"
+  codesign --verify --deep --strict "$fw"
+fi
 if [ "$SIGNING_IDENTITY" = - ]; then
   codesign --force --sign - "$app/Contents/MacOS/delu"
   codesign --force --sign - --entitlements platforms/macos/delu-pad.entitlements "$app"

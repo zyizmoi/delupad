@@ -61,6 +61,10 @@ Off by default. A note with a remote image shows a placeholder; click it to load
 
 Clicking a link opens it in your browser; Delu sends nothing itself. "Web search" sends the selected text to the search engine you picked: Google, Bing, Baidu or DuckDuckGo.
 
+## Updating
+
+This build has no in-app update check. To update, quit Delupad and install the new build — on Mac, run the beta installer again or replace the app in Applications with the new disk image; the tester guide you were sent says exactly how. An opt-in updater is built but switched off until Delupad is signed with an Apple Developer ID. When it ships, its switch will be in Settings › General › Network and privacy, off by default, checking at most once a day and sending no identifier.
+
 ## The web build
 
 The page loads its own files from the site that served it. Your notes are kept in the browser's private file system and IndexedDB; they are not encrypted. Anything running on the same origin can read them. Clearing site data erases them, so keep real work in a folder and export it. The web build has no git sync in v1. A key is kept in the tab's memory, not in storage.
@@ -71,7 +75,7 @@ Keys live in the macOS Keychain, Windows Credential Manager, the Linux system ke
 
 ## What never leaves
 
-No account, analytics, crash reports, update check, remote fonts or third-party assets. Logs stay on the device. The AI never writes your text: it reads and comments. The only writes that follow a proposal are your own Confirm (a frontmatter key and a link) and your tap on a suggested voice-note title, which is made of your own words and becomes only the file name.
+No account, analytics, crash reports, update check in this build, remote fonts or third-party assets. Logs stay on the device. The AI never writes your text: it reads and comments. The only writes that follow a proposal are your own Confirm (a frontmatter key and a link) and your tap on a suggested voice-note title, which is made of your own words and becomes only the file name.
 
 ## How to check
 

@@ -35,8 +35,9 @@ interface BetaDownloadsEnv {
 export interface BetaRoute {
 	/** R2 object key. */
 	key: string;
-	kind: "file" | "dmg";
-	/** Beta version parsed from the file name, or "" for the small files. */
+	/** "file": small moving text; "dmg"/"archive": immutable versioned binaries (ranges). */
+	kind: "file" | "dmg" | "archive";
+	/** Beta version parsed from the file name, or "" for the small moving files. */
 	version: string;
 	cacheControl: string;
 	contentType: string;
@@ -50,6 +51,9 @@ const CACHE_SHORT = "public, max-age=60";
 const TEXT = "text/plain; charset=utf-8";
 const MARKDOWN = "text/markdown; charset=utf-8";
 const DMG = "application/octet-stream";
+const XML = "application/xml; charset=utf-8";
+const JSON_TYPE = "application/json; charset=utf-8";
+const HTML = "text/html; charset=utf-8";
 
 const SMALL_FILES: Record<string, BetaRoute> = {
 	"/install.sh": {
@@ -73,11 +77,34 @@ const SMALL_FILES: Record<string, BetaRoute> = {
 		cacheControl: CACHE_SHORT,
 		contentType: MARKDOWN,
 	},
+	// The release feed (scripts/release-feed.sh staging): the Sparkle appcast and the
+	// signed shared manifest. Both are moving pointer files: one minute, like
+	// install.sh, so a yank or a new beta shows up promptly. Artifacts upload first;
+	// these keys move last (docs/beta/hosting.md).
+	"/beta/appcast.xml": {
+		key: "appcast.xml",
+		kind: "file",
+		version: "",
+		cacheControl: CACHE_SHORT,
+		contentType: XML,
+	},
+	"/beta/beta.json": {
+		key: "beta.json",
+		kind: "file",
+		version: "",
+		cacheControl: CACHE_SHORT,
+		contentType: JSON_TYPE,
+	},
 };
 
 // The naming scripts/beta-upload.sh accepts:
 // delu-pad-<version>+<stamp>-macos-<arch>-unsigned.dmg.
 const DMG_FILE = /^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)-unsigned\.dmg$/;
+// The updater archives scripts/release-feed.sh stages: the release.sh zip (Sparkle's
+// package, with or without the -unsigned marker once developer-ID signing ships) and
+// generate_appcast's delta files. Same immutable versioned keys as the disk images.
+const ZIP_FILE = /^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)(?:-unsigned)?\.zip$/;
+const BETA_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*-beta\.[0-9]+$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The version in `delu-pad-<version>+<stamp>-...`, or "" when absent. */
 export function versionFromFileName(file: string): string {
@@ -109,6 +136,20 @@ export function routeForPath(pathname: string): BetaRoute | null {
 	if (small) return small;
 
 	const parts = pathname.slice(1).split("/");
+	// Release-notes pages: notes/<beta-version>.html, immutable at the versioned key
+	// but served with the short cache (they are small; a minute costs nothing).
+	if (parts[0] === "notes" && parts.length === 2) {
+		const file = parts[1] ?? "";
+		const stem = file.endsWith(".html") ? file.slice(0, -".html".length) : "";
+		if (!BETA_VERSION.test(stem) || stem.includes("..")) return null;
+		return {
+			key: `notes/${file}`,
+			kind: "file",
+			version: stem,
+			cacheControl: CACHE_SHORT,
+			contentType: HTML,
+		};
+	}
 	let dirVersion = "";
 	let file = "";
 	if (parts[0] === "releases" && parts.length === 3) {
@@ -124,16 +165,30 @@ export function routeForPath(pathname: string): BetaRoute | null {
 	} else {
 		return null;
 	}
-	if (!SEGMENT.test(dirVersion) || dirVersion.includes("..") || !DMG_FILE.test(file)) {
+	if (!SEGMENT.test(dirVersion) || dirVersion.includes("..") || file.includes("..")) {
 		return null;
 	}
-	return {
-		key: `releases/${dirVersion}/${file}`,
-		kind: "dmg",
-		version: versionFromFileName(file) || dirVersion,
-		cacheControl: CACHE_IMMUTABLE,
-		contentType: DMG,
-	};
+	const isDelta =
+		/^[A-Za-z0-9][A-Za-z0-9._+~-]*\.delta$/.test(file) && file.includes(dirVersion);
+	if (DMG_FILE.test(file)) {
+		return {
+			key: `releases/${dirVersion}/${file}`,
+			kind: "dmg",
+			version: versionFromFileName(file) || dirVersion,
+			cacheControl: CACHE_IMMUTABLE,
+			contentType: DMG,
+		};
+	}
+	if (ZIP_FILE.test(file) || isDelta) {
+		return {
+			key: `releases/${dirVersion}/${file}`,
+			kind: "archive",
+			version: versionFromFileName(file) || dirVersion,
+			cacheControl: CACHE_IMMUTABLE,
+			contentType: DMG,
+		};
+	}
+	return null;
 }
 
 /**
@@ -230,7 +285,7 @@ function headersFor(object: R2Object | R2ObjectBody, route: BetaRoute): Headers 
 	headers.set("cache-control", route.cacheControl);
 	headers.set("etag", object.httpEtag);
 	headers.set("x-content-type-options", "nosniff");
-	if (route.kind === "dmg") headers.set("accept-ranges", "bytes");
+	if (route.kind !== "file") headers.set("accept-ranges", "bytes");
 	return headers;
 }
 
@@ -317,7 +372,7 @@ export async function serveBetaDownload(
 	// A failed If-Match / If-Unmodified-Since is a 412, checked against
 	// head() below before the read (only when such a header is present).
 	let rangeHeaders =
-		route.kind === "dmg" && !request.headers.has("if-range") ? request.headers : undefined;
+		route.kind !== "file" && !request.headers.has("if-range") ? request.headers : undefined;
 	if (rangeHeaders !== undefined) {
 		const rangeHeader = request.headers.get("range");
 		if (rangeHeader !== null) {
@@ -346,7 +401,7 @@ export async function serveBetaDownload(
 	} catch (error) {
 		// R2 cannot satisfy the range (error code 10039): look the size up
 		// with head() and answer 416, per the R2 range-requests guidance.
-		if (route.kind === "dmg" && error instanceof Error && error.message.endsWith("(10039)")) {
+		if (route.kind !== "file" && error instanceof Error && error.message.endsWith("(10039)")) {
 			const head = await bindings.BETA_BUCKET.head(route.key);
 			if (head === null) return notFound();
 			return rangeNotSatisfiable(head, route);

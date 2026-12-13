@@ -23,6 +23,9 @@ const DEV_FEATURES: &[&str] = &[
     "perf-hud",
     "trace-slices",
     "personal",
+    // The updater is built but shipped off until Developer ID signing (guard no-updater
+    // proves the shipped graphs; listed here so it can never become a default feature).
+    "updater",
 ];
 
 /// The only files allowed to pass the `personal` feature to cargo: the personal Linux build (host

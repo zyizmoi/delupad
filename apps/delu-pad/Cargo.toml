@@ -90,6 +90,13 @@ hotpatch = ["gpui/hot-reload", "dep:subsecond", "dep:dioxus-devtools-types", "de
 # default so the default graph stays the live-sync graph. Android and web builds
 # simply do not pass it (the web gates Delu Sync on wasm32 itself).
 beta = []
+# The opt-in updater (Sparkle 2 on macOS, the signed beta feed elsewhere): built, but OFF in
+# every shipped build until Delupad is signed with an Apple Developer ID and notarised
+# (owner decision, 14 Dec 2026; docs/spec/specs/release-feed.md). With the feature off there
+# is no Settings row, no update check and no Sparkle code or framework in the binary at all.
+# Dev recipes (scripts/mac-dev.sh, the FAST web build) and tests may turn it on;
+# `cargo xtask guard no-updater` proves beta, release and release-web graphs keep it off.
+updater = []
 
 [dependencies]
 delu-doc.workspace = true
