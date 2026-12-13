@@ -119,6 +119,8 @@ the key never enters the guest, an image, a log or a screenshot:
   The seed also turns the dev options on (`reader.dev`): that is what lists
   the proxy provider on a native guest, and a build without the `dev-proxy`
   feature still runs a saved proxy choice as the mock (X05-03).
+  The proxy choice also counts as a built-in-key run (the proxy adds the keychain key), so its
+  Heavy and Light tiers run `muse-ember-1.1-free` at `high`; the spend guard below still applies.
 - Spend guard: the guest polls the app's `delu-usage` stderr lines and stops
   the app at 40 calls or ~$0.50 estimated; the host audits
   `out/usage-totals.txt` afterwards (a few in-flight calls may overshoot).

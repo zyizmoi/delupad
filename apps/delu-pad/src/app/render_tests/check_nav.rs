@@ -128,6 +128,7 @@ fn recording_bridge_with(
         mock: true,
         refusal: None,
         hold: hold.clone(),
+        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         w.reader

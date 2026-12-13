@@ -15,6 +15,8 @@ One typed place: `crates/delu-ai/src/tiers.rs`. `AiTask` names every AI call sit
 | RelationCheck | graph relation proposals | Light | `deepseek-v4.1-flash`, low |
 | CheckMe | manual whole-note read (Check me) | Heavy | `deepseek-v4.1-flash`, high |
 
+When the request runs on the built-in key the owner allowed to be embedded in alpha builds — the dev keychain in a debug build, a personal build's baked key, or the dev proxy's keychain key — the Heavy and Light tiers (`Critique`, `ArgueBack`, `RelationCheck`, `CheckMe`) instead run `muse-ember-1.1-free` at `high` (owner decision, 13 Dec 2026). The Decision tier stays on `jev-1.14`, and a request on the author's own OpenCode Go key keeps the table above. Beta builds carry no embedded key, so they keep the table above too. The app passes that fact to `ProviderKind::tier_model_for(tier, chosen, builtin_key)`; `delu-ai` itself never reads a key.
+
 Because reasoning tokens count against the output cap, `thinking_headroom` adds 1,024 (low, medium), 6,144 (high) or 8,192 (xhigh) to `max_tokens`. With 2,048 for high, 16 of 90 eval calls were truncated; with 4,096, 1 to 5 of 90 (the main failure of hy4-flash at high). High went to 6,144 on 4 Dec 2026.
 
 **Changes of 4 Dec 2026 (owner decisions, after the quality plan, `docs/plans/ai-quality-latency.md`).**
@@ -27,12 +29,12 @@ Because reasoning tokens count against the output cap, `thinking_headroom` adds 
 
 ## 2. Verified against the live endpoint
 
-- Models: `GET /v1/models` lists `deepseek-v4.1-flash` (efforts low, high, max), `hy4-flash` (none, high), `jev-1.14` (decision). `xhigh` is not advertised for deepseek; `wire_effort` sends it as `max` (the endpoint also accepts a literal `xhigh`). hy4 high goes out as `high`.
+- Models: `GET /v1/models` lists `deepseek-v4.1-flash` (efforts low, high, max), `hy4-flash` (none, high), `jev-1.14` (decision). `xhigh` is not advertised for deepseek; `wire_effort` sends it as `max` (the endpoint also accepts a literal `xhigh`). hy4 high goes out as `high`. Checked again 13 Dec 2026: `muse-ember-1.1-free` (Muse Ember 1.1, canonical `meta/muse-ember-1.1`) lists minimal, low, medium, high, xhigh, max, and is free for a limited time.
 - Parameter: chat takes `reasoning_effort`. The reply carries `reasoning_content` (deepseek) or `reasoning` (hy4); both are counted as reasoning tokens.
 - Every chat request needs the `x-opencode-session` header (else HTTP 400 `MissingSessionID`). All paths, including Argue back, now send one.
 - Caching is automatic prefix caching. The endpoint rejects a `cache` option ("not supported by opencode-go model"), so no cache points or breakpoints are sent for OpenCode Go (`explicit_cache_breakpoints` is false).
 - Jev wire format: `POST /inference/go/systemone/v1/systemone` answers `{"answers":{"id":{"type":"noul","noul":0.93},"tier":{"type":"choice","choice":"cheap","confidence":0.58,"probabilities":{...}}},"usage":{"input_tokens":369,"output_tokens":58,"cost":0,...}}`. The parser used to look for `probability`, `probabilities.yes` or `choice` and never read `noul`, so every signal was 0 and the gate always skipped. It now reads `noul` first.
-- Prices (per million tokens): deepseek-v4.1-flash $0.15 in, $0.60 out, $0.003 cached in (2x on weekdays 01-04 and 06-10 UTC); hy4-flash $0.07, $0.281, $0.003; jev-1.14 $0.042 in, free out. Added to `PriceTable`.
+- Prices (per million tokens): deepseek-v4.1-flash $0.15 in, $0.60 out, $0.003 cached in (2x on weekdays 01-04 and 06-10 UTC); hy4-flash $0.07, $0.281, $0.003; jev-1.14 $0.042 in, free out; muse-ember-1.1-free $0 in and out (13 Dec 2026). Added to `PriceTable`.
 - `ProviderKind::OpenCodeGo` stays `web: No`. The web build reaches it only through the dev proxy (`/opencode-go/...` for chat and Jev, FAST builds only).
 
 ## 3. Wiring bugs found and fixed

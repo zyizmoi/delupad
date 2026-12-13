@@ -101,6 +101,8 @@ pub(crate) struct LlmHandle {
     pub(crate) refusal: Option<String>,
     /// The consent sheet has not been answered for this provider: no check may send.
     pub(crate) disclosure_held: bool,
+    /// The request runs on the built-in key (see `delu_reader::provider::Choice::builtin_key`).
+    pub(crate) builtin_key: bool,
 }
 
 /// What the status chip and the queue's status strip say.
@@ -1063,10 +1065,11 @@ impl GraphModel {
         let mut req = plan.request.clone();
         let (mut model, mock) = (llm.model.clone(), llm.mock);
         // Relation checks run on the light tier where the provider has a tier map (delu_ai::AiTask).
-        if let Some(t) = model
-            .provider
-            .tier_model_for(delu_ai::AiTask::RelationCheck.default_tier(), &model.model)
-        {
+        if let Some(t) = model.provider.tier_model_for(
+            delu_ai::AiTask::RelationCheck.default_tier(),
+            &model.model,
+            llm.builtin_key,
+        ) {
             model.model = t.model.to_owned();
             req.model = model.clone();
             req.thinking = t.thinking;
