@@ -603,7 +603,7 @@ pub struct DeluSlash {
 }
 
 /// The menu's rows, in order. Nothing else is offered: Delupad writes Markdown only.
-pub const DELU_SLASH: [DeluSlash; 11] = [
+pub const DELU_SLASH: [DeluSlash; 12] = [
     DeluSlash {
         kind: SlashKind::Text,
         tile: "T",
@@ -659,6 +659,14 @@ pub const DELU_SLASH: [DeluSlash; 11] = [
         md: "@",
         section: 0,
         keywords: &["note", "mention", "link", "page"],
+    },
+    DeluSlash {
+        kind: SlashKind::Link,
+        tile: "\u{2197}",
+        label: "Link to a website",
+        md: "",
+        section: 0,
+        keywords: &["website", "web", "url", "link"],
     },
     DeluSlash {
         kind: SlashKind::Callout,

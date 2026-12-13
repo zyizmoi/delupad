@@ -1512,8 +1512,14 @@ impl Workspace {
         };
         // on a dialog the prefix chips sit under the input; on the phone they stay over
         // the keyboard (below)
-        let inline_chips = (!pm.compact())
-            .then(|| chips_bar(make_press(cx.entity()), make_link_press(cx.entity())));
+        let inline_chips = (!pm.compact()).then(|| {
+            chips_bar(
+                make_press(cx.entity()),
+                make_link_press(cx.entity()),
+                false,
+                false,
+            )
+        });
         let palette = div()
             .id("search-dialog")
             .when_some(pm.width, |d, w| {
@@ -1561,6 +1567,8 @@ impl Workspace {
                 .child(chips_bar(
                     make_press(cx.entity()),
                     make_link_press(cx.entity()),
+                    true,
+                    vw < 385.,
                 ))
         });
 
@@ -1950,6 +1958,8 @@ fn chips_bar_h() -> f32 {
 fn chips_bar(
     press: impl Fn(&'static str, &mut Window, &mut App) + 'static,
     link_press: std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>,
+    compact: bool,
+    narrow: bool,
 ) -> Stateful<Div> {
     let press = std::rc::Rc::new(press);
     let chip = |id: &'static str,
@@ -1957,34 +1967,51 @@ fn chips_bar(
                 label: &'static str,
                 do_press: std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>| {
         let p = do_press;
-        div()
+        let mut d = div()
             .id(id)
             .debug_selector(move || id.to_owned())
             .h(px(36.))
-            .px(px(10.))
+            // Compact (phone): all four chips must sit on the row at 360px —
+            // tighter padding and type, never a clipped or scrolled-off chip.
+            // Narrow (under 385px): the symbol glyphs go too, labels only.
+            .px(px(if narrow {
+                5.
+            } else if compact {
+                6.
+            } else {
+                10.
+            }))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(if compact { 2. } else { 4. }))
             .rounded_full()
             .border_1()
             .border_color(ink(Token::Rule3))
             .bg(ink(Token::Paper))
             .cursor_pointer()
-            .on_click(move |_, window, cx| p(window, cx))
-            .child(
+            .on_click(move |_, window, cx| p(window, cx));
+        if !narrow {
+            d = d.child(
                 div()
                     .font_family(theme::MONO_FONT)
-                    .text_size(px(12.5))
+                    .text_size(px(if compact { 10.5 } else { 12.5 }))
                     .text_color(ink(Token::Ink3))
                     .child(sym),
-            )
-            .child(
-                div()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight(600.))
-                    .text_color(ink(Token::Ink))
-                    .child(label),
-            )
+            );
+        }
+        d.child(
+            div()
+                .text_size(px(if narrow {
+                    10.5
+                } else if compact {
+                    11.5
+                } else {
+                    13.5
+                }))
+                .font_weight(FontWeight(600.))
+                .text_color(ink(Token::Ink))
+                .child(label),
+        )
     };
     div()
         .id("pal-chips")
@@ -2002,11 +2029,11 @@ fn chips_bar(
                 .id("pal-chips-scroll")
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(if compact { 3. } else { 6. }))
                 .flex_1()
                 .min_w_0()
                 .overflow_x_scroll()
-                .px(px(8.))
+                .px(px(if compact { 2. } else { 8. }))
                 .child(chip(
                     "chip-cmd",
                     ">",
@@ -2040,7 +2067,7 @@ fn chips_bar(
             div()
                 .flex_none()
                 .h_full()
-                .w(px(48.))
+                .w(px(if compact { 44. } else { 48. }))
                 .flex()
                 .items_center()
                 .justify_center()

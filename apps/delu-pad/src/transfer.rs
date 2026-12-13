@@ -1790,7 +1790,8 @@ impl Workspace {
                             changes,
                             crate::settings::tr("导入开始指南", "Import the welcome notes"),
                         );
-                        // 欢迎使用 Delupad: the folder's first page, as a first launch opens it.
+                        // The tour sorts first by name, so it is the folder's first
+                        // page and opens on import, as a first launch opens its start note.
                         let first = w
                             .level_entries(Some(&folder))
                             .iter()
