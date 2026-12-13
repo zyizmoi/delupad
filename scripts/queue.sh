@@ -2,7 +2,7 @@
 # Run a command through the system-wide pueue queue (docs/development/build-queue.md).
 #
 #   scripts/queue.sh <command…>
-#   scripts/queue.sh --print-group [<command…>]   (prints the group and caps for that command, then exits)
+#   scripts/queue.sh --print-group [<command…>]   (prints the group, caps and priority for that command, then exits)
 #
 # The command becomes one task in a worker lane (`heavy`, two slots, or `light`, three slots and six
 # while no heavy task is running or queued: `refresh_light_parallel` below), chosen by what the
@@ -15,6 +15,8 @@
 # those; a `light` task is capped at 3 and 3 (a larger caller value is clamped, because
 # cargo-cache.sh exports 6); a `gate` task is uncapped. Its
 # output is streamed back here with `pueue follow`, and this script exits with the task's own exit code.
+# Per-worktree priority (`queue_priority` below): every task is added with `--priority=N`, from
+# DELU_QUEUE_PRIORITY or the per-worktree priority file, and always 0 in the `gate` group.
 # Ctrl-C, SIGTERM or SIGHUP kills the queued task before this exits, so a stopped agent does not leave a build running.
 #
 # It runs the command directly, without the queue, when:
@@ -224,6 +226,60 @@ queue_group() {
   lane_for "$@"
 }
 
+# Per-worktree priority (owner, 13 Dec 2026: beta-related work first, the rest behind it).
+# `queue_priority <repo> <group>` prints the integer every `pueue add` below passes as
+# `--priority=N` (higher starts first within the group, pueue 4.0.4). Precedence: a valid
+# DELU_QUEUE_PRIORITY (an invalid one is ignored, like DELU_QUEUE_LANE), then the first line in
+# DELU_QUEUE_PRIORITY_FILE (default the coordinator's machine-local
+# ~/Documents/repos/delu-pad/internal-notes/queue-priority.txt) whose first field is
+# the checkout basename (${repo##*/}: the git toplevel, or $PWD when there is none, so a run in a
+# crate subdirectory still reads as its worktree), then 0. File lines are
+# "<worktree-name> <priority>" with `#` comments and blank lines ignored; a missing or unreadable
+# file, a missing name, a missing value and a bad value all mean 0 (the first matching line
+# wins, bad or not). The `gate` group keeps its own behaviour: always 0, from neither source,
+# so the coordinator's slot is never reordered behind or ahead by this file.
+priority_file=${DELU_QUEUE_PRIORITY_FILE:-~/Documents/repos/delu-pad/internal-notes/queue-priority.txt}
+
+# Prints $1 normalised (a leading `+` and leading zeros dropped, the sign kept only when
+# negative and non-zero), or nothing (return 1) when $1 is not a plain integer. More than nine
+# digits is bad: nobody means that as a queue priority, and 999999999 is the largest safe value.
+normalize_priority() {
+  np_sign=
+  case $1 in
+    -*) np_sign=-; np_digits=${1#-} ;;
+    +*) np_digits=${1#+} ;;
+    *) np_digits=$1 ;;
+  esac
+  case $np_digits in '' | *[!0-9]* | ??????????*) return 1 ;; esac
+  while true; do
+    case $np_digits in 0?*) np_digits=${np_digits#0} ;; *) break ;; esac
+  done
+  [ "$np_digits" = 0 ] && np_sign=
+  printf '%s%s\n' "$np_sign" "$np_digits"
+}
+
+queue_priority() {
+  case $2 in gate) printf '0\n'; return ;; esac
+  if [ -n "${DELU_QUEUE_PRIORITY:-}" ] && qp_value=$(normalize_priority "$DELU_QUEUE_PRIORITY"); then
+    printf '%s\n' "$qp_value"
+    return
+  fi
+  qp_name=${1##*/}
+  [ -r "$priority_file" ] || { printf '0\n'; return; }
+  # shellcheck disable=SC2034 # qp_line_rest only swallows fields after the value (an inline comment)
+  while read -r qp_line_name qp_line_value qp_line_rest || [ -n "${qp_line_name:-}" ]; do
+    case $qp_line_name in '' | '#'*) continue ;; esac
+    [ "$qp_line_name" = "$qp_name" ] || continue
+    if qp_value=$(normalize_priority "${qp_line_value:-}"); then
+      printf '%s\n' "$qp_value"
+    else
+      printf '0\n'
+    fi
+    return
+  done < "$priority_file"
+  printf '0\n'
+}
+
 # Slots a group is created with when it does not exist yet: the static defaults are heavy (2) and
 # light (3, docs/development/build-queue.md); gate and any other group get one. Three is the light
 # lane's floor, not its ceiling: it stretches to six while no heavy task is pending (below).
@@ -325,6 +381,7 @@ if [ "${1:-}" = --print-group ]; then
   group=$(queue_group "$repo" "$@")
   printf '%s\n' "$group"
   worker_cap "$group"
+  printf 'QUEUE_PRIORITY=%s\n' "$(queue_priority "$repo" "$group")"
   exit 0
 fi
 
@@ -423,10 +480,11 @@ else
   label="$repo_name/$worktree_name: $(printf '%s ' "$@" | tr '\n' ' ' | cut -c1-90)"
 fi
 
+priority=$(queue_priority "$repo" "$group")
 # The captured environment tells a nested scripts/queue.sh that it is already queued.
 DELU_QUEUED=1
 export DELU_QUEUED
-if ! id=$(pueue add -p --group "$group" --label "$label" --working-directory "$cwd" -- "$task" 2> /dev/null); then
+if ! id=$(pueue add -p --group "$group" --priority="$priority" --label "$label" --working-directory "$cwd" -- "$task" 2> /dev/null); then
   echo "queue: pueue could not add the task; running directly (no queue)" >&2
   run_direct "$@"
 fi
