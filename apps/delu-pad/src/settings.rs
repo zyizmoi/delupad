@@ -1369,7 +1369,7 @@ impl Page {
         match self {
             Page::General => "General",
             Page::Appearance => "Appearance",
-            Page::Reader => "Delu",
+            Page::Reader => "Delu AI",
             Page::Graph => "Connections and graph",
             Page::Voice => "Voice",
             Page::Shortcuts => "Shortcuts",
@@ -1383,9 +1383,7 @@ impl Page {
         match self {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
-            Page::Reader => {
-                "Delu reads what you write and asks questions. It never writes for you."
-            }
+            Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
             Page::Graph => "How notes connect, and what Delu looks for.",
             Page::Voice => "Speak a note instead of typing it.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
