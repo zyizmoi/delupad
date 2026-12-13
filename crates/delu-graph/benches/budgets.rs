@@ -74,6 +74,14 @@ fn main() {
             data.edge_count(),
             data.note_count()
         );
+        // Idea extraction rides ingest above; report its yield and payload size (slice 1).
+        let idea_count = data.idea_count();
+        println!(
+            "         ideas {}, {:.0} ideas/sec (in parse row), {} bytes per idea node",
+            idea_count,
+            idea_count as f64 / (ms / 1000.0).max(f64::MIN_POSITIVE),
+            std::mem::size_of::<delu_graph::IdeaNode>()
+        );
 
         let emb = HashingEmbedder::new(384);
         let (embedded, ms) = timed(|| embed_notes(&emb, &parsed, None));
