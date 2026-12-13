@@ -1432,6 +1432,12 @@ impl Workspace {
             )
             .child(
                 div()
+                    .ml_auto()
+                    .flex_none()
+                    .child(self.voice_mic_button(true, cx)),
+            )
+            .child(
+                div()
                     .id("lib-settings")
                     .size(px(48.))
                     .flex()
