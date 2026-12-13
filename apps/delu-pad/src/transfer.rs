@@ -555,7 +555,12 @@ pub(crate) fn import_file(
             (store.create_from_in(&doc, parent)?, left_out)
         }
         "xml" => (store.import_into(p, parent)?, 0),
-        _ => return Err(anyhow::anyhow!("文件格式不支持")),
+        _ => {
+            return Err(anyhow::anyhow!(crate::settings::tr(
+                "文件格式不支持",
+                "Unsupported file format"
+            )));
+        }
     };
     keep_times(store, &id, p);
     Ok((id, left_out))

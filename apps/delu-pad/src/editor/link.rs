@@ -589,7 +589,8 @@ impl Editor {
                         .child(input("link-url-input", &self.link_field)),
                 )
         };
-        // Typing `#` offers this page's headings (本文标题) under the fields.
+        // Typing `#` offers this page's headings, `#^` its blocks, under the fields.
+        let is_blocks = candidates.first().is_some_and(|c| c.1 == 0);
         let anchors = (!candidates.is_empty()).then(|| {
             let items = candidates
                 .into_iter()
@@ -620,10 +621,11 @@ impl Editor {
                 .flex()
                 .flex_col()
                 .child(MenuSeparator::new())
-                .child(MenuLabel::new(crate::settings::tr(
-                    "本文标题",
-                    "Headings in this note",
-                )))
+                .child(MenuLabel::new(if is_blocks {
+                    crate::settings::tr("本文区块", "Blocks in this note")
+                } else {
+                    crate::settings::tr("本文标题", "Headings in this note")
+                }))
                 .children(items)
         });
         let el = Popover::new("link-panel")

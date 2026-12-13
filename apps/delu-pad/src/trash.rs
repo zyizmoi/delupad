@@ -323,9 +323,12 @@ impl Workspace {
             .items_center()
             .border_b_1()
             .border_color(row_line(lit(0)))
-            .child(col(None, "标题"))
-            .child(col(Some(168.), "位置"))
-            .child(col(Some(168.), "剩余时间"))
+            .child(col(None, crate::settings::tr("标题", "Title")))
+            .child(col(Some(168.), crate::settings::tr("位置", "Location")))
+            .child(col(
+                Some(168.),
+                crate::settings::tr("剩余时间", "Time remaining"),
+            ))
             .child(div().w(px(48.)).flex_none());
         let scroll = crate::design::scroll::handle("trash-list");
         let mut list = div()

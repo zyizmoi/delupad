@@ -27,27 +27,44 @@ const DAY_END: i64 = DAY - 1000;
 const WEEKDAY: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// 提醒 choices of a timed reminder: notify − expire.
-const TIMED: [(&str, i64); 9] = [
-    ("事件发生时", 0),
-    ("提前 5 分钟", -5 * MINUTE),
-    ("提前 15 分钟", -15 * MINUTE),
-    ("提前 30 分钟", -30 * MINUTE),
-    ("提前 1 小时", -HOUR),
-    ("提前 2 小时", -2 * HOUR),
-    ("提前 1 天", -DAY),
-    ("提前 2 天", -2 * DAY),
-    ("提前 1 周", -7 * DAY),
-];
+fn timed() -> [(&'static str, i64); 9] {
+    use crate::settings::tr;
+    [
+        (tr("事件发生时", "At time of event"), 0),
+        (tr("提前 5 分钟", "5 minutes before"), -5 * MINUTE),
+        (tr("提前 15 分钟", "15 minutes before"), -15 * MINUTE),
+        (tr("提前 30 分钟", "30 minutes before"), -30 * MINUTE),
+        (tr("提前 1 小时", "1 hour before"), -HOUR),
+        (tr("提前 2 小时", "2 hours before"), -2 * HOUR),
+        (tr("提前 1 天", "1 day before"), -DAY),
+        (tr("提前 2 天", "2 days before"), -2 * DAY),
+        (tr("提前 1 周", "1 week before"), -7 * DAY),
+    ]
+}
 /// Of a whole-day one (due 23:59:59): 09:00 of the day or days before.
 const NINE: i64 = 9 * HOUR - DAY_END;
-const WHOLE: [(&str, i64); 4] = [
-    ("当天 (09:00)", NINE),
-    ("提前 1 天 (09:00)", NINE - DAY),
-    ("提前 2 天 (09:00)", NINE - 2 * DAY),
-    ("提前 1 周 (09:00)", NINE - 7 * DAY),
-];
+fn whole() -> [(&'static str, i64); 4] {
+    use crate::settings::tr;
+    [
+        (tr("当天 (09:00)", "Same day (09:00)"), NINE),
+        (tr("提前 1 天 (09:00)", "1 day before (09:00)"), NINE - DAY),
+        (
+            tr("提前 2 天 (09:00)", "2 days before (09:00)"),
+            NINE - 2 * DAY,
+        ),
+        (
+            tr("提前 1 周 (09:00)", "1 week before (09:00)"),
+            NINE - 7 * DAY,
+        ),
+    ]
+}
 /// Listed only while chosen (older documents).
-const EVENING: (&str, i64) = ("当天 (18:00)", 18 * HOUR - DAY_END);
+fn evening() -> (&'static str, i64) {
+    (
+        crate::settings::tr("当天 (18:00)", "Same day (18:00)"),
+        18 * HOUR - DAY_END,
+    )
+}
 
 const POPOVER_W: f32 = 314.;
 const CARD_W: f32 = 280.;
@@ -218,20 +235,13 @@ pub fn parse_time(s: &str) -> Option<i64> {
 /// The 提醒 choices; `cur` is the reminder's notify − expire.
 pub fn jet_lags(whole_day: bool, cur: i64) -> Vec<(&'static str, i64)> {
     if !whole_day {
-        return TIMED
-            .iter()
-            .map(|&(label, lag)| (crate::settings::text(label), lag))
-            .collect();
+        return timed().to_vec();
     }
     let mut v = vec![];
-    if cur == EVENING.1 {
-        v.push((crate::settings::text(EVENING.0), EVENING.1));
+    if cur == evening().1 {
+        v.push(evening());
     }
-    v.extend(
-        WHOLE
-            .iter()
-            .map(|&(label, lag)| (crate::settings::text(label), lag)),
-    );
+    v.extend(whole());
     v
 }
 

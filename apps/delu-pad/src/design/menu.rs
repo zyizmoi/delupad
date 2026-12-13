@@ -1298,7 +1298,7 @@ impl MenuItem {
         all(target_family = "wasm", not(feature = "dev-seed")),
         expect(
             dead_code,
-            reason = "native-only: the 组件库 panel (its only caller) is not compiled in the release browser build"
+            reason = "native-only: the component gallery panel (its only caller) is not compiled in the release browser build"
         )
     )]
     pub fn inset(mut self) -> Self {

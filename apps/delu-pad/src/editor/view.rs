@@ -1211,27 +1211,32 @@ impl Editor {
             sink: caret_sink.clone(),
         });
         let link_field = cx.new(|cx| {
-            let mut f = TextField::new("粘贴或输入链接", cx);
+            let mut f = TextField::new(
+                crate::settings::tr("粘贴或输入链接", "Paste or enter a link"),
+                cx,
+            );
             f.tab_events = true;
             f
         });
         let link_text_field = cx.new(|cx| {
-            let mut f = TextField::new("输入文本", cx);
+            let mut f = TextField::new(crate::settings::tr("输入文本", "Enter text"), cx);
             f.tab_events = true;
             f
         });
-        let lang_field = cx.new(|cx| TextField::new("搜索", cx));
+        let lang_field = cx.new(|cx| TextField::new(crate::settings::tr("搜索", "Search"), cx));
         let emoji_field = cx.new(|cx| {
-            let mut f = TextField::new("搜索", cx);
+            let mut f = TextField::new(crate::settings::tr("搜索", "Search"), cx);
             f.size = 16.;
             f.line_height = 24.;
             f
         });
-        let find_field = cx.new(|cx| TextField::new("在文档内查找", cx));
-        let replace_field = cx.new(|cx| TextField::new("请输入文字", cx));
-        let number_field = cx.new(|cx| TextField::new("编号", cx));
+        let find_field =
+            cx.new(|cx| TextField::new(crate::settings::tr("在文档内查找", "Find in note"), cx));
+        let replace_field =
+            cx.new(|cx| TextField::new(crate::settings::tr("请输入文字", "Enter text"), cx));
+        let number_field = cx.new(|cx| TextField::new(crate::settings::tr("编号", "Number"), cx));
         let eq_field = cx.new(|cx| {
-            let mut f = TextField::new("请输入公式", cx);
+            let mut f = TextField::new(crate::settings::tr("请输入公式", "Enter an equation"), cx);
             f.multiline = true;
             f.wrap = true;
             f.mono = true;

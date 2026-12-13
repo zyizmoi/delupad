@@ -37,9 +37,21 @@ pub(super) const MIN: f32 = 32.;
 const FALLBACK: (f32, f32) = (480., 270.);
 const FORMATS: [&str; 6] = ["jpeg", "jpg", "png", "gif", "webp", "bmp"];
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
-pub(super) const BAD_FORMAT: &str = "图片格式仅支持 jpeg、jpg、png、gif、webp、bmp";
-const BAD_DIMS: &str = "识别图片宽高失败";
-const TOO_BIG: &str = "上传图片大小不能超过 20 MB";
+pub(super) fn bad_format() -> &'static str {
+    crate::settings::tr(
+        "图片格式仅支持 jpeg、jpg、png、gif、webp、bmp",
+        "Supported image formats: JPEG, JPG, PNG, GIF, WebP and BMP",
+    )
+}
+fn bad_dims() -> &'static str {
+    crate::settings::tr("识别图片宽高失败", "Could not read image dimensions")
+}
+fn too_big() -> &'static str {
+    crate::settings::tr(
+        "上传图片大小不能超过 20 MB",
+        "Images must be 20 MB or smaller",
+    )
+}
 const FULL: [f32; 4] = [0., 0., 1., 1.];
 /// The toast boundary: app error messages arrive as source keys, user data (paths, URLs) is English
 /// already and passes through unchanged.
@@ -3916,7 +3928,7 @@ pub(crate) fn clipboard_image_data(
     img: &gpui::Image,
 ) -> Result<(std::borrow::Cow<'_, [u8]>, &'static str), &'static str> {
     if img.bytes.len() as u64 > MAX_BYTES {
-        return Err(TOO_BIG);
+        return Err(too_big());
     }
     let ext = match img.format {
         ImageFormat::Png => "png",
@@ -3924,17 +3936,17 @@ pub(crate) fn clipboard_image_data(
         ImageFormat::Gif => "gif",
         ImageFormat::Webp => "webp",
         ImageFormat::Bmp => "bmp",
-        ImageFormat::Svg | ImageFormat::Ico | ImageFormat::Pnm => return Err(BAD_FORMAT),
+        ImageFormat::Svg | ImageFormat::Ico | ImageFormat::Pnm => return Err(bad_format()),
         ImageFormat::Tiff => {
             let im = image::ImageReader::with_format(
                 std::io::Cursor::new(&img.bytes),
                 image::ImageFormat::Tiff,
             )
             .decode()
-            .map_err(|_| BAD_DIMS)?;
+            .map_err(|_| bad_dims())?;
             let mut png = std::io::Cursor::new(Vec::new());
             im.write_to(&mut png, image::ImageFormat::Png)
-                .map_err(|_| BAD_DIMS)?;
+                .map_err(|_| bad_dims())?;
             return Ok((std::borrow::Cow::Owned(png.into_inner()), "png"));
         }
     };
@@ -3990,16 +4002,16 @@ fn store_image_in(
 ) -> Result<PathBuf, &'static str> {
     let ext = ext.to_ascii_lowercase();
     if !FORMATS.contains(&ext.as_str()) {
-        return Err(BAD_FORMAT);
+        return Err(bad_format());
     }
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(TOO_BIG);
+        return Err(too_big());
     }
     image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()
         .and_then(|r| r.into_dimensions().ok())
-        .ok_or(BAD_DIMS)?;
+        .ok_or_else(bad_dims)?;
     let id = uuid::Uuid::new_v4().to_string();
     let name: Option<String> = name
         .map(|n| {
@@ -4022,7 +4034,7 @@ fn store_image_in(
     };
     let _ = delu_doc::vfs::create_dir_all(assets);
     let path = assets.join(file);
-    delu_doc::vfs::write(&path, bytes).map_err(|_| BAD_DIMS)?;
+    delu_doc::vfs::write(&path, bytes).map_err(|_| bad_dims())?;
     Ok(path)
 }
 
@@ -4038,12 +4050,12 @@ pub(crate) fn image_block_from_file_in(assets: &Path, p: &Path) -> Result<Block,
         .unwrap_or_default()
         .to_ascii_lowercase();
     if !p.fs_is_file() || !FORMATS.contains(&ext.as_str()) {
-        return Err(BAD_FORMAT);
+        return Err(bad_format());
     }
     if delu_doc::vfs::metadata(p).map(|m| m.len()).unwrap_or(0) > MAX_BYTES {
-        return Err(TOO_BIG);
+        return Err(too_big());
     }
-    let bytes = delu_doc::vfs::read(p).map_err(|_| BAD_DIMS)?;
+    let bytes = delu_doc::vfs::read(p).map_err(|_| bad_dims())?;
     let b = image_block_named(assets, &bytes, &ext, p.file_stem().and_then(|s| s.to_str()))?;
     // The copy in the assets keeps the picture's change time, as a copy in the Finder does.
     if let (BlockKind::Image { src, .. }, Some((_, changed))) =
@@ -4232,9 +4244,8 @@ fn localize_blocks_in(assets: &Path, blocks: &mut Vec<Block>, root: Option<&Path
 #[cfg(test)]
 mod tests {
     use super::{
-        BAD_DIMS, BAD_FORMAT, TOO_BIG, cap, clipboard_image_data, decode, decode_png,
-        gif_frames_fit, local_file, local_image_path, localize_images_in, pasted_remote,
-        toast_title,
+        bad_dims, bad_format, cap, clipboard_image_data, decode, decode_png, gif_frames_fit,
+        local_file, local_image_path, localize_images_in, pasted_remote, toast_title, too_big,
     };
     use crate::model::{Block, BlockKind, RichText};
     use gpui::ImageFormat;
@@ -4242,11 +4253,11 @@ mod tests {
     #[test]
     fn image_error_toasts_are_english() {
         assert_eq!(
-            toast_title(BAD_FORMAT),
+            toast_title(bad_format()),
             "Supported image formats: JPEG, JPG, PNG, GIF, WebP and BMP"
         );
-        assert_eq!(toast_title(BAD_DIMS), "Could not read image dimensions");
-        assert_eq!(toast_title(TOO_BIG), "Images must be 20 MB or smaller");
+        assert_eq!(toast_title(bad_dims()), "Could not read image dimensions");
+        assert_eq!(toast_title(too_big()), "Images must be 20 MB or smaller");
         assert_eq!(toast_title("Link copied"), "Link copied");
     }
 
@@ -4930,7 +4941,7 @@ mod tests {
     #[test]
     fn clipboard_invalid_tiff_is_rejected() {
         let img = gpui::Image::from_bytes(ImageFormat::Tiff, b"broken tiff".to_vec());
-        assert_eq!(clipboard_image_data(&img).unwrap_err(), BAD_DIMS);
+        assert_eq!(clipboard_image_data(&img).unwrap_err(), bad_dims());
     }
 
     #[test]

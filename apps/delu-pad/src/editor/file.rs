@@ -1271,11 +1271,26 @@ impl Editor {
         widths.extend([tw::BUTTON, tw::SEPARATOR, tw::BUTTON]);
         let views: &[(&'static str, &'static str, &'static str, FileView)] = if preview.is_some() {
             &[
-                ("ftb-card", "view-card", "卡片视图", FileView::Card),
-                ("ftb-preview", "view-preview", "预览视图", FileView::Preview),
+                (
+                    "ftb-card",
+                    "view-card",
+                    crate::settings::tr("卡片视图", "Card view"),
+                    FileView::Card,
+                ),
+                (
+                    "ftb-preview",
+                    "view-preview",
+                    crate::settings::tr("预览视图", "Preview view"),
+                    FileView::Preview,
+                ),
             ]
         } else {
-            &[("ftb-card", "view-card", "卡片视图", FileView::Card)]
+            &[(
+                "ftb-card",
+                "view-card",
+                crate::settings::tr("卡片视图", "Card view"),
+                FileView::Card,
+            )]
         };
         for &(key, ic, tip, v) in views {
             let on = view == v || preview.is_none();
@@ -1350,16 +1365,26 @@ impl Editor {
             );
         let views: &[(&'static str, &'static str, &'static str, FileView)] = if preview {
             &[
-                ("fcard-card", "view-card", "卡片视图", FileView::Card),
+                (
+                    "fcard-card",
+                    "view-card",
+                    crate::settings::tr("卡片视图", "Card view"),
+                    FileView::Card,
+                ),
                 (
                     "fcard-preview",
                     "view-preview",
-                    "预览视图",
+                    crate::settings::tr("预览视图", "Preview view"),
                     FileView::Preview,
                 ),
             ]
         } else {
-            &[("fcard-card", "view-card", "卡片视图", FileView::Card)]
+            &[(
+                "fcard-card",
+                "view-card",
+                crate::settings::tr("卡片视图", "Card view"),
+                FileView::Card,
+            )]
         };
         for &(key, ic, tip, v) in views {
             bar = bar.child(

@@ -37,9 +37,9 @@ pub enum Col {
 impl Col {
     fn label(self) -> &'static str {
         match self {
-            Col::Modified => "修改时间",
-            Col::Created => "创建时间",
-            Col::Visited => "最近访问",
+            Col::Modified => crate::settings::tr("修改时间", "Date modified"),
+            Col::Created => crate::settings::tr("创建时间", "Date created"),
+            Col::Visited => crate::settings::tr("最近访问", "Recently visited"),
         }
     }
     /// The order this column sorts by.
@@ -1040,11 +1040,11 @@ impl PageSort {
     fn label(self) -> &'static str {
         match self {
             Self::Manual => crate::settings::tr("手动排序", "Manual order"),
-            Self::Visited => "最近访问时间",
-            Self::Modified => "最近修改时间",
-            Self::Created => "创建时间",
-            Self::Title => "标题",
-            Self::Kind => "类型",
+            Self::Visited => crate::settings::tr("最近访问时间", "Last visited"),
+            Self::Modified => crate::settings::tr("最近修改时间", "Last modified"),
+            Self::Created => crate::settings::tr("创建时间", "Date created"),
+            Self::Title => crate::settings::tr("标题", "Title"),
+            Self::Kind => crate::settings::tr("类型", "Kind"),
         }
     }
     /// The direction a column sorts by the first time it is picked.
@@ -1886,7 +1886,7 @@ impl Workspace {
             ))
             .child(weight3(title_cell()).pl(px(20.)).child(self.sort_head(
                 SharedString::from("page-col-title"),
-                "标题",
+                crate::settings::tr("标题", "Title"),
                 self.folder_page.sort == PageSort::Title,
                 Some(PageSort::Title),
                 cx,

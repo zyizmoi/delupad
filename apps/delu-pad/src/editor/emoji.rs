@@ -17,7 +17,18 @@ pub struct Emoji {
 }
 
 /// Picker sections after 最近, in this order (no flags).
-pub const CATEGORIES: [&str; 7] = ["表情符号", "动物", "食物", "活动", "地点", "物件", "符号"];
+pub fn categories() -> [&'static str; 7] {
+    use crate::settings::tr;
+    [
+        tr("表情符号", "Emoji"),
+        tr("动物", "Animals"),
+        tr("食物", "Food"),
+        tr("活动", "Activities"),
+        tr("地点", "Places"),
+        tr("物件", "Objects"),
+        tr("符号", "Symbols"),
+    ]
+}
 
 /// Emoji per row in the picker.
 pub const PER_LINE: usize = 11;
@@ -116,7 +127,7 @@ static DATA: LazyLock<Data> = LazyLock::new(|| {
             search: format!(",{}", parts.join(",")),
         });
     }
-    let mut ranges = vec![0..0; CATEGORIES.len()];
+    let mut ranges = vec![0..0; categories().len()];
     for (i, e) in all.iter().enumerate() {
         let r = &mut ranges[e.cat];
         if r.start == r.end {
