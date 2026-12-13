@@ -159,6 +159,12 @@ steps:
       scripts/test-beta-host.sh
       scripts/test-sccache-tmpdir.sh
 
+  # Off the build path like script-tests: the beta downloads Worker tests against a
+  # simulated bucket; no deploy and no account access (platforms/beta-host/worker).
+  - name: beta-worker-tests
+    description: the beta downloads Worker unit tests (platforms/beta-host/worker npm test; simulated R2 and Analytics Engine spy, no deploy)
+    run: 'cd platforms/beta-host/worker && npm ci && npm test'
+
   - name: android-ime-host
     description: the Android IME edit helpers' unit tests on the host (vendor/gpui android/ime_edit.rs via plain rustc, about 2 s; no NDK, no device), including the check that window.rs logs no note text
     run: 'scripts/test-android-ime.sh'

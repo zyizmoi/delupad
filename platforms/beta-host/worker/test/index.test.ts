@@ -388,4 +388,51 @@ describe("counting (spy dataset)", () => {
 			expect(point.indexes).toEqual([`releases/${VERSION}/${DMG_FILE}`]);
 		}
 	});
+
+	it("writes no point for HEAD, 304, 404, 405, 412 or 416", async () => {
+		const seeded = await env.BETA_BUCKET.head("install.sh");
+		if (!seeded) throw new Error("fixture install.sh must exist");
+		const cases: Array<[string, Request, number]> = [
+			["HEAD", new Request(`https://beta.example.com${DMG_PATH}`, { method: "HEAD" }), 200],
+			[
+				"304",
+				new Request("https://beta.example.com/install.sh", {
+					headers: { "if-none-match": seeded.httpEtag },
+				}),
+				304,
+			],
+			["404 unknown path", new Request("https://beta.example.com/secret.txt"), 404],
+			[
+				"404 missing object",
+				new Request(
+					`https://beta.example.com/releases/${VERSION}/delu-pad-${VERSION}+20990101T0000Z-macos-arm64-unsigned.dmg`,
+				),
+				404,
+			],
+			["405", new Request("https://beta.example.com/install.sh", { method: "POST" }), 405],
+			[
+				"412",
+				new Request("https://beta.example.com/install.sh", {
+					headers: { "if-match": '"no-such-etag"' },
+				}),
+				412,
+			],
+			[
+				"416",
+				new Request(`https://beta.example.com${DMG_PATH}`, {
+					headers: { range: "bytes=99999-" },
+				}),
+				416,
+			],
+		];
+		for (const [name, request, status] of cases) {
+			const { points, dataset } = spy();
+			const res = await serveBetaDownload(request, {
+				BETA_BUCKET: env.BETA_BUCKET,
+				DOWNLOADS: dataset,
+			});
+			expect(res.status, name).toBe(status);
+			expect(points, name).toHaveLength(0);
+		}
+	});
 });
