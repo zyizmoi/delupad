@@ -68,7 +68,7 @@ NOTES_MD="docs/releases/$VERSION.md"
 STAGE="target/release-feed/$VERSION"
 WORK="target/release-feed/$VERSION.work"
 
-for zip in "${MAC_ZIPS[@]}"; do
+for zip in "${MAC_ZIPS[@]}"; do  # nonempty-array (die above when none given)
   [ -f "$zip" ] || die "no such file: $zip"
   case $(basename "$zip") in
     "delu-pad-$VERSION+"*-macos-arm64*.zip | "delu-pad-$VERSION+"*-macos-x86_64*.zip) ;;
@@ -98,7 +98,7 @@ printf '  feed:     %s/appcast.xml (Sparkle) and %s/beta.json (shared manifest)\
 printf '  notes:    %s/notes/%s.html\n' "$ROOT" "$VERSION"
 printf '  mode:     %s\n' "$([ "$GO" = 1 ] && echo 'WRITE STAGING (local only; upload stays beta-upload.sh --go)' || echo 'DRY RUN (nothing is written or signed; pass --go to write the staging tree)')"
 SEEN_KEYS=""
-for zip in "${MAC_ZIPS[@]}"; do
+for zip in "${MAC_ZIPS[@]}"; do  # nonempty-array
   key=$(artifact_key "$(basename "$zip")")
   [ -n "$key" ] || die "cannot read the arch from $zip"
   case " $SEEN_KEYS " in *" $key "*) die "two zips for $key" ;; esac
@@ -146,7 +146,7 @@ PY
 # pinned 2.11.0-beta.2 generate_appcast left enclosures unsigned from a key file,
 # while sign_update signed and verified cleanly, and Sparkle's publishing guide
 # documents manual signing as a supported path.
-for zip in "${MAC_ZIPS[@]}"; do
+for zip in "${MAC_ZIPS[@]}"; do  # nonempty-array
   cp "$zip" "$WORK/"
   cp "$STAGE/notes/$VERSION.html" "$WORK/$(basename "$zip" .zip).html"
 done
@@ -198,7 +198,7 @@ path.write_text(xml, encoding="utf-8")
 print("appcast: notes link, full version and enclosure signatures applied")
 PY
 cp "$WORK/appcast.xml" "$STAGE/appcast.xml"
-for zip in "${MAC_ZIPS[@]}"; do
+for zip in "${MAC_ZIPS[@]}"; do  # nonempty-array
   cp "$zip" "$STAGE/releases/$VERSION/"
 done
 # Delta files, when generate_appcast made any, ship beside their archives.
