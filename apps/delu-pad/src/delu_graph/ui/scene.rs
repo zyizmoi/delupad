@@ -1791,10 +1791,12 @@ impl Scene {
             let disc_r = (dn.r * 0.55).clamp(2.2, 5.);
             let center = dn.p;
             let mut drawn_here = 0usize;
-            for (slot, &ix) in order.iter().take(shown).enumerate() {
+            for &ix in order.iter().take(shown) {
                 let idea = &sn.ideas[ix];
+                // Reading order clockwise from the top, by idea index (review S6-2):
+                // priority chooses WHICH discs draw, never where they sit.
                 let ang = -std::f32::consts::FRAC_PI_2
-                    + (slot as f32) * std::f32::consts::TAU / total.max(1) as f32;
+                    + (ix as f32) * std::f32::consts::TAU / total.max(1) as f32;
                 let wp = [
                     self.pos(note_ix as usize)[0] + ring_r * ang.cos() / p.cam.zoom.max(0.001),
                     self.pos(note_ix as usize)[1] + ring_r * ang.sin() / p.cam.zoom.max(0.001),
@@ -3707,7 +3709,7 @@ mod tests {
 
     #[test]
     fn expanded_note_draws_its_ring_within_caps_and_a_chip() {
-        let (s, _idea_ids) = idea_scene();
+        let (s, idea_ids) = idea_scene();
         let mut p = params(1.0);
         p.selected = Some(0);
         p.ideas = Some(idea_params(None, 96));
@@ -3723,6 +3725,29 @@ mod tests {
             "chip counts the rest: {:?}",
             f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
         );
+        // Reading-order angles (review S6-2): with the 4th idea selected it draws
+        // first by priority but sits at its reading position (216 degrees round
+        // from the top: lower-left), not in the first slot.
+        let mut p = params(2.0);
+        p.selected = Some(0);
+        p.ideas = Some(idea_params(Some(idea_ids[3].clone()), 2));
+        let f = s.frame(&p);
+        let d3 = f
+            .ideas
+            .iter()
+            .find(|i| i.id == idea_ids[3])
+            .expect("selected idea drawn");
+        assert!(
+            d3.p[0] < 500. && d3.p[1] > 350.,
+            "idea 3 sits at its reading angle (lower-left): {:?}",
+            d3.p
+        );
+        let d0 = f
+            .ideas
+            .iter()
+            .find(|i| i.id == idea_ids[0])
+            .expect("first idea drawn");
+        assert!(d0.p[1] < 350., "idea 0 sits at the top: {:?}", d0.p);
         let mut p = params(2.0);
         p.selected = Some(0);
         assert!(
