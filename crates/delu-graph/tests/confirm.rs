@@ -37,6 +37,8 @@ fn req(ty: EdgeType, a: &NoteKey, b: &NoteKey, from: &NoteKey, eid: &str) -> Con
         b: b.clone(),
         from_note: from.clone(),
         eid: eid.into(),
+        a_idea: None,
+        b_idea: None,
         now: 10,
     }
 }

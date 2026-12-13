@@ -141,6 +141,62 @@ impl fmt::Display for EdgeId {
     }
 }
 
+/// The durable name of one idea inside a note. Derived deterministically from the note key,
+/// the idea's normalised-text hash and its occurrence among same-hash ideas, so every device
+/// extracting the same note text mints the same id (`docs/plans/graph-idea-nodes.md` 3.1).
+///
+/// ```
+/// use delu_graph::{IdeaId, NoteKey};
+/// let key = NoteKey::new("Essays/Parking.md")?;
+/// let a = IdeaId::derive(&key, 42, 0);
+/// assert_eq!(a, IdeaId::derive(&key, 42, 0));
+/// assert_ne!(a, IdeaId::derive(&key, 42, 1));
+/// assert_ne!(a, IdeaId::derive(&key, 43, 0));
+/// # Ok::<(), delu_graph::GraphError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct IdeaId(String);
+
+impl IdeaId {
+    /// Derives the id for an idea with this text hash, the `occurrence`-th idea in its note
+    /// with that hash (0 for the first).
+    #[must_use]
+    pub fn derive(note: &NoteKey, text_hash: u64, occurrence: u32) -> Self {
+        let mut h = Sha256::new();
+        h.update(b"idea1");
+        h.update([0]);
+        h.update(note.as_str().as_bytes());
+        h.update([0]);
+        h.update(text_hash.to_be_bytes());
+        h.update(occurrence.to_be_bytes());
+        let digest = h.finalize();
+        let mut out = String::with_capacity(26);
+        for byte in digest.iter().take(13) {
+            let _ = write!(out, "{byte:02x}");
+        }
+        Self(out)
+    }
+
+    /// Wraps an id read from a log.
+    #[must_use]
+    pub fn from_log(s: impl Into<String>) -> Self {
+        Self(s.into())
+    }
+
+    /// The id as a string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for IdeaId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// An area (cluster) of notes, numbered from 0 by size, largest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

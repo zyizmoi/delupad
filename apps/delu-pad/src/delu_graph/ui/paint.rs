@@ -50,11 +50,12 @@ thread_local! {
     pub(crate) static LINE_PATHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn family(mono: bool) -> &'static str {
-    if mono {
-        theme::MONO_FONT
-    } else {
-        theme::UI_FONT
+/// 0 = UI sans, 1 = mono, 2 = serif (the writer's words).
+fn family_named(kind: u8) -> &'static str {
+    match kind {
+        1 => theme::MONO_FONT,
+        2 => theme::PROSE_FONT,
+        _ => theme::UI_FONT,
     }
 }
 
@@ -67,10 +68,36 @@ pub(crate) fn shape(
     color: Hsla,
     window: &mut Window,
 ) -> ShapedLine {
+    shape_inner(text, size, weight, u8::from(mono), color, window)
+}
+
+/// Shapes a line in family `kind` (0 sans, 1 mono, 2 serif).
+pub(crate) fn shape_kind(
+    text: &str,
+    size: f32,
+    weight: f32,
+    kind: u8,
+    color: Hsla,
+    window: &mut Window,
+) -> ShapedLine {
+    shape_inner(text, size, weight, kind, color, window)
+}
+
+fn shape_inner(
+    text: &str,
+    size: f32,
+    weight: f32,
+    kind: u8,
+    color: Hsla,
+    window: &mut Window,
+) -> ShapedLine {
     let key = (
         text.to_owned(),
         (size * 10.) as u32,
-        (weight / 50.) as u8 | if mono { 0x80 } else { 0 } | (u8::from(theme::dark()) << 6),
+        (weight / 50.) as u8
+            | if kind == 1 { 0x80 } else { 0 }
+            | if kind == 2 { 0x20 } else { 0 }
+            | (u8::from(theme::dark()) << 6),
         [
             color.h.to_bits(),
             color.s.to_bits(),
@@ -82,7 +109,7 @@ pub(crate) fn shape(
     if let Some(l) = hit {
         return l;
     }
-    let mut f = font(family(mono));
+    let mut f = font(family_named(kind));
     f.weight = FontWeight(weight);
     let run = TextRun {
         len: text.len(),
@@ -123,6 +150,40 @@ pub(crate) fn text(
     halo: bool,
 ) {
     let line = shape(s, size, weight, mono, color, window);
+    let w = f32::from(line.width);
+    let lh = size * 1.25;
+    let x = if centre { p[0] - w / 2. } else { p[0] };
+    if halo {
+        let b = Bounds::new(
+            pt([x - 2., p[1] - lh / 2. - 1.], o),
+            gpui::size(px(w + 4.), px(lh + 2.)),
+        );
+        window.paint_quad(fill(b, tok(Token::Paper)).corner_radii(px(3.)));
+    }
+    let _ = line.paint(
+        pt([x, p[1] - lh / 2.], o),
+        px(lh),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
+}
+/// [`text`] in the serif face: the writer's own words (idea labels, slice 6).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn text_serif(
+    window: &mut Window,
+    cx: &mut App,
+    o: Point<Pixels>,
+    p: [f32; 2],
+    s: &str,
+    size: f32,
+    weight: f32,
+    color: Hsla,
+    centre: bool,
+    halo: bool,
+) {
+    let line = shape_kind(s, size, weight, 2, color, window);
     let w = f32::from(line.width);
     let lh = size * 1.25;
     let x = if centre { p[0] - w / 2. } else { p[0] };
@@ -587,6 +648,58 @@ pub(crate) fn paint_frame_cached(
         );
         stats.quads += 1;
     }
+    // Idea rings (slice 6): lines behind the discs, then the discs in the mockup's
+    // treatments (paper + ink-3, pear when selected, ink on a path, hollow when loose).
+    for e in &f.idea_edges {
+        let solid = stroke_of(e.style, e.proposed, e.count);
+        if let Some(path) = line_path(&[e], o, &solid, 0.) {
+            window.paint_path(path, solid.color);
+            stats.paths += 1;
+        }
+    }
+    for idea in &f.ideas {
+        if f.card
+            .as_ref()
+            .is_some_and(|c| c.idea.as_ref().is_some_and(|(id, _)| id == &idea.id))
+        {
+            continue;
+        }
+        let b = Bounds::new(
+            pt([idea.p[0] - idea.r, idea.p[1] - idea.r], o),
+            size(px(2. * idea.r), px(2. * idea.r)),
+        );
+        let q = match idea.style {
+            super::scene::IdeaStyle::Selected => quad(
+                b,
+                px(idea.r),
+                tok(Token::Hl),
+                px(1.5),
+                tok(Token::HlEdge),
+                BorderStyle::Solid,
+            ),
+            super::scene::IdeaStyle::OnPath => fill(b, tok(Token::Ink)),
+            super::scene::IdeaStyle::Loose => quad(
+                b,
+                px(idea.r),
+                tok(Token::Paper),
+                px(1.),
+                tok(Token::Rule3),
+                BorderStyle::Solid,
+            ),
+            super::scene::IdeaStyle::Normal => quad(
+                b,
+                px(idea.r),
+                tok(Token::Paper),
+                px(1.),
+                tok(Token::Ink3),
+                BorderStyle::Solid,
+            ),
+        };
+        window.with_element_opacity(Some(idea.alpha), |window| {
+            window.paint_quad(q.corner_radii(px(idea.r)));
+        });
+        stats.quads += 1;
+    }
     // The zoom card's surface (slice 3): the target note's dot, opened. Its text
     // is painted by the canvas, which owns the shaped lines; the surface itself
     // needs no shaping. Lines to the target ran behind it above.
@@ -821,6 +934,18 @@ pub(crate) fn paint_frame_cached(
                 400.,
                 false,
                 tok(Token::Ink3),
+                false,
+                true,
+            ),
+            LabelStyle::Idea => text_serif(
+                window,
+                cx,
+                o,
+                l.p,
+                &l.text,
+                12.,
+                400.,
+                tok(Token::Ink2),
                 false,
                 true,
             ),

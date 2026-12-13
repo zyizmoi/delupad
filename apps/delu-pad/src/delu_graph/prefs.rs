@@ -36,6 +36,10 @@ pub struct GraphPrefs {
     /// default; old saved prefs without the key take this default (`#[serde(default)]` on
     /// the struct fills missing fields from `Default`).
     pub excerpts: bool,
+    /// Idea discs inside expanded notes in the Graph (graph-idea-nodes slice 6). On by
+    /// default; off draws today's graph exactly. Old saved prefs without the key take
+    /// this default (`#[serde(default)]` on the struct).
+    pub idea_nodes: bool,
 }
 
 impl Default for GraphPrefs {
@@ -50,6 +54,7 @@ impl Default for GraphPrefs {
             ai_relations: false,
             checks_per_hour: delu_graph::DEFAULT_HOURLY_CAP as u8,
             onboarded: false,
+            idea_nodes: true,
             excerpts: true,
         }
     }

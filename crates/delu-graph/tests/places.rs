@@ -30,6 +30,8 @@ fn log() -> Vec<RelationEvent> {
             ty: EdgeType::Supports,
             a: k("a.md"),
             b: k("b.md"),
+            a_idea: None,
+            b_idea: None,
             wrote: Wrote {
                 note: k("a.md"),
                 key: "supports".into(),
@@ -44,6 +46,8 @@ fn log() -> Vec<RelationEvent> {
             ty: EdgeType::SimilarTo,
             a: k("c.md"),
             b: k("a.md"),
+            a_idea: None,
+            b_idea: None,
             basis: String::new(),
             by: Actor::User,
             at: 2,

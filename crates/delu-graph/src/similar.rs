@@ -6,11 +6,10 @@
 //! close to everything), and an edge is kept only when the two notes are in each other's nearest
 //! neighbours, the corrected score is positive, the raw cosine is high enough, and neither note
 //! already has its maximum number of similar edges.
-
 use crate::vectors::{Int8Matrix, as_cached, dot_f32, quantise, quantise_into, unit};
 use crate::{
-    Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, ParsedNote, Similarity,
-    Weight,
+    Edge, EdgeId, EdgeType, Evidence, GraphData, IdeaId, NodeId, NoteKey, Origin, ParsedNote,
+    Similarity, Weight,
 };
 use delu_annot::Anchor;
 use delu_embed::Embedder;
@@ -76,6 +75,19 @@ pub struct EmbeddedBlock {
     pub scale: f32,
 }
 
+/// One idea of a note as a vector: the idea-level row beside the block rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbeddedIdea {
+    /// Hash of the idea's normalised plain text.
+    pub hash: u64,
+    /// Byte range of the idea in the note text.
+    pub bytes: Range<usize>,
+    /// Quantised unit vector.
+    pub row: Vec<i8>,
+    /// Scale of the quantised vector.
+    pub scale: f32,
+}
+
 /// A note's vectors.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddedNote {
@@ -87,6 +99,8 @@ pub struct EmbeddedNote {
     pub vector: Vec<f32>,
     /// The blocks.
     pub blocks: Vec<EmbeddedBlock>,
+    /// The ideas.
+    pub ideas: Vec<EmbeddedIdea>,
 }
 
 /// Embeds the prose blocks of every note. A note whose text hash matches one in `reuse` is not
@@ -137,9 +151,37 @@ pub fn embed_notes(
                     scale,
                 });
             }
-            // As the cache will give it back (int8 and a scale), so a first read and a read from the cache agree.
-            let vector = if unit(&mut sum) {
-                as_cached(&sum)
+            let mut idea_sum = vec![0.0_f32; dim];
+            let mut ideas = Vec::new();
+            for draft in &p.ideas {
+                if draft.text.trim().is_empty() {
+                    continue;
+                }
+                let mut v = embedder.embed(&draft.text);
+                if v.len() != dim || !unit(&mut v) {
+                    continue;
+                }
+                for (s, x) in idea_sum.iter_mut().zip(&v) {
+                    *s += x;
+                }
+                let (row, scale) = quantise(&v);
+                ideas.push(EmbeddedIdea {
+                    hash: draft.hash,
+                    bytes: draft.bytes.clone(),
+                    row,
+                    scale,
+                });
+            }
+            // The note vector is the mean of its idea vectors when it has ideas (spec 4.5),
+            // else of its block vectors. As the cache will give it back (int8 and a scale),
+            // so a first read and a read from the cache agree.
+            let picked = if ideas.is_empty() {
+                &mut sum
+            } else {
+                &mut idea_sum
+            };
+            let vector = if unit(picked) {
+                as_cached(picked)
             } else {
                 Vec::new()
             };
@@ -148,9 +190,404 @@ pub fn embed_notes(
                 hash: p.hash,
                 vector,
                 blocks,
+                ideas,
             }
         })
         .collect()
+}
+
+/// One idea row's kept metadata (no text, no f32 vector: the int8 matrix holds the row).
+struct IdeaMeta {
+    note: usize,
+    inode: NodeId,
+    id: IdeaId,
+    hash: u64,
+    bytes: Range<u32>,
+}
+
+/// Candidates kept per idea row while scoring (review B2: bounded, not every pair).
+const IDEA_CANDIDATES: usize = 12;
+
+/// Builds idea-level `SimilarTo` edges in slices (graph-idea-nodes 4.5, review B2):
+/// rows are scored on their int8 vectors against gated rows only (the same note and
+/// note-neighbour notes), keeping a bounded top candidate list per row; evidence is
+/// built only for kept pairs at [`finish`](Self::finish). Step it like
+/// [`SimilarityBuilder`], bounded work per call — nothing runs to completion in one
+/// web frame.
+pub struct IdeaSimilarityBuilder {
+    matrix: Int8Matrix,
+    meta: Vec<IdeaMeta>,
+    rows_by_note: Vec<Vec<usize>>,
+    gate: Vec<Vec<usize>>,
+    cand: Vec<Vec<(u32, f32)>>,
+    cursor: usize,
+    min_cosine: f32,
+    keys: Vec<NoteKey>,
+    touching: Option<std::collections::HashSet<usize>>,
+    r: Vec<f32>,
+    known_r: std::collections::HashMap<IdeaId, f32>,
+}
+
+impl IdeaSimilarityBuilder {
+    /// Prepares the rows from `embedded` against the idea nodes `data` holds, gated by
+    /// `index`'s note neighbour lists. Notes in ignored folders are left out.
+    #[must_use]
+    pub fn new(
+        data: &GraphData,
+        embedded: &[EmbeddedNote],
+        index: &SimilarityIndex,
+        cfg: &SimilarConfig,
+        known_r: std::collections::HashMap<IdeaId, f32>,
+    ) -> Self {
+        let ignored = |key: &NoteKey| cfg.ignore_folders.iter().any(|f| key.path().is_within(f));
+        let dim = embedded
+            .iter()
+            .flat_map(|e| e.ideas.iter())
+            .map(|i| i.row.len())
+            .next()
+            .unwrap_or(0);
+        let mut matrix = Int8Matrix::new(dim);
+        let mut meta: Vec<IdeaMeta> = Vec::new();
+        let mut rows_by_note: Vec<Vec<usize>> = Vec::with_capacity(embedded.len());
+        for (ni, emb) in embedded.iter().enumerate() {
+            let mut mine = Vec::new();
+            if !ignored(&emb.key)
+                && let Some(note_node) = data.note_id(&emb.key)
+            {
+                for idea in &emb.ideas {
+                    let Ok(bs) = u32::try_from(idea.bytes.start) else {
+                        continue;
+                    };
+                    let Ok(be) = u32::try_from(idea.bytes.end) else {
+                        continue;
+                    };
+                    let Some((inode, node)) = data
+                        .ideas_of(note_node)
+                        .find(|(_, i)| i.bytes == (bs..be) && i.hash == idea.hash)
+                    else {
+                        continue;
+                    };
+                    mine.push(meta.len());
+                    matrix.push_raw(&idea.row, idea.scale);
+                    meta.push(IdeaMeta {
+                        note: ni,
+                        inode,
+                        id: node.id.clone(),
+                        hash: idea.hash,
+                        bytes: bs..be,
+                    });
+                }
+            }
+            rows_by_note.push(mine);
+        }
+        let key_to_idx: HashMap<&NoteKey, usize> = embedded
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (&e.key, i))
+            .collect();
+        let included: std::collections::HashSet<usize> = rows_by_note
+            .iter()
+            .enumerate()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(i, _)| i)
+            .collect();
+        let mut gate: Vec<Vec<usize>> = Vec::with_capacity(embedded.len());
+        for (ni, emb) in embedded.iter().enumerate() {
+            let mut gated: Vec<usize> = vec![ni];
+            if let Some(note_node) = data.note_id(&emb.key) {
+                for (other, _) in index.neighbours(note_node) {
+                    if let Some(onode) = data.note(other)
+                        && let Some(&oi) = key_to_idx.get(&onode.key)
+                        && oi != ni
+                    {
+                        gated.push(oi);
+                    }
+                }
+            }
+            gated.retain(|g| included.contains(g));
+            gated.sort_unstable();
+            gated.dedup();
+            gate.push(gated);
+        }
+        let cand = vec![Vec::new(); meta.len()];
+        let r = vec![0.0; meta.len()];
+        Self {
+            matrix,
+            meta,
+            rows_by_note,
+            gate,
+            cand,
+            cursor: 0,
+            min_cosine: cfg.min_cosine,
+            keys: embedded.iter().map(|e| e.key.clone()).collect(),
+            touching: None,
+            r,
+            known_r,
+        }
+    }
+
+    /// Keeps only pairs touching one of these embedded-note indexes (an incremental
+    /// update: pairs between two unedited neighbours keep the edges they already have,
+    /// exactly as a full build left them — review M3).
+    #[must_use]
+    pub fn only_pairs_touching(mut self, notes: &[usize]) -> Self {
+        self.touching = Some(notes.iter().copied().collect());
+        self
+    }
+
+    /// The scored hubness `r` per idea id, to carry into the next build/update.
+    #[must_use]
+    pub fn r_by_idea(&self) -> HashMap<IdeaId, f32> {
+        self.meta
+            .iter()
+            .zip(&self.r)
+            .map(|(m, r)| (m.id.clone(), *r))
+            .collect()
+    }
+
+    /// Scores the candidates of the next `rows` idea rows. Call again until Done,
+    /// then [`finish`](Self::finish).
+    pub fn step(&mut self, rows: usize) -> Progress {
+        let total = self.meta.len();
+        let mut done = self.cursor;
+        let mut work = 0usize;
+        while done < total && work < rows {
+            if self.matrix.has(done) {
+                let note = self.meta[done].note;
+                let mut scored: Vec<(u32, f32)> = Vec::new();
+                let mut all: Vec<f32> = Vec::new();
+                for &g in &self.gate[note] {
+                    for &j in &self.rows_by_note[g] {
+                        if j == done {
+                            continue;
+                        }
+                        let c = self.matrix.cos(done, j);
+                        all.push(c);
+                        if c >= self.min_cosine {
+                            scored.push((u32::try_from(j).unwrap_or(u32::MAX), c));
+                        }
+                    }
+                }
+                // Hubness r_i: mean cosine to the ten nearest gated candidates (all of
+                // them, not only those above the cosine floor — otherwise a row whose
+                // only candidate passes would correct to zero and never edge).
+                {
+                    let mut top: Vec<f32> = all;
+                    top.sort_by(|x, y| y.total_cmp(x));
+                    let take = top.len().min(10);
+                    let mean = if take == 0 {
+                        0.0
+                    } else {
+                        top[..take].iter().sum::<f32>() / take as f32
+                    };
+                    if let Some(slot) = self.r.get_mut(done) {
+                        *slot = mean;
+                    }
+                    if let Some(known) =
+                        self.known_r.get(&self.meta[done].id).copied().filter(|_| {
+                            self.touching
+                                .as_ref()
+                                .is_some_and(|t| !t.contains(&self.meta[done].note))
+                        })
+                        && let Some(slot) = self.r.get_mut(done)
+                    {
+                        *slot = known;
+                    }
+                }
+                scored.sort_by(|x, y| {
+                    y.1.total_cmp(&x.1)
+                        .then_with(|| self.meta[x.0 as usize].id.cmp(&self.meta[y.0 as usize].id))
+                });
+                scored.truncate(IDEA_CANDIDATES);
+                if let Some(slot) = self.cand.get_mut(done) {
+                    *slot = scored;
+                }
+                work += 1;
+            }
+            done += 1;
+        }
+        self.cursor = done;
+        if done >= total {
+            Progress::Done
+        } else {
+            Progress::More { done, total }
+        }
+    }
+
+    /// Runs every remaining step, then adds the edges.
+    pub fn run(
+        mut self,
+        data: &mut GraphData,
+        text_of: &dyn Fn(&NoteKey) -> Option<String>,
+        now: i64,
+    ) -> usize {
+        while self.step(256) != Progress::Done {}
+        self.finish(data, text_of, now)
+    }
+
+    /// Picks the kept pairs (mutual best by corrected score, positive correction, a
+    /// place in each idea's top three), builds their evidence, adds the edges (and the
+    /// note-level rollup evidence), and returns how many idea edges were added.
+    pub fn finish(
+        self,
+        data: &mut GraphData,
+        text_of: &dyn Fn(&NoteKey) -> Option<String>,
+        now: i64,
+    ) -> usize {
+        use std::collections::{BTreeMap, BTreeSet};
+        // Hubness r was scored per row in `step` over all gated candidates.
+        let r = &self.r;
+        let corrected = |a: usize, b: usize, c: f32| 2.0 * c - r[a] - r[b];
+        let mut best: Vec<Option<usize>> = vec![None; self.meta.len()];
+        let mut top3: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); self.meta.len()];
+        for (i, l) in self.cand.iter().enumerate() {
+            let mut ranked: Vec<(usize, f32, f32)> = l
+                .iter()
+                .map(|&(j, c)| {
+                    let j = j as usize;
+                    (j, c, corrected(i, j, c))
+                })
+                .filter(|&(_, c, corr)| c >= self.min_cosine && corr > 0.0)
+                .collect();
+            ranked.sort_by(|x, y| {
+                y.2.total_cmp(&x.2)
+                    .then_with(|| self.meta[x.0].id.cmp(&self.meta[y.0].id))
+            });
+            if let Some(&(j, _, _)) = ranked.first() {
+                best[i] = Some(j);
+            }
+            top3[i] = ranked.iter().take(3).map(|&(j, _, _)| j).collect();
+        }
+        let mut kept: Vec<(usize, usize, f32, f32)> = Vec::new();
+        for (a, l) in self.cand.iter().enumerate() {
+            for &(bj, c) in l {
+                let b = bj as usize;
+                if a >= b || best[a] != Some(b) || best[b] != Some(a) {
+                    continue;
+                }
+                if !top3[a].contains(&b) || !top3[b].contains(&a) {
+                    continue;
+                }
+                let corr = corrected(a, b, c);
+                let touching_ok = self.touching.as_ref().is_none_or(|t| {
+                    t.contains(&self.meta[a].note) || t.contains(&self.meta[b].note)
+                });
+                if c >= self.min_cosine && corr > 0.0 && touching_ok {
+                    kept.push((a, b, c, corr));
+                }
+            }
+        }
+        kept.sort_by(|x, y| {
+            let (x1, x2) = (self.meta[x.0].id.as_str(), self.meta[x.1].id.as_str());
+            let (y1, y2) = (self.meta[y.0].id.as_str(), self.meta[y.1].id.as_str());
+            let (xlo, xhi) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
+            let (ylo, yhi) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
+            xlo.cmp(ylo).then(xhi.cmp(yhi))
+        });
+        // Evidence only for kept pairs, each note parsed once.
+        let mut parsed: HashMap<NoteKey, Option<(String, delu_md::Document)>> = HashMap::new();
+        let evidence_of = |row: usize,
+                           parsed: &mut HashMap<NoteKey, Option<(String, delu_md::Document)>>|
+         -> Option<Evidence> {
+            let m = &self.meta[row];
+            let key = &self.keys[m.note];
+            let entry = parsed.entry(key.clone()).or_insert_with(|| {
+                text_of(key).map(|t| {
+                    let doc = delu_md::parse(&t);
+                    (t, doc)
+                })
+            });
+            let (text, doc) = entry.as_ref()?;
+            let cs = text
+                .get(..m.bytes.start as usize)
+                .map_or(0, |t| t.chars().count());
+            let ce = cs
+                + text
+                    .get(m.bytes.start as usize..m.bytes.end as usize)
+                    .map_or(0, |t| t.chars().count());
+            let block = doc
+                .block_at(m.bytes.start as usize)
+                .and_then(|b| u32::try_from(b).ok())
+                .unwrap_or(0);
+            Some(Evidence {
+                note: key.clone(),
+                block,
+                anchor: Anchor::from_range(text, cs, ce),
+                cut: false,
+            })
+        };
+        let mut added = 0usize;
+        let mut rollup: BTreeMap<(NoteKey, NoteKey), (f32, Evidence, Evidence)> = BTreeMap::new();
+        for (a, b, c, corr) in kept {
+            let (Some(ea), Some(eb)) = (evidence_of(a, &mut parsed), evidence_of(b, &mut parsed))
+            else {
+                continue;
+            };
+            let (ka, kb) = (
+                self.keys[self.meta[a].note].as_str().to_owned(),
+                self.keys[self.meta[b].note].as_str().to_owned(),
+            );
+            let (ia, ib) = (self.meta[a].id.as_str(), self.meta[b].id.as_str());
+            let pair_key = if ia <= ib {
+                format!("{ia}:{ib}")
+            } else {
+                format!("{ib}:{ia}")
+            };
+            let mut e = Edge::new(
+                EdgeType::SimilarTo,
+                self.meta[a].inode,
+                self.meta[b].inode,
+                Origin::Computed,
+                EdgeId::derive(EdgeType::SimilarTo, &ka, &kb, &pair_key),
+            );
+            e.weight = Weight::new(c.clamp(0.0, 1.0));
+            e.similarity = Some(Similarity {
+                cosine: c,
+                csls: corr,
+                mutual: true,
+            });
+            e.basis = format!("{:016x}{:016x}", self.meta[a].hash, self.meta[b].hash);
+            e.at = now;
+            e.evidence = vec![ea.clone(), eb.clone()];
+            added += usize::from(data.add_edge(e));
+            if self.meta[a].note != self.meta[b].note {
+                let (nka, nkb) = (
+                    self.keys[self.meta[a].note].clone(),
+                    self.keys[self.meta[b].note].clone(),
+                );
+                let key = (nka.clone().min(nkb.clone()), nkb.max(nka));
+                let entry = rollup
+                    .entry(key)
+                    .or_insert_with(|| (c, ea.clone(), eb.clone()));
+                if c > entry.0 {
+                    *entry = (c, ea, eb);
+                }
+            }
+        }
+        for ((ka, kb), (_, ea, eb)) in rollup {
+            let id = EdgeId::derive(EdgeType::SimilarTo, ka.as_str(), kb.as_str(), "");
+            if let Some(e) = data.edge_mut(&id)
+                && e.evidence.is_empty()
+            {
+                e.evidence = vec![ea, eb];
+            }
+        }
+        added
+    }
+}
+
+/// Adds idea-level `SimilarTo` edges in one call (see [`IdeaSimilarityBuilder`] for the
+/// sliced form): gated by the note neighbour lists in `index`, mutual best by corrected
+/// score, raw cosine and top-three caps, note rollup evidence. Returns how many were added.
+pub fn add_idea_similar_edges(
+    data: &mut GraphData,
+    embedded: &[EmbeddedNote],
+    index: &SimilarityIndex,
+    cfg: &SimilarConfig,
+    text_of: &dyn Fn(&NoteKey) -> Option<String>,
+    now: i64,
+) -> usize {
+    IdeaSimilarityBuilder::new(data, embedded, index, cfg, HashMap::new()).run(data, text_of, now)
 }
 
 /// The centring that removes the shared direction of a vault's note vectors.

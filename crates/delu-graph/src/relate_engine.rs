@@ -65,19 +65,22 @@ impl RelateEngine {
             .nodes()
             .iter()
             .enumerate()
-            .map(|(i, n)| {
+            .filter_map(|(i, n)| {
                 let (label, name) = match &n.data {
                     NodeData::Note(x) => ("Note", x.key.as_str().to_owned()),
                     NodeData::Tag(t) => ("Tag", t.clone()),
                     NodeData::Source(s) => ("Source", s.key.clone()),
+                    // Ideas are skipped at load in v1 (graph-idea-nodes 5.4): the relate
+                    // engine loads note nodes only.
+                    NodeData::Idea(_) => return None,
                 };
                 let title = n.note().map_or_else(|| name.clone(), |x| x.title.clone());
-                map([
+                Some(map([
                     ("id", Value::Int(i64::try_from(i).unwrap_or(0))),
                     ("label", Value::String(label.into())),
                     ("name", Value::String(name.into())),
                     ("title", Value::String(title.into())),
-                ])
+                ]))
             })
             .collect();
         me.run(
@@ -200,6 +203,25 @@ impl GraphEngine for RelateEngine {
             as_of: true,
         }
     }
+    fn idea_range_check(
+        &self,
+        note: &NoteKey,
+        start: usize,
+        end: usize,
+        text: &str,
+    ) -> crate::IdeaCheck {
+        self.inner.idea_range_check(note, start, end, text)
+    }
+
+    fn idea_decision(
+        &self,
+        edge: &EdgeId,
+        a: Option<&crate::IdeaId>,
+        b: Option<&crate::IdeaId>,
+    ) -> Option<crate::Decision> {
+        self.inner.idea_decision(edge, a, b)
+    }
+
     fn stats(&self) -> GraphStats {
         self.inner.stats()
     }

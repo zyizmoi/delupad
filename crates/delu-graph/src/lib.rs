@@ -51,6 +51,7 @@ mod error;
 mod excerpt;
 mod extract;
 mod graph;
+mod ideas;
 mod ids;
 mod label;
 mod layout;
@@ -77,8 +78,8 @@ pub use cache::{CACHE_FORMAT, GraphCache, Manifest};
 pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
 pub use engine::{
     AreaView, Capabilities, CypherResult, CypherValue, Direction, EdgeView, Endpoint, GraphEngine,
-    GraphStats, HistoryEntry, HistoryQuery, Hop, NeighbourQuery, NoteView, Path, PathQuery,
-    PathStep, QuoteView, SimilarHit, Tension, TensionQuery,
+    GraphStats, HistoryEntry, HistoryQuery, Hop, IdeaCheck, NeighbourQuery, NoteView, Path,
+    PathQuery, PathStep, QuoteView, SimilarHit, Tension, TensionQuery,
 };
 pub use error::GraphError;
 pub use excerpt::{EXCERPT_CHARS, excerpt};
@@ -86,19 +87,24 @@ pub use excerpt::{EXCERPT_CHARS, excerpt};
 pub(crate) use extract::extract_find;
 pub use extract::{
     ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
-    content_hash, ingest,
+    content_hash, ingest, ingest_with_previous,
 };
 pub use graph::GraphData;
-pub use ids::{AreaId, EdgeId, MAX_REASON_CHARS, NodeId, NoteKey, Reason, Weight};
+pub use ideas::{
+    IdeaDraft, IdeaMatchReport, extract_ideas, finish_drafts, idea_label, idea_ref, match_idea_ids,
+    plain_text, text_hash, u32_range,
+};
+pub use ids::{AreaId, EdgeId, IdeaId, MAX_REASON_CHARS, NodeId, NoteKey, Reason, Weight};
 pub use label::{c_tf_idf, hub_note, hub_of, shared_keywords, term_counts, words_grounded_in};
 pub use layout::{
-    Layout, LayoutConfig, LayoutInput, LayoutPlan, Point, Power, Progress as LayoutProgress,
-    compass_layout, decode_positions, encode_positions, pack_areas, plan_layout, saved_fit_areas,
+    Layout, LayoutConfig, LayoutData, LayoutInput, LayoutPlan, Point, Power,
+    Progress as LayoutProgress, compass_layout, decode_positions, encode_positions,
+    layout_data_for, pack_areas, plan_layout, saved_fit_areas,
 };
 pub use leiden::{LeidenConfig, Partition, WeightedGraph, leiden};
 pub use model::{
-    Compass, Edge, EdgeType, Evidence, Node, NodeData, NoteNode, Origin, RelationKeys, Similarity,
-    SourceKind, SourceRef, Status,
+    Compass, Edge, EdgeType, Evidence, IdeaNode, IdeaRef, Node, NodeData, NoteNode, Origin,
+    RelationKeys, Similarity, SourceKind, SourceRef, Status,
 };
 pub use petgraph_engine::{EngineParts, PetGraphEngine};
 pub use places::{PLACES_PATH, PlaceNote, Places};
@@ -106,9 +112,9 @@ pub use question::{QuestionConfig, add_same_question_edges, question_pair};
 #[cfg(feature = "relate")]
 pub use relate_engine::{MAX_CYPHER_HOPS, RelateEngine, check_hops};
 pub use similar::{
-    Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode,
-    SimilarConfig, SimilarPair, SimilarPassage, SimilarUpdate, SimilarityBuilder, SimilarityIndex,
-    embed_notes, passage_evidence,
+    Centring, EmbeddedBlock, EmbeddedIdea, EmbeddedNote, HubStats, IdeaSimilarityBuilder,
+    PassagePair, Progress, RankMode, SimilarConfig, SimilarPair, SimilarPassage, SimilarUpdate,
+    SimilarityBuilder, SimilarityIndex, add_idea_similar_edges, embed_notes, passage_evidence,
 };
 pub use store::{
     Actor, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,

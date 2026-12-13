@@ -753,7 +753,10 @@ impl Workspace {
     /// The embedding model for the graph, once meaning search is on and the model is ready.
     pub(crate) fn graph_embedder(&self) -> Option<Arc<dyn delu_embed::Embedder>> {
         let e = self.sync.native.embedder.clone()?;
-        (prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready).then_some(e)
+        // The lazy embedder itself waits for the model (core builds filter on
+        // `available()`), so hand it over as soon as meaning search is on rather
+        // than only once ready: the graph then knows an embedder is coming.
+        (prefs::get().meaning_search).then_some(e)
     }
 
     fn sync_embed_push(&mut self) {

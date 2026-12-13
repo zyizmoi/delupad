@@ -100,6 +100,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         card: None,
         excerpts: None,
         zoom_card: None,
+        ideas: None,
     }
 }
 
@@ -247,6 +248,8 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             hold: false,
             onboarding: false,
             excerpts: false,
+            idea_nodes: false,
+            selected_idea: None,
             root: None,
             excerpt_drops: Vec::new(),
             page_dy: 0.,
@@ -490,6 +493,7 @@ fn frame_cost_with_card() {
             target: None,
             focus: [600., 400.],
             page_dy: 0.,
+            idea: None,
         }),
         ..params(cam)
     };
@@ -549,7 +553,7 @@ fn an_idle_canvas_with_a_product_card_draws_no_frames(cx: &mut TestAppContext) {
         .frame
         .borrow()
         .as_ref()
-        .and_then(|f| f.card)
+        .and_then(|f| f.card.clone())
         .map(|card| card.node)
         .expect("a card at zoom 8");
     let key = rig.canvas.read_with(vcx, |c, _| {
@@ -597,7 +601,7 @@ fn landing_frame_time_within_budget(cx: &mut TestAppContext) {
         .frame
         .borrow()
         .as_ref()
-        .and_then(|f| f.card)
+        .and_then(|f| f.card.clone())
         .map(|card| card.node)
         .expect("a card at zoom 8");
     let key = rig.canvas.read_with(vcx, |c, _| {
@@ -854,6 +858,8 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             hold: false,
             onboarding: false,
             excerpts: false,
+            idea_nodes: false,
+            selected_idea: None,
             root: None,
             excerpt_drops: Vec::new(),
             page_dy: 0.,
@@ -1014,6 +1020,80 @@ fn frame_cost_for_2000_notes(cx: &mut TestAppContext) {
         near.nodes.len(),
         near.edges.len(),
         near.labels.len()
+    );
+    // Ideas on (review S6-3): the same scene with idea nodes on every note
+    // note and the ring pass active at zoom 2 — the delta against the no-ideas
+    // frame at the same zoom is the ring pass's cost, bounded by the draw caps.
+    let (mut g, pos) = grid_graph(2000, 1, 3);
+    let mut prev_idea: Option<delu_graph::NodeId> = None;
+    for (ix, key) in g
+        .note_nodes()
+        .map(|(id, n)| (id, n.key.clone()))
+        .collect::<Vec<_>>()
+    {
+        for j in 0..5u64 {
+            let id = delu_graph::IdeaId::derive(&key, 500 + j, 0);
+            let node = g.add_idea(delu_graph::IdeaNode::new(
+                id,
+                ix,
+                (j * 20) as u32..(j * 20 + 10) as u32,
+                500 + j,
+                u32::MAX,
+                false,
+            ));
+            if let Some(prev) = prev_idea {
+                g.add_edge(delu_graph::Edge::new(
+                    delu_graph::EdgeType::SimilarTo,
+                    prev,
+                    node,
+                    delu_graph::Origin::Computed,
+                    delu_graph::EdgeId::derive(
+                        delu_graph::EdgeType::SimilarTo,
+                        &format!("{prev:?}"),
+                        &format!("{node:?}"),
+                        "",
+                    ),
+                ));
+            }
+            prev_idea = Some(node);
+        }
+    }
+    let with_ideas = Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new());
+    let sel_ix = pos
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, (_, p))| {
+            (((p[0] - fit.x).powi(2) + (p[1] - fit.y).powi(2)) * 1024.) as u64
+        })
+        .map(|(i, _)| i as u32)
+        .unwrap_or(0);
+    let mut p2 = at(2.0);
+    p2.selected = Some(sel_ix);
+    p2.ideas = Some(super::scene::IdeaParams {
+        text_of: &|_| None,
+        selected: None,
+        max_expanded: 4,
+        max_discs: 96,
+        max_labels: 12,
+        max_edges: 256,
+    });
+    let base_us = avg_us(20, || {
+        let mut q = at(2.0);
+        q.selected = Some(sel_ix);
+        std::hint::black_box(with_ideas.frame(&q));
+    });
+    let ideas_us = avg_us(20, || {
+        std::hint::black_box(with_ideas.frame(&p2));
+    });
+    let fi = with_ideas.frame(&p2);
+    println!(
+        "graph 2k frame prep with ideas (dev): zoom 2.0 selected: {ideas_us:.0} us vs {base_us:.0} us without ({} discs, {} idea lines)",
+        fi.ideas.len(),
+        fi.idea_edges.len()
+    );
+    assert!(
+        ideas_us < base_us + 8_000.,
+        "the ring pass stays inside the 8 ms frame budget: {ideas_us:.0} us vs {base_us:.0} us"
     );
 
     let (rig, vcx) = rig(cx, 2000);

@@ -185,7 +185,16 @@ impl PetGraphEngine {
                 NodeIndex::new(e.to.index()),
                 u32::try_from(i).unwrap_or(u32::MAX),
             );
-            if e.status.is_visible() {
+            // Note degree counts note-level edges only: an idea-touching edge must not
+            // inflate its note end's degree (review M4).
+            let note_level = !matches!(
+                self.data.node(e.from).map(|n| &n.data),
+                Some(NodeData::Idea(_))
+            ) && !matches!(
+                self.data.node(e.to).map(|n| &n.data),
+                Some(NodeData::Idea(_))
+            );
+            if e.status.is_visible() && note_level {
                 for n in [e.from, e.to] {
                     if let Some(d) = degree.get_mut(n.index()) {
                         *d += 1;
@@ -203,6 +212,17 @@ impl PetGraphEngine {
             .ok_or_else(|| GraphError::UnknownNote(key.to_string()))
     }
 
+    /// True when either end of `e` is an idea node (note-level counts exclude these).
+    fn touches_idea(&self, e: &crate::Edge) -> bool {
+        matches!(
+            self.data.node(e.from).map(|n| &n.data),
+            Some(NodeData::Idea(_))
+        ) || matches!(
+            self.data.node(e.to).map(|n| &n.data),
+            Some(NodeData::Idea(_))
+        )
+    }
+
     fn endpoint(&self, n: NodeId) -> Endpoint {
         match self.data.node(n).map(|x| &x.data) {
             Some(NodeData::Note(note)) => Endpoint::Note {
@@ -213,6 +233,18 @@ impl PetGraphEngine {
             Some(NodeData::Source(s)) => Endpoint::Source {
                 key: s.key.clone(),
                 source_kind: s.kind,
+            },
+            Some(NodeData::Idea(idea)) => match self.data.note(idea.note) {
+                Some(parent) => Endpoint::Idea {
+                    path: parent.key.clone(),
+                    title: parent.title.clone(),
+                    id: idea.id.clone(),
+                    label: String::new(),
+                    bytes: idea.bytes.clone(),
+                },
+                None => Endpoint::Tag {
+                    name: String::new(),
+                },
             },
             _ => Endpoint::Tag {
                 name: String::new(),
@@ -294,11 +326,69 @@ impl GraphEngine for PetGraphEngine {
         }
     }
 
+    fn idea_range_check(
+        &self,
+        note: &NoteKey,
+        start: usize,
+        end: usize,
+        text: &str,
+    ) -> crate::IdeaCheck {
+        let Some(note_node) = self.data.note_id(note) else {
+            return crate::IdeaCheck::NoIdeas;
+        };
+        let ideas: Vec<(NodeId, &crate::IdeaNode)> = self.data.ideas_of(note_node).collect();
+        if ideas.is_empty() {
+            return crate::IdeaCheck::NoIdeas;
+        }
+        let char_of = |byte: usize| text.get(..byte).map_or(0, |t| t.chars().count());
+        for (_, idea) in &ideas {
+            let heading = if idea.heading_block == u32::MAX {
+                String::new()
+            } else {
+                delu_md::parse(text)
+                    .blocks()
+                    .get(idea.heading_block as usize)
+                    .map_or_else(String::new, |b| b.text.clone())
+            };
+            let (cs, ce) = (
+                char_of(idea.bytes.start as usize),
+                char_of(idea.bytes.end as usize),
+            );
+            if cs <= start && end <= ce {
+                return crate::IdeaCheck::Inside(crate::idea_ref(
+                    note,
+                    idea.id.clone(),
+                    &crate::IdeaDraft {
+                        block: 0,
+                        bytes: idea.bytes.start as usize..idea.bytes.end as usize,
+                        text: String::new(),
+                        hash: idea.hash,
+                        heading_block: idea.heading_block,
+                        list_item: idea.list_item,
+                        occurrence: 0,
+                    },
+                    text,
+                    &heading,
+                ));
+            }
+        }
+        crate::IdeaCheck::Outside
+    }
+
+    fn idea_decision(
+        &self,
+        edge: &EdgeId,
+        a: Option<&crate::IdeaId>,
+        b: Option<&crate::IdeaId>,
+    ) -> Option<crate::Decision> {
+        self.decisions.get_scoped(edge, a, b).cloned()
+    }
+
     fn stats(&self) -> GraphStats {
         let mut edges: BTreeMap<EdgeType, usize> = BTreeMap::new();
         let mut proposed = 0;
         for e in self.data.edges() {
-            if e.status.is_visible() {
+            if e.status.is_visible() && !self.touches_idea(e) {
                 *edges.entry(e.ty).or_insert(0) += 1;
             }
             proposed += usize::from(e.status == Status::Proposed);
@@ -320,6 +410,7 @@ impl GraphEngine for PetGraphEngine {
             .count();
         GraphStats {
             notes: self.data.note_count(),
+            ideas: self.data.idea_count(),
             tags,
             sources,
             edges,
@@ -341,6 +432,11 @@ impl GraphEngine for PetGraphEngine {
             degree,
             loose: degree == 0,
             is_source: n.is_source,
+            ideas: self
+                .data
+                .ideas_of(id)
+                .filter(|(_, i)| !i.bytes.is_empty())
+                .count(),
         })
     }
 

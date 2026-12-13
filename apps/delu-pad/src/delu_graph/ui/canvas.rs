@@ -24,14 +24,14 @@ use super::excerpts::{self, Entry, Excerpts};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{
     Camera, CardParams, Depth, ExcerptParams, ExcerptReady, Frame, PAGE_ZOOM, Params, PathMark,
-    Scene, hit_area, hit_edge, hit_excerpt, hit_node,
+    Scene, hit_area, hit_edge, hit_excerpt, hit_idea, hit_node,
 };
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::motion;
 
 /// What the canvas tells the Workspace.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Out {
     /// The pointer is on a line (or left it): the peek card.
     Peek(Option<u32>),
@@ -40,6 +40,8 @@ pub(crate) enum Out {
         node: Option<u32>,
         area: Option<u32>,
         edge: Option<u32>,
+        /// The idea disc under the click, when one was hit instead of its note.
+        idea: Option<delu_graph::IdeaId>,
     },
     /// The hairball guard changed with the last frame: the status strip says "Showing area links only".
     Guard,
@@ -49,6 +51,8 @@ pub(crate) enum Out {
     LandCard {
         node: u32,
         pre_cam: Option<[f32; 3]>,
+        /// The idea the card landed on, when the zoom focus was inside its ring.
+        idea: Option<delu_graph::IdeaId>,
     },
 }
 
@@ -121,6 +125,9 @@ pub(crate) struct Input {
     /// "First lines when zoomed in" (graph-zoom slice 1): excerpt boxes past the close
     /// zoom, read on this device only.
     pub(crate) excerpts: bool,
+    /// Idea rings inside expanded notes (slice 6): the preference, and the selected idea.
+    pub(crate) idea_nodes: bool,
+    pub(crate) selected_idea: Option<delu_graph::IdeaId>,
     /// The library folder excerpt reads come from; `None` reads nothing.
     pub(crate) root: Option<PathBuf>,
     /// Note paths whose cached excerpt went stale since the last draw.
@@ -156,6 +163,10 @@ struct Key {
     excerpts: (u64, u32),
     /// The zoom card's sticky target path (slice 3), when the stage is on.
     zoom_card: Option<String>,
+    /// The selected idea (slice 6): its ring restyles, so the frame differs.
+    selected_idea: Option<delu_graph::IdeaId>,
+    /// The zoom focus (slice 7): the card's idea target depends on it.
+    zoom_focus: [u32; 2],
 }
 
 impl Key {
@@ -231,6 +242,10 @@ pub(crate) struct GraphCanvas {
     /// Close-zoom excerpts (slice 1): the cache and its in-flight reads. Dropped when
     /// the Graph closes; saves and moves drop single entries through the input.
     excerpts: Excerpts,
+    /// Idea-label texts (slice 6): full note text by key for the current scene,
+    /// read on this device for expanded notes only; cleared on scene change.
+    idea_texts: std::cell::RefCell<HashMap<delu_graph::NoteKey, String>>,
+    idea_text_scene: u64,
     excerpt_tasks: Vec<(u64, Task<()>)>,
     excerpt_seq: u64,
     /// Zoom card (slice 3): note texts, in-flight reads, the sticky target path,
@@ -239,7 +254,10 @@ pub(crate) struct GraphCanvas {
     card_tasks: Vec<(u64, Task<()>)>,
     card_seq: u64,
     card_key: Option<String>,
-    card_shaped: Option<(String, Rc<CardText>)>,
+    /// The latched zoom-card idea per note (slice 7, review S7-2): stays the card's
+    /// idea until the zoom falls under PAGE_ZOOM, like `card_key` for the note.
+    card_idea: Option<(String, delu_graph::IdeaId)>,
+    card_shaped: Option<((String, Option<(u32, u32)>), Rc<CardText>)>,
     zoom_focus: Option<[f32; 2]>,
     #[cfg(test)]
     card_painted: bool,
@@ -289,12 +307,15 @@ impl GraphCanvas {
             focus: None,
             near: None,
             excerpts: Excerpts::default(),
+            idea_texts: std::cell::RefCell::new(HashMap::new()),
+            idea_text_scene: 0,
             excerpt_tasks: Vec::new(),
             excerpt_seq: 0,
             card_texts: CardTexts::default(),
             card_tasks: Vec::new(),
             card_seq: 0,
             card_key: None,
+            card_idea: None,
             card_shaped: None,
             zoom_focus: None,
             #[cfg(test)]
@@ -461,7 +482,12 @@ impl GraphCanvas {
             return;
         };
         let rel = n.key.as_str().to_owned();
-        if self.card_shaped.as_ref().is_none_or(|(k, _)| *k != rel) {
+        let shape_key = (rel.clone(), dc.idea.as_ref().map(|(_, r)| (r.start, r.end)));
+        if self
+            .card_shaped
+            .as_ref()
+            .is_none_or(|(k, _)| *k != shape_key)
+        {
             let Some(super::card::Entry::Ready(md)) = self.card_texts.get(&rel) else {
                 return;
             };
@@ -471,9 +497,23 @@ impl GraphCanvas {
             } else {
                 (20., 38., 24.)
             };
-            let shaped =
-                super::card::CardText::shape(window, md, &n.title, col_w, body, title_px, h2_px);
-            self.card_shaped = Some((rel.clone(), Rc::new(shaped)));
+            // Slice 7/S7-1: a card landed on an idea starts AT the idea (the title is
+            // folded away as the mockup shows), so its passage is the first screen
+            // and the selection quad below sits on it, not on the title lines.
+            let md_slice: &str = match &dc.idea {
+                Some((_, range)) => md.get(range.start as usize..).unwrap_or(md),
+                None => md,
+            };
+            let shaped = super::card::CardText::shape(
+                window,
+                md_slice,
+                if dc.idea.is_some() { "" } else { &n.title },
+                col_w,
+                body,
+                title_px,
+                h2_px,
+            );
+            self.card_shaped = Some((shape_key, Rc::new(shaped)));
         }
         let Some((_, text)) = self.card_shaped.clone() else {
             return;
@@ -487,6 +527,20 @@ impl GraphCanvas {
             gpui::size(px(dc.rect[2] - dc.rect[0]), px(dc.rect[3] - dc.rect[1])),
         )
         .intersect(&b);
+        if dc.idea.is_some() {
+            // The idea's passage carries the selection colour in the card too
+            // (mockup frame 7): a neutral --sel quad behind its first line,
+            // exactly where landing will select it. Never pear (that is the
+            // reader's highlight, not a selection).
+            let (col_w, _, _) = super::scene::card_metrics(size[0]);
+            let body = if size[0] < 600. { 17.5 } else { 20. };
+            let h = body * 1.55 * dc.text_scale;
+            let w = (col_w * dc.text_scale).min(f32::from(bounds.size.width));
+            let q = Bounds::new(origin, gpui::size(px(w), px(h)));
+            window.paint_quad(fill(q, c(Token::Sel)).corner_radii(px(3.)));
+            let caret = Bounds::new(origin, gpui::size(px(2.), px(h)));
+            window.paint_quad(fill(caret, c(Token::Ink)));
+        }
         super::card::paint_card_text(&text, origin, dc.text_scale, bounds, window, cx);
         if dc.text_fade > 0. {
             // One quad over the card in the card's fill, at the veil's opacity:
@@ -540,6 +594,18 @@ impl GraphCanvas {
         self.card_painted
     }
 
+    /// Test accessor (slice 7): the zoom card's first shaped line.
+    #[cfg(test)]
+    pub(crate) fn painted_card_first_line(&self) -> Option<String> {
+        let ((_, _), text) = self.card_shaped.as_ref()?;
+        text.first_line_text(1.0)
+    }
+
+    /// Test setter (slice 7): aim the zoom focus at a drawn idea disc.
+    #[cfg(test)]
+    pub(crate) fn set_zoom_focus_for_test(&mut self, p: [f32; 2]) {
+        self.zoom_focus = Some(p);
+    }
     /// Asks once for each wanted note not yet held: live text first when the note is
     /// open in the editor (its unsaved text, as `Workspace::reader_note` reads it),
     /// else the head of its file. The read and the excerpt run off the UI thread; the
@@ -976,10 +1042,18 @@ impl GraphCanvas {
         let out = {
             let f = self.cells.frame.borrow();
             let Some(f) = f.as_ref() else { return };
+            let idea_hit = hit_idea(f, l, slop);
             Out::Click {
-                node: hit_node(f, l, slop).or_else(|| hit_excerpt(f, l)),
+                // A disc tap selects its note too (the inspector lives under the
+                // note's selection): the idea's note wins over any other hit.
+                node: idea_hit
+                    .as_ref()
+                    .map(|(n, _)| *n)
+                    .or_else(|| hit_node(f, l, slop))
+                    .or_else(|| hit_excerpt(f, l)),
                 area: hit_area(f, l),
                 edge: hit_edge(f, l, 6.),
+                idea: idea_hit.map(|(_, id)| id),
             }
         };
         self.tell(out, cx);
@@ -1057,6 +1131,7 @@ impl GraphCanvas {
         });
         if cam.zoom < PAGE_ZOOM {
             self.card_key = None;
+            self.card_idea = None;
             self.card_shaped = None;
             self.land_told = false;
             self.pre_card_cam = None;
@@ -1086,6 +1161,10 @@ impl GraphCanvas {
             zoom_card: (inp.excerpts && cam.zoom >= PAGE_ZOOM)
                 .then(|| self.card_key.clone())
                 .flatten(),
+            selected_idea: inp.selected_idea.clone(),
+            zoom_focus: self
+                .zoom_focus
+                .map_or([0, 0], |p| [p[0].to_bits(), p[1].to_bits()]),
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -1148,6 +1227,45 @@ impl GraphCanvas {
                     unavailable: &unavail,
                     hover: hover_node,
                 });
+                if self.idea_text_scene != sid {
+                    self.idea_text_scene = sid;
+                    self.idea_texts.borrow_mut().clear();
+                }
+                let cache = &self.idea_texts;
+                let root_c = inp.root.clone();
+                let text_of = move |k: &delu_graph::NoteKey| -> Option<String> {
+                    let root = root_c.as_ref()?;
+                    let mut cache = cache.borrow_mut();
+                    let hit = cache.get(k).cloned();
+                    if let Some(t) = hit {
+                        return Some(t);
+                    }
+                    let t = super::super::library::read_note(root, k.as_str()).unwrap_or_default();
+                    if t.is_empty() {
+                        return None;
+                    }
+                    cache.insert(k.clone(), t.clone());
+                    Some(t)
+                };
+                let idea_params = if inp.idea_nodes {
+                    let (max_expanded, max_discs, max_labels, max_edges) = if size[0] < 600. {
+                        (1, 16, 1, 32)
+                    } else if size[0] < 900. {
+                        (1, 32, 4, 64)
+                    } else {
+                        (4, 96, 12, 256)
+                    };
+                    Some(super::scene::IdeaParams {
+                        text_of: &text_of,
+                        selected: inp.selected_idea.clone(),
+                        max_expanded,
+                        max_discs,
+                        max_labels,
+                        max_edges,
+                    })
+                } else {
+                    None
+                };
                 let p = Params {
                     line_margin: PathCache::MARGIN,
                     cam,
@@ -1172,7 +1290,13 @@ impl GraphCanvas {
                             .and_then(|k| scene.by_path.get(k.as_str()).copied()),
                         focus: self.zoom_focus.unwrap_or([size[0] / 2., size[1] / 2.]),
                         page_dy: inp.page_dy,
+                        idea: self
+                            .card_idea
+                            .as_ref()
+                            .filter(|(rel, _)| self.card_key.as_deref() == Some(rel.as_str()))
+                            .map(|(_, id)| id.clone()),
                     }),
+                    ideas: idea_params,
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));
@@ -1205,6 +1329,9 @@ impl GraphCanvas {
             if self.card_key.as_deref() != Some(rel.as_str()) {
                 self.card_key = Some(rel.clone());
             }
+            if let Some((id, _)) = &dc.idea {
+                self.card_idea = Some((rel.clone(), id.clone()));
+            }
             let root = inp.root.clone();
             self.ask_card(&rel, root, cx);
         }
@@ -1222,6 +1349,7 @@ impl GraphCanvas {
                     Out::LandCard {
                         node: dc.node,
                         pre_cam: self.pre_card_cam.map(|c| [c.x, c.y, c.zoom]),
+                        idea: dc.idea.as_ref().map(|(id, _)| id.clone()),
                     },
                     cx,
                 );

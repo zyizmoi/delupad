@@ -85,6 +85,73 @@ pub struct LayoutInput<'a> {
     pub seed: u64,
 }
 
+/// The owned pieces of a note-level [`LayoutInput`]: one row per note (compact indexes in
+/// note order), visible note-to-note edges only. Idea, tag and source nodes never enter
+/// the layout (graph-idea-nodes 4.1/4.5: layout stays note-level), so turning ideas on
+/// or off cannot move a note.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutData {
+    /// Number of note rows.
+    pub n: usize,
+    /// Visible note-to-note edges over compact note indexes.
+    pub edges: Vec<(u32, u32, f32)>,
+    /// Area per note row.
+    pub area_of: Vec<Option<u32>>,
+    /// Saved position per note row.
+    pub saved: Vec<Option<Point>>,
+    /// Seed from the note keys, in row order.
+    pub seed: u64,
+}
+
+impl LayoutData {
+    /// The layout input borrowing this data.
+    #[must_use]
+    pub fn input(&self) -> LayoutInput<'_> {
+        LayoutInput {
+            n: self.n,
+            edges: &self.edges,
+            area_of: &self.area_of,
+            saved: &self.saved,
+            seed: self.seed,
+        }
+    }
+}
+
+/// Builds the note-level layout data for a graph: rows are the notes in the order
+/// `data` holds them; `area_of` and `saved` look a note up by key.
+#[must_use]
+pub fn layout_data_for(
+    data: &crate::GraphData,
+    area_of: &dyn Fn(&crate::NoteKey) -> Option<crate::AreaId>,
+    saved: &dyn Fn(&crate::NoteKey) -> Option<Point>,
+) -> LayoutData {
+    let notes: Vec<(crate::NodeId, &crate::NoteNode)> = data.note_nodes().collect();
+    let row_of: std::collections::HashMap<crate::NodeId, u32> = notes
+        .iter()
+        .enumerate()
+        .map(|(i, (id, _))| (*id, u32::try_from(i).unwrap_or(u32::MAX)))
+        .collect();
+    let mut seed_text = String::new();
+    for (_, n) in &notes {
+        seed_text.push_str(n.key.as_str());
+        seed_text.push('\n');
+    }
+    LayoutData {
+        n: notes.len(),
+        edges: data
+            .edges()
+            .iter()
+            .filter(|e| e.status.is_visible())
+            .filter_map(|e| Some((*row_of.get(&e.from)?, *row_of.get(&e.to)?, e.weight.get())))
+            .collect(),
+        area_of: notes
+            .iter()
+            .map(|(_, n)| area_of(&n.key).map(|a| a.0))
+            .collect(),
+        saved: notes.iter().map(|(_, n)| saved(&n.key)).collect(),
+        seed: crate::content_hash(&seed_text),
+    }
+}
 /// Whether the layout still needs frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]

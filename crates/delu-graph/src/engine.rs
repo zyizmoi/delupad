@@ -61,6 +61,21 @@ pub enum Endpoint {
         /// URL or DOI.
         source_kind: SourceKind,
     },
+    /// One idea inside a note. `label` is the idea's first words derived from the note
+    /// text; engine views leave it empty (the engine holds no note text) and callers
+    /// with texts derive it with `idea_label`.
+    Idea {
+        /// Its note's path.
+        path: NoteKey,
+        /// Its note's title.
+        title: String,
+        /// The idea's durable id.
+        id: crate::IdeaId,
+        /// Derived label; empty in engine views (see above).
+        label: String,
+        /// Byte range of the idea in its note.
+        bytes: std::ops::Range<u32>,
+    },
 }
 
 impl Endpoint {
@@ -357,6 +372,8 @@ pub struct NoteView {
     pub loose: bool,
     /// True for source notes.
     pub is_source: bool,
+    /// Ideas inside the note.
+    pub ideas: usize,
 }
 
 /// Counts for the status strip.
@@ -364,6 +381,8 @@ pub struct NoteView {
 pub struct GraphStats {
     /// Notes.
     pub notes: usize,
+    /// Idea nodes.
+    pub ideas: usize,
     /// Tag nodes.
     pub tags: usize,
     /// Cited URLs and DOIs.
@@ -406,6 +425,18 @@ pub struct CypherResult {
     pub rows: Vec<Vec<CypherValue>>,
 }
 
+/// Where a quote sits relative to a note's ideas, for relation checks (slice 5): a quote
+/// proposed as evidence must fall inside one idea's range when the note has ideas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum IdeaCheck {
+    /// The note has no ideas (or the engine does not know them): no range rule applies.
+    NoIdeas,
+    /// The range falls inside this idea.
+    Inside(crate::IdeaRef),
+    /// The note has ideas, but the range falls outside every one of them.
+    Outside,
+}
 /// What the app and the AI tools ask of the graph. Object safe: hold it as `&dyn GraphEngine`.
 ///
 /// ```
@@ -425,6 +456,28 @@ pub trait GraphEngine {
 
     /// What this engine can do.
     fn capabilities(&self) -> Capabilities;
+
+    /// Whether the char range `start..end` in `note`'s text falls inside an idea, and
+    /// which one. The default (engines without idea nodes) is [`IdeaCheck::NoIdeas`].
+    fn idea_range_check(
+        &self,
+        _note: &NoteKey,
+        _start: usize,
+        _end: usize,
+        _text: &str,
+    ) -> IdeaCheck {
+        IdeaCheck::NoIdeas
+    }
+
+    /// The scoped decision for one idea pair of an edge, when the log has one.
+    fn idea_decision(
+        &self,
+        _edge: &EdgeId,
+        _a: Option<&crate::IdeaId>,
+        _b: Option<&crate::IdeaId>,
+    ) -> Option<crate::Decision> {
+        None
+    }
 
     /// Counts.
     fn stats(&self) -> GraphStats;

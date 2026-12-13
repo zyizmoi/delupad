@@ -305,6 +305,65 @@ pub(crate) fn candidates(
 /// blocks (a same-question pair, say).
 pub(crate) fn pair_of(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> Option<Pair> {
     let texts = core.texts(&[a, b]);
+    // Best idea pair first (slice 5): a live idea-level SimilarTo edge between the
+    // notes' ideas names the passages to check; the note-level hit quotes are the
+    // fallback when no idea pair is similar.
+    if let Some(pg) = core.petgraph() {
+        let data = pg.data();
+        let mut best: Option<(f32, std::ops::Range<usize>, std::ops::Range<usize>)> = None;
+        for e in data.edges() {
+            if e.ty != EdgeType::SimilarTo || e.status != Status::Live {
+                continue;
+            }
+            let (Some(ia), Some(ib)) = (data.idea(e.from), data.idea(e.to)) else {
+                continue;
+            };
+            let (Some(na), Some(nb)) = (data.note(ia.note), data.note(ib.note)) else {
+                continue;
+            };
+            let (ra, rb) = if na.key == *a && nb.key == *b {
+                (
+                    ia.bytes.start as usize..ia.bytes.end as usize,
+                    ib.bytes.start as usize..ib.bytes.end as usize,
+                )
+            } else if na.key == *b && nb.key == *a {
+                (
+                    ib.bytes.start as usize..ib.bytes.end as usize,
+                    ia.bytes.start as usize..ia.bytes.end as usize,
+                )
+            } else {
+                continue;
+            };
+            let w = e.weight.get();
+            if best.as_ref().is_none_or(|(bw, _, _)| w > *bw) {
+                best = Some((w, ra, rb));
+            }
+        }
+        if let Some((_, ra, rb)) = best {
+            let pa = texts
+                .get(a)
+                .and_then(|t| t.get(ra.clone()))
+                .map(str::to_owned);
+            let pb = texts
+                .get(b)
+                .and_then(|t| t.get(rb.clone()))
+                // Source slice, not plain text (review S5-2): quotes ground verbatim in
+                // the source, so a reply quoting what it was sent grounds by construction
+                // even when the idea carries **bold** or links.
+                .map(str::to_owned);
+            if let (Some(pa), Some(pb)) = (pa, pb) {
+                return Some(Pair {
+                    a: a.clone(),
+                    b: b.clone(),
+                    passage_a: cut(&pa),
+                    passage_b: cut(&pb),
+                    hash_a: hash_of(core, a),
+                    hash_b: hash_of(core, b),
+                });
+            }
+        }
+    }
+    let texts = core.texts(&[a, b]);
     let engine = core.engine()?;
     let best = engine
         .similar(a, 10, Some(&texts as &dyn NoteTexts))
@@ -462,8 +521,8 @@ pub(crate) fn reason_ok(s: &str) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use delu_ai::ProviderKind;
-    use delu_graph::RelationGate;
+    use delu_ai::{CompletionResponse, LlmClient, LlmError, LlmFuture, ProviderKind, Usage};
+    use delu_graph::{MAX_QUOTE_CHARS, RelationGate};
 
     use super::*;
     use crate::delu_graph::core::tests::{build, library};
@@ -515,6 +574,93 @@ mod tests {
         );
         assert!(one.messages[0].content[1].text.contains("<pair n=\"1\">"));
         assert!(!one.system.contains("A rule is a tax"));
+    }
+
+    /// The offline stand-in for relation checks in tests (restored after main removed
+    /// the provider Mock, review round 5): quotes each passage's first sentence.
+    #[derive(Debug, Default)]
+    pub(crate) struct RelationMock;
+
+    fn first_sentence(s: &str) -> String {
+        let end = s
+            .char_indices()
+            .find(|(_, c)| matches!(c, '.' | '?' | '!'))
+            .map_or(s.len(), |(i, c)| i + c.len_utf8());
+        s.get(..end)
+            .unwrap_or(s)
+            .chars()
+            .take(MAX_QUOTE_CHARS)
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    }
+
+    impl LlmClient for RelationMock {
+        fn complete(
+            &self,
+            req: CompletionRequest,
+        ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+            let tail = req
+                .messages
+                .last()
+                .and_then(|m| m.content.last())
+                .map(|p| p.text.clone())
+                .unwrap_or_default();
+            let negations = [" not ", " never ", " no longer ", " however ", " but "];
+            let pairs: Vec<serde_json::Value> = passages_of(&tail)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (a, b))| {
+                    let neg = |s: &str| {
+                        negations
+                            .iter()
+                            .any(|n| format!(" {} ", s.to_lowercase()).contains(n))
+                    };
+                    let relation = if a.trim_end().ends_with('?') || b.trim_end().ends_with('?') {
+                        "same_question"
+                    } else if neg(&a) != neg(&b) {
+                        "pulls_against"
+                    } else if a.len() >= b.len() {
+                        "expands_on"
+                    } else {
+                        "supports"
+                    };
+                    let reason = match relation {
+                        "same_question" => {
+                            "Both circle the same question. Is one an answer to the other?"
+                        }
+                        "pulls_against" => {
+                            "These two seem to pull in opposite directions. Which one do you hold?"
+                        }
+                        "expands_on" => "This reads like a longer version of that one. Is it?",
+                        _ => "Does this passage lean on that one for its claim?",
+                    };
+                    serde_json::json!({
+                        "pair": i + 1, "relation": relation, "from": "a",
+                        "quote_a": first_sentence(&a), "quote_b": first_sentence(&b),
+                        "reason": reason, "confidence": "medium"
+                    })
+                })
+                .collect();
+            let text = serde_json::json!({ "pairs": pairs }).to_string();
+            let input_chars = req.system.len()
+                + req
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.content)
+                    .map(|p| p.text.len())
+                    .sum::<usize>();
+            let tokens = |c: usize| u32::try_from(c / 4).unwrap_or(u32::MAX);
+            let usage = Usage {
+                input: tokens(input_chars),
+                output: tokens(text.len()),
+                ..Usage::default()
+            };
+            Box::pin(futures::future::ready(Ok(CompletionResponse {
+                text,
+                usage,
+            })))
+        }
     }
 
     fn unescape(s: &str) -> String {
@@ -710,6 +856,59 @@ mod tests {
             checked.add(k);
         }
         assert!(candidates(&core, &prefs, None, &checked, &model().to_string(), 5).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// S5-2 (review round 4): idea passages are sent as source slices, so a reply
+    /// quoting the passage (markup included) grounds instead of dropping.
+    #[test]
+    fn delu_a_mocked_proposal_on_a_markup_idea_grounds_end_to_end() {
+        let dir = crate::delu_graph::build::tests::temp("markup");
+        std::fs::write(
+            dir.join("Essay.md"),
+            "# Essay\n\n**Parking mandates are a hidden tax** on every renter in the city and they raise rents for housing today.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Lots.md"),
+            "# Lots\n\n**Parking mandates are a hidden tax** on every renter in the city and they raise housing rents too today.\n",
+        )
+        .unwrap();
+        for (i, t) in [
+            "Tomato plants need sun and water in July.",
+            "The orchestra tuned before the violin solo began.",
+            "Glaciers carve valleys over many thousands of years.",
+            "Sourdough bread rises slowly in a cold kitchen.",
+            "The ferry crosses the harbour every half hour.",
+            "Chess openings reward patience and careful study.",
+            "Rain gardens soak up water from a roof gutter.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            std::fs::write(
+                dir.join(format!("Other{i}.md")),
+                format!("# Other {i}\n\n{t}\n"),
+            )
+            .unwrap();
+        }
+        let mut core = crate::delu_graph::core::GraphCore::new(
+            dir.clone(),
+            dir.join(".cache"),
+            "lib",
+            crate::delu_graph::core::tests::Seq::boxed(),
+        );
+        let emb: Arc<dyn delu_embed::Embedder> = Arc::new(delu_embed::HashingEmbedder::new(256));
+        build(&mut core, Some(emb));
+        let prefs = GraphPrefs::default();
+        let checked = Checked::default();
+        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+            .expect("the two notes are similar candidates");
+        assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
+        let reply =
+            futures::executor::block_on(RelationMock.complete(plan.request.clone())).unwrap();
+        let out = apply_reply(&mut core, &plan, &reply.text, "mock", 99).unwrap();
+        assert_eq!(out.proposed, 1, "dropped: {:?}", out.dropped);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -1132,6 +1132,8 @@ impl Workspace {
             hold: self.mobile.drawer,
             onboarding,
             excerpts: crate::settings::prefs().graph.excerpts,
+            idea_nodes: crate::settings::prefs().graph.idea_nodes,
+            selected_idea: self.gx.idea_selected.clone(),
             root: self
                 .graph
                 .read(cx)
@@ -1218,13 +1220,70 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            Out::Click { node, area, edge } => self.gx_click(node, area, edge, cx),
-            Out::LandCard { node, pre_cam } => {
-                self.gx.pending_land =
-                    Some((node, pre_cam.map(|[x, y, zoom]| Camera { x, y, zoom })));
+            Out::Click {
+                node,
+                area,
+                edge,
+                idea,
+            } => self.gx_click(node, area, edge, idea, cx),
+            Out::LandCard {
+                node,
+                pre_cam,
+                idea,
+            } => {
+                self.gx.pending_land = Some((
+                    node,
+                    pre_cam.map(|[x, y, zoom]| Camera { x, y, zoom }),
+                    idea,
+                ));
                 cx.notify();
             }
         }
+    }
+    /// The (block ordinal, needle) an idea lands on: its block and the first 200
+    /// chars of its plain text, for `gx_open_at_quote` (which selects it there).
+    /// The note's file source (idea byte ranges are offsets in it; entry bodies
+    /// are plain text and do not align), cached per note on the Graph state.
+    fn idea_source_text(&mut self, rel: &str, cx: &mut Context<Self>) -> Option<String> {
+        if let Some((cached_rel, text)) = &self.gx.idea_text
+            && cached_rel == rel
+        {
+            return Some(text.clone());
+        }
+        let root = self.graph.read(cx).library()?;
+        let text = crate::delu_graph::library::read_note(root, rel)?;
+        self.gx.idea_text = Some((rel.to_owned(), text.clone()));
+        Some(text)
+    }
+
+    fn gx_idea_anchor(
+        &mut self,
+        rel: &str,
+        id: &delu_graph::IdeaId,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, String)> {
+        let scene = self.gx.scene.as_ref()?;
+        let note_ix = *scene.by_path.get(rel)?;
+        let snode = scene.nodes.get(note_ix as usize)?;
+        let idea = snode.ideas.iter().find(|i| &i.id == id)?;
+        let range = idea.bytes.start as usize..idea.bytes.end as usize;
+        let text = self.idea_source_text(rel, cx)?;
+        // Plain needle from the source slice (review S7-3): the editor's block
+        // text is the shown (markup-stripped) rendition, and the range must come
+        // from the file source — entry bodies are plain text the ranges do not
+        // align with.
+        let needle: String = text
+            .get(range.clone())
+            .map(delu_graph::plain_text)
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect();
+        if needle.is_empty() {
+            return None;
+        }
+        let doc = delu_md::parse(&text);
+        Some((doc.block_at(range.start).unwrap_or(0), needle))
     }
 
     /// Slice 4 landing: the canvas reached the landing trigger on `node`.
@@ -1236,6 +1295,7 @@ impl Workspace {
         &mut self,
         node: u32,
         pre_cam: Option<Camera>,
+        idea: Option<delu_graph::IdeaId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1270,8 +1330,19 @@ impl Workspace {
         {
             self.nav.set_note_back_pos(&id);
         }
-        self.gx_open_note(&path, window, cx);
-        self.land_reset_editor(window, cx);
+        // Slice 7: an idea landing opens at the idea range (selected, caret at
+        // its start) through the preview's quote path; the card's scroll-top
+        // reset would undo it, so it is skipped on this branch.
+        let landed = idea.and_then(|id| {
+            self.gx.idea_selected = Some(id.clone());
+            self.gx_idea_anchor(&path, &id, cx)
+        });
+        if let Some((ordinal, needle)) = landed {
+            self.gx_open_at_quote(&path, ordinal, &needle, window, cx);
+        } else {
+            self.gx_open_note(&path, window, cx);
+            self.land_reset_editor(window, cx);
+        }
         if let Some(cam) = pre {
             let rel = cam.to_rel(self.gx_bounds());
             self.nav.set_graph_back_pos(rel, &path);
@@ -1345,8 +1416,11 @@ impl Workspace {
         node: Option<u32>,
         area: Option<u32>,
         edge: Option<u32>,
+        idea: Option<delu_graph::IdeaId>,
         cx: &mut Context<Self>,
     ) {
+        // An idea pick selects the idea (and its note); a plain note pick clears it.
+        self.gx.idea_selected = idea;
         let scene = self.gx.scene.clone();
         if let (Some(n), Some(s)) = (node, &scene) {
             if let Some(found) = s.nodes.get(n as usize) {
@@ -1686,6 +1760,128 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+    /// The selected idea's inspector section (graph-idea-nodes slice 6, mockup frame 3):
+    /// its full label in serif (the writer's words, derived from the note), its path in
+    /// mono, its idea-level edges, and Open at this idea. Nothing here edits the note.
+    fn gx_idea_section(&mut self, me: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.gx.idea_selected.clone()?;
+        let scene_rc = self.gx.scene.clone()?;
+        let scene = &scene_rc;
+        let note_ix = *scene.by_path.get(me)?;
+        let snode = scene.nodes.get(note_ix as usize)?;
+        let (idea_ix, idea) = snode.ideas.iter().enumerate().find(|(_, i)| i.id == id)?;
+        let text = self.idea_source_text(me, cx)?;
+        let range = idea.bytes.start as usize..idea.bytes.end as usize;
+        let label = delu_graph::idea_label(&text, range.clone())?;
+        let doc = delu_md::parse(&text);
+        let heading = if idea.heading_block == u32::MAX {
+            String::new()
+        } else {
+            doc.blocks()
+                .get(idea.heading_block as usize)
+                .map_or_else(String::new, |b| b.text.clone())
+        };
+        let heading = if idea.list_item && !heading.is_empty() {
+            format!("{heading} \u{b7} list")
+        } else {
+            heading
+        };
+        let ordinal = doc.block_at(range.start).unwrap_or(0);
+        let needle: String = text
+            .get(range.clone())
+            .map(delu_graph::plain_text)
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect();
+        let me_o = me.to_owned();
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .pb(px(12.))
+            .child(
+                div()
+                    .font_family(mono())
+                    .text_size(px(11.))
+                    .text_color(c(Token::Ink3))
+                    .child("SELECTED IDEA"),
+            )
+            .child(
+                div()
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(15.))
+                    .line_height(px(20.))
+                    .text_color(c(Token::Ink))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .font_family(mono())
+                    .text_size(px(11.))
+                    .text_color(c(Token::Ink3))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(if heading.is_empty() {
+                        me.to_owned()
+                    } else {
+                        format!("{me} \u{203a} {heading}")
+                    }),
+            );
+        for e in scene
+            .idea_edges
+            .iter()
+            .filter(|e| {
+                (e.a_note == note_ix && e.a_ix == idea_ix)
+                    || (e.b_note == note_ix && e.b_ix == idea_ix)
+            })
+            .take(6)
+        {
+            let other = if e.a_note == note_ix && e.a_ix == idea_ix {
+                e.b_note
+            } else {
+                e.a_note
+            };
+            let other_title = scene
+                .nodes
+                .get(other as usize)
+                .map_or_else(|| "?".to_owned(), |n| n.title.clone());
+            section = section.child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .text_color(c(Token::Ink2))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(other_title),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono())
+                            .text_size(px(11.))
+                            .text_color(c(Token::Ink3))
+                            .child(e.ty.label()),
+                    ),
+            );
+        }
+        section = section.child(
+            div().mt(px(4.)).child(
+                btn_primary("sp-open-idea", "Open at this idea")
+                    .h(px(26.))
+                    .px(px(7.))
+                    .text_size(px(12.))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.gx_open_at_quote(&me_o, ordinal, &needle, window, cx);
+                    })),
+            ),
+        );
+        Some(section.into_any_element())
+    }
 
     /// The side panel of a selected note (spec 6.4): title, actions, the compass, the connections.
     pub(super) fn gx_side(
@@ -1713,6 +1909,8 @@ impl Workspace {
         let path_on = self.gx.path.is_some();
         let me_o = me.to_owned();
         let me2 = me.to_owned();
+        let idea_section = self.gx_idea_section(me, cx);
+        let idea_children: Vec<AnyElement> = idea_section.into_iter().collect();
         let head = div()
             .flex_none()
             .p(px(16.))
@@ -1722,6 +1920,7 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .flex()
             .flex_col()
+            .children(idea_children)
             .child(
                 div()
                     .min_w_0()

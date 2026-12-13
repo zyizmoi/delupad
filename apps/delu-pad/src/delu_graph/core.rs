@@ -158,6 +158,10 @@ pub(crate) struct GraphCore {
     keys: Vec<NoteKey>,
     resolver: StemResolver,
     embedded: HashMap<NoteKey, EmbeddedNote>,
+    /// Idea refs of the last build, beside `embedded`, for matching ids across edits.
+    idea_refs: HashMap<NoteKey, Vec<delu_graph::IdeaRef>>,
+    /// Hubness `r` per idea from the last build, beside `idea_refs`.
+    idea_r: HashMap<delu_graph::IdeaId, f32>,
     cache_dirty: bool,
     undo: Option<Undo>,
     /// Edge changes since the areas were found (an update finds them again past a threshold).
@@ -190,6 +194,8 @@ impl GraphCore {
             keys: Vec::new(),
             resolver: StemResolver::new(std::iter::empty()),
             embedded: HashMap::new(),
+            idea_refs: HashMap::new(),
+            idea_r: HashMap::new(),
             cache_dirty: false,
             undo: None,
             churn: 0,
@@ -218,6 +224,43 @@ impl GraphCore {
             .follow(&places)
     }
 
+    /// Previous-build idea refs, seeded and carried over a rename (review M1): in-memory
+    /// refs are re-keyed through `Places` to the note's path now, and on a fresh core
+    /// (empty map, e.g. after a restart) refs named by log events seed the map, so an id
+    /// kept by anchor before the restart is still found after it. Ids themselves do not
+    /// change: matching pairs by text hash, so a renamed note's ideas keep their ids.
+    fn seed_idea_refs(&mut self, decisions: &Decisions) {
+        let places = self.places();
+        if !places.is_empty() && !self.idea_refs.is_empty() {
+            let taken = std::mem::take(&mut self.idea_refs);
+            for (key, mut refs) in taken {
+                let new_key =
+                    NoteKey::new(places.resolve(key.as_str())).unwrap_or_else(|_| key.clone());
+                if new_key != key {
+                    for r in &mut refs {
+                        if r.note == key {
+                            r.note = new_key.clone();
+                        }
+                    }
+                }
+                self.idea_refs.entry(new_key).or_default().extend(refs);
+            }
+        }
+        if self.idea_refs.is_empty() {
+            let mut latest: std::collections::BTreeMap<
+                (NoteKey, delu_graph::IdeaId),
+                delu_graph::IdeaRef,
+            > = std::collections::BTreeMap::new();
+            for e in decisions.events() {
+                for r in [e.a_idea(), e.b_idea()].into_iter().flatten() {
+                    latest.insert((r.note.clone(), r.id.clone()), r.clone());
+                }
+            }
+            for ((note, _), r) in latest {
+                self.idea_refs.entry(note).or_default().push(r);
+            }
+        }
+    }
     /// The library folder.
     pub(crate) fn root(&self) -> &Path {
         &self.root
@@ -357,6 +400,7 @@ impl GraphCore {
             self.embedded = self.cached_vectors(id);
         }
         let decisions = self.followed_decisions();
+        self.seed_idea_refs(&decisions);
         let places = self.places();
         BuildSpec {
             root: self.root.clone(),
@@ -370,6 +414,8 @@ impl GraphCore {
             annotations: annotations.0,
             annotation_keys: annotations.1,
             previous: std::mem::take(&mut self.embedded),
+            previous_ideas: std::mem::take(&mut self.idea_refs),
+            previous_idea_r: std::mem::take(&mut self.idea_r),
             now,
         }
     }
@@ -383,6 +429,8 @@ impl GraphCore {
             .into_iter()
             .map(|e| (e.key.clone(), e))
             .collect();
+        self.idea_refs = built.idea_refs;
+        self.idea_r = built.idea_r;
         self.cache_dirty |= built.vectors_changed;
         self.engine = Some(built.engine);
         self.churn = 0;
@@ -457,6 +505,7 @@ impl GraphCore {
     ) -> Option<UpdateJob> {
         self.engine.as_ref()?;
         let decisions = self.followed_decisions();
+        self.seed_idea_refs(&decisions);
         let spec = UpdateSpec {
             places: self.places(),
             root: self.root.clone(),
@@ -467,6 +516,8 @@ impl GraphCore {
             embedder,
             decisions,
             annotation_notes: annotations.1.values().cloned().collect(),
+            previous_ideas: std::mem::take(&mut self.idea_refs),
+            previous_idea_r: std::mem::take(&mut self.idea_r),
             churn: self.churn,
             now,
         };
@@ -485,16 +536,24 @@ impl GraphCore {
                 let u = *u;
                 self.engine = Some(u.engine);
                 self.embedded = u.embedded;
+                self.idea_refs = u.idea_refs;
+                self.idea_r = u.idea_r;
                 self.cache_dirty |= u.vectors_changed;
                 self.churn = u.churn;
                 self.apply_pending();
                 true
             }
             UpdateOutcome::Full {
-                engine, embedded, ..
+                engine,
+                embedded,
+                idea_refs,
+                idea_r,
+                ..
             } => {
                 self.engine = Some(*engine);
                 self.embedded = embedded;
+                self.idea_refs = idea_refs;
+                self.idea_r = idea_r;
                 self.apply_pending();
                 false
             }
@@ -763,6 +822,25 @@ impl GraphCore {
         }
     }
 
+    /// The idea refs of the latest scoped event for an edge, when a proposal named
+    /// ideas: confirm and dismiss carry them through so the decision stays scoped
+    /// to the pair it was about (review M2). Note-level events have none.
+    fn proposal_refs(
+        &mut self,
+        edge: &EdgeId,
+    ) -> (Option<delu_graph::IdeaRef>, Option<delu_graph::IdeaRef>) {
+        let decisions = self.followed_decisions();
+        decisions
+            .events()
+            .iter()
+            .rev()
+            .find_map(|e| {
+                (e.edge() == edge && (e.a_idea().is_some() || e.b_idea().is_some()))
+                    .then(|| (e.a_idea().cloned(), e.b_idea().cloned()))
+            })
+            .unwrap_or((None, None))
+    }
+
     /// Confirm: writes the key to one note's frontmatter, as the person's action, logs it, and keeps
     /// what undo needs. `from_note` is the note confirmed from (it gets the key for undirected relations).
     /// Nothing is logged unless the write succeeded.
@@ -813,6 +891,7 @@ impl GraphCore {
         let from = from_note
             .and_then(|f| NoteKey::new(f).ok())
             .unwrap_or_else(|| a.clone());
+        let (a_idea, b_idea) = self.proposal_refs(edge);
         let req = ConfirmRequest {
             edge: edge.clone(),
             ty,
@@ -820,6 +899,8 @@ impl GraphCore {
             b,
             from_note: from,
             eid: self.ids.new_id(),
+            a_idea,
+            b_idea,
             now,
         };
         let done = drive(confirm_relation(
@@ -875,13 +956,21 @@ impl GraphCore {
                 .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?,
         };
         let (ha, hb) = self.hashes_of(&a, &b);
+        let (a_idea, b_idea) = self.proposal_refs(edge);
+        // The dismissal basis stays note-level (as before idea scoping): a dismissal
+        // lapses when either note's text changes, even if the quoted idea itself is
+        // untouched (review B3 — the pre-slice-5 tests pin this). Scoped proposals
+        // carry the p: idea-hash basis instead; both formats lapse side by side.
+        let basis = basis(ha, hb);
         let ev = RelationEvent::Dismissed {
             eid: self.ids.new_id(),
             edge: edge.clone(),
             ty,
             a,
             b,
-            basis: basis(ha, hb),
+            a_idea,
+            b_idea,
+            basis,
             by: delu_graph::Actor::User,
             at: now,
         };
@@ -915,6 +1004,8 @@ impl GraphCore {
             ty: EdgeType::SimilarTo,
             a: a.clone(),
             b: b.clone(),
+            a_idea: None,
+            b_idea: None,
             basis,
             by: delu_graph::Actor::User,
             at: now,
@@ -1886,6 +1977,87 @@ pub(crate) mod tests {
                 (held - before) / 1024
             );
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn sample_ref(note: &str, hash: u64) -> delu_graph::IdeaRef {
+        delu_graph::IdeaRef {
+            note: NoteKey::new(note).unwrap(),
+            id: delu_graph::IdeaId::derive(&NoteKey::new(note).unwrap(), hash, 0),
+            hash,
+            anchor: delu_annot::Anchor {
+                exact: "Parking mandates are a hidden tax".into(),
+                prefix: String::new(),
+                suffix: String::new(),
+                start: 0,
+                end: 34,
+                block_hash: None,
+            },
+            heading: String::new(),
+        }
+    }
+
+    /// M1 (review round 1): after a restart the in-memory refs are gone, so the log's
+    /// scoped refs seed the map; and a rename carries in-memory refs to the new path.
+    #[test]
+    fn idea_refs_seed_from_the_log_and_follow_a_rename() {
+        let (dir, mut core) = library();
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        let edge_id = EdgeId::derive(EdgeType::Supports, a.as_str(), b.as_str(), "");
+        let ev = delu_graph::RelationEvent::Proposed {
+            eid: "seed1".into(),
+            edge: edge_id,
+            ty: EdgeType::Supports,
+            a: a.clone(),
+            b: b.clone(),
+            a_idea: Some(sample_ref("Essay.md", 77)),
+            b_idea: Some(sample_ref("Lots.md", 88)),
+            evidence: vec![],
+            by: delu_graph::Actor::Ai,
+            model: None,
+            reason: None,
+            confidence: delu_graph::Weight::new(0.5),
+            basis: "p:x".into(),
+            at: 1,
+        };
+        let decisions = delu_graph::Decisions::fold(&[ev]);
+        core.idea_refs.clear();
+        core.seed_idea_refs(&decisions);
+        assert_eq!(core.idea_refs.get(&a).map(Vec::len), Some(1));
+        assert_eq!(core.idea_refs.get(&b).map(Vec::len), Some(1));
+        let places = delu_graph::Places::default()
+            .reconcile(
+                &[delu_graph::PlaceNote {
+                    path: "Essay.md",
+                    id: Some("x"),
+                    hash: 1,
+                }],
+                ["Essay.md"],
+            )
+            .reconcile(
+                &[delu_graph::PlaceNote {
+                    path: "Essays/Essay.md",
+                    id: Some("x"),
+                    hash: 1,
+                }],
+                [],
+            );
+        core.places = Some(places);
+        core.seed_idea_refs(&delu_graph::Decisions::default());
+        let moved = NoteKey::new("Essays/Essay.md").unwrap();
+        assert!(
+            core.idea_refs.contains_key(&moved),
+            "refs followed the rename"
+        );
+        assert!(!core.idea_refs.contains_key(&a));
+        assert_eq!(
+            core.idea_refs[&moved][0].note.as_str(),
+            "Essays/Essay.md",
+            "ref note rewritten"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

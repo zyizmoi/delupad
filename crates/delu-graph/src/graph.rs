@@ -1,6 +1,6 @@
 //! The in-memory graph data: a node table, an edge list and the indexes to find them.
 
-use crate::{Edge, EdgeId, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef};
+use crate::{Edge, EdgeId, IdeaId, IdeaNode, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef};
 use std::collections::HashMap;
 
 /// Nodes and edges of the idea graph, before an engine indexes them.
@@ -23,6 +23,8 @@ pub struct GraphData {
     notes: HashMap<NoteKey, NodeId>,
     tags: HashMap<String, NodeId>,
     sources: HashMap<SourceRef, NodeId>,
+    ideas: HashMap<IdeaId, NodeId>,
+    idea_slots: HashMap<NodeId, Vec<usize>>,
     by_id: HashMap<EdgeId, usize>,
 }
 
@@ -144,6 +146,122 @@ impl GraphData {
         let id = self.push(NodeData::Source(source.clone()));
         self.sources.insert(source, id);
         id
+    }
+
+    /// Adds an idea node under its parent note (or returns the existing one for the same
+    /// durable id). The parent link is structural, not an edge.
+    pub fn add_idea(&mut self, idea: IdeaNode) -> NodeId {
+        if let Some(id) = self.ideas.get(&idea.id) {
+            return *id;
+        }
+        let key = idea.id.clone();
+        let parent = idea.note;
+        let id = self.push(NodeData::Idea(idea));
+        self.ideas.insert(key, id);
+        self.idea_slots.entry(parent).or_default().push(id.index());
+        id
+    }
+
+    /// The node of an idea, by its durable id.
+    #[must_use]
+    pub fn idea_id(&self, id: &IdeaId) -> Option<NodeId> {
+        self.ideas.get(id).copied()
+    }
+
+    /// The idea behind a node id, if it is one.
+    #[must_use]
+    pub fn idea(&self, id: NodeId) -> Option<&IdeaNode> {
+        match self.node(id).map(|n| &n.data) {
+            Some(NodeData::Idea(i)) => Some(i),
+            _ => None,
+        }
+    }
+    /// The ideas inside one note, in reading order (the order they were added).
+    /// Empty-range tombstones left by [`GraphData::replace_note_ideas`] are skipped.
+    pub fn ideas_of(&self, note: NodeId) -> impl Iterator<Item = (NodeId, &IdeaNode)> {
+        let slots = self.idea_slots.get(&note).map_or(&[][..], Vec::as_slice);
+        slots.iter().filter_map(move |idx| {
+            self.nodes.get(*idx).and_then(|n| match &n.data {
+                NodeData::Idea(i) if !i.bytes.is_empty() => Some((n.id, i)),
+                _ => None,
+            })
+        })
+    }
+
+    /// Every idea slot node of a note, tombstones included: for dropping edges that
+    /// touched a replaced idea, whose slot may now hold another idea or nothing.
+    #[must_use]
+    pub fn idea_slot_ids(&self, note: NodeId) -> Vec<NodeId> {
+        self.idea_slots.get(&note).map_or_else(Vec::new, |slots| {
+            slots
+                .iter()
+                .filter_map(|idx| self.nodes.get(*idx).map(|n| n.id))
+                .collect()
+        })
+    }
+
+    /// Number of idea nodes.
+    #[must_use]
+    pub fn idea_count(&self) -> usize {
+        self.ideas.len()
+    }
+
+    /// All idea nodes (tombstones skipped), in the order they were added.
+    pub fn idea_nodes(&self) -> impl Iterator<Item = (NodeId, &IdeaNode)> {
+        self.nodes.iter().filter_map(|n| match &n.data {
+            NodeData::Idea(i) if !i.bytes.is_empty() => Some((n.id, i)),
+            _ => None,
+        })
+    }
+
+    /// Replaces one note's idea nodes in place (an incremental update): existing slots are
+    /// reused in order, surplus slots become empty-range tombstones no view draws, and any
+    /// further ideas are appended. Returns the node ids of the new ideas, in order. Edges
+    /// touching replaced ideas are the caller's to drop before adding fresh ones.
+    pub fn replace_note_ideas(&mut self, note: NodeId, ideas: Vec<IdeaNode>) -> Vec<NodeId> {
+        let slots: Vec<usize> = self
+            .idea_slots
+            .get(&note)
+            .map_or_else(Vec::new, Clone::clone);
+        // Every old id leaves the index first: removing slot by slot loses entries when
+        // the same ideas come back in a different order (paragraphs swapped), because a
+        // later slot would delete the mapping an earlier slot just wrote (review H2).
+        for &idx in &slots {
+            if let Some(NodeData::Idea(old)) = self.nodes.get(idx).map(|n| &n.data) {
+                self.ideas.remove(&old.id);
+            }
+        }
+        let mut out = Vec::with_capacity(ideas.len());
+        for (k, idea) in ideas.into_iter().enumerate() {
+            if k < slots.len() {
+                let idx = slots[k];
+                self.ideas.insert(
+                    idea.id.clone(),
+                    NodeId(u32::try_from(idx).unwrap_or(u32::MAX)),
+                );
+                if let Some(node) = self.nodes.get_mut(idx) {
+                    node.data = NodeData::Idea(idea);
+                    out.push(node.id);
+                }
+            } else {
+                out.push(self.add_idea(idea));
+            }
+        }
+        for &idx in slots.iter().skip(out.len()) {
+            if let Some(node) = self.nodes.get_mut(idx)
+                && let NodeData::Idea(old) = &node.data
+            {
+                node.data = NodeData::Idea(IdeaNode {
+                    id: old.id.clone(),
+                    note,
+                    bytes: 0..0,
+                    hash: 0,
+                    heading_block: u32::MAX,
+                    list_item: false,
+                });
+            }
+        }
+        out
     }
 
     /// Adds an edge unless one with the same id exists. Returns whether it was added.
