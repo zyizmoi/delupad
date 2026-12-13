@@ -1791,6 +1791,7 @@ dependencies = [
  "regex",
  "resvg 0.45.1",
  "rustc-hash 2.1.3",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
