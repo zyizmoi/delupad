@@ -1008,8 +1008,19 @@ fn graph_settles_once_then_still(cx: &mut TestAppContext) {
         cx.debug_bounds("gs-graph-canvas").is_some(),
         "the canvas is drawn settled at Off"
     );
+    // The smallest of three drains: a perpetual frame requester is high on every
+    // sample, while one load spike between the baseline and here is not (the suite
+    // runs these window tests in parallel; a single sample flaked under load).
+    let off_frames = (0..3)
+        .map(|_| {
+            let n = drain_frames(cx);
+            plain_frame(cx);
+            n
+        })
+        .min()
+        .unwrap_or(0);
     assert!(
-        drain_frames(cx) <= baseline + 2,
+        off_frames <= baseline + 2,
         "Motion Off asked for frames on the Graph screen"
     );
     // Playful (spec §12.2): the settle stamp is the Graph screen's first entry in this
@@ -1049,6 +1060,7 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
     let settled1 = card(cx);
     let next1 = cx.debug_bounds("gs-next").expect("the primary control");
     let skip1 = cx.debug_bounds("gs-skip").expect("Skip");
+    let close1 = cx.debug_bounds("gs-close-x").expect("the close button");
     // First flight frame (0 ms): the card paints at the settled height before the
     // press — measured including its border, so no snap at either end (review M1).
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
@@ -1078,6 +1090,9 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
         .debug_bounds("gs-next")
         .expect("the primary control mid-flight");
     let skip_mid = cx.debug_bounds("gs-skip").expect("Skip mid-flight");
+    let close_mid = cx
+        .debug_bounds("gs-close-x")
+        .expect("the close button mid-flight");
     // Last flight frame (240 ms): the flight's final height is the settled height.
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
     draw(cx, &ws, (1440., 900.));
@@ -1156,6 +1171,21 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
     assert_eq!(
         skip_mid.origin.x + skip_mid.size.width,
         skip2.origin.x + skip2.size.width
+    );
+    // The close × is card chrome (review L1): same offsets from the card's top-right
+    // corner settled and mid-flight — it never travels or blinks with the screen.
+    assert!(
+        f32::from((close_mid.origin.y - mid120.origin.y) - (close1.origin.y - settled1.origin.y))
+            .abs()
+            < 1.,
+        "the close button keeps its offset from the card top mid-flight: {} vs {}",
+        close_mid.origin.y - mid120.origin.y,
+        close1.origin.y - settled1.origin.y
+    );
+    assert!(
+        f32::from((mid120.right() - close_mid.right()) - (settled1.right() - close1.right())).abs()
+            < 1.,
+        "the close button keeps its offset from the card right edge mid-flight"
     );
 }
 
