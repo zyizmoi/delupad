@@ -31,7 +31,7 @@ nothing and needs no provider.
 | 1 | Getting started | Delupad asks questions while you write | The pad mark beside six lines of page, one phrase underlined |
 | 2 | Start typing | The page is blocks; `#` and `/` are the doors | Tappable `#` / `/` chips change the sample page |
 | 3 | It asks, you answer | The reader underlines and asks; it never writes | A margin card on a dashed underline, your pear fill beside it |
-| 4 | Your notes, connected | Notes and the ideas inside them, in your own words | A note opened into a ring of idea discs, linked to two other notes; the sidebar's Graph row beneath |
+| 4 | Your notes, connected | Notes and the ideas inside them, in your own words | A note opened into a ring of idea discs, linked to two other notes |
 | 5 | Add AI | The questions come from a model you connect — or skip | Connect rows; picking one opens sign-in or a key field in place |
 | 6 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
 
@@ -135,7 +135,7 @@ phone variant of screen 4's second line is one word shorter, at
 | 1 Getting started | Getting started | You write. Delupad asks questions. | The order of operations — writing before questions — is the one fact the cover image only implies |
 | 2 Start typing | Start typing | Type # for a heading, or / to add a list, a to-do and more. | The two invisible keystrokes; the preview shows the keys, the line says what they make |
 | 3 It asks, you answer | It asks, you answer | Delupad asks questions about your writing. It never writes for you. | Promise 3 (BRIEF §1). The preview shows underlines; it cannot show the absence of a write path |
-| 4 Your notes, connected | Your notes, connected | Your notes and their ideas, drawn in your own words. Open it from the sidebar's Graph row, or ⇧⌘G. | Two facts the picture cannot show: the idea labels are your words trimmed, never written by Delupad, and the keyboard door (the row is drawn beneath the canvas; the key is rendered by `shortcuts::hint`, never hardcoded, §5.3). On Compact the second line is "Tap Graph in your library to open it." with no key caps |
+| 4 Your notes, connected | Your notes, connected | Your notes and their ideas, drawn in your own words. Open it from the sidebar's Graph row, or ⇧⌘G. | Two facts the picture cannot show: the idea labels are your words trimmed, never written by Delupad, and where the Graph lives and its keyboard door (no door is drawn under the picture — the second line carries it; the key is rendered by `shortcuts::hint`, never hardcoded, §5.3). On Compact the second line is "Tap Graph in your library to open it." |
 | 5 Add AI | Add AI | Pick one now, or later in Settings. Nothing is sent yet. | The fact the rows cannot say: connecting now changes nothing sent — consent still gates the first send — and Settings remains the home |
 | 6 How it looks | How it looks | Change any of these later in Settings. | Picking applies immediately and Settings remains the home — a plumbing fact the controls cannot state |
 
@@ -169,10 +169,9 @@ What each preview shows, and why no more words are needed:
    labels sans; two other notes linked to ideas by shipped line
    styles (solid, dashed). No line joins a note to its own ideas —
    the ring says it ([`graph-idea-nodes.md`](../../plans/graph-idea-nodes.md)
-   §6.3). Beneath the canvas sits the sidebar's Graph row as it
-   ships, shortcut caps on desktop and medium, none on Compact.
-   Idea words are a sample note's own, trimmed (§5.4). The row is
-   drawn, not pressed.
+   §6.3). No door is drawn under the canvas (owner decision
+   13 Dec 2026): the second line says where the Graph lives.
+   Idea words are a sample note's own, trimmed (§5.4).
 5. **Add AI.** Three connect rows (ChatGPT, OpenAI, OpenCode; in
    internal alpha builds OpenCode arrives connected with the
    built-in key), each a row like Settings › Delu AI's list.
@@ -325,7 +324,7 @@ same layout the shell already resolved, adding no threshold.
 | Form | Centred card, ≤ 720 px wide, pop shadow, radius 10–14 | Centred card, ≤ 640 px | Bottom sheet, top radius 22, max 92% of viewport height |
 | Screen 6 layout | Controls left, sample page right | Sample on top, controls below | Sample on top, controls below, sheet scrolls |
 | Screen 5 layout | Rows stack full width; the picked row's control opens in place under it | Same, key field and buttons at 44 px | Same at 48 px; the sheet scrolls and the field keeps the caret visible |
-| Screen 4 layout | Canvas centred under the lines; Graph row beneath it, shortcut caps shown | Same | Canvas scales to the sheet; secondary labels dropped, discs and lines remain; no key caps; sheet scrolls and stays usable at 390×667 as well as 390×844 |
+| Screen 4 layout | Canvas centred under the lines | Same | Canvas scales to the sheet; secondary labels dropped, discs and lines remain; sheet scrolls and stays usable at 390×667 as well as 390×844 |
 | Controls | 28 px pointer height | 44 px touch rows | 48 px hit rows |
 | Key hints | Palette key via `shortcuts::hint` where shown | Same | None shown; tap wording (§3) |
 | Back | Esc closes (skip semantics) | Esc | System Back closes, same semantics |
@@ -349,8 +348,8 @@ connecting keeps any implied dependency out of the picture, and
 keeps teaching (screens 1–4) apart from the connect task (screen 5)
 and the closing customise-and-exit screen (screen 6, §4).
 
-- **What it shows.** Title and lines (§3), then the canvas, then
-  the door row. The canvas is a fixed sample in the Graph's shipped
+- **What it shows.** Title and lines (§3), then the canvas.
+  The canvas is a fixed sample in the Graph's shipped
   drawing — the same sample words and arrangement as
   `design/mockup-graph-idea-nodes.html`, so the preview cannot
   drift into a new style: one expanded note ringed by its ideas,
@@ -374,16 +373,16 @@ and the closing customise-and-exit screen (screen 6, §4).
   word, and no API returns replacement text for a note. Serif
   tells you whose words they are (DESIGN.md §1): the writer's.
   The line under the title says the fact the picture cannot show.
-- **The door.** The sidebar's Graph row beneath the canvas is
-  drawn as it ships — same icon, label and caps arrangement — but
-  it is a picture, not a control: not focusable, not pressable
-  (§6). The real doors stay where they ship: the sidebar row and
-  ⇧⌘G on desktop and medium (the key rendered by
-  `shortcuts::hint`, never hardcoded; platform names elsewhere),
-  and tap wording to the library's Graph button on Compact, with
-  no caps drawn. Pressing keys or tapping during the flow does
-  nothing to the flow: the preview never borrows the user's note
-  or library (§5.1).
+- **No drawn door.** Owner decision, 13 Dec 2026: the small
+  sidebar strip under the picture is dropped, because the second
+  line already says where the Graph lives. That line carries the
+  door in words: the sidebar's Graph row and ⇧⌘G on desktop and
+  medium (the key rendered by `shortcuts::hint`, never hardcoded;
+  platform names elsewhere), and tap wording to the library's
+  Graph button on Compact. Nothing in the preview is a control:
+  the canvas is not focusable or pressable (§6), and pressing keys
+  or tapping during the flow does nothing to the flow — the
+  preview never borrows the user's note or library (§5.1).
 - **Writes nothing.** No preference, no credential, no seen
   change by itself: Continue and Skip simply advance (§5.2),
   and entering or leaving the screen makes no AI call (tests 3,
@@ -462,9 +461,9 @@ would put a key field inside the teaching image.
   segmented groups and switch, each in reading order — with focus
   landing on the primary control at open, so Enter advances unaided
   (on screen 5, Enter on a row picks it and opens its control; Enter
-  on Continue advances). Screen 4 has no stop of its own: canvas
-  and door row are unfocusable pictures, and Enter on Continue
-  advances past them. Esc closes; arrow keys work inside the
+  on Continue advances). Screen 4 has no stop of its own: the
+  canvas is an unfocusable picture, and Enter on Continue
+  advances past it. Esc closes; arrow keys work inside the
   segmented controls and the connect list through the existing
   components. Keyboard-only completion is a tested path (§8); a
   pointer is never required and hover is never the only way in.
@@ -475,10 +474,9 @@ would put a key field inside the teaching image.
   reads "Dim other paragraphs", its Settings name). Sample pages are
   decorative and unfocusable — a screen reader hears the step, the
   controls and the choices, not the sample essay. Screen 4's canvas
-  and door row are decorative pictures the same way: a reader hears
-  the title, the two lines and the Continue control, and that is the
-  whole screen; the drawn Graph row needs no label because it is not
-  a control. The web build is one canvas and the reader sees nothing
+  is a decorative picture the same way: a reader hears the title,
+  the two lines and the Continue control, and that is the whole
+  screen. The web build is one canvas and the reader sees nothing
   of the flow there, exactly as it sees nothing of the editor
   (BRIEF §3.3); the keyboard path is its equivalent and is tested as
   such. Step changes announce through the focused control's label; no
@@ -493,8 +491,7 @@ would put a key field inside the teaching image.
   lazily on first reaching screen 6, as the Settings picker already
   does, and user themes are not enumerated. No asset, font or icon
   beyond what ships
-  today (`delu-mark` and Nucleo icons already in the tree, plus the
-  shipped Graph glyph the door row draws). Idle cost
+  today (`delu-mark` and Nucleo icons already in the tree). Idle cost
   after dismiss is exactly the dismissed cost: nothing drawn, nothing
   requested. No AI call, no network, no token spend (Article 3).
 
@@ -574,7 +571,7 @@ tour; the consent and selection-bar suites must stay green untouched.
 8. `card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667` — bounds inside
    the window and clear of top bar, dock and status strip at each
    width and height; Compact controls ≥ 48 px; screen 4's canvas
-   and door row stay inside the card at 390×667 (the sheet scrolls;
+   stays inside the card at 390×667 (the sheet scrolls;
    nothing overflows horizontally).
 9. `keyboard_only_completion` — focus lands on the primary control;
    Tab order as §6; Enter walks all six screens to Start writing
@@ -603,12 +600,12 @@ tour; the consent and selection-bar suites must stay green untouched.
     on screen 5 and finishing, the first automatic read is held
     and the consent sheet names the provider; Check me opens the
     sheet instead of sending.
-16. `graph_preview_draws_sample_notes_ideas_and_door` — screen 4
+16. `graph_preview_draws_sample_notes_and_ideas` — screen 4
     draws the sample canvas (pear parent, ring of idea discs, two
-    linked notes, shipped edge styles) and the Graph door row,
-    with shortcut caps on the desktop shape and without caps on
-    Compact; no disc, edge or door row is focusable or pressable;
-    idea labels are the sample's serif words.
+    linked notes, shipped edge styles); no disc or edge is
+    focusable or pressable; idea labels are the sample's serif
+    words, and the second line carries the door (shortcut hint
+    on desktop shapes, tap wording on Compact).
 17. `graph_screen_writes_nothing_and_calls_no_ai` — entering
     screen 4 and leaving by Continue or Skip writes no preference
     and no credential, records zero reader calls, and does not
@@ -632,7 +629,7 @@ pop-up needs none of it.
 | Slice | Work | Acceptance |
 |---|---|---|
 | 1. State, prefs, entries | `getting_started_seen`, per-window flow state, palette command and Settings row wired to open/close with no drawing yet | Tests 1, 2, 6 (state half) |
-| 2. Card and tutorial screens | Centred card + Compact sheet from the consent sheet's layer pattern, screens 1–4 with live samples (screen 4's Graph canvas and door row are fixed sample drawing in shipped Graph styles), focus scope, layering under consent | Tests 4, 7, 8, 9, 11, 16, 17, 18 |
+| 2. Card and tutorial screens | Centred card + Compact sheet from the consent sheet's layer pattern, screens 1–4 with live samples (screen 4's Graph canvas is fixed sample drawing in shipped Graph styles), focus scope, layering under consent | Tests 4, 7, 8, 9, 11, 16, 17, 18 |
 | 3. Appearance screen | Screen 6 reusing the Settings segmented/switch/sample components and picker handlers; bundled-only theme thumbs; fog preview | Tests 3, 5 |
 | 4. AI screen | Screen 5 reusing Delu AI's connect controls (`delu-ai-settings.md` slices 1–3 land first: shown set, ChatGPT states, OpenCode provider); in-place sign-in/key save, no-send rule, platform row variance, Not-now advance | Tests 12, 13, 14, 15 |
 | 5. Remove the joyride | Delete `joyride.rs`, its render tests, anchor cells and `Act::Tour`; retarget the Settings › General row and palette command; update FEATURES/DESIGN pointers | Joyride suites gone, consent/selection/settings/phone suites green; `cargo xtask guard brand` clean |

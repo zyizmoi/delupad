@@ -215,7 +215,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .phone .aihead{min-height:56px}
 .phone .aifield{min-height:48px}
 
-/* graph screen (screen 4): sample canvas + door row */
+/* graph screen (screen 4): sample canvas */
 .gs-line + .gs-line{margin-top:2px}
 .gs-graph{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s3) var(--s4);margin-top:var(--s5)}
 .gs-graph svg{width:100%;height:auto;display:block}
@@ -224,14 +224,6 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .gs-graph .gil{font-family:var(--font-prose);font-size:12.5px;fill:var(--ink-2)}
 .gs-graph .gil-sel{font-family:var(--font-prose);font-weight:600;font-size:12.5px;fill:var(--ink)}
 .gs-graph .halo{paint-order:stroke;stroke:var(--paper);stroke-width:4px;stroke-linejoin:round}
-.gs-door{display:flex;justify-content:center;margin-top:var(--s4)}
-.gs-side{width:250px;max-width:100%;border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper-2);padding:6px;font-size:12.5px;color:var(--ink-2);text-align:left}
-.gs-side-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm)}
-.gs-side-row.on{background:var(--paper-3);color:var(--ink);font-weight:650}
-.gs-keys{margin-left:auto;display:flex;gap:3px}
-.gs-keys .chip-mono{padding:1px 5px;font-size:10.5px}
-.phone .gs-keys{display:none}
-.phone .gs-side{width:100%}
 .gs-mini .gs-graph{padding:var(--s2) var(--s3)}
 /* settle: played once when the hero step becomes current (DESIGN §9 Graph settle, spring-pop, 45 ms stagger); strips sit at rest */
 .gstep.on .gs-graph .gnode{transform-box:fill-box;transform-origin:center;animation:gnode-settle 520ms cubic-bezier(.34,1.56,.64,1) both;animation-delay:calc(var(--gi,0)*45ms)}
@@ -479,12 +471,6 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                   <text class="gnl2 halo" x="462" y="224" text-anchor="middle">City budget notes</text>
                 </svg>
               </div>
-              <div class="gs-door" aria-hidden="true">
-                <div class="gs-side">
-                  <span class="gs-side-row">Start here</span>
-                  <span class="gs-side-row on"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/></svg>Graph<span class="gs-keys"><span class="chip-mono">⇧</span><span class="chip-mono">⌘</span><span class="chip-mono">G</span></span></span>
-                </div>
-              </div>
               <div class="gs-foot">
                 <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
@@ -704,12 +690,6 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <text class="gnl2 halo" x="355" y="180" text-anchor="middle">City budget notes</text>
               </svg>
             </div>
-            <div class="gs-door">
-              <div class="gs-side">
-                <span class="gs-side-row">Start here</span>
-                <span class="gs-side-row on"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/></svg>Graph<span class="gs-keys"><span class="chip-mono">⇧</span><span class="chip-mono">⌘</span><span class="chip-mono">G</span></span></span>
-              </div>
-            </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
         </div>
@@ -868,12 +848,6 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <text class="gnl halo" x="255" y="39" text-anchor="middle">Rent control, honestly</text>
                 <text class="gnl2 halo" x="272" y="169" text-anchor="middle">City budget notes</text>
               </svg>
-            </div>
-            <div class="gs-door">
-              <div class="gs-side">
-                <span class="gs-side-row">Start here</span>
-                <span class="gs-side-row on"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/></svg>Graph<span class="gs-keys"><span class="chip-mono">⇧</span><span class="chip-mono">⌘</span><span class="chip-mono">G</span></span></span>
-              </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
