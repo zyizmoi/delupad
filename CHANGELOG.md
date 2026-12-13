@@ -56,11 +56,11 @@ does not need it. Full steps, including Linux, are in the tester guide
   their folder on this device.
 - **No in-app updater.** To update, quit Delupad and run the one-line install
   again, or replace the app with the new download.
-- **No sample mode, and no fake Delu questions.** Delu does nothing until
-  you connect a provider in Settings → Delu AI (your own key or sign-in);
-  this beta carries no API keys. Once connected, Delu works from that
-  provider, and the passages it reads go there; that is the only way note
-  text leaves this device, and only when you set it up.
+- **Delu reads only once you connect an AI service; no sample readings.**
+  Connect a provider in Settings → Delu AI (your own key or sign-in) and
+  Delu works from there; this beta carries no API keys. The passages it
+  reads go to that provider; that is the only way note text leaves this
+  device, and only when you set it up.
 - **No telemetry and no update checks.** The app never phones home in the
   background.
 - **Mac and Linux only.** Windows, Android and web builds are not part of this
