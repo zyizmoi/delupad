@@ -34,6 +34,8 @@ GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive
 
 `pele-rs` is vendored unchanged in `vendor/pele-rs`; see [Mermaid renderer](#mermaid-renderer).
 
+Sparkle 2 (the macOS update framework, MIT) is vendored prebuilt in `vendor/sparkle/` at version 2.11.0-beta.2: `Sparkle.framework` plus the `generate_appcast`, `sign_update`, `generate_keys` and `BinaryDelta` tools, under Sparkle's own licence in `vendor/sparkle/LICENSE`. It is linked only behind the app's `updater` cargo feature, which is off in every shipped build until Delupad is signed with an Apple Developer ID; the pin, the tarball checksum, the sizes and the security review (including why the patched beta line is pinned over the affected 2.10.1 stable) are in `vendor/sparkle/README.md`.
+
 | Package | Version | License |
 |---|---|---|
 | accesskit | 0.24.1 | MIT OR Apache-2.0 |

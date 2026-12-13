@@ -21,6 +21,13 @@ if [ -n "${SIGNING_IDENTITY:-}" ] && [ "$SIGNING_IDENTITY" != - ]; then
   exit 1
 fi
 export SIGNING_IDENTITY=-
+# Shipped beta builds never carry the updater (owner decision, 14 Dec 2026): even a caller
+# who exported WITH_UPDATER=1 gets the manual-install beta, and is told why.
+if [ "${WITH_UPDATER:-0}" = 1 ]; then
+  echo "beta-mac.sh: WITH_UPDATER=1 would put the updater in a shipped beta; it stays off until Developer ID signing (tests and dev builds may turn it on)" >&2
+  exit 1
+fi
+export WITH_UPDATER=0
 export DELU_APP_FEATURES=beta
 current=$(scripts/version.sh print)
 case $current in
