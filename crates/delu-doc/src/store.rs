@@ -1092,8 +1092,41 @@ struct Location {
     path: PathBuf,
 }
 
-/// The library this run uses once first launch has picked it.
+/// The library this run uses once first launch has picked it. Process-wide in the app;
+/// per thread under `test-state-root`, where tests run beside each other and one test's
+/// fresh root must not switch another's library mid-save (as the themes look already is).
+#[cfg(not(feature = "test-state-root"))]
 static ROOT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+#[cfg(feature = "test-state-root")]
+thread_local! {
+    static ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+fn root_get() -> Option<PathBuf> {
+    #[cfg(feature = "test-state-root")]
+    {
+        ROOT.with(|r| r.borrow().clone())
+    }
+    #[cfg(not(feature = "test-state-root"))]
+    {
+        ROOT.read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+fn root_set(root: PathBuf) {
+    #[cfg(feature = "test-state-root")]
+    {
+        ROOT.with(|r| *r.borrow_mut() = Some(root));
+    }
+    #[cfg(not(feature = "test-state-root"))]
+    {
+        *ROOT
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(root);
+    }
+}
 
 /// The web build's library folder name, when it is not the default (a demo library names itself): see `set_web_title`.
 static WEB_TITLE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
@@ -1731,11 +1764,7 @@ impl Store {
     /// and its 画板 files resolve against. Before any is chosen,
     /// the library builds before top-level folders used (`legacy_dir`).
     pub fn active_dir() -> PathBuf {
-        if let Some(p) = ROOT
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-        {
+        if let Some(p) = root_get() {
             return p;
         }
         Self::legacy_dir()
@@ -1751,12 +1780,7 @@ impl Store {
 
     /// Make `root` the one `active_dir` names: the top-level folder of the document in front.
     pub fn set_active_dir(root: &Path) {
-        let mut r = ROOT
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if r.as_deref() != Some(root) {
-            *r = Some(root.to_path_buf());
-        }
+        root_set(root.to_path_buf());
     }
 
     /// The one library of builds before top-level folders: `DELU_HOME`, else the
@@ -2384,9 +2408,7 @@ impl Store {
                 &serde_json::to_vec_pretty(&Location { path: root.clone() })?,
             )?;
         }
-        *ROOT
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(root);
+        root_set(root);
         Ok(())
     }
 

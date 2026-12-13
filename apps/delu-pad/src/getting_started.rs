@@ -105,8 +105,18 @@ pub(crate) struct Flow {
     bundled_loaded: bool,
     /// The fog switch's last flip: the value it came from and when, for its crossfade.
     fog_from: Option<(bool, Instant)>,
-    /// Screen 1's "Your notes are saved in …" line, refreshed on open and after a pick.
-    pub folder_line: String,
+    /// Screen 1's folder chip text (the short path), refreshed on open and after a pick.
+    pub folder_path: String,
+    /// The chip reads in the future tense: no library exists yet (a beta first run).
+    pub folder_will_be: bool,
+    /// A beta first run: no library has been created yet, so the flow shows over the
+    /// empty state and the notes folder is created only when the user continues past
+    /// screen 1, picks a folder, or closes the flow (owner, 13 Dec 2026).
+    pub awaiting_create: bool,
+    /// Creation was kicked off; kept until a note is open so the card never flickers out.
+    pub materializing: bool,
+    /// "Choose another place…": the parent folder picked for the notes folder to create.
+    pub pending_parent: Option<std::path::PathBuf>,
     /// A picked folder with no Markdown notes in its top two levels, awaiting Keep / Pick again.
     pub pending_folder: Option<std::path::PathBuf>,
 }
@@ -122,6 +132,10 @@ impl Flow {
         self.menu_on = false;
         self.sample_end = SampleEnd::Open;
         self.pending_folder = None;
+        self.awaiting_create = false;
+        self.materializing = false;
+        self.pending_parent = None;
+        self.folder_will_be = false;
         self.prev_step = None;
         self.prev_at = None;
         self.dir = 0;
@@ -207,15 +221,6 @@ pub(crate) fn short_dir(path: &std::path::Path, home: Option<&std::path::Path>) 
     path.display().to_string()
 }
 
-/// Screen 1's line: "Your notes are saved in Documents/Notes".
-pub(crate) fn notes_line(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
-    format!(
-        "{} {}",
-        tr("你的笔记保存在", "Your notes are saved in"),
-        short_dir(path, home)
-    )
-}
-
 /// Whether `dir` holds a Markdown file in its top two levels (the folder step's check).
 /// Cheap by construction: level one, then each level-one folder's level two, hidden folders
 /// skipped, first match wins. `.md` and `.markdown`, any case.
@@ -284,12 +289,22 @@ pub(crate) fn draw_factor(age: std::time::Duration, level: crate::design::motion
 }
 
 impl Workspace {
-    /// The folder line for the folder the app is actually using.
-    fn gs_refresh_folder_line(&mut self) {
-        self.getting_started.folder_line = notes_line(
-            &crate::store::Store::active_dir(),
-            dirs::home_dir().as_deref(),
-        );
+    /// Screen 1's folder chip: where the notes folder is, or where it will be created
+    /// on a beta first run that has chosen nothing yet.
+    pub(crate) fn gs_refresh_folder_line(&mut self) {
+        let home = dirs::home_dir();
+        let f = &mut self.getting_started;
+        if f.awaiting_create {
+            let target = match &f.pending_parent {
+                Some(parent) => crate::store::Store::notes_in(parent),
+                None => crate::store::Store::default_dir(),
+            };
+            f.folder_path = short_dir(&target, home.as_deref());
+            f.folder_will_be = true;
+        } else {
+            f.folder_path = short_dir(&crate::store::Store::active_dir(), home.as_deref());
+            f.folder_will_be = false;
+        }
     }
 
     /// Opens the flow at `step`, stamping the arrival and resetting the samples. `first_run`
@@ -320,18 +335,30 @@ impl Workspace {
 
     /// Ends the flow, writing the device's seen flag: the one writer, for every way out —
     /// Not now, the close affordance, Esc and system Back from any screen, and Start writing
-    /// on screen 4. Already-made appearance picks stay made.
-    pub(crate) fn gs_end(&mut self, cx: &mut Context<Self>) {
+    /// on screen 4. Already-made appearance picks stay made. On a beta first run the
+    /// notes folder is created first, so closing the flow still leaves a place to write.
+    pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.getting_started.awaiting_create && !self.getting_started.materializing {
+            self.gs_materialize(window, cx);
+        }
         self.getting_started.end();
         self.set_pref(|p| p.getting_started_seen = true, cx);
         cx.notify();
     }
 
     /// Next (or, on screen 4, Start writing, which ends the flow and writes seen).
-    pub(crate) fn gs_next(&mut self, cx: &mut Context<Self>) {
+    /// Continuing past screen 1 on a beta first run creates the notes folder there and
+    /// then (chosen place or the default), never silently at launch.
+    pub(crate) fn gs_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.getting_started.step >= LAST_SCREEN {
-            self.gs_end(cx);
+            self.gs_end(window, cx);
             return;
+        }
+        if self.getting_started.step == 0
+            && self.getting_started.awaiting_create
+            && !self.getting_started.materializing
+        {
+            self.gs_materialize(window, cx);
         }
         if self.getting_started.next() {
             self.getting_started.prev_at = Some(crate::design::motion::now());
@@ -439,6 +466,8 @@ impl Workspace {
             let _ = this.update_in(cx, |w, window, cx| {
                 if has_md {
                     w.getting_started.pending_folder = None;
+                    w.getting_started.awaiting_create = false;
+                    w.getting_started.materializing = true;
                     w.add_folders(&[dir], window, cx);
                     w.gs_refresh_folder_line();
                 } else {
@@ -456,6 +485,8 @@ impl Workspace {
             return;
         };
         self.add_folders(&[dir], window, cx);
+        self.getting_started.awaiting_create = false;
+        self.getting_started.materializing = true;
         self.gs_refresh_folder_line();
         cx.notify();
     }
@@ -467,13 +498,71 @@ impl Workspace {
         self.gs_pick_folder(window, cx);
     }
 
+    /// "Choose another place…": pick the parent folder; the notes folder is created
+    /// inside it (next free name) when the user continues, never before.
+    pub(crate) fn gs_pick_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.still_loading(cx) {
+            return;
+        }
+        let paths = crate::local_folders::pick_gs_parent(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(paths) = paths.await else { return };
+            let Some(parent) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |w, _, cx| {
+                w.getting_started.pending_parent = Some(parent);
+                w.gs_refresh_folder_line();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Creates the first library on a beta first run: the chosen place's notes folder,
+    /// or the default `Documents/Delupad/notes` (next free if a stranger's folder is
+    /// there). Opens it in front and lands in its first note when it has one. Called
+    /// only when the user continues past screen 1, picks a folder, or closes the flow.
+    fn gs_materialize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.getting_started.materializing {
+            return;
+        }
+        self.getting_started.materializing = true;
+        let root = match &self.getting_started.pending_parent {
+            Some(parent) => crate::store::Store::notes_in(parent),
+            None => crate::store::Store::default_dir(),
+        };
+        let _ = delu_doc::vfs::create_dir_all(&root);
+        let added = self.store.add_folder(&root);
+        match added {
+            Ok(key) => self.folder_added(&key, window, cx),
+            Err(delu_doc::top_folders::AddError::Open(key)) => {
+                self.folder_added(&key, window, cx);
+            }
+            Err(e) => self.add_failed(e, cx),
+        }
+        self.getting_started.awaiting_create = false;
+        if let Some(id) = self
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_none())
+            .map(|e| e.id.clone())
+        {
+            self.open(&id, window, cx);
+        }
+        self.gs_refresh_folder_line();
+        cx.notify();
+    }
+
     /// Whether the card is on screen: flow open on a note, with no higher layer over it
     /// (consent above all). Hidden, never dismissed, under consent, so it resumes on the
     /// same screen when the sheet closes. Shared by the layer and the root key handler.
     pub(crate) fn gs_shown(&self, cx: &App, id: EntityId) -> bool {
+        let doc_ready = self.view == View::Doc && self.editor.is_some();
         self.getting_started.open
-            && self.view == View::Doc
-            && self.editor.is_some()
+            && (doc_ready
+                || self.getting_started.awaiting_create
+                || self.getting_started.materializing)
             && !crate::delu_consent::is_open(cx, id)
             && self.guide.is_none()
             && !self.search_open
@@ -505,7 +594,7 @@ impl Workspace {
         }
         match key {
             "escape" => {
-                self.gs_end(cx);
+                self.gs_end(window, cx);
                 true
             }
             "left" | "right" | "up" | "down" if self.getting_started.step == LAST_SCREEN => false,
@@ -516,7 +605,7 @@ impl Workspace {
                 false
             }
             "right" => {
-                self.gs_next(cx);
+                self.gs_next(window, cx);
                 true
             }
             "left" => {
@@ -524,7 +613,7 @@ impl Workspace {
                 true
             }
             "enter" => {
-                self.gs_next(cx);
+                self.gs_next(window, cx);
                 true
             }
             "tab" => false,
@@ -543,7 +632,12 @@ impl Workspace {
             if self.getting_started.open || prefs().getting_started_seen {
                 return;
             }
-            if self.view != View::Doc || self.current.is_none() || self.editor.is_none() {
+            // A beta first run has no library yet and creates nothing until the user
+            // answers: the flow shows over the empty state, over no note.
+            let pending = crate::buildinfo::is_beta() && self.store.shown_tops().is_empty();
+            if !pending
+                && (self.view != View::Doc || self.current.is_none() || self.editor.is_none())
+            {
                 return;
             }
             if crate::delu_consent::is_open(cx, cx.entity_id())
@@ -556,11 +650,17 @@ impl Workspace {
                 || self.move_dlg.is_some()
                 || self.nav_menu.is_some()
                 || self.outline_sheet
+                || self.shortcuts
                 || self.mobile.drawer
             {
                 return;
             }
             self.gs_open_at(0, true, cx);
+            if pending {
+                self.getting_started.awaiting_create = true;
+                self.gs_refresh_folder_line();
+                cx.notify();
+            }
         }
     }
 }
@@ -711,6 +811,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.gs_maybe_start(cx);
+        if self.getting_started.materializing && self.view == View::Doc && self.editor.is_some() {
+            self.getting_started.materializing = false;
+        }
         let id = cx.entity_id();
         let shown = self.gs_shown(cx, id);
         let pres = crate::design::motion::presence("getting-started", id.as_u64(), shown, window);
@@ -869,13 +972,13 @@ impl Workspace {
                     }
                     match k.key.as_str() {
                         "escape" => {
-                            w.gs_end(cx);
+                            w.gs_end(window, cx);
                             cx.stop_propagation();
                         }
                         "left" | "right" | "up" | "down"
                             if w.getting_started.step == LAST_SCREEN => {}
                         "right" => {
-                            w.gs_next(cx);
+                            w.gs_next(window, cx);
                             cx.stop_propagation();
                         }
                         "left" => {
@@ -883,7 +986,7 @@ impl Workspace {
                             cx.stop_propagation();
                         }
                         "enter" if !crate::design::focus::on_button(window) => {
-                            w.gs_next(cx);
+                            w.gs_next(window, cx);
                             cx.stop_propagation();
                         }
                         "space"
@@ -902,7 +1005,10 @@ impl Workspace {
             .inset_0()
             .bg(crate::delu_palette::scrim_color())
             .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(|w, _, _, cx| w.gs_end(cx)));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, window, cx| w.gs_end(window, cx)),
+            );
         let body = div()
             .absolute()
             .inset_0()
@@ -976,9 +1082,9 @@ impl Workspace {
             .sized(crate::design::ButtonSize::Sm)
             .icon("x")
             .when(live, |b| b.debug_selector(|| "gs-close-x".into()))
-            .on_click(cx.listener(|w, _, _, cx| {
+            .on_click(cx.listener(|w, _, window, cx| {
                 cx.stop_propagation();
-                w.gs_end(cx);
+                w.gs_end(window, cx);
             })),
         );
         let mut col = div()
@@ -1036,7 +1142,7 @@ impl Workspace {
             false,
             false,
             live,
-            |w, _, cx| w.gs_end(cx),
+            |w, window, cx| w.gs_end(window, cx),
         ));
         if step > 0 {
             row = row.child(gs_button(
@@ -1062,7 +1168,7 @@ impl Workspace {
             false,
             false,
             live,
-            |w, _, cx| w.gs_next(cx),
+            |w, window, cx| w.gs_next(window, cx),
         ));
         row.into_any_element()
     }
@@ -1149,12 +1255,12 @@ impl Workspace {
             .pt(px(16.))
             .border_t_1()
             .border_color(c(Token::Rule));
-        let path_text = self
-            .getting_started
-            .folder_line
-            .strip_prefix("Your notes are saved in ")
-            .unwrap_or(&self.getting_started.folder_line)
-            .to_string();
+        let path_text = self.getting_started.folder_path.clone();
+        let prefix = if self.getting_started.folder_will_be {
+            tr("你的笔记将保存在", "Your notes will be saved in")
+        } else {
+            tr("你的笔记保存在", "Your notes are saved in")
+        };
         folder = folder.child(
             div()
                 .flex()
@@ -1164,11 +1270,26 @@ impl Workspace {
                 .text_size(px(15.))
                 .line_height(px(21.))
                 .text_color(c(Token::Ink))
-                .child(tr("你的笔记保存在", "Your notes are saved in"))
+                .child(prefix)
                 .child(mono_chip(&path_text, true)),
         );
         if live {
-            folder = folder.child(gs_button(
+            let mut buttons = div().flex().flex_row().flex_wrap().gap(px(8.));
+            if self.getting_started.awaiting_create {
+                buttons = buttons.child(gs_button(
+                    cx,
+                    "gs-folder-place",
+                    tr("选择其他位置…", "Choose another place…"),
+                    2,
+                    36.,
+                    false,
+                    false,
+                    true,
+                    true,
+                    |w, window, cx| w.gs_pick_parent(window, cx),
+                ));
+            }
+            buttons = buttons.child(gs_button(
                 cx,
                 "gs-folder-pick",
                 tr("使用已有文件夹…", "Use a folder I already have…"),
@@ -1180,6 +1301,7 @@ impl Workspace {
                 true,
                 |w, window, cx| w.gs_pick_folder(window, cx),
             ));
+            folder = folder.child(buttons);
         }
         folder = folder.child(
             div()
@@ -1187,8 +1309,16 @@ impl Workspace {
                 .line_height(px(18.))
                 .text_color(c(Token::Ink3))
                 .child(tr(
-                    "选择存放 Markdown（.md）笔记的文件夹。Delupad 将原位打开，不复制任何内容。",
-                    "Pick the folder that holds your Markdown (.md) notes. Delupad opens it where it is. Nothing is copied.",
+                    if self.getting_started.awaiting_create {
+                        "Delupad 将在你继续时创建笔记文件夹。或选择已存放 Markdown（.md）笔记的文件夹；Delupad 将原位打开，不复制任何内容。"
+                    } else {
+                        "选择存放 Markdown（.md）笔记的文件夹。Delupad 将原位打开，不复制任何内容。"
+                    },
+                    if self.getting_started.awaiting_create {
+                        "Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied."
+                    } else {
+                        "Pick the folder that holds your Markdown (.md) notes. Delupad opens it where it is. Nothing is copied."
+                    },
                 )),
         );
         if let Some(pending) = &self.getting_started.pending_folder {
