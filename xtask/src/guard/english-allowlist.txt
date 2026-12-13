@@ -1,0 +1,15 @@
+# Deliberate CJK in non-test source strings, each with its reason.
+# Format: path<TAB>literal-substring-or-*<TAB>reason
+apps/delu-pad/src/font_classes.rs	*	CJK font names (serif/song/kai classes) matched against user font names; the names themselves are data, never UI text
+apps/delu-pad/src/selftest.rs	*	self-test fixture content and CJK search needles
+apps/delu-pad/src/delu_graph/ui/card_spike.rs	*	spike sample paragraph used to measure CJK shaping cost
+crates/delu-doc/src/migrate.rs	测试注入的失败	test-only failure injection under #[cfg(test)]
+crates/delu-doc/src/migrate.rs	冲突	legacy conflict-filename detection (files other tools already wrote)
+apps/delu-pad/src/devtools/priority.rs	中文/Other Note	devtools priority test fixture (a CJK filename on disk)
+apps/delu-pad/src/settings.rs	*	localize() keys and diagnostic() templates are the locale data itself; every other string in this file goes through tr()
+apps/delu-pad/src/shortcuts.rs	*	(zh, en) action tables (GROUPS, info()) localized with tr() at the use site; the Chinese strings are the keys
+apps/delu-pad/src/modes.rs	*	shortcut drawer tables keyed by their Chinese originals, localized with text() at the use site
+crates/delu-doc/src/model.rs	未命名文档	UNTITLED is itself the translation key other code localizes
+apps/delu-pad/src/themes.rs	Craft for macOS	test-only theme description fixture (the shipped English text is in the same const's pair)
+apps/delu-pad/src/file_history.rs	新建 Markdown	historical undo-step labels recorded in the step's language; matched in both spellings, never shown
+apps/delu-pad/src/file_history.rs	新建文档	historical undo-step labels recorded in the step's language; matched in both spellings, never shown
