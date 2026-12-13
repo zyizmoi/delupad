@@ -711,7 +711,7 @@ mod tests {
     fn input(review: Vec<BlockText>, earlier: Vec<EarlierBlock>) -> PromptInput {
         PromptInput {
             model: ModelRef {
-                provider: ProviderKind::Ollama,
+                provider: ProviderKind::Anthropic,
                 model: "mock".into(),
             },
             enabled_kinds: Kind::ALL.to_vec(),
