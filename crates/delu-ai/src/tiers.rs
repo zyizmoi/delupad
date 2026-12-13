@@ -42,7 +42,7 @@ pub const GO_HY4_MODEL: &str = "hy4-flash";
 /// The model the Heavy and Light tiers run on OpenCode Go when the request uses the built-in key
 /// (see [`ProviderKind::tier_model_for`]): Muse Ember 1.1, listed by `GET /v1/models` (checked
 /// 13 Dec 2026) as `muse-ember-1.1-free` (canonical `meta/muse-ember-1.1`), efforts minimal, low,
-/// medium, high, xhigh and max, currently free.
+/// medium, high, xhigh and max, currently free, and offered only over the Responses API.
 pub const GO_BUILTIN_KEY_MODEL: &str = "muse-ember-1.1-free";
 
 /// How much model a job gets.

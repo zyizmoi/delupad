@@ -73,6 +73,42 @@ fn takes_block_marks(model: &str) -> bool {
     m.starts_with("anthropic/") || m.contains("claude")
 }
 
+/// True when OpenCode Go's model list offers `model` only over the Responses API (`"api":
+/// {"responses": ...}` with no chat-completions entry, `recommended_api: "responses"`; checked
+/// 13 Dec 2026 for `muse-ember-1.1-free`). Those models go over Responses; every other OpenCode
+/// Go model keeps Chat Completions.
+fn responses_only(model: &str) -> bool {
+    model == delu_ai::GO_BUILTIN_KEY_MODEL
+}
+
+/// OpenCode Go's model: the ones its list offers only over Responses go over Responses, the
+/// rest over Chat Completions. A session key is required either way.
+fn opencode_go_model(
+    req: &Ours,
+    key: String,
+    base: Option<&String>,
+    http: Transport,
+    model_id: String,
+) -> Result<DynModel<Completion>, LlmError> {
+    if req.session_key.is_none() {
+        return Err(LlmError::Unsupported(
+            "OpenCode Go needs a session key".into(),
+        ));
+    }
+    let mut cfg = OpenAIConfig::with_key(&OPENCODE_GO, key);
+    if let Some(b) = base {
+        cfg = cfg.with_base_url(b);
+    }
+    Ok(if responses_only(&model_id) {
+        cfg.with_route(Route::Responses)
+            .connect(http)
+            .responses(model_id)
+            .into()
+    } else {
+        cfg.connect(http).chat(model_id).into()
+    })
+}
+
 /// Builds the rig model and request. Never panics; bad input is an [`LlmError`].
 ///
 /// # Errors
@@ -133,18 +169,7 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             }
             cfg.connect(http).chat(model_id).into()
         }
-        ProviderKind::OpenCodeGo => {
-            if req.session_key.is_none() {
-                return Err(LlmError::Unsupported(
-                    "OpenCode Go needs a session key".into(),
-                ));
-            }
-            let mut cfg = OpenAIConfig::with_key(&OPENCODE_GO, key);
-            if let Some(b) = &base {
-                cfg = cfg.with_base_url(b);
-            }
-            cfg.connect(http).chat(model_id).into()
-        }
+        ProviderKind::OpenCodeGo => opencode_go_model(req, key, base.as_ref(), http, model_id)?,
         ProviderKind::VercelAiGateway => {
             let mut d = OPENROUTER;
             d.base_url = VERCEL_GATEWAY_URL;
@@ -301,6 +326,14 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
             | ProviderKind::OpenRouter,
             t,
         ) => r = r.reasoning(Reasoning::Effort(effort(t))),
+        // OpenCode Go models offered only over Responses: rig has no Responses option mapping
+        // for this dialect, so the effort goes in as extra params, nested as the Responses API
+        // takes it (`reasoning.effort`), never the chat-only field. Off sends nothing.
+        (ProviderKind::OpenCodeGo, t) if responses_only(&req.model.model) => {
+            if let Some(e) = delu_ai::wire_effort(&req.model.model, t) {
+                r = r.additional_params(serde_json::json!({ "reasoning": { "effort": e } }));
+            }
+        }
         // Gateways: rig refuses the portable option ("no option mapping is known"), so an
         // asked-for effort goes in as the OpenAI-compatible field; Off sends nothing.
         (_, Thinking::Off) => {}
