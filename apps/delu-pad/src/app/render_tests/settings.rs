@@ -530,9 +530,11 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
 /// on the same left edge (264 vs 248 before the fix).
 #[gpui::test]
 fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
+    crate::delu_sync::gate::set_for_test(Some(false));
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
     draw(cx, &ws, (1440., 900.));
+    crate::delu_sync::gate::set_for_test(None);
     let neighbour = cx
         .debug_bounds("settings-row-title")
         .expect("a normal settings row title is drawn");
@@ -543,6 +545,35 @@ fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
         (sync.left() - neighbour.left()).abs() <= px(0.5),
         "the sync row is indented: {sync:?} beside {neighbour:?}"
     );
+}
+
+/// M1: while the gate holds (beta builds, and Delu Sync on the web), Settings draws the
+/// greyed Coming soon sync rows and no live sync control: no enabled switches, and none of
+/// the Delu Sync buttons the live group always draws. The gate is forced, so this runs
+/// under both feature sets.
+#[gpui::test]
+fn gated_sync_rows_are_coming_soon_with_no_live_control(cx: &mut TestAppContext) {
+    crate::delu_sync::gate::set_for_test(Some(true));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::delu_sync::gate::set_for_test(None);
+    assert!(
+        cx.debug_bounds("sync-coming-soon").is_some(),
+        "the Coming soon badge is drawn while sync is gated"
+    );
+    for selector in [
+        "sync-enabled",
+        "delu-sync-enabled",
+        "delu-turn-on",
+        "delu-join-open",
+        "delu-advanced",
+    ] {
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{selector} must not be drawn while sync is gated"
+        );
+    }
 }
 
 /// N7: Appearance is 460 + rest at 1440; the framed sample is to the right of the rows, with its

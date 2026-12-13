@@ -346,7 +346,11 @@ pub(crate) fn coming_soon_row(title: &'static str, desc: &'static str) -> AnyEle
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(Badge::new("Coming soon"))
+            .child(
+                div()
+                    .debug_selector(|| "sync-coming-soon".to_owned())
+                    .child(Badge::new("Coming soon")),
+            )
             .child(Switch::new(false).disabled(true)),
     )
     .into_any_element()
