@@ -532,6 +532,15 @@ impl Workspace {
     /// shared group, over this build's OPFS and wrapped-secret adapters.
     pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         super::ui::ensure_ui(cx);
+        // A reload that lands on Settings never opens a document, so the
+        // library-open kick may not have fired: try it here too (guarded
+        // inside by the started-for root, so renders do not re-run it).
+        if self.sync.native.delu_started_for.is_none() && self.dsync_effective_root().is_some() {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |w, cx| w.web_dsync_kick(cx));
+            })
+            .detach();
+        }
         let row = crate::settings::row_named(
             "Sync with a remote",
             Some(

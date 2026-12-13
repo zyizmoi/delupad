@@ -455,6 +455,7 @@ impl Workspace {
                                 q.delu_keep_both = true;
                             });
                             w.sync.native.delu_debounce.edited(crate::time::now_ms());
+                            w.dsync_arm_retry(cx);
                             w.sync_poke();
                             cx.notify();
                         },
@@ -468,6 +469,7 @@ impl Workspace {
                         .child(crate::settings::button("delu-keep-both", "Keep both on").on_click(cx.listener(|w, _, _, cx| {
                             let _ = prefs::update(|q| q.delu_keep_both = true);
                             w.sync.native.delu_debounce.edited(crate::time::now_ms());
+                            w.dsync_arm_retry(cx);
                             w.sync_poke();
                             cx.notify();
                         })))
@@ -1227,6 +1229,7 @@ impl Workspace {
                 .native
                 .delu_debounce
                 .edited(crate::time::now_ms().saturating_sub(delu_ports::COMMIT_IDLE_MS));
+            self.dsync_arm_retry(cx);
             self.sync_poke();
             cx.notify();
             return;
