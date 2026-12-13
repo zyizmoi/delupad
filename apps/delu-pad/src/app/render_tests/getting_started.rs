@@ -1276,6 +1276,94 @@ fn hidden_back_on_screen_1_is_no_tab_stop(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Review H2: at clamped sizes (390×844 sheet, 1280×680 card — screen 6 scrolls at
+/// both) every adjacent flight in both directions lands exactly: the first flight
+/// frame's height equals the settled height of the screen left, the last (240 ms)
+/// equals the settled height of the screen entered. No short landing, no snap when
+/// the explicit height clears.
+#[gpui::test]
+fn clamped_flights_land_on_settled_heights(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    let gs_next = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    };
+    let gs_back = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    };
+    let settled_h = |cx: &mut VisualTestContext| f32::from(card(cx).size.height);
+    for (w, ht) in [(390., 844.), (1280., 680.)] {
+        // Settled heights at this size, walking forward (flights pinned at 400 ms).
+        let mut settled: Vec<f32> = Vec::new();
+        for step in 0..6 {
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+            settled.push(settled_h(cx));
+            if step < 5 {
+                gs_next(&ws, cx);
+            }
+        }
+        // Back to screen 1, settled.
+        for _ in 0..5 {
+            gs_back(&ws, cx);
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+        }
+        // Forward: first and last flight frames against the settled heights.
+        for step in 0..5 {
+            crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+            gs_next(&ws, cx);
+            draw(cx, &ws, (w, ht));
+            let first = settled_h(cx);
+            assert!(
+                (first - settled[step]).abs() < 1.,
+                "first flight frame at {w}x{ht} {step}->{}: {first} vs settled {}",
+                step + 1,
+                settled[step]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+            draw(cx, &ws, (w, ht));
+            let last = settled_h(cx);
+            assert!(
+                (last - settled[step + 1]).abs() < 1.,
+                "last flight frame at {w}x{ht} {step}->{}: {last} vs settled {}",
+                step + 1,
+                settled[step + 1]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+        }
+        // Backward: the same checks in reverse (the clamped Back of review H2).
+        for step in (1..6).rev() {
+            crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+            gs_back(&ws, cx);
+            draw(cx, &ws, (w, ht));
+            let first = settled_h(cx);
+            assert!(
+                (first - settled[step]).abs() < 1.,
+                "first flight frame at {w}x{ht} {step}->{}: {first} vs settled {}",
+                step - 1,
+                settled[step]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+            draw(cx, &ws, (w, ht));
+            let last = settled_h(cx);
+            assert!(
+                (last - settled[step - 1]).abs() < 1.,
+                "last flight frame at {w}x{ht} {step}->{}: {last} vs settled {}",
+                step - 1,
+                settled[step - 1]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+        }
+    }
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
