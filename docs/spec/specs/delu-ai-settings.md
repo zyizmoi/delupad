@@ -80,7 +80,7 @@ tier 1 to what connecting needs and renames the disclosure.
 | Element today | New home | Why |
 |---|---|---|
 | Section name "Delu" (sidebar row, crumb, phone list, page heading) | "Delu AI" in all four places (§7) | Owner decision 1; "Delu" alone does not say it is the AI connection |
-| Lead line "Reads your draft, writes only in the margin, never in your text." | "Delu asks questions about your writing. It never writes for you." (64 chars, the `DESIGN.md` §7 intro limit) | Says the one promise a first-time user needs before any provider name |
+| Lead line "Reads your draft, writes only in the margin, never in your text." | "Delupad asks questions about your writing. It never writes for you." (67 chars; the owner stretched the `DESIGN.md` §7 64-character intro limit for this line, 13 Dec 2026) | Says the one promise a first-time user needs before any provider name |
 | Provider list: 11 rows (Sample notes, Anthropic, OpenAI, ChatGPT subscription, Google, OpenRouter, OpenCode Go, Vercel AI Gateway, Ollama, LM Studio, Local fake server) plus five "via dev proxy" rows in dev-proxy builds | Connect list: ChatGPT, OpenAI, OpenCode (one row; in alpha builds it shows connected with the built-in key). Sample notes row deleted (no selection = Sample notes). Dev rows unchanged, still dev-gated (§5) | Owner decision 2; a first-time user chooses between three things they may already pay for |
 | Row state copy (`provider_tile_copy`: "No key yet", "Saved, not tested", model name, "Sign in") | New per-state copy per provider (§4 tables); the fixed-vocabulary rules survive (facts, never moods; a sign-in never reads "No key yet") | ChatGPT rows must read as sign-in and plan states, not key states |
 | Key field for API-key providers: masked saved key, Paste button, Test key, Remove with confirm, built-in label instead of a field | Stays for OpenAI and OpenCode, same shape (OpenCode's placeholder shows the `oc_sk_` shape). In alpha builds OpenCode keeps the built-in label and never shows a field (§4.3) | Connecting is the screen's one job; OpenAI and OpenCode differ in label, host, model list and privacy note |
@@ -138,7 +138,7 @@ ship them verbatim or come back through this spec.
 | Where | Copy |
 |---|---|
 | Heading | Delu AI |
-| Intro | Delu asks questions about your writing. It never writes for you. |
+| Intro | Delupad asks questions about your writing. It never writes for you. |
 | List label | Connect |
 | Row: ChatGPT | ChatGPT |
 | Row: OpenAI | OpenAI |
@@ -553,7 +553,7 @@ only where noted: slice 3 (OpenCode) before the Getting started AI step
 | 5. More restructure | Advanced → More; Earlier-note search under it; tier-1 copy per §3/§4 (privacy notes short forms, full forms in the privacy block); consent sheet plan line | Tests 11, 12 |
 | 6. QA | Web build in Orca at 1280 and 390 against `design/mockup-delu-ai-settings.html`, light and dark; keyboard walk; reduced-motion walk; `cargo xtask guard brand` clean | This spec's §3/§8 verified by eye |
 
-## 11. Decisions recorded, and what is still open
+## 11. Decisions recorded
 
 Owner answers, 13 Dec 2026 (mockups approved with the chat
 decisions applied):
@@ -572,9 +572,6 @@ decisions applied):
 6. Saved hidden provider (§5): an extra row after the three (was
    open question 6).
 
-Still open:
-
-7. Intro line: "Delu asks questions about your writing. It never
-   writes for you." (exactly 64 chars). Keep, or prefer today's
-   margin wording even though it runs two characters over the
-   §7 limit?
+7. Intro line: "Delupad asks questions about your writing. It never
+   writes for you." (67 chars; the 64-char limit stretches to fit
+   it, owner decision 13 Dec 2026).

@@ -120,9 +120,9 @@ of instructional copy in the whole flow (raised from 50 for the AI
 screen). Sample text inside previews does not count, and stays
 under 30 words per preview. Tone follows DESIGN.md §2: sentence
 case, plain, a little dreamy, no exclamation marks, no full stop on
-titles or labels. English only in this flow (open question 3). The
-shipped copy is 62 words in total (titles and lines; `#` and `/`
-each count as a word):
+titles or labels. Copy goes through `tr()` like the rest of the app
+(owner decision 13 Dec 2026). The shipped copy is 62 words in total
+(titles and lines; `#` and `/` each count as a word):
 
 | Screen | Title | Line | Why the line earns its place |
 |---|---|---|---|
@@ -281,10 +281,11 @@ closed/open), one renderer.
   With a provider already connected, reopen skips the AI screen:
   Continue from screen 3 lands on screen 5 (§5.4, owner decision
   13 Dec 2026).
-- **Existing users** who finished or skipped the joyride
-  (`joyride_seen == true`) are marked `getting_started_seen` on first
-  load of the new build and never see the flow uninvited. Users who
-  never saw the joyride get the flow once, in place of the tour.
+- **Existing installs** get the flow once on first launch of the new
+  build. The owner confirmed 13 Dec 2026 that no one saw the joyride
+  (it never reached users), so there is no population to skip: the
+  mark-and-skip migration first drafted here is dropped, and a
+  stored `joyride_seen` changes nothing (§10 item 4, test 2).
 
 ### 5.3 Phone and desktop
 
@@ -423,11 +424,9 @@ pub getting_started_seen: bool,
   itself goes to the secret store (service `pad.delu.reader`)
   through the same `put_key` and sign-in paths Settings uses. It
   sets no consent answer (see `delu-ai-settings.md` §6).
-- Migration for existing users (§5.2) is a read of the still-stored
-  `joyride_seen` at load: `joyride_seen && !getting_started_seen`
-  writes `getting_started_seen = true` once. The dev step decides
-  whether `joyride_seen` remains as a dead field for one release or is
-  removed with the tour; nothing new writes it.
+- No migration (§5.2): `joyride_seen` is not read. It is removed with
+  the tour in the dev step; nothing new writes it, and a stored
+  value never marks `getting_started_seen`.
 
 ## 8. Tests (replacing the joyride render tests)
 
@@ -439,9 +438,9 @@ selection-bar suites must stay green untouched.
 
 1. `getting_started_seen_defaults_false_and_round_trips` — fresh
    preferences are unseen; the flag survives a save/load.
-2. `joyride_seen_marks_getting_started_seen` — a stored
-   `joyride_seen = true` yields seen, writes the new key once, and the
-   flow never opens.
+2. `joyride_seen_does_not_skip_flow` — a stored `joyride_seen = true`
+   leaves `getting_started_seen` false and the flow still opens once
+   (owner decision: no one saw the joyride, §10 item 4).
 3. `flow_makes_no_ai_call` — start, advance, connect on screen 4
    (a key save; sign-in's OAuth trip is faked and is not a reader
    call), pick on screen 5, skip and finish record zero reader
@@ -507,27 +506,29 @@ pop-up needs none of it.
 
 | Slice | Work | Acceptance |
 |---|---|---|
-| 1. State, prefs, entries | `getting_started_seen`, the joyride_seen migration, per-window flow state, palette command and Settings row wired to open/close with no drawing yet | Tests 1, 2, 6 (state half) |
+| 1. State, prefs, entries | `getting_started_seen`, per-window flow state, palette command and Settings row wired to open/close with no drawing yet | Tests 1, 2, 6 (state half) |
 | 2. Card and tutorial screens | Centred card + Compact sheet from the consent sheet's layer pattern, screens 1–3 with live samples, focus scope, layering under consent | Tests 4, 7, 8, 9, 11 |
 | 3. Appearance screen | Screen 5 reusing the Settings segmented/switch/sample components and picker handlers; bundled-only theme thumbs; fog preview | Tests 3, 5 |
 | 4. AI screen | Screen 4 reusing Delu AI's connect controls (`delu-ai-settings.md` slices 1–3 land first: shown set, ChatGPT states, OpenCode provider); in-place sign-in/key save, no-send rule, platform row variance, Not-now advance | Tests 12, 13, 14, 15 |
 | 5. Remove the joyride | Delete `joyride.rs`, its render tests, anchor cells and `Act::Tour`; retarget the Settings › General row and palette command; update FEATURES/DESIGN pointers | Joyride suites gone, consent/selection/settings/phone suites green; `cargo xtask guard brand` clean |
 | 6. QA | Web build in Orca at 1440 and 390 against both mockups; idle-probe spot check (dismissed flow draws nothing, requests no frame; screen 4's waiting state requests none either); reduced-motion walk | This spec's §5–§6 verified by eye and probe |
 
-## 10. Open questions for the owner
+## 10. Decisions recorded
 
-1. Desktop form: centred card over a flat scrim (chosen, like the
-   consent sheet) — or a full-window page like settings apps use?
-2. Screen 5 swaps page width out entirely for the four bundled page
-   themes. Would you rather width (Standard / Wide / Full) appear and
-   one theme go?
-3. English only for the flow, though the app is bilingual elsewhere —
-   acceptable for v1, localised later through `tr()`, or bilingual
-   from the start?
-4. Users who saw the joyride are skipped silently (§5.2). Prefer a
-   one-time offer of the new flow instead?
-5. Reopen entries are the palette command and Settings › General. Add
-   the welcome note ("Start here") as a third door, or keep two?
+Owner answers, 13 Dec 2026. Every item below is decided; nothing in
+this section is still open.
+
+1. Decided: desktop form is a centred card over a flat scrim (like
+   the consent sheet); phone stays a bottom sheet. No full-window
+   page.
+2. Decided: the appearance screen (screen 5) keeps the four bundled
+   themes and no page-width control.
+3. Decided: flow copy goes through `tr()` like the rest of the app
+   (English ships first through the same path).
+4. Decided: no one saw the joyride, so Getting started shows to
+   everyone; the mark-and-skip migration is dropped (§5.2, test 2).
+5. Decided: reopen entries are the palette command and Settings ›
+   General only; no third door from the welcome note.
 6. Decided 13 Dec 2026: Skip means the same on every screen — it
    advances, and finishes on screen 5; only the close affordance,
    Esc and system Back leave the whole flow early (§5.2).
