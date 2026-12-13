@@ -752,3 +752,139 @@ fn close_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext) 
     let _ = std::fs::remove_dir_all(&parent);
     crate::design::motion::set_test_level(None);
 }
+
+/// Is the primary footer button the focused control? (It carries the GSPrimary
+/// key context; creating handles here, outside layout, would panic.)
+fn primary_focused(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| {
+        window
+            .context_stack()
+            .iter()
+            .any(|c| c.contains("GSPrimary"))
+    })
+}
+
+/// Tab until the primary button holds the focus (where the scope's autofocus
+/// lands it in the app; the test platform may leave it on the scope itself).
+fn focus_primary(cx: &mut VisualTestContext) {
+    for _ in 0..16 {
+        if primary_focused(cx) {
+            return;
+        }
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+}
+
+/// Releases a key GPUI activates on key-up (a focused button's Enter/Space):
+/// the test platform's keystroke dispatch sends only the press.
+fn key_up(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("a named key");
+    cx.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Tab (real key dispatch) `n` times. From the primary the stops wrap in draw
+/// order: close first, then the screen's controls, Skip, Back, primary.
+fn tab_n(cx: &mut VisualTestContext, n: usize) {
+    for _ in 0..n {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
+    // Round 2 (High): on screens 1-3, Enter on a focused button activates that
+    // button; it advances only with no control focused or the primary focused.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+
+    // Beta first run, screen 1: Enter on "Choose another place…" opens its picker
+    // and must not advance (which would create the default against the choice).
+    let parent = std::env::temp_dir().join(format!("delu-gs-enter-place-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    std::fs::create_dir_all(&parent).expect("parent");
+    open_flow(&ws, cx, 0);
+    ws.update(cx, |w, cx| {
+        w.getting_started.awaiting_create = true;
+        w.getting_started.pending_parent = Some(parent.clone());
+        w.gs_refresh_folder_line();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    focus_primary(cx);
+    assert!(primary_focused(cx), "the primary starts focused");
+    tab_n(cx, 2); // wrap: close, then Choose another place
+    cx.simulate_keystrokes("enter");
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        0,
+        "Enter on Choose another place does not advance"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.awaiting_create),
+        "still awaiting the choice"
+    );
+    assert!(
+        !parent.join("notes").exists(),
+        "nothing was created against the user's choice"
+    );
+    let _ = std::fs::remove_dir_all(&parent);
+
+    // Screen 1: Enter on "Use a folder I already have…" opens its picker, no advance.
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    focus_primary(cx);
+    assert!(primary_focused(cx), "the primary starts focused");
+    tab_n(cx, 2); // wrap: close, then Use a folder
+    cx.simulate_keystrokes("enter");
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 0);
+
+    // Screen 2: Enter on Back goes back, never forward.
+    open_flow(&ws, cx, 1);
+    draw(cx, &ws, (1440., 900.));
+    tab_n(cx, 5); // wrap: close, chip, chip, Skip, then Back
+    cx.simulate_keystrokes("enter");
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        0,
+        "Enter on Back activated Back"
+    );
+
+    // Screen 2: Enter on the "# heading" chip toggles the sample, no advance.
+    open_flow(&ws, cx, 1);
+    draw(cx, &ws, (1440., 900.));
+    tab_n(cx, 2); // wrap: close, then the # chip
+    cx.simulate_keystrokes("enter");
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.heading_on),
+        "Enter toggled the sample heading"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 1);
+
+    // The primary button itself: Enter advances (its own activation).
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    focus_primary(cx);
+    assert!(primary_focused(cx), "the primary starts focused");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        1,
+        "Enter on the primary advances"
+    );
+    crate::design::motion::set_test_level(None);
+}

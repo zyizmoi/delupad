@@ -575,11 +575,12 @@ impl Workspace {
     }
 
     /// The card's keys at the window root (the consent sheet's pattern): while the card is
-    /// shown its keys win over the editor, so no keystroke reaches the note behind it. On
-    /// the last screen the controls own their keys instead: arrows move inside the
-    /// segmented groups (Roving), and Enter/Space activate the focused button, segment or
-    /// switch, so the capture handler lets those through there; everywhere else Enter
-    /// advances.
+    /// shown its keys win over the editor, so no keystroke reaches the note behind it.
+    /// A focused control owns Enter/Space on every screen (it activates: Back goes
+    /// back, Choose another place opens its picker), except the primary button, where
+    /// Enter advancing and the button's own click are the same act. On the last screen
+    /// arrows also belong to the segmented groups (Roving). Enter advances only when
+    /// no control has the focus or the primary button has it.
     pub(crate) fn gs_key(
         &mut self,
         key: &str,
@@ -595,12 +596,16 @@ impl Workspace {
                 true
             }
             "left" | "right" | "up" | "down" if self.getting_started.step == LAST_SCREEN => false,
-            "enter" | "space"
-                if self.getting_started.step == LAST_SCREEN
-                    && crate::design::focus::on_button(window) =>
+            "enter"
+                if crate::design::focus::on_button(window)
+                    && !window
+                        .context_stack()
+                        .iter()
+                        .any(|c| c.contains("GSPrimary")) =>
             {
                 false
             }
+            "space" if crate::design::focus::on_button(window) => false,
             "right" => {
                 self.gs_next(window, cx);
                 true
@@ -711,6 +716,7 @@ fn gs_button(
         .flex()
         .items_center()
         .flex_none()
+        .when(id == "gs-next" && live, |d| d.key_context("GSPrimary"))
         .when(live, |d| d.debug_selector(move || sel.clone()))
         .on_click(cx.listener(move |w, _, window, cx| act(w, window, cx)))
         .child(btn);
@@ -981,6 +987,7 @@ impl Workspace {
             _ => 0.,
         };
         let screen_id = format!("gs-screen-{step}-{}", self.getting_started.seq);
+        let first_run = self.getting_started.first_run;
         // The screen change's arrival, shared by the body and the pinned footer: the
         // outgoing content fades inert under it. The footer lives outside the scroll
         // area, so the action row is reachable at phone heights without scrolling.
@@ -994,7 +1001,7 @@ impl Workspace {
             } else {
                 crate::design::motion::arrive(id, el)
                     .from(0., crate::design::motion::SHIFT_M)
-                    .over(if self.getting_started.first_run {
+                    .over(if first_run {
                         crate::design::motion::LONG
                     } else {
                         crate::design::motion::MEDIUM
