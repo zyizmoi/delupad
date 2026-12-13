@@ -594,10 +594,6 @@ impl GraphCanvas {
         self.card_painted
     }
 
-    /// Asks once for each wanted note not yet held: live text first when the note is
-    /// open in the editor (its unsaved text, as `Workspace::reader_note` reads it),
-    /// else the head of its file. The read and the excerpt run off the UI thread; the
-
     /// Test accessor (slice 7): the zoom card's first shaped line.
     #[cfg(test)]
     pub(crate) fn painted_card_first_line(&self) -> Option<String> {
@@ -610,6 +606,9 @@ impl GraphCanvas {
     pub(crate) fn set_zoom_focus_for_test(&mut self, p: [f32; 2]) {
         self.zoom_focus = Some(p);
     }
+    /// Asks once for each wanted note not yet held: live text first when the note is
+    /// open in the editor (its unsaved text, as `Workspace::reader_note` reads it),
+    /// else the head of its file. The read and the excerpt run off the UI thread; the
     /// result lands on this entity and notifies once, and its fade is the only frame
     /// drawn without input.
     fn ask_excerpts(

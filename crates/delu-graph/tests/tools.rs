@@ -430,3 +430,78 @@ fn dismissed_idea_pair_blocks_until_its_basis_changes() {
         "changed basis lapses: {out:?}"
     );
 }
+
+/// S5-1 (review round 4): a half-scoped pair (one note has ideas, the other none)
+/// lapses by its note-level basis like any note-level decision.
+#[test]
+fn half_scoped_dismissal_lapses_on_note_basis_change() {
+    use delu_graph::Actor;
+    let qa = "Parking mandates are a hidden tax on every renter in the city.";
+    let code_b = "fn lot() { return minimum; }";
+    let mk = |code: &str| {
+        vec![
+            ("a.md".to_string(), format!("# A\n\n{qa}\n")),
+            ("b.md".to_string(), format!("# B\n\n```rust\n{code}\n```\n")),
+        ]
+    };
+    let (notes, engine) = idea_engine(mk(code_b), &Decisions::default());
+    let texts = TextIndex::new(&notes);
+    let (a, b) = (notes[0].key.clone(), notes[1].key.clone());
+    let raw = RawRelation {
+        relation: "supports".into(),
+        from: Some("a".into()),
+        quote_a: qa.into(),
+        quote_b: code_b.into(),
+        reason: "Does the second note lean on the first?".into(),
+        confidence: "high".into(),
+    };
+    let CheckOutcome::Proposed(ev) = check_relation(&engine, &texts, &a, &b, &raw, "mock", "e1", 5)
+    else {
+        panic!("half-scoped proposal passes")
+    };
+    let RelationEvent::Proposed {
+        a_idea,
+        b_idea,
+        basis,
+        edge,
+        ..
+    } = &*ev
+    else {
+        panic!()
+    };
+    assert!(a_idea.is_some() && b_idea.is_none(), "half-scoped refs");
+    assert!(!basis.starts_with("p:"), "note-level basis: {basis}");
+    let dismissed = RelationEvent::Dismissed {
+        eid: "d1".into(),
+        edge: edge.clone(),
+        ty: EdgeType::Supports,
+        a: a.clone(),
+        b: b.clone(),
+        a_idea: a_idea.clone(),
+        b_idea: None,
+        basis: basis.clone(),
+        by: Actor::User,
+        at: 2,
+    };
+    let decisions = Decisions::fold(&[(*ev).clone(), dismissed]);
+    let (notes2, engine2) = idea_engine(mk(code_b), &decisions);
+    let texts2 = TextIndex::new(&notes2);
+    assert_eq!(
+        check_relation(&engine2, &texts2, &a, &b, &raw, "mock", "e2", 6),
+        CheckOutcome::Dropped(Dropped::AlreadyDecided),
+        "same note basis stays dismissed"
+    );
+    let (notes3, engine3) = idea_engine(mk("fn lot() { return maximum; }"), &decisions);
+    let texts3 = TextIndex::new(&notes3);
+    let raw3 = RawRelation {
+        quote_b: "fn lot() { return maximum; }".into(),
+        ..raw.clone()
+    };
+    assert!(
+        matches!(
+            check_relation(&engine3, &texts3, &a, &b, &raw3, "mock", "e3", 7),
+            CheckOutcome::Proposed(_)
+        ),
+        "changed note basis lapses the half-scoped dismissal"
+    );
+}

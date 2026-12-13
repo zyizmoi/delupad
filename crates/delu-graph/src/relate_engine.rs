@@ -216,8 +216,8 @@ impl GraphEngine for RelateEngine {
     fn idea_decision(
         &self,
         edge: &EdgeId,
-        a: &crate::IdeaId,
-        b: &crate::IdeaId,
+        a: Option<&crate::IdeaId>,
+        b: Option<&crate::IdeaId>,
     ) -> Option<crate::Decision> {
         self.inner.idea_decision(edge, a, b)
     }

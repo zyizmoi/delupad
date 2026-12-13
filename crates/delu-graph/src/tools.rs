@@ -484,19 +484,24 @@ pub fn check_relation(
     let id = EdgeId::derive(ty, first.as_str(), second.as_str(), "");
     // Scoped pairs are decided by their own record: a dismissal made from the same
     // basis blocks a re-proposal, from a changed basis it has lapsed (spec 3.4/4.4).
-    let decided = if let (Some(rf), Some(rs)) = (ref_first, ref_second) {
-        match engine.idea_decision(&id, &rf.id, &rs.id) {
+    let scoped_pair = (
+        ref_first.as_ref().map(|r| r.id.clone()),
+        ref_second.as_ref().map(|r| r.id.clone()),
+    );
+    let decided = if scoped_pair.0.is_some() || scoped_pair.1.is_some() {
+        match engine.idea_decision(&id, scoped_pair.0.as_ref(), scoped_pair.1.as_ref()) {
             Some(d) if d.status == Status::Dismissed => {
-                // Both basis formats block (review B3): the scoped p: idea hashes, or
-                // the whole-note basis a dismissal carries.
                 scoped_basis.as_deref().is_some_and(|b| d.basis == b)
                     || d.basis == basis_of(ta, tb)
                     || d.basis == basis_of(tb, ta)
             }
-            Some(d) => matches!(
-                d.status,
-                Status::Removed | Status::Confirmed | Status::Proposed
-            ),
+            Some(d) if d.status == Status::Proposed => {
+                scoped_basis.as_deref().is_some_and(|b| d.basis == b)
+                    || d.basis == basis_of(ta, tb)
+                    || d.basis == basis_of(tb, ta)
+                    || d.basis.is_empty()
+            }
+            Some(d) => matches!(d.status, Status::Removed | Status::Confirmed),
             None => false,
         }
     } else {

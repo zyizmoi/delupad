@@ -225,7 +225,7 @@ pub(crate) fn live_decisions(
                 }
             }
         }
-        if d.a_idea.is_some() || d.b_idea.is_some() {
+        if d.a_idea.is_some() && d.b_idea.is_some() {
             continue;
         }
         let (Some(ha), Some(hb)) = (hash_of(&d.a), hash_of(&d.b)) else {
@@ -1794,6 +1794,57 @@ pub(crate) mod tests {
             lapsed.get(&edge).map(|d| d.status),
             None,
             "a stale whole-note dismissal lapses as before"
+        );
+        // Half-scoped (one ref, note basis): lapses by the note basis like any
+        // note-level dismissal, and stands while it matches (review S5-1).
+        let half = RelationEvent::Dismissed {
+            eid: "e3".into(),
+            edge: edge.clone(),
+            ty: EdgeType::SimilarTo,
+            a: a.clone(),
+            b: b.clone(),
+            a_idea: Some(delu_graph::IdeaRef {
+                note: a.clone(),
+                id: delu_graph::IdeaId::derive(&a, 5, 0),
+                hash: 5,
+                anchor: delu_annot::Anchor {
+                    exact: String::new(),
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    start: 0,
+                    end: 0,
+                    block_hash: None,
+                },
+                heading: String::new(),
+            }),
+            b_idea: None,
+            basis: basis(999, 888),
+            by: Actor::User,
+            at: 1,
+        };
+        let lapsed_half = live_decisions(
+            &Decisions::fold(std::slice::from_ref(&half)),
+            &hash_of,
+            &|_| None,
+        );
+        assert_eq!(
+            lapsed_half
+                .get_scoped(&edge, Some(&delu_graph::IdeaId::derive(&a, 5, 0)), None)
+                .map(|d| d.status),
+            None,
+            "a stale half-scoped dismissal lapses by the note basis"
+        );
+        let mut fresh_half = half.clone();
+        if let delu_graph::RelationEvent::Dismissed { basis: b2, .. } = &mut fresh_half {
+            *b2 = basis(111, 222);
+        }
+        let kept_half = live_decisions(&Decisions::fold(&[fresh_half]), &hash_of, &|_| None);
+        assert_eq!(
+            kept_half
+                .get_scoped(&edge, Some(&delu_graph::IdeaId::derive(&a, 5, 0)), None)
+                .map(|d| d.status),
+            Some(Status::Dismissed),
+            "a current half-scoped dismissal stands"
         );
     }
 }
