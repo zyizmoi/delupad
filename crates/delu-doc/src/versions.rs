@@ -875,6 +875,20 @@ pub fn move_to_trash(internal_dir: &Path, id: &str) {
     );
 }
 
+/// Move a document's History from one id to another (R2-B1): a sync
+/// rename or move the rescan indexed under a fresh (path-derived)
+/// id, so the History follows the live note instead of being left
+/// behind under the old path's id. Existing snapshots at the target
+/// stay; files merge into the target folder.
+pub fn move_history(internal_dir: &Path, from: &str, to: &str) {
+    if from != to {
+        move_dir(
+            &history_dir(internal_dir).join(from),
+            &history_dir(internal_dir).join(to),
+        );
+    }
+}
+
 pub fn restore_from_trash(internal_dir: &Path, id: &str) {
     move_dir(
         &trash_dir(internal_dir).join(id),

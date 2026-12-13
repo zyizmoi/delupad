@@ -422,6 +422,13 @@ impl HistoryHook for RecordingHistory {
             .push(("remove".into(), path.to_string(), old_bytes.to_vec()));
         Ok(())
     }
+    fn after_remove(&mut self, path: &str, old_bytes: &[u8]) {
+        self.calls.lock().unwrap().push((
+            "after_remove".into(),
+            path.to_string(),
+            old_bytes.to_vec(),
+        ));
+    }
 }
 
 /// State store that counts writes, can fail the next `state/` put, and can
@@ -613,6 +620,72 @@ impl Vault for TypedAfterScanVault {
         expected_hash: &'a str,
     ) -> PortFuture<'a, Result<(), PortError>> {
         self.inner.remove_if_unchanged(path, expected_hash)
+    }
+}
+
+/// A vault whose conditional deletes refuse (`Changed`) while armed:
+/// the file changed during the round, so the delete does not land.
+struct RemoveRefusingVault {
+    inner: MemoryVault,
+    armed: Arc<AtomicBool>,
+}
+
+impl Vault for RemoveRefusingVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        self.inner.list(prefix)
+    }
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        self.inner.read(path)
+    }
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write(path, bytes)
+    }
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+    fn stat<'a>(
+        &'a self,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<delu_ports::Meta, PortError>> {
+        self.inner.stat(path)
+    }
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write_if_unchanged(path, expected_hash, bytes)
+    }
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            if self.armed.load(Ordering::SeqCst) {
+                return Err(PortError::Changed(path.as_str().to_string()));
+            }
+            self.inner.remove_if_unchanged(path, expected_hash).await
+        })
     }
 }
 
@@ -4236,6 +4309,105 @@ fn refusing_hook_leaves_files_untouched() {
     assert!(
         report.published.is_none(),
         "nothing published over the remote: {report:?}"
+    );
+}
+
+/// R2-B1: `after_remove` runs only when the conditional delete
+/// lands. While deletes refuse (`Changed`), the file stays and no
+/// `after_remove` fires; once disarmed, the delete lands and it
+/// fires exactly once, with the bytes `before_remove` saw.
+#[test]
+fn after_remove_runs_only_when_the_delete_lands() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let vault_b = RemoveRefusingVault {
+        inner: MemoryVault::new(),
+        armed: armed.clone(),
+    };
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "d.md", b"d v1\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let hist_b = RecordingHistory::default();
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        hist_b.clone(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    assert_eq!(read_text(&vault_b.inner, "d.md"), "d v1\n");
+    // A deletes the file; B's delete refuses while armed.
+    rm(&vault_a, "d.md");
+    tick(&h, 5_000);
+    round(&mut ea);
+    tick(&h, 5_000);
+    armed.store(true, Ordering::SeqCst);
+    let report = round(&mut eb);
+    assert_eq!(
+        read_text(&vault_b.inner, "d.md"),
+        "d v1\n",
+        "the refused delete leaves the file untouched"
+    );
+    assert_eq!(
+        hist_b.for_path("remove", "d.md").len(),
+        1,
+        "before_remove ran"
+    );
+    assert!(
+        hist_b.for_path("after_remove", "d.md").is_empty(),
+        "no after_remove for a delete that did not land: {:?}",
+        hist_b.snapshot()
+    );
+    assert!(
+        report
+            .skip_reasons
+            .iter()
+            .any(|r| r.path == "d.md"
+                && r.reason == delu_sync::engine::SkipReason::ChangedDuringRound),
+        "the refusal is the hash guard's Changed: {report:?}"
+    );
+    // Disarmed, the delete lands and after_remove fires once.
+    armed.store(false, Ordering::SeqCst);
+    round(&mut eb);
+    let paths = futures::executor::block_on(vault_b.inner.list("")).expect("list the vault");
+    assert!(
+        !paths.iter().any(|p| p.as_str() == "d.md"),
+        "the delete landed"
+    );
+    assert_eq!(
+        hist_b.for_path("after_remove", "d.md"),
+        vec![b"d v1\n".to_vec()],
+        "after_remove fires once, with the pre-delete bytes"
     );
 }
 
