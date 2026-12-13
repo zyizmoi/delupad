@@ -18,7 +18,12 @@ fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     for s in SIZES {
         draw(cx, &ws, s);
-        for v in [View::Default, View::Folder, View::Trash, View::Pinned] {
+        for v in [
+            View::Default,
+            View::Folder,
+            View::Trash,
+            View::Quick(crate::delu_shell::Quick::Pinned),
+        ] {
             ws.update(cx, |w, cx| w.show_view(v, cx));
             draw(cx, &ws, s);
         }
@@ -123,7 +128,7 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
                             }
                         }
                         "home" => w.show_view(View::Default, cx),
-                        _ => w.show_view(View::Pinned, cx),
+                        _ => w.show_view(View::Quick(crate::delu_shell::Quick::Pinned), cx),
                     }
                     cx.notify();
                 });
@@ -378,14 +383,12 @@ fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
         crate::devtools::shown_rows(window)
     });
-    for title in ["Today", "Pinned", "Graph", "Project", "Alpha", "Beta"] {
+    // Inbox is a fixed row (with its count), present even when every note is filed.
+    for title in [
+        "Today", "Inbox", "Pinned", "Graph", "Project", "Alpha", "Beta",
+    ] {
         assert!(shown.iter().any(|t| t == title), "{title}: {shown:?}");
     }
-    // every note is filed in Project: no Inbox section, so no Inbox probe either
-    assert!(
-        !shown.iter().any(|t| t == "Inbox"),
-        "Inbox is absent at zero: {shown:?}"
-    );
 }
 
 /// The cached regions fill their slots: the status bar and the top bar span the content (to the

@@ -948,26 +948,19 @@ fn the_phone_library_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let (rows, items, built, head) = ws.read_with(cx, |w, _| {
-        let section = |kind: crate::delu_shell::Quick| -> usize {
-            let n = w.sidebar_model.quick[kind.index()].len();
-            if !kind.present(n) {
-                return 0;
-            }
-            let (shown, show_all) = w.quick_section_rows(kind, n);
-            1 + shown + usize::from(show_all)
-        };
         (
             w.sidebar_model.rows.len(),
             w.mobile.library_list.as_ref().map_or(0, |l| l.item_count()),
             w.mobile.library_built.get(),
-            section(crate::delu_shell::Quick::Today) + section(crate::delu_shell::Quick::Inbox) + 3,
+            // Today, Inbox, Pinned, Graph and the label: fixed rows, never expanding.
+            5,
         )
     });
     assert!(rows >= 200, "{rows} rows");
     assert_eq!(
         items,
         rows + head,
-        "the tree plus the Today/Inbox sections, Pinned, Graph and the label"
+        "the tree plus the fixed quick rows (Today, Inbox, Pinned, Graph) and the label"
     );
     assert!(
         built > 0 && built < 80,
@@ -2438,30 +2431,34 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
     });
 }
 
-/// Ux-simplify slice 9: Pinned keeps its page and its route; Today/Inbox are sidebar
-/// sections now, so `#/today` and `#/inbox` land on the library, and an old session
-/// mirror's Today entry decodes to the library too.
+/// The quick pages keep their routes (navigation spec §8.2): `#/today`, `#/inbox`
+/// and `#/pinned` open their pages, and an old session mirror's `td`/`ti`/`tp`
+/// entries decode to the same pages.
 #[gpui::test]
-fn the_pinned_route_stays_and_today_inbox_land_on_the_library(cx: &mut TestAppContext) {
+fn the_quick_routes_open_their_pages(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
     use crate::nav_history::{NavHistory, Place, Route, hash_for, route_from_hash};
     let _ = open(cx);
-    assert_eq!(hash_for(&Place::Pinned, "general"), "#/pinned");
-    assert_eq!(
-        route_from_hash("#/pinned", |_| true),
-        Route::Open(Place::Pinned)
-    );
-    for gone in ["#/today", "#/inbox"] {
+    for (kind, hash, code) in [
+        (Quick::Today, "#/today", "td"),
+        (Quick::Inbox, "#/inbox", "ti"),
+        (Quick::Pinned, "#/pinned", "tp"),
+    ] {
+        assert_eq!(hash_for(&Place::Quick(kind), "general"), hash);
         assert_eq!(
-            route_from_hash(gone, |_| true),
-            Route::Open(Place::Default),
-            "{gone}"
+            route_from_hash(hash, |_| true),
+            Route::Open(Place::Quick(kind)),
+            "{hash}"
         );
-    }
-    for old in ["td", "ti"] {
-        let text = format!(r#"{{"v":1,"next":2,"back":[],"at":[1,["{old}"],null],"fwd":[]}}"#);
+        let text = format!(r#"{{"v":1,"next":2,"back":[],"at":[1,["{code}"],null],"fwd":[]}}"#);
         let h = NavHistory::from_mirror(&text, 1).expect("the old mirror loads");
-        assert_eq!(h.here(), Some(&Place::Default), "{old}");
+        assert_eq!(h.here(), Some(&Place::Quick(kind)), "{code}");
     }
+    // `unfiled` is a voice surface, not a place: it still lands on the library.
+    assert_eq!(
+        route_from_hash("#/unfiled", |_| true),
+        Route::Open(Place::Default)
+    );
 }
 
 /// Ux-simplify slice 9 (folder pages unchanged): the sidebar folder row's name opens the
