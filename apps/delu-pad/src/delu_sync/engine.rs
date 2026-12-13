@@ -69,11 +69,16 @@ pub(crate) fn sync_once(
 }
 
 /// The sentence Settings shows for a failed git sync. A refused pre-sync
-/// snapshot names its file, in the words the owner chose.
+/// snapshot names its file and says what to do (B1): free disk space or
+/// fix that file's History folder, then sync again — nothing changed.
 pub(crate) fn git_error_message(e: &Error) -> String {
     match e {
         Error::History(path) => {
-            format!("Sync stopped before changing anything: couldn't save a backup copy of {path}.")
+            format!(
+                "Sync stopped before changing anything: couldn't save a backup copy of {path}. \
+                 Free disk space or fix the History folder for it, then sync again. \
+                 Your notes here are unchanged."
+            )
         }
         other => other.user_message().to_owned(),
     }
@@ -167,6 +172,9 @@ mod tests {
         )
         .unwrap();
         assert!(sidecar.contains("\"other_device\":\"laptop\""), "{sidecar}");
+        // A is not a Delu library (B1): History is unavailable there
+        // by design, so this pull proceeds without snapshots instead
+        // of refusing (surfaced in the log).
         sync_once(&ta, &none, now + 4).unwrap();
         assert_eq!(std::fs::read_to_string(a.join("Plan.md")).unwrap(), text);
         for d in [remote, a, b] {
@@ -203,12 +211,81 @@ mod tests {
         std::fs::write(a.join("Plan.md"), "# Plan\n\nLaptop.\n").unwrap();
         std::fs::write(b.join("Plan.md"), "# Plan\n\nPhone.\n").unwrap();
         sync_once(&ta, &none, now + 2).unwrap();
-        let r = sync_once(&tb, &none, now + 3).unwrap();
-        assert_eq!(r.clashes, ["Plan.md".to_string()], "{r:?}");
-        let text = std::fs::read_to_string(b.join("Plan.md")).unwrap();
+        // B1 rule: B is a library and its History folder is broken, so
+        // the pre-sync snapshot cannot be taken and the sync refuses
+        // BEFORE anything is applied — no side is lost, and neither
+        // file changes. (The old best-effort clash snapshot never
+        // stopped the sync; the pre-sync snapshot now does.)
+        let err = sync_once(&tb, &none, now + 3).unwrap_err();
         assert!(
-            text.contains("Laptop.") && text.contains("Phone."),
-            "both sides in note: {text}"
+            matches!(&err, Error::History(p) if p == "Plan.md"),
+            "{err:?}"
+        );
+        let message = git_error_message(&err);
+        assert!(message.contains("Plan.md"), "{message}");
+        assert!(message.contains("unchanged"), "{message}");
+        assert_eq!(
+            std::fs::read_to_string(b.join("Plan.md")).unwrap(),
+            "# Plan\n\nPhone.\n",
+            "B's side untouched: no clash mark, no overwrite"
+        );
+        assert_eq!(
+            std::fs::read_to_string(a.join("Plan.md")).unwrap(),
+            "# Plan\n\nLaptop.\n",
+            "A's side untouched on the remote path"
+        );
+        for d in [remote, a, b] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// B1 end to end: a pull that overwrites the on-device text on a
+    /// library snapshots that text into History (pinned pre-sync)
+    /// before the checkout applies.
+    #[test]
+    fn a_pull_snapshots_the_local_version_before_overwriting_it() {
+        let remote = temp("remote3");
+        git2::Repository::init_bare(&remote).unwrap();
+        let (a, b) = (temp("a3"), temp("b3"));
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nOne.\n").unwrap();
+        let ta = target(&a, "laptop", &remote);
+        let tb = target(&b, "phone", &remote);
+        let none = Credentials::none();
+        let now = 1_796_342_400;
+        sync_once(&ta, &none, now).unwrap();
+        sync_once(&tb, &none, now + 1).unwrap();
+        // B is a library from here on, so its pulls take snapshots.
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        let _ = store_b.list();
+        let plan_id = store_b.ids_at("Plan.md").into_iter().next().unwrap();
+        drop(store_b);
+        // A moves the note on; B has not touched it since the last sync.
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nTwo.\n").unwrap();
+        sync_once(&ta, &none, now + 2).unwrap();
+        sync_once(&tb, &none, now + 3).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(b.join("Plan.md")).unwrap(),
+            "# Plan\n\nTwo.\n"
+        );
+        let internal = b.join(delu_doc::store::INTERNAL);
+        let snaps = delu_doc::versions::list(&internal, &plan_id, false);
+        let pinned: Vec<&delu_doc::versions::Version> = snaps
+            .iter()
+            .filter(|v| {
+                std::fs::read_to_string(
+                    internal
+                        .join("history")
+                        .join(&plan_id)
+                        .join(format!("{}.pin", v.name)),
+                )
+                .is_ok_and(|s| s.trim() == "presync")
+            })
+            .collect();
+        assert_eq!(pinned.len(), 1, "one pinned pre-sync snapshot: {snaps:?}");
+        assert_eq!(
+            delu_doc::versions::read_bytes(&internal, &plan_id, &pinned[0].name, false).unwrap(),
+            b"# Plan\n\nOne.\n".to_vec(),
+            "the snapshot holds the on-device text the pull overwrote"
         );
         for d in [remote, a, b] {
             let _ = std::fs::remove_dir_all(d);
