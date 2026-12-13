@@ -1138,6 +1138,54 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
     );
 }
 
+/// Review H1 (spec §12.2): a press mid-flight retargets from the painted values, never
+/// dropping a layer the user is still looking at. A fast double Continue keeps the
+/// outgoing Graph layer under for the rest of its exit; a Back reversal continues the
+/// returning screen from its painted opacity (no 40 ms blink at 0).
+#[gpui::test]
+fn retarget_mid_flight_keeps_painted_layers(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    // Press Continue at 60 ms into the Graph flight, then Continue again (retarget).
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    let fl = ws
+        .read_with(cx, |w, _| w.getting_started.flight)
+        .expect("a flight is running");
+    assert_eq!(fl.from_step, 4);
+    let under = fl.under.expect("the Graph layer is kept under");
+    assert_eq!(
+        under.step, 3,
+        "double Continue keeps the outgoing Graph layer painted"
+    );
+    assert_eq!(
+        fl.in_from.0, 0.,
+        "the new screen is virgin (not a reversal)"
+    );
+    // Back now reverses onto screen 4, the cut-short flight's outgoing screen.
+    ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    let fl = ws
+        .read_with(cx, |w, _| w.getting_started.flight)
+        .expect("a flight is running");
+    assert_eq!(fl.from_step, 5);
+    assert!(
+        fl.in_from.0 > 0.4 && fl.in_from.0 < 0.6,
+        "the returning screen continues from its painted opacity (~0.48 here), no blink to 0: {}",
+        fl.in_from.0
+    );
+    assert!(
+        fl.under.is_none(),
+        "a reversal does not also keep the returning screen under"
+    );
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
