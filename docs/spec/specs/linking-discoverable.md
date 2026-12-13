@@ -1,7 +1,10 @@
 # Linking notes without knowing `[[`: name the action, keep `[[` as the expert shortcut
 
-Status: proposal. No app code changed. The owner picks in §9; §8 is the build order
-if the pick is yes. Mockup:
+Status: built 14 Dec 2026. The owner answered §9 the same day (recorded
+under §9) and approved the build; §8 was the build order, followed in
+commits. One addition beyond the proposal: a playable tutorial welcome
+note, "A short tour of the editor" (owner, 14 Dec 2026), which opens
+first when the welcome notes are imported. Mockup:
 [`design/mockup-linking.html`](../../../design/mockup-linking.html) (desktop and
 phone, light and dark, before and after for every surface in §2).
 
@@ -123,10 +126,11 @@ Storage and the picker engine do not change. `MentionKind::At` and
    (`DELU_SLASH`, `menus.rs:596`) gains the same item so the two menus
    cannot drift on this.
 3. **Selection bars**: two actions where there is one.
-   - Desktop (`editor/overlays.rs` `toolbar`): the chain toggle stays for
-     **Link to a website** (tooltip renamed); a second toggle beside it,
-     **Link to a note**, opens the picker with the selection as the display
-     label (`[[target|selection]]` on pick; Esc leaves text untouched).
+   - Desktop (`editor/overlays.rs` `toolbar`): the chain toggle becomes
+     **Link to a note** (opens the picker with the selection as the display
+     label, `[[target|selection]]` on pick; Esc leaves text untouched), and
+     a globe toggle beside it is **Link to a website** (the old chain
+     panel, retitled — globe so the pair can be told apart at a glance).
    - Touch Aa group (`delu_mobile/selection.rs` `bar_slots`,
      `delu_mobile/layer.rs` `bar_item`): the `[[`-glyph `Link` item is
      replaced by a text item **Link** that opens a second step in the same
@@ -221,7 +225,7 @@ a before/after pair (desktop 1280-class frames, phone 390 frames):
 - Scoped checks per CLAUDE.md: `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad` (formatting, phone, phone_selection, surfaces, palette suites), `cargo xtask guard brand`, `cargo xtask fmt`.
 - Cold read (§10 of the build, done for this proposal): a reader shown only the after screenshots can say how to link two notes, unprompted, on desktop and phone.
 
-## 8. Build order if picked (no code yet)
+## 8. Build order (built 14 Dec 2026)
 
 1. Copy only: §5 strings in `panel.rs`, `graph_view.rs`, `loose.rs`,
    welcome notes, README, DESIGN.md mirrors. Updates render tests that
@@ -253,6 +257,13 @@ pixels are one toolbar toggle and one slash row, drawn on demand).
    same slice, or keep both write paths (smaller diff, two paths to test)?
 5. Phone top-bar graph icon tooltip "Links" → "Connections" to match the
    panel heading, or leave it (it is navigation, not the linking action)?
+
+Answers, 14 Dec 2026: (1) note-link before website-link in the slash menu;
+(2) phone toolbar key gets icon + "Link" label; (3) add the `@ link to a
+note` chip to Getting started screen 2; (4) phone Graph tooltip becomes
+"Connections"; (5, delegated) converge `@` note picks onto the wikilink
+insert — one write path; folder picks keep the document link. Built as
+answered.
 
 ## 10. Cold read
 

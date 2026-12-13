@@ -32,8 +32,12 @@ pub(crate) enum BarItem {
     Bold,
     /// Italic.
     Italic,
-    /// Wikilink.
-    Link,
+    /// Opens the link step (Link to a note / Link to a website).
+    LinkStep,
+    /// Link to another note (the picker; wraps the selection as its label).
+    LinkNote,
+    /// Link to a website (the address panel).
+    LinkWeb,
     /// Formatting, behind Aa.
     Aa,
     /// Back from the format group.
@@ -50,10 +54,15 @@ pub(crate) enum BarSlot {
 }
 
 /// The bar's contents. Highlight and Note come first because they are what this app is for, then
-/// Copy and Aa; Aa opens the format group (Cut, Paste, bold, italic, link) at every width.
-pub(crate) fn bar_slots(format_open: bool) -> Vec<BarSlot> {
+/// Copy and Aa; Aa opens the format group (Cut, Paste, bold, italic, Link) at every width, and
+/// Link opens a second step with the two link kinds spelled out: two full labels cannot join
+/// Cut, Paste, B and I in one phone-width row.
+pub(crate) fn bar_slots(format_open: bool, link_open: bool) -> Vec<BarSlot> {
     use BarItem::*;
     use BarSlot::{Item, Sep};
+    if format_open && link_open {
+        return vec![Item(Back), Sep, Item(LinkNote), Item(LinkWeb)];
+    }
     if format_open {
         return vec![
             Item(Back),
@@ -63,7 +72,7 @@ pub(crate) fn bar_slots(format_open: bool) -> Vec<BarSlot> {
             Sep,
             Item(Bold),
             Item(Italic),
-            Item(Link),
+            Item(LinkStep),
         ];
     }
     vec![Item(Highlight), Item(Note), Sep, Item(Copy), Item(Aa)]
@@ -77,7 +86,10 @@ fn item_w(i: BarItem) -> f32 {
         BarItem::Copy => 72.,
         BarItem::Cut => 62.,
         BarItem::Paste => 72.,
-        BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::Aa | BarItem::Back => 44.,
+        BarItem::LinkStep => 56.,
+        BarItem::LinkNote => 114.,
+        BarItem::LinkWeb => 134.,
+        BarItem::Bold | BarItem::Italic | BarItem::Aa | BarItem::Back => 44.,
     }
 }
 
@@ -118,7 +130,7 @@ pub(crate) const TIGHT_ICON_W: f32 = 38.;
 fn tight_item_w(i: BarItem) -> f32 {
     match i {
         BarItem::Highlight => TIGHT_HIGHLIGHT_W,
-        BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::Aa | BarItem::Back => {
+        BarItem::Bold | BarItem::Italic | BarItem::LinkStep | BarItem::Aa | BarItem::Back => {
             TIGHT_ICON_W
         }
         other => item_w(other),
@@ -268,15 +280,23 @@ mod tests {
     #[test]
     fn closed_bar_is_highlight_note_copy_aa_at_every_width() {
         use BarItem::*;
-        assert_eq!(items_of(bar_slots(false)), vec![Highlight, Note, Copy, Aa]);
+        assert_eq!(
+            items_of(bar_slots(false, false)),
+            vec![Highlight, Note, Copy, Aa]
+        );
     }
 
     #[test]
     fn aa_open_shows_the_rest() {
         use BarItem::*;
         assert_eq!(
-            items_of(bar_slots(true)),
-            vec![Back, Cut, Paste, Bold, Italic, Link]
+            items_of(bar_slots(true, false)),
+            vec![Back, Cut, Paste, Bold, Italic, LinkStep]
+        );
+        assert_eq!(
+            items_of(bar_slots(true, true)),
+            vec![Back, LinkNote, LinkWeb],
+            "the link step spells both link kinds out"
         );
     }
 

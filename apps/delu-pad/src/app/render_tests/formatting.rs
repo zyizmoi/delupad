@@ -129,6 +129,109 @@ fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
     });
 }
 
+/// Typing `@` opens the same picker and Enter writes the same wikilink
+/// mark as `[[` (one write path); "Link to a note" over a selection wraps
+/// the selected words as the label, and the slash item opens the picker.
+#[gpui::test]
+fn at_sign_and_link_to_a_note_write_one_wikilink(cx: &mut TestAppContext) {
+    use crate::editor::links::MentionKind;
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_library(cx, &["Ideas", "Parking"]);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&parking, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let body = |ed: &Entity<crate::editor::view::Editor>, cx: &mut VisualTestContext| {
+        ed.update(cx, |e, _| e.core.units()[1].id)
+    };
+    let mark = |ed: &Entity<crate::editor::view::Editor>, cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            e.core
+                .text_of(e.core.units()[1].id)
+                .expect("text")
+                .spans()
+                .find_map(|(_, m)| m.link.clone())
+                .expect("the link mark")
+        })
+    };
+    // `@` then Enter: the converged wikilink write path.
+    let b = body(&ed, cx);
+    ed.update(cx, |e, cx| {
+        let end = e.core.len_of(b);
+        e.core.sel = Selection::caret(Pos::new(b, end));
+        cx.notify();
+    });
+    cx.update(|window, cx| window.focus(&ed.read(cx).focus.clone(), cx));
+    cx.simulate_input("@");
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::At),
+            "@ opens the picker"
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(mark(&ed, cx), "delu-wiki:Ideas", "the @ pick is a wikilink");
+    // "Link to a note" over a selection wraps the words as the label:
+    // the first three letters of the note's own first sentence.
+    ed.update(cx, |e, cx| {
+        e.core.sel = Selection {
+            anchor: Pos::new(b, 0),
+            head: Pos::new(b, 3),
+        };
+        cx.notify();
+    });
+    cx.update(|window, cx| {
+        let ed = ed.clone();
+        ed.update(cx, |e, cx| e.open_note_link(window, cx));
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let m = e.mention.clone();
+        assert_eq!(
+            m.as_ref().and_then(|m| m.label.as_deref()),
+            Some("Par"),
+            "the picker carries the selected words as its label (mention: {m:?})"
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        mark(&ed, cx),
+        "delu-wiki:Ideas|Par",
+        "the selected words stay as the link text"
+    );
+    // The slash item opens the same picker at the caret.
+    cx.update(|window, cx| {
+        let ed = ed.clone();
+        ed.update(cx, |e, cx| {
+            e.run_slash(crate::editor::menus::SlashKind::NoteLink, window, cx)
+        });
+    });
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::At),
+            "the slash item opens the picker"
+        );
+    });
+}
+
 /// The selection bar's primary row is Highlight · Note · Copy · Aa; the format
 /// group (marks, turn-into) shows only while Aa is open, fits at 1000, closes
 /// when the selection collapses or changes block, and a click on the top bar

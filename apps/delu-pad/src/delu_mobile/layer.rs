@@ -35,6 +35,8 @@ pub(crate) struct TouchLayer {
     ed: Entity<Editor>,
     /// The phone bar's Aa format group is open.
     format_open: bool,
+    /// The format group's link step (Link to a note / Link to a website).
+    link_open: bool,
     drag: Option<Edge>,
     /// A long press lifted a selection; the finger moves the run.
     lifting: bool,
@@ -195,6 +197,7 @@ impl TouchLayer {
             ws,
             ed,
             format_open: false,
+            link_open: false,
             drag: None,
             lifting: false,
             lift_at: None,
@@ -335,6 +338,7 @@ impl TouchLayer {
             });
         });
         self.format_open = false;
+        self.link_open = false;
         cx.notify();
     }
 
@@ -342,7 +346,7 @@ impl TouchLayer {
         let ed = self.ed.clone();
         match key {
             ToolKey::AddBlock => ed.update(cx, |e, cx| e.touch_insert("/", window, cx)),
-            ToolKey::WikiLink => ed.update(cx, |e, cx| e.touch_insert("[[", window, cx)),
+            ToolKey::WikiLink => ed.update(cx, |e, cx| e.open_note_link(window, cx)),
             ToolKey::TurnInto => ed.update(cx, |e, cx| e.touch_turn_into(window, cx)),
             ToolKey::Bold => window.dispatch_action(Box::new(k::Bold), cx),
             ToolKey::Italic => window.dispatch_action(Box::new(k::Italic), cx),
@@ -381,15 +385,30 @@ impl TouchLayer {
             BarItem::Paste => window.dispatch_action(Box::new(k::Paste), cx),
             BarItem::Bold => window.dispatch_action(Box::new(k::Bold), cx),
             BarItem::Italic => window.dispatch_action(Box::new(k::Italic), cx),
-            BarItem::Link => window.dispatch_action(Box::new(k::Link), cx),
-            BarItem::Aa => self.format_open = true,
-            BarItem::Back => self.format_open = false,
+            BarItem::LinkWeb => window.dispatch_action(Box::new(k::Link), cx),
+            BarItem::LinkNote => {
+                let ed = self.ed.clone();
+                ed.update(cx, |e, cx| e.open_note_link(window, cx));
+            }
+            BarItem::LinkStep => self.link_open = true,
+            BarItem::Aa => {
+                self.format_open = true;
+                self.link_open = false;
+            }
+            BarItem::Back => {
+                if self.link_open {
+                    self.link_open = false;
+                } else {
+                    self.format_open = false;
+                }
+            }
         }
         if !matches!(
             item,
-            BarItem::Aa | BarItem::Back | BarItem::Highlight | BarItem::Note
+            BarItem::Aa | BarItem::Back | BarItem::LinkStep | BarItem::Highlight | BarItem::Note
         ) {
             self.format_open = false;
+            self.link_open = false;
         }
         cx.notify();
     }
@@ -416,6 +435,7 @@ impl TouchLayer {
         if self.ed.read(cx).text_drag_active() {
             self.lifting = true;
             self.format_open = false;
+            self.link_open = false;
             self.dismissed = false;
             cx.notify();
             return true;
@@ -424,6 +444,7 @@ impl TouchLayer {
         if lifted {
             self.lifting = true;
             self.format_open = false;
+            self.link_open = false;
             self.dismissed = false;
             cx.notify();
             return true;
@@ -434,6 +455,7 @@ impl TouchLayer {
             .update(cx, |e, cx| e.touch_select_word_at(p, window, cx));
         if ok {
             self.format_open = false;
+            self.link_open = false;
             self.dismissed = false;
             cx.notify();
         }
@@ -481,6 +503,7 @@ impl TouchLayer {
                         l.drag = None;
                         l.lifting = true;
                         l.format_open = false;
+                        l.link_open = false;
                         l.dismissed = false;
                         cx.notify();
                     }
@@ -525,7 +548,9 @@ pub(crate) fn bar_item(
         BarItem::Paste => "selbar-paste",
         BarItem::Bold => "selbar-bold",
         BarItem::Italic => "selbar-italic",
-        BarItem::Link => "selbar-link",
+        BarItem::LinkStep => "selbar-link",
+        BarItem::LinkNote => "selbar-link-note",
+        BarItem::LinkWeb => "selbar-link-web",
         BarItem::Aa => "selbar-aa",
         BarItem::Back => "selbar-back",
     };
@@ -563,11 +588,15 @@ pub(crate) fn bar_item(
             .italic()
             .text_size(px(19.))
             .child("I"),
-        BarItem::Link => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
-            .font_family(crate::theme::MONO_FONT)
-            .text_size(px(14.))
-            .child("[["),
+        BarItem::LinkStep => {
+            if tight {
+                d.w(px(selection::TIGHT_ICON_W)).child(ico("link-chain"))
+            } else {
+                d.px(px(11.)).child("Link")
+            }
+        }
+        BarItem::LinkNote => d.px(px(11.)).child("Link to a note"),
+        BarItem::LinkWeb => d.px(px(11.)).child("Link to a website"),
         BarItem::Aa => d
             .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
             .font_weight(gpui::FontWeight::BOLD)
@@ -868,6 +897,7 @@ impl Render for TouchLayer {
                         } else {
                             tt.update(cx, |l, cx| {
                                 l.format_open = false;
+                                l.link_open = false;
                                 l.dismissed = false;
                                 cx.notify();
                             });
@@ -929,7 +959,7 @@ impl Render for TouchLayer {
             root = root
                 .children(handle(k.0, sx, sy, slh, "hs"))
                 .children(handle(k.1, ex, ey, elh, "he"));
-            let slots = selection::bar_slots(self.format_open);
+            let slots = selection::bar_slots(self.format_open, self.link_open);
             let (w, tight) = selection::fit(&slots, vw);
             // The bar's bounds: the editor's own viewport (below the phone top bar,
             // above the dock), its bottom cut at the on-screen keyboard when one is

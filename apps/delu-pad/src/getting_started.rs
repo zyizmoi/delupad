@@ -131,9 +131,11 @@ pub(crate) struct Flow {
     /// Screen 2's sample: the heading and the block menu are showing.
     pub heading_on: bool,
     pub menu_on: bool,
+    pub link_on: bool,
     /// Bumped each time a chip toggles, so the sample re-draws with its arrival.
     pub heading_seq: u32,
     pub menu_seq: u32,
+    pub link_seq: u32,
     /// Screen 3's sample card.
     pub sample_end: SampleEnd,
     /// Bumped on every open and screen change: arrival element ids key off it.
@@ -198,6 +200,7 @@ impl Flow {
         self.first_run = first_run;
         self.heading_on = false;
         self.menu_on = false;
+        self.link_on = false;
         self.sample_end = SampleEnd::Open;
         self.pending_folder = None;
         self.awaiting_create = false;
@@ -786,6 +789,12 @@ impl Workspace {
     fn gs_toggle_menu(&mut self, cx: &mut Context<Self>) {
         self.getting_started.menu_on = !self.getting_started.menu_on;
         self.getting_started.menu_seq = self.getting_started.menu_seq.wrapping_add(1);
+        cx.notify();
+    }
+
+    fn gs_toggle_link(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.link_on = !self.getting_started.link_on;
+        self.getting_started.link_seq = self.getting_started.link_seq.wrapping_add(1);
         cx.notify();
     }
 
@@ -2693,7 +2702,7 @@ impl Workspace {
         );
         page = page.child(
             div()
-                .font_family(font)
+                .font_family(font.clone())
                 .text_size(px(size))
                 .line_height(px(lh))
                 .text_color(c(Token::Ink))
@@ -2767,6 +2776,39 @@ impl Workspace {
             }
             page = page.child(menu);
         }
+        if self.getting_started.link_on {
+            let linked = div()
+                .when(live, |d| d.debug_selector(|| "gs-sample-link".into()))
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .font_family(font.clone())
+                .text_size(px(size))
+                .line_height(px(lh))
+                .text_color(c(Token::Ink))
+                .child(tr("参见", "See "))
+                .child(
+                    div()
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(4.))
+                        .bg(c(Token::Paper3))
+                        .font_family(crate::theme::ui_family())
+                        .text_size(px(13.))
+                        .font_weight(FontWeight(650.))
+                        .child(tr("区域基础", "Zoning basics")),
+                )
+                .child(tr("了解定价规则。", " for the pricing rules."));
+            let linked = crate::design::motion::arrive(
+                format!("gs-link-{}", self.getting_started.link_seq),
+                linked,
+            )
+            .from(0., crate::design::motion::SHIFT_S)
+            .over(crate::design::motion::SHORT)
+            .into_any_element();
+            page = page.child(linked);
+        }
         if live {
             page = page.child(
                 div()
@@ -2800,6 +2842,19 @@ impl Workspace {
                         false,
                         true,
                         |w, _, cx| w.gs_toggle_menu(cx),
+                    ))
+                    .child(gs_button(
+                        cx,
+                        "gs-chip-link",
+                        tr("@ 链接到笔记", "@ link to a note"),
+                        2,
+                        36.,
+                        false,
+                        self.getting_started.link_on,
+                        true,
+                        false,
+                        true,
+                        |w, _, cx| w.gs_toggle_link(cx),
                     )),
             );
         }

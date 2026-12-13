@@ -1068,15 +1068,23 @@ fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
         cx.debug_bounds("pal-cap-- []").is_none(),
         "no Turn-block cap without a keyboard either (QA3)"
     );
-    // QA3: the bottom chip row clipped at the phone's right edge; every chip fits inside it
+    // QA3: the bottom chip row clipped at the phone's right edge. The row
+    // scrolls: Commands, Tags and Link to a note sit fully inside at 390;
+    // Blocks begins inside and its tail is one scroll away (its wider
+    // neighbour is named in full, "Link to a note", by design).
     let chips = cx.debug_bounds("pal-chips").expect("the chip row");
-    for chip in ["chip-cmd", "chip-tag", "chip-link", "chip-blk"] {
+    for chip in ["chip-cmd", "chip-tag", "chip-link"] {
         let b = cx.debug_bounds(chip).unwrap_or_else(|| panic!("{chip}"));
         assert!(
             b.right() <= chips.right() + px(1.),
             "{chip} runs past the chip row: {b:?} vs {chips:?}"
         );
     }
+    let blk = cx.debug_bounds("chip-blk").expect("chip-blk");
+    assert!(
+        blk.left() < chips.right(),
+        "chip-blk starts past the chip row: {blk:?} vs {chips:?}"
+    );
 
     // a hardware keyboard: the PC notation, in the palette and the menu alike
     touch_device(cx, true);

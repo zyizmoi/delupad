@@ -316,9 +316,11 @@ impl Workspace {
                             .flex_wrap()
                             .items_center()
                             .gap(px(4.))
-                            .child("Not tied to anything yet. Link one with")
+                            .child("Not tied to anything yet. Link to one from another note (type")
+                            .child(kbd("@"))
+                            .child("or")
                             .child(kbd("[["))
-                            .child("and it joins the graph."),
+                            .child(") and it joins the graph."),
                     ),
             )
             .child(list)
