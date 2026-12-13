@@ -1,0 +1,90 @@
+# Delupad closed beta — tester guide
+
+Thank you for testing Delupad. This beta is for **macOS and Linux** only;
+Windows is paused for this round. The builds are unsigned tester builds
+(ad-hoc signed on Mac, not notarized), so the first launch needs one extra
+click — that is expected, and it is the only unusual step.
+
+Your build stamp looks like `0.1.0+2026-12-13T120000.97b77fd4` (version, build
+time, commit). You will find it in **Settings → About**. Please include it in
+every bug report.
+
+## Before you start
+
+- Test with a **copy** of a notes folder, or a fresh folder. The app's default
+  notes folder is `Delu Notes` in your Documents folder. Keep your original
+  folder backed up until you trust the build.
+- Install only the build file you were sent, from the person running the beta.
+
+## Install on macOS (unsigned .dmg)
+
+1. Open the `.dmg` and drag **Delupad** into **Applications**. The file name
+   says which arch it is: `macos-arm64` for Apple silicon, `macos-x86_64` for
+   Intel Macs.
+2. The first time you open it, macOS will refuse or warn that it cannot verify
+   the app, because this build is ad-hoc signed and not notarized by Apple.
+   This is normal for a tester build.
+3. Right-click (or Control-click) **Delupad** in Applications and choose
+   **Open**, then **Open** again in the dialog. Alternatively, open
+   **System Settings → Privacy & Security**, scroll down to the message about
+   Delupad, and choose **Open Anyway**, then open the app.
+4. After that first open, the app launches normally from Applications.
+
+## Install on Linux (AppImage)
+
+1. Make the AppImage executable and run it:
+
+   ```sh
+   chmod +x delu-pad-*.AppImage
+   ./delu-pad-*.AppImage
+   ```
+
+2. If it cannot mount (no FUSE on your system), extract it and run the
+   extracted app instead:
+
+   ```sh
+   ./delu-pad-*.AppImage --appimage-extract
+   ./squashfs-root/AppRun
+   ```
+
+The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
+
+## What this beta does not do yet
+
+- **No sync.** Settings → Vault and files shows both sync rows (git sync and
+  Delu Sync) greyed out with a “Coming soon” tag. Nothing is uploaded, there is
+  no account, and this build cannot start a sync round even if an older build
+  left sync switched on in your settings. Your notes stay in the folder on
+  this device.
+- **Delu runs on mock readings** in tester builds. Nothing you write is sent
+  to an AI provider.
+- **No telemetry and no update check.** The one network fetch a beta build can
+  make is the optional earlier-note search model (about 30 MB, downloaded once
+  from huggingface.co, then used on this device), and only if you turn that
+  search on.
+- Windows, Android and web are not part of this beta package.
+
+## Things to try
+
+- Write and edit notes; quit and reopen the app; your words are plain Markdown
+  (`.md`) files in your notes folder.
+- Make folders, move notes, search, and open the graph.
+- Change appearance settings and read the in-app guide (**Learn**).
+- Keep notes open while you make a small edit to the same file in another
+  editor, then come back to Delupad.
+
+## Reporting a bug
+
+Send your report to the person who sent you this build, or file it on the
+[issue tracker](https://github.com/zyizmoi/delu-pad/issues) if you have access.
+Please include:
+
+- the **build stamp** from Settings → About;
+- Mac or Linux, `arm64` or `x86_64`, and the OS version;
+- the steps you took, what happened, and what you expected instead;
+- a screenshot for anything visual;
+- whether the app quit completely, or only part of it misbehaved.
+
+Attach a note file only if you are comfortable sharing it — redact anything
+personal first. Beta builds carry no API keys, so there is nothing to leak
+from the app itself, but your note text is yours.
