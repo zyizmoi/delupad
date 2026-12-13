@@ -655,7 +655,7 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: b
         w.sidebar_auto_hidden = false;
         w.sidebar_user = true;
         if pinned {
-            w.show_view(View::Pinned, cx);
+            w.show_view(View::Quick(crate::delu_shell::Quick::Pinned), cx);
         }
     });
     cx.run_until_parked();

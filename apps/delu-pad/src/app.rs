@@ -544,9 +544,9 @@ pub enum View {
     Settings,
     /// The idea graph and its lists (delu_graph/ui/).
     Graph,
-    /// Pinned: a page of notes. Not a full-page surface: the sidebar stays. Today and Inbox
-    /// are sidebar sections, not views (ux-simplify slice 9).
-    Pinned,
+    /// A quick list page (Today, Inbox or Pinned): a page of notes in the main pane.
+    /// Not a full-page surface: the sidebar stays, so Back is the way out.
+    Quick(crate::delu_shell::Quick),
 }
 
 /// A confirmation dialog and the pages it is about.
@@ -881,8 +881,8 @@ pub struct Workspace {
     pub(crate) links_docs: std::rc::Rc<Vec<crate::editor::links::DocRef>>,
     pub list_scroll: ScrollHandle,
     pub search_scroll: ScrollHandle,
-    /// The Pinned page's list scroll (the page starts at its top again when it opens).
-    pub(crate) pinned_scroll: UniformListScrollHandle,
+    /// The quick page's list scroll (the page starts at its top again when it opens).
+    pub(crate) quick_scroll: UniformListScrollHandle,
     /// Lowercased titles and bodies and the last query's hits, see [`crate::search::SearchCache`].
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
     /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
@@ -1506,7 +1506,7 @@ impl Workspace {
             links_docs: Default::default(),
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
-            pinned_scroll: UniformListScrollHandle::new(),
+            quick_scroll: UniformListScrollHandle::new(),
             search_cache: Default::default(),
             palette_memo: Default::default(),
             palette_tags: Default::default(),
@@ -3213,16 +3213,16 @@ impl Workspace {
         if view == View::Trash {
             self.trash = self.store.list_trash();
         }
-        // the pinned page starts at its top; its list is not yesterday's any more
-        if view == View::Pinned && view != self.view {
-            self.pinned_scroll
+        // the quick page starts at its top; its list is not yesterday's any more
+        if matches!(view, View::Quick(_)) && view != self.view {
+            self.quick_scroll
                 .scroll_to_item(0, gpui::ScrollStrategy::Top);
         }
         self.view = view;
         // A list page has no editor to take the keys, so the workspace root takes them:
         // otherwise a key pressed on the page reaches no handler. Deferred: the frame that draws
         // the page is still on this window's stack.
-        if view == View::Pinned {
+        if matches!(view, View::Quick(_)) {
             let (window, focus) = (self.window, self.focus.clone());
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
@@ -5270,7 +5270,7 @@ impl Workspace {
                 }
             }
             View::Graph => self.gx_view(window, cx),
-            View::Pinned => self.render_pinned_page(cx),
+            View::Quick(kind) => self.render_quick_page(kind, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
         let refused_dlg = self.render_refused_dialog(cx);
