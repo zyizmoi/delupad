@@ -23,10 +23,12 @@ every bug report.
 Beta builds are numbered releases on the beta channel — the closed-beta
 channel in the versioning scheme (`0.2.0-beta.1`, `0.2.0-beta.2`, and so
 on). Mac builds are hosted at beta.example.com: to update, quit
-Delupad and run the one-line installer again (next section). There is
-no in-app updater in this beta. Linux builds are sent directly by the
-person running the beta, by the same message or shared folder as this
-one.
+Delupad and run the one-line installer again (next section). There is no
+in-app updater in this beta build: the updater is built but switched off
+until Delupad is signed with an Apple Developer ID, so updating always
+means installing the new disk image or rerunning the one-line installer,
+exactly as below. Linux builds are sent directly by the person running the
+beta, by the same message or shared folder as this one.
 Builds made straight from the tree, like the ad-hoc packages behind
 this guide, carry a `beta` marker in the stamp (for example
 `0.1.0-beta+20261213T0602Z.<commit>`). To update by hand: check the
@@ -98,7 +100,7 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
   (and, for earlier-note search, up to five matched passages from earlier
   notes) go to that provider. That is the only way note text leaves this
   device, and only when you set it up.
-- **No telemetry and no update check.** The download site counts downloads
+- **No telemetry and no update check in this build.** The download site counts downloads
   (file, version, country, curl or browser); the app sends nothing. The
   other network fetches happen only when you turn them on or click: the
   earlier-note search model (about 30 MB, downloaded once from
