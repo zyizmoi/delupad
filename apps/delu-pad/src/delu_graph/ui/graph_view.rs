@@ -1226,12 +1226,45 @@ impl Workspace {
                 edge,
                 idea,
             } => self.gx_click(node, area, edge, idea, cx),
-            Out::LandCard { node, pre_cam } => {
-                self.gx.pending_land =
-                    Some((node, pre_cam.map(|[x, y, zoom]| Camera { x, y, zoom })));
+            Out::LandCard {
+                node,
+                pre_cam,
+                idea,
+            } => {
+                self.gx.pending_land = Some((
+                    node,
+                    pre_cam.map(|[x, y, zoom]| Camera { x, y, zoom }),
+                    idea,
+                ));
                 cx.notify();
             }
         }
+    }
+    /// The (block ordinal, needle) an idea lands on: its block and the first 200
+    /// chars of its plain text, for `gx_open_at_quote` (which selects it there).
+    fn gx_idea_anchor(&self, rel: &str, id: &delu_graph::IdeaId) -> Option<(usize, String)> {
+        let scene = self.gx.scene.as_ref()?;
+        let note_ix = *scene.by_path.get(rel)?;
+        let snode = scene.nodes.get(note_ix as usize)?;
+        let idea = snode.ideas.iter().find(|i| &i.id == id)?;
+        let entry = self
+            .entries
+            .iter()
+            .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))?;
+        let range = idea.bytes.start as usize..idea.bytes.end as usize;
+        let needle: String = entry
+            .body
+            .get(range.clone())
+            .map(delu_graph::plain_text)
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect();
+        if needle.is_empty() {
+            return None;
+        }
+        let doc = delu_md::parse(&entry.body);
+        Some((doc.block_at(range.start).unwrap_or(0), needle))
     }
 
     /// Slice 4 landing: the canvas reached the landing trigger on `node`.
@@ -1243,6 +1276,7 @@ impl Workspace {
         &mut self,
         node: u32,
         pre_cam: Option<Camera>,
+        idea: Option<delu_graph::IdeaId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1277,8 +1311,19 @@ impl Workspace {
         {
             self.nav.set_note_back_pos(&id);
         }
-        self.gx_open_note(&path, window, cx);
-        self.land_reset_editor(window, cx);
+        // Slice 7: an idea landing opens at the idea range (selected, caret at
+        // its start) through the preview's quote path; the card's scroll-top
+        // reset would undo it, so it is skipped on this branch.
+        let landed = idea.and_then(|id| {
+            self.gx.idea_selected = Some(id.clone());
+            self.gx_idea_anchor(&path, &id)
+        });
+        if let Some((ordinal, needle)) = landed {
+            self.gx_open_at_quote(&path, ordinal, &needle, window, cx);
+        } else {
+            self.gx_open_note(&path, window, cx);
+            self.land_reset_editor(window, cx);
+        }
         if let Some(cam) = pre {
             let rel = cam.to_rel(self.gx_bounds());
             self.nav.set_graph_back_pos(rel, &path);

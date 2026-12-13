@@ -51,6 +51,8 @@ pub(crate) enum Out {
     LandCard {
         node: u32,
         pre_cam: Option<[f32; 3]>,
+        /// The idea the card landed on, when the zoom focus was inside its ring.
+        idea: Option<delu_graph::IdeaId>,
     },
 }
 
@@ -250,7 +252,7 @@ pub(crate) struct GraphCanvas {
     card_tasks: Vec<(u64, Task<()>)>,
     card_seq: u64,
     card_key: Option<String>,
-    card_shaped: Option<(String, Rc<CardText>)>,
+    card_shaped: Option<((String, Option<(u32, u32)>), Rc<CardText>)>,
     zoom_focus: Option<[f32; 2]>,
     #[cfg(test)]
     card_painted: bool,
@@ -474,7 +476,12 @@ impl GraphCanvas {
             return;
         };
         let rel = n.key.as_str().to_owned();
-        if self.card_shaped.as_ref().is_none_or(|(k, _)| *k != rel) {
+        let shape_key = (rel.clone(), dc.idea.as_ref().map(|(_, r)| (r.start, r.end)));
+        if self
+            .card_shaped
+            .as_ref()
+            .is_none_or(|(k, _)| *k != shape_key)
+        {
             let Some(super::card::Entry::Ready(md)) = self.card_texts.get(&rel) else {
                 return;
             };
@@ -484,9 +491,22 @@ impl GraphCanvas {
             } else {
                 (20., 38., 24.)
             };
-            let shaped =
-                super::card::CardText::shape(window, md, &n.title, col_w, body, title_px, h2_px);
-            self.card_shaped = Some((rel.clone(), Rc::new(shaped)));
+            // Slice 7: a card landed on an idea starts at its block, so the idea
+            // range is on the first screen (when the head read reaches it).
+            let md_slice: &str = match &dc.idea {
+                Some((_, range)) => {
+                    let doc = delu_md::parse(md);
+                    doc.block_at(range.start as usize)
+                        .and_then(|ord| doc.blocks().get(ord))
+                        .and_then(|b| md.get(b.range.start..))
+                        .unwrap_or(md)
+                }
+                None => md,
+            };
+            let shaped = super::card::CardText::shape(
+                window, md_slice, &n.title, col_w, body, title_px, h2_px,
+            );
+            self.card_shaped = Some((shape_key, Rc::new(shaped)));
         }
         let Some((_, text)) = self.card_shaped.clone() else {
             return;
@@ -500,6 +520,18 @@ impl GraphCanvas {
             gpui::size(px(dc.rect[2] - dc.rect[0]), px(dc.rect[3] - dc.rect[1])),
         )
         .intersect(&b);
+        if dc.idea.is_some() {
+            // The idea's passage carries the selection colour in the card too
+            // (mockup frame 7): a neutral --sel quad behind its first line,
+            // exactly where landing will select it. Never pear (that is the
+            // reader's highlight, not a selection).
+            let (col_w, _, _) = super::scene::card_metrics(size[0]);
+            let body = if size[0] < 600. { 17.5 } else { 20. };
+            let h = body * 1.55 * dc.text_scale;
+            let w = (col_w * dc.text_scale).min(f32::from(bounds.size.width));
+            let q = Bounds::new(origin, gpui::size(px(w), px(h)));
+            window.paint_quad(fill(q, c(Token::Sel)).corner_radii(px(3.)));
+        }
         super::card::paint_card_text(&text, origin, dc.text_scale, bounds, window, cx);
         if dc.text_fade > 0. {
             // One quad over the card in the card's fill, at the veil's opacity:
@@ -1277,6 +1309,7 @@ impl GraphCanvas {
                     Out::LandCard {
                         node: dc.node,
                         pre_cam: self.pre_card_cam.map(|c| [c.x, c.y, c.zoom]),
+                        idea: dc.idea.as_ref().map(|(id, _)| id.clone()),
                     },
                     cx,
                 );
