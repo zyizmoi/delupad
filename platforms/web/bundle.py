@@ -15,6 +15,8 @@ first-launch bundle of the native and Android builds (platforms/web/demo_bundle.
 is unpacked onto a disk, where there is no lazy fetcher.
 
 usage: platforms/web/bundle.py <library dir> <out.qmdb> [--inline-pictures]
+       platforms/web/bundle.py --check-no-delu <bundle.qmdb>...   fail if any bundle carries
+                 Delu annotation sidecars or a relations log (shipped builds must not)
 """
 import hashlib, io, json, os, re, shutil, struct, sys, zlib
 
@@ -125,9 +127,47 @@ def pack(root, out, inline_pictures=False):
              f'{len(lazy)} pictures in {lazy_dir} '
              f'({sum(os.path.getsize(os.path.join(lazy_dir, r)) for r in lazy) / 1e6:.1f} MB)'))
 
+def read_entries(path):
+    """A bundle's entry paths, in packed order (QMZ1+zlib or raw)."""
+    data = open(path, 'rb').read()
+    if data.startswith(b'QMZ1'):
+        data = zlib.decompress(data[4:])
+    out, at = [], 0
+    while at < len(data):
+        l = struct.unpack_from('<I', data, at)[0]; at += 4
+        out.append(data[at:at + l].decode()); at += l
+        l = struct.unpack_from('<I', data, at)[0]; at += 4 + l
+    return out
+
+
+def delu_sidecars(entries):
+    """Entries that are made-up Delu reads: annotation sidecars and the relations log."""
+    return [p for p in entries
+            if p.startswith('.delu/annotations/') or p == '.delu/graph/relations.jsonl']
+
+
+def check_no_delu(paths):
+    """Fail (exit 1) if any named bundle carries Delu sidecars. Returns the offenders."""
+    bad = []
+    for path in paths:
+        for entry in delu_sidecars(read_entries(path)):
+            bad.append(f'{path}: {entry}')
+    if bad:
+        for line in bad:
+            print(f'bundle: shipped bundle carries a Delu sidecar: {line}', file=sys.stderr)
+        sys.exit(1)
+    print(f'bundle: no Delu sidecars in {len(paths)} bundle(s)')
+    return bad
+
 
 if __name__ == '__main__':
+    if '--check-no-delu' in sys.argv:
+        paths = [a for a in sys.argv[1:] if not a.startswith('--')]
+        if not paths:
+            sys.exit('usage: bundle.py --check-no-delu <bundle.qmdb>...')
+        check_no_delu(paths)
+        sys.exit(0)
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if len(args) != 2:
-        sys.exit('usage: bundle.py <library dir> <out.qmdb> [--inline-pictures]')
+        sys.exit('usage: bundle.py <library dir> <out.qmdb> [--inline-pictures] | --check-no-delu <bundle.qmdb>...')
     pack(args[0], args[1], '--inline-pictures' in sys.argv)

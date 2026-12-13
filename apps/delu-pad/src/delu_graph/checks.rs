@@ -8,15 +8,12 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use delu_ai::{
-    CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
-    ModelRef, Part, Role, SessionKey, Usage,
-};
+use delu_ai::{CacheTtl, CompletionRequest, Message, ModelRef, Part, Role, SessionKey};
 #[cfg(test)]
 use delu_graph::Reason;
 use delu_graph::{
-    CheckOutcome, Denied, Dropped, EdgeId, EdgeType, MAX_QUOTE_CHARS, NoteKey, NoteTexts,
-    RawRelation, RelationEvent, Status, check_relation,
+    CheckOutcome, Denied, Dropped, EdgeId, EdgeType, NoteKey, NoteTexts, RawRelation,
+    RelationEvent, Status, check_relation,
 };
 
 use super::build::basis;
@@ -101,10 +98,6 @@ fn cut(s: &str) -> String {
 /// Passage text for the prompt. A `<` could close a tag and forge structure, so none goes through.
 fn escape(s: &str) -> String {
     s.replace('<', "&lt;")
-}
-
-fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<")
 }
 
 /// The request for a batch of pairs: the rules and the format are two cached parts (two breakpoints,
@@ -460,117 +453,6 @@ pub(crate) fn denied_reason(d: Denied) -> &'static str {
     }
 }
 
-/// The offline stand-in for the relation checks: a deterministic reader that needs no key. It reads
-/// the pairs out of the request and answers from the passages alone, quoting the first sentence of
-/// each word for word. Used when the reader's provider is Mock.
-#[derive(Debug, Default)]
-pub(crate) struct RelationMock;
-
-fn first_sentence(s: &str) -> String {
-    let end = s
-        .char_indices()
-        .find(|(_, c)| matches!(c, '.' | '?' | '!'))
-        .map_or(s.len(), |(i, c)| i + c.len_utf8());
-    s.get(..end)
-        .unwrap_or(s)
-        .chars()
-        .take(MAX_QUOTE_CHARS)
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
-
-fn passages_of(tail: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let mut rest = tail;
-    while let Some(i) = rest.find("<passage note=\"a\">") {
-        let after = &rest[i + "<passage note=\"a\">".len()..];
-        let Some(end_a) = after.find("</passage>") else {
-            break;
-        };
-        let a = unescape(&after[..end_a]);
-        let after_a = &after[end_a..];
-        let Some(j) = after_a.find("<passage note=\"b\">") else {
-            break;
-        };
-        let b_start = &after_a[j + "<passage note=\"b\">".len()..];
-        let Some(end_b) = b_start.find("</passage>") else {
-            break;
-        };
-        out.push((a, unescape(&b_start[..end_b])));
-        rest = &b_start[end_b..];
-    }
-    out
-}
-
-impl LlmClient for RelationMock {
-    fn complete(
-        &self,
-        req: CompletionRequest,
-    ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
-        let tail = req
-            .messages
-            .last()
-            .and_then(|m| m.content.last())
-            .map(|p| p.text.clone())
-            .unwrap_or_default();
-        let negations = [" not ", " never ", " no longer ", " however ", " but "];
-        let pairs: Vec<serde_json::Value> = passages_of(&tail)
-            .into_iter()
-            .enumerate()
-            .map(|(i, (a, b))| {
-                let neg = |s: &str| {
-                    negations
-                        .iter()
-                        .any(|n| format!(" {} ", s.to_lowercase()).contains(n))
-                };
-                let relation = if a.trim_end().ends_with('?') || b.trim_end().ends_with('?') {
-                    "same_question"
-                } else if neg(&a) != neg(&b) {
-                    "pulls_against"
-                } else if a.len() >= b.len() {
-                    "expands_on"
-                } else {
-                    "supports"
-                };
-                let reason = match relation {
-                    "same_question" => {
-                        "Both circle the same question. Is one an answer to the other?"
-                    }
-                    "pulls_against" => {
-                        "These two seem to pull in opposite directions. Which one do you hold?"
-                    }
-                    "expands_on" => "This reads like a longer version of that one. Is it?",
-                    _ => "Does this passage lean on that one for its claim?",
-                };
-                serde_json::json!({
-                    "pair": i + 1, "relation": relation, "from": "a",
-                    "quote_a": first_sentence(&a), "quote_b": first_sentence(&b),
-                    "reason": reason, "confidence": "medium"
-                })
-            })
-            .collect();
-        let text = serde_json::json!({ "pairs": pairs }).to_string();
-        let input_chars = req.system.len()
-            + req
-                .messages
-                .iter()
-                .flat_map(|m| &m.content)
-                .map(|p| p.text.len())
-                .sum::<usize>();
-        let tokens = |c: usize| u32::try_from(c / 4).unwrap_or(u32::MAX);
-        let usage = Usage {
-            input: tokens(input_chars),
-            output: tokens(text.len()),
-            ..Usage::default()
-        };
-        Box::pin(futures::future::ready(Ok(CompletionResponse {
-            text,
-            usage,
-        })))
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn reason_ok(s: &str) -> bool {
     Reason::new(s).is_ok()
@@ -633,6 +515,33 @@ mod tests {
         );
         assert!(one.messages[0].content[1].text.contains("<pair n=\"1\">"));
         assert!(!one.system.contains("A rule is a tax"));
+    }
+
+    fn unescape(s: &str) -> String {
+        s.replace("&lt;", "<")
+    }
+
+    fn passages_of(tail: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut rest = tail;
+        while let Some(i) = rest.find("<passage note=\"a\">") {
+            let after = &rest[i + "<passage note=\"a\">".len()..];
+            let Some(end_a) = after.find("</passage>") else {
+                break;
+            };
+            let a = unescape(&after[..end_a]);
+            let after_a = &after[end_a..];
+            let Some(j) = after_a.find("<passage note=\"b\">") else {
+                break;
+            };
+            let b_start = &after_a[j + "<passage note=\"b\">".len()..];
+            let Some(end_b) = b_start.find("</passage>") else {
+                break;
+            };
+            out.push((a, unescape(&b_start[..end_b])));
+            rest = &b_start[end_b..];
+        }
+        out
     }
 
     #[test]
@@ -725,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn delu_a_mocked_proposal_goes_end_to_end_to_a_confirmed_relation() {
+    fn delu_a_proposal_goes_end_to_end_to_a_confirmed_relation() {
         let dir = crate::delu_graph::build::tests::temp("e2e");
         std::fs::write(dir.join("Essay.md"), "# Essay\n\nParking mandates are a hidden tax on every renter in the city and they raise rents for housing.\n").unwrap();
         std::fs::write(dir.join("Lots.md"), "# Lots\n\nParking mandates are a hidden tax on every renter in the city and they raise housing rents too.\n").unwrap();
@@ -761,9 +670,25 @@ mod tests {
         let plan = plan(&core, &prefs, None, &checked, &model(), None)
             .expect("the two notes are similar candidates");
         assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
-        let reply =
-            futures::executor::block_on(RelationMock.complete(plan.request.clone())).unwrap();
-        let out = apply_reply(&mut core, &plan, &reply.text, "mock", 99).unwrap();
+        let pair = &plan.pairs[0];
+        let first = |s: &str| {
+            let end = s.find(['.', '?', '!']).map_or(s.len(), |i| i + 1);
+            s.get(..end).unwrap_or(s).trim().to_owned()
+        };
+        let (relation, reason) = if pair.passage_a.len() >= pair.passage_b.len() {
+            (
+                "expands_on",
+                "This reads like a longer version of that one. Is it?",
+            )
+        } else {
+            (
+                "supports",
+                "Does this passage lean on that one for its claim?",
+            )
+        };
+        let reply_text = serde_json::json!({ "pairs": [{ "pair": 1, "relation": relation, "from": "a", "quote_a": first(&pair.passage_a), "quote_b": first(&pair.passage_b), "reason": reason, "confidence": "medium" }] })
+            .to_string();
+        let out = apply_reply(&mut core, &plan, &reply_text, "test-model", 99).unwrap();
         assert_eq!(out.proposed, 1, "dropped: {:?}", out.dropped);
         let cards = core.proposals(None);
         assert_eq!(cards.len(), 1);

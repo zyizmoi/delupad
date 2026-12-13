@@ -27,9 +27,12 @@ use crate::ui::{TipExt, TitleBarExt};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
-    /// No model at all: a canned reader that makes no network call. The default.
+    /// No provider connected: Delu makes no reads at all. The default until the user connects a
+    /// provider in Settings › Delu AI (or the Getting started AI step). Older preferences stored
+    /// this state as `mock`; the alias still reads those files.
     #[default]
-    Mock,
+    #[serde(alias = "mock")]
+    NotConnected,
     /// Anthropic's API.
     Anthropic,
     /// OpenAI's API, with a key.
@@ -52,9 +55,6 @@ pub enum Provider {
     Ollama,
     /// A local LM Studio server.
     LmStudio,
-    /// Development only: the fake server of scripts/fake-llm-server.py on loopback. Listed only
-    /// when the debug flag is on (see [`dev_options`]).
-    LocalFake,
     /// Development only, web build: Anthropic through `scripts/dev-proxy`, which adds the key from
     /// the developer's keychain so the page never holds it. Listed only with `?debug`.
     #[cfg(feature = "dev-proxy")]
@@ -82,7 +82,7 @@ pub enum Auth {
     SignIn,
     /// A server on this machine; no key.
     Local,
-    /// Nothing to connect (the mock, the dev fake server).
+    /// Nothing to connect (no provider chosen, a dev proxy entry).
     None,
 }
 
@@ -96,8 +96,8 @@ pub enum Where {
 }
 
 /// What the settings page needs to know about a provider. It is read off `delu-ai`'s own
-/// capability table ([`delu_ai::Capabilities`]), the one source of truth; only the mock and the dev
-/// server, which are not providers there, are described here.
+/// capability table ([`delu_ai::Capabilities`]), the one source of truth; only the no-provider
+/// state and the dev proxy entries, which are not providers there, are described here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caps {
     /// How the user connects.
@@ -111,8 +111,8 @@ pub struct Caps {
 impl Provider {
     /// Every provider, in list order.
     #[cfg(not(feature = "dev-proxy"))]
-    pub const ALL: [Provider; 12] = [
-        Provider::Mock,
+    pub const ALL: [Provider; 11] = [
+        Provider::NotConnected,
         Provider::Anthropic,
         Provider::OpenAi,
         Provider::ChatGpt,
@@ -123,11 +123,10 @@ impl Provider {
         Provider::VercelGateway,
         Provider::Ollama,
         Provider::LmStudio,
-        Provider::LocalFake,
     ];
     #[cfg(feature = "dev-proxy")]
-    pub const ALL: [Provider; 17] = [
-        Provider::Mock,
+    pub const ALL: [Provider; 16] = [
+        Provider::NotConnected,
         Provider::Anthropic,
         Provider::OpenAi,
         Provider::ChatGpt,
@@ -138,7 +137,6 @@ impl Provider {
         Provider::VercelGateway,
         Provider::Ollama,
         Provider::LmStudio,
-        Provider::LocalFake,
         Provider::ProxyAnthropic,
         Provider::ProxyOpenAi,
         Provider::ProxyOpenRouter,
@@ -150,7 +148,7 @@ impl Provider {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Provider::Mock => "Sample notes",
+            Provider::NotConnected => "No provider",
             Provider::Anthropic => "Anthropic",
             Provider::OpenAi => "OpenAI",
             Provider::ChatGpt => "ChatGPT",
@@ -161,7 +159,6 @@ impl Provider {
             Provider::VercelGateway => "Vercel AI Gateway",
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
-            Provider::LocalFake => "Local fake server (dev)",
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => "Anthropic via dev proxy",
             #[cfg(feature = "dev-proxy")]
@@ -179,7 +176,7 @@ impl Provider {
     #[must_use]
     pub fn tile(self) -> &'static str {
         match self {
-            Provider::Mock => "M",
+            Provider::NotConnected => "–",
             Provider::Anthropic => "A",
             Provider::OpenAi => "O",
             Provider::ChatGpt => "C",
@@ -190,7 +187,6 @@ impl Provider {
             Provider::VercelGateway => "V",
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
-            Provider::LocalFake => "F",
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => "A",
             #[cfg(feature = "dev-proxy")]
@@ -228,13 +224,13 @@ impl Provider {
         }
     }
 
-    /// The `delu-ai` backend behind this entry; `None` for the mock, the dev server and the dev
+    /// The `delu-ai` backend behind this entry; `None` for the no-provider state and the dev
     /// proxy entries (those are built in `delu_reader::provider`).
     #[must_use]
     pub fn kind(self) -> Option<delu_ai::ProviderKind> {
         use delu_ai::ProviderKind as K;
         Some(match self {
-            Provider::Mock | Provider::LocalFake => return None,
+            Provider::NotConnected => return None,
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic
             | Provider::ProxyOpenAi
@@ -300,28 +296,27 @@ impl Provider {
     /// native VM guest reaches the proxy with no key ever entering the guest
     /// (docs/development/vm-testing.md). A build without the `dev-proxy` feature has no
     /// such variants and `dev_options` is false there, so a saved dev-proxy choice read
-    /// by a release build still runs as the mock (X05-03).
+    /// by a release build runs with no provider (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
         const SHOWN: [Provider; 3] = [Provider::ChatGpt, Provider::OpenAi, Provider::OpenCode];
-        SHOWN
-            .into_iter()
-            .filter(|p| p.available())
-            .chain(Provider::ALL.into_iter().filter(move |p| {
-                dev && p.available() && (*p == Provider::LocalFake || p.is_dev_proxy())
-            }))
+        SHOWN.into_iter().filter(|p| p.available()).chain(
+            Provider::ALL
+                .into_iter()
+                .filter(move |p| dev && p.available() && p.is_dev_proxy()),
+        )
     }
 
     /// The extra row for a saved provider the list hides: a library saved on a hidden
     /// provider keeps reading with it, and its row still appears after the three so the
     /// user can see what is connected and switch away deliberately. `None` when there is
-    /// no selection (the mock), when the saved provider is already listed, when it cannot
+    /// no selection, when the saved provider is already listed, when it cannot
     /// run in this build (ChatGPT on the web stays hidden), or when it is a dev-only row
     /// outside the dev options.
     #[must_use]
     pub fn saved_hidden_row(prefs: &ReaderPrefs, listed: &[Provider]) -> Option<Provider> {
         let p = prefs.provider;
-        let dev_only = p == Provider::LocalFake || p.is_dev_proxy();
-        if p == Provider::Mock
+        let dev_only = p.is_dev_proxy();
+        if p == Provider::NotConnected
             || listed.contains(&p)
             || !p.available()
             || (dev_only && !dev_options(prefs))
@@ -352,7 +347,7 @@ impl Provider {
     #[must_use]
     pub fn models(self) -> &'static [&'static str] {
         match self {
-            Provider::Mock => &["mock"],
+            Provider::NotConnected => &[],
             Provider::Anthropic => &["claude-haiku-5-5", "claude-sonnet-5-5"],
             Provider::OpenAi | Provider::ChatGpt => &["gpt-6.1-terra"],
             Provider::Google => &["gemini-3.8-flash"],
@@ -367,7 +362,6 @@ impl Provider {
             Provider::VercelGateway => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             Provider::Ollama => &["llama3.1:8b", "qwen2.5:7b", "mistral:7b"],
             Provider::LmStudio => &[],
-            Provider::LocalFake => &["fake-anthropic", "fake-openai-compatible"],
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => Provider::Anthropic.models(),
             #[cfg(feature = "dev-proxy")]
@@ -419,7 +413,6 @@ impl Provider {
     #[must_use]
     pub fn model_label(id: &str) -> &str {
         match id {
-            "mock" => "Sample notes",
             delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
             delu_ai::GO_HY4_MODEL => "Hy4 Flash",
             delu_ai::GO_DECISION_MODEL => "Jev 1.14",
@@ -458,7 +451,7 @@ impl Provider {
     /// earlier builds derived, frozen as they were.
     fn secret_key(self) -> &'static str {
         match self {
-            Provider::Mock => "reader.mock",
+            Provider::NotConnected => "reader.none",
             Provider::Anthropic => "reader.anthropic",
             Provider::OpenAi => "reader.openai",
             Provider::ChatGpt => "reader.chatgpt-subscription",
@@ -469,7 +462,6 @@ impl Provider {
             Provider::VercelGateway => "reader.vercel-ai-gateway",
             Provider::Ollama => "reader.ollama",
             Provider::LmStudio => "reader.lm-studio",
-            Provider::LocalFake => "reader.local-fake-server-(dev)",
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => "reader.anthropic-via-dev-proxy",
             #[cfg(feature = "dev-proxy")]
@@ -483,8 +475,8 @@ impl Provider {
         }
     }
 
-    /// A provider whose text leaves this device: it takes a key or a sign-in. The mock, local
-    /// servers and the dev-proxy entries send nothing of their own (or are dev-only).
+    /// A provider whose text leaves this device: it takes a key or a sign-in. Having no provider,
+    /// local servers and the dev-proxy entries send nothing of their own (or are dev-only).
     #[must_use]
     pub fn is_remote(self) -> bool {
         matches!(self.caps().auth, Auth::ApiKey | Auth::SignIn) || self.is_dev_proxy()
@@ -501,7 +493,7 @@ impl Provider {
             Provider::OpenCodeGo => "opencode.ai",
             Provider::OpenCode => "opencode.ai",
             Provider::VercelGateway => "ai-gateway.vercel.sh",
-            Provider::Mock | Provider::Ollama | Provider::LmStudio | Provider::LocalFake => "",
+            Provider::NotConnected | Provider::Ollama | Provider::LmStudio => "",
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => Provider::Anthropic.host(),
             #[cfg(feature = "dev-proxy")]
@@ -771,7 +763,7 @@ pub struct ReaderPrefs {
     pub confirmed: Vec<Provider>,
     /// The most the reader may spend in a day, in cents. Automatic runs stop at it; Check me never does.
     pub daily_cap_cents: u32,
-    /// Development options (the local fake provider). Set by hand in the settings file; the web
+    /// Development options (the dev proxy providers). Set by hand in the settings file; the web
     /// build uses `?debug` in the address instead.
     pub dev: bool,
     /// The day (days since the epoch) the saved spending is for.
@@ -786,7 +778,7 @@ pub struct ReaderPrefs {
 impl Default for ReaderPrefs {
     fn default() -> Self {
         ReaderPrefs {
-            provider: Provider::Mock,
+            provider: Provider::NotConnected,
             model: String::new(),
             cadence: Cadence::Paragraph,
             on_save_check: false,
@@ -953,7 +945,7 @@ pub(crate) fn consent_held(
     prefs: &ReaderPrefs,
     choice: Option<&crate::delu_reader::provider::Choice>,
 ) -> bool {
-    // the provider the reader really runs on: a dev-only pick without the dev options is the mock
+    // the provider the reader really runs on: a dev-only pick without the dev options is no provider
     let p = effective_provider(prefs);
     p.is_remote()
         && !prefs.is_confirmed()
@@ -995,7 +987,7 @@ pub(crate) fn user_connected(cx: &mut App, p: Provider) -> bool {
     has_key(&secrets, p) || (p.caps().auth == Auth::SignIn && signin_account(&secrets).is_some())
 }
 
-/// True when the development options (the local fake provider) are on: `?debug` in the page address
+/// True when the development options (the dev proxy providers) are on: `?debug` in the page address
 /// on the web, the `dev` setting on desktop. Never an environment variable.
 #[must_use]
 pub fn dev_options(prefs: &ReaderPrefs) -> bool {
@@ -1425,14 +1417,14 @@ fn proxy_note() -> String {
     String::new()
 }
 
-/// The provider the reader may run on: the saved one when this build lists it, else the mock. A
-/// dev-only choice (the local fake server, a dev proxy) saved by a dev build and read by a
-/// release build must not send note text anywhere (X05-03).
+/// The provider the reader may run on: the saved one when this build lists it, else no provider. A
+/// dev-only choice (a dev proxy entry) saved by a dev build and read by a release build must not
+/// send note text anywhere (X05-03).
 pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
     let p = prefs.provider;
-    let dev_only = p == Provider::LocalFake || p.is_dev_proxy();
+    let dev_only = p.is_dev_proxy();
     if dev_only && !Provider::listed(dev_options(prefs)).any(|q| q == p) {
-        Provider::Mock
+        Provider::NotConnected
     } else {
         p
     }
@@ -1504,7 +1496,7 @@ pub(crate) fn chatgpt_plan_is_free(secrets: &Secrets) -> bool {
 }
 
 /// What the reader should run on now: the saved provider and model, and its key from the store.
-/// The store is not touched for providers that need no key (the mock, local servers).
+/// The store is not touched for providers that need no key (no provider, local servers).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
     let mut prefs = crate::settings::prefs().reader;
     let p = effective_provider(&prefs);
@@ -1543,13 +1535,13 @@ pub fn mask(key: &str) -> String {
 /// What the last "Test" said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Test {
-    /// The mock's check ran: it proves nothing about the key, and says so.
-    Mock,
+    /// The key is still untested: the Test button made no network call, and says so.
+    Untested,
     /// There is no key to test.
     NoKey,
-    /// The mock found the local server.
+    /// The check found the local server.
     Found,
-    /// The mock found no local server.
+    /// The check found no local server.
     Down,
     /// Saving or removing the key failed: the secret store refused it.
     StoreFailed,
@@ -2059,9 +2051,8 @@ pub(crate) fn opencode_refused_free_model(
 }
 
 /// A provider tile's descriptor (under its name) and state (at its right): the copy pass's
-/// four states. Sample notes needs no network, so it says so as a fact in the fixed
-/// vocabulary ("On this device, no network"), never as a fault; a ChatGPT sign-in is not a
-/// key, so it never reads "No key yet" (F08).
+/// four states. No provider connected needs no network, so it says so as a fact, never as a
+/// fault; a ChatGPT sign-in is not a key, so it never reads "No key yet" (F08).
 fn provider_tile_copy(
     q: Provider,
     keyed: bool,
@@ -2071,8 +2062,7 @@ fn provider_tile_copy(
 ) -> (String, &'static str) {
     let first = q.models().first().copied().unwrap_or("");
     let sub: String = match q {
-        Provider::Mock => "On this device, no network".into(),
-        Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
+        Provider::NotConnected => "No provider connected".into(),
         #[cfg(feature = "dev-proxy")]
         p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
         Provider::Ollama => format!("Local \u{b7} {}", q.address()),
@@ -2098,8 +2088,7 @@ fn provider_tile_copy(
         _ => "No key yet".into(),
     };
     let state: &'static str = match q {
-        Provider::Mock => "",
-        Provider::LocalFake => "Not running",
+        Provider::NotConnected => "",
         #[cfg(feature = "dev-proxy")]
         p if p.is_dev_proxy() => "Saved, not tested",
         Provider::Ollama | Provider::LmStudio => "Not running",
@@ -2612,16 +2601,14 @@ impl Workspace {
                     .text_color(ink(Token::Ink2))
                     .child("Delupad asks questions about your writing. It never writes for you."),
             );
-        // touch layouts list the key providers first, as the design does; the mock and dev ones follow
+        // touch layouts list the key providers first, as the design does; the dev ones follow
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
         // A saved hidden provider still shows its row after the three (spec §5).
         if let Some(hidden) = Provider::saved_hidden_row(&prefs, &order) {
             order.push(hidden);
         }
         if td() {
-            order.sort_by_key(|q| {
-                matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy()
-            });
+            order.sort_by_key(|q| matches!(q, Provider::NotConnected) || q.is_dev_proxy());
         }
         let rows: Vec<AnyElement> = order
             .into_iter()
@@ -2697,7 +2684,7 @@ impl Workspace {
                 .children(
                     (!advanced).then_some(
                         div()
-                            .when(p != Provider::Mock, |d| d.mt(px(22.)))
+                            .when(p != Provider::NotConnected, |d| d.mt(px(22.)))
                             .child(privacy_line)
                             .into_any_element(),
                     ),
@@ -2803,8 +2790,10 @@ impl Workspace {
                     .child("Nothing leaves this device. Add a key to use a model.")
                     .into_any_element()
             }
-        } else if p == Provider::Mock {
-            div().into_any_element()
+        } else if p == Provider::NotConnected {
+            div()
+                .child("Nothing leaves this device.")
+                .into_any_element()
         } else {
             div()
                 .child(format!(
@@ -2988,7 +2977,7 @@ impl Workspace {
                                     .line_height(px(16.))
                                     .text_color(ink(Token::Ink3))
                                     .whitespace_nowrap()
-                                    .child(if q == Provider::Mock {
+                                    .child(if q == Provider::NotConnected {
                                         div().child(sub.clone()).into_any_element()
                                     } else {
                                         state
@@ -3089,15 +3078,13 @@ impl Workspace {
             order.push(hidden);
         }
         if td() {
-            order.sort_by_key(|q| {
-                matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy()
-            });
+            order.sort_by_key(|q| matches!(q, Provider::NotConnected) || q.is_dev_proxy());
         }
         let picked = effective_provider(&prefs);
         let mut out: Vec<AnyElement> = Vec::new();
         for q in order {
             out.push(self.provider_row(q, &prefs, &secrets, signed_in, cx));
-            if q == picked && picked != Provider::Mock {
+            if q == picked && picked != Provider::NotConnected {
                 out.push(
                     div()
                         .id("reader-gs-detail")
@@ -3174,7 +3161,7 @@ impl Workspace {
             || (p.caps().auth == Auth::SignIn && signed_in);
         // A fact about the key, never a mood: no "Key works" without a live call.
         let (line, good): (Option<&'static str>, bool) = match test {
-            Some(Test::Mock) => (
+            Some(Test::Untested) => (
                 Some("No network call was made, so this key is still untested."),
                 false,
             ),
@@ -3529,12 +3516,10 @@ impl Workspace {
                 .into_any_element();
         }
         if caps.auth == Auth::None {
-            let note: String = if p == Provider::Mock {
-                "Add a provider key to use a model.".into()
-            } else if p.is_dev_proxy() {
-                proxy_note()
+            let note: String = if p == Provider::NotConnected {
+                "No provider connected yet. Pick one, then add its key or sign in. Delu makes no reads until then.".into()
             } else {
-                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible.".into()
+                proxy_note()
             };
             return div()
                 .flex()
@@ -3680,7 +3665,7 @@ impl Workspace {
                     } else if p == Provider::LmStudio {
                         Test::Down
                     } else if has_key(&secrets, p) || builtin::present(p) {
-                        Test::Mock
+                        Test::Untested
                     } else {
                         Test::NoKey
                     };
@@ -3840,6 +3825,10 @@ impl Workspace {
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::design::{MenuItem, Popover};
         let provider = prefs.provider;
+        // No provider, no model to pick: the field (and its "No models yet" face) stays hidden.
+        if provider == Provider::NotConnected {
+            return div().hidden().into_any_element();
+        }
         let secrets = cx.global::<ReaderUi>().secrets.clone();
         let signed_in = signin_account(&secrets).is_some();
         let free = signed_in && chatgpt_plan_is_free(&secrets);
@@ -3854,11 +3843,7 @@ impl Workspace {
         } else if provider.models().len() == 1 {
             let id = provider.models().first().copied().unwrap_or("");
             let label = Provider::model_label(id);
-            Some(if provider == Provider::Mock {
-                format!("{label} \u{b7} Default")
-            } else {
-                chatgpt_model_line(provider, signed_in, free, label)
-            })
+            Some(chatgpt_model_line(provider, signed_in, free, label))
         } else {
             None
         };
@@ -3910,8 +3895,6 @@ impl Workspace {
                 "Reading your key\u{2019}s models\u{2026}".to_owned()
             } else if current.is_empty() {
                 "No models yet".to_owned()
-            } else if provider == Provider::Mock {
-                format!("{} \u{b7} Default", Provider::model_label(&current))
             } else {
                 chatgpt_model_line(provider, signed_in, free, Provider::model_label(&current))
             };
@@ -4056,7 +4039,7 @@ impl Workspace {
                         .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                 )
                 .into_any_element()
-        } else if p == Provider::Mock {
+        } else if p == Provider::NotConnected {
             div().into_any_element()
         } else if !p.is_remote() {
             div()
@@ -4504,7 +4487,7 @@ impl Workspace {
             let sub: Option<String> = contra.then(|| {
                 if !prefs.kinds[i] {
                     "Off \u{b7} no passages from earlier notes are sent".to_owned()
-                } else if p == Provider::Mock {
+                } else if p == Provider::NotConnected {
                     String::new()
                 } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
                     crate::delu_sync::capability::contradiction_copy().to_owned()
@@ -4753,8 +4736,12 @@ mod tests {
     #[test]
     fn defaults_match_the_mockup() {
         let p = ReaderPrefs::default();
-        assert_eq!(p.provider, Provider::Mock, "the mock stays the default");
-        assert_eq!(p.model(), "mock");
+        assert_eq!(
+            p.provider,
+            Provider::NotConnected,
+            "no provider stays the default"
+        );
+        assert_eq!(p.model(), "");
         assert_eq!(p.daily_cap_cents, 100);
         assert_eq!(p.cadence, Cadence::Paragraph);
         assert!(p.battery_on_ask);
@@ -4790,7 +4777,7 @@ mod tests {
             Some("OpenCode Go passes the request to its model provider.")
         );
         assert_eq!(Provider::Anthropic.upstream("claude-haiku-5-5"), None);
-        assert_eq!(Provider::Mock.host(), "");
+        assert_eq!(Provider::NotConnected.host(), "");
     }
 
     #[test]
@@ -4825,10 +4812,10 @@ mod tests {
             consent_held(&p, Some(&choice(Provider::Google, true))),
             "forgetting brings the sheet back"
         );
-        p.provider = Provider::Mock;
+        p.provider = Provider::NotConnected;
         assert!(
-            !consent_held(&p, Some(&choice(Provider::Mock, true))),
-            "the mock never asks"
+            !consent_held(&p, Some(&choice(Provider::NotConnected, true))),
+            "no provider never asks"
         );
     }
 
@@ -5007,17 +4994,20 @@ mod tests {
         assert!(!json.contains("sk-"));
     }
 
-    /// X05-03: a dev-only provider saved by a dev build runs as the mock where it is not listed.
+    /// X05-03: a dev-only provider saved by a dev build runs with no provider where it is not
+    /// listed, and a removed provider name (`local_fake`) reads back as the no-provider default.
+    /// Preferences stored under the old `mock` name alias to the same state.
     #[test]
-    fn an_unlisted_dev_provider_runs_as_the_mock() {
-        let mut p = ReaderPrefs {
-            provider: Provider::LocalFake,
+    fn an_unlisted_dev_provider_runs_with_no_provider() {
+        let p: ReaderPrefs = serde_json::from_str(r#"{"provider":"mock"}"#).unwrap();
+        assert_eq!(p.provider, Provider::NotConnected);
+        let p: ReaderPrefs = serde_json::from_str(r#"{"provider":"local_fake"}"#).unwrap();
+        assert_eq!(p.provider, Provider::NotConnected);
+        assert_eq!(effective_provider(&p), Provider::NotConnected);
+        let p = ReaderPrefs {
+            provider: Provider::Anthropic,
             ..ReaderPrefs::default()
         };
-        if !dev_options(&p) {
-            assert_eq!(effective_provider(&p), Provider::Mock);
-        }
-        p.provider = Provider::Anthropic;
         assert_eq!(effective_provider(&p), Provider::Anthropic);
     }
 
@@ -5044,7 +5034,7 @@ mod tests {
 
     /// P3/X05-03: under the dev options a native build with the `dev-proxy` feature lists
     /// and runs its proxy providers (the VM guests), and without them a saved proxy
-    /// choice still runs as the mock.
+    /// choice still runs with no provider.
     #[cfg(all(feature = "dev-proxy", not(target_family = "wasm")))]
     #[test]
     fn a_dev_proxy_provider_runs_native_under_dev_options_only() {
@@ -5065,7 +5055,7 @@ mod tests {
             dev: false,
             ..ReaderPrefs::default()
         };
-        assert_eq!(effective_provider(&p), Provider::Mock);
+        assert_eq!(effective_provider(&p), Provider::NotConnected);
     }
 
     /// A test never opens the app's real keychain entry, not even when Settings renders.
@@ -5197,7 +5187,7 @@ mod tests {
             .count();
         assert_eq!(
             Provider::listed(true).count(),
-            Provider::listed(false).count() + 1 + proxies
+            Provider::listed(false).count() + proxies
         );
         assert!(!Provider::listed(false).any(Provider::is_dev_proxy));
         for p in Provider::ALL.into_iter().filter(|p| p.is_dev_proxy()) {
@@ -5206,7 +5196,7 @@ mod tests {
             assert!(!p.models().is_empty());
         }
         assert!(Provider::listed(true).all(Provider::available));
-        assert!(!Provider::listed(false).any(|p| p == Provider::LocalFake));
+        assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
     }
 
     #[test]
@@ -5221,7 +5211,7 @@ mod tests {
                 "{p:?}"
             );
         }
-        assert_eq!(Provider::Mock.caps().auth, Auth::None);
+        assert_eq!(Provider::NotConnected.caps().auth, Auth::None);
     }
 
     #[test]
@@ -5283,7 +5273,7 @@ mod tests {
         for p in Provider::ALL {
             // ChatGpt's display name dropped "subscription" in the Delu AI rename; its
             // stored name stays frozen so existing sign-ins still read (A06-12).
-            if p != Provider::Mock && p != Provider::ChatGpt {
+            if p != Provider::NotConnected && p != Provider::ChatGpt {
                 let derived = format!("reader.{}", p.name().to_lowercase().replace(' ', "-"));
                 assert_eq!(p.secret_key(), derived, "{p:?}");
             }
@@ -5297,11 +5287,11 @@ mod tests {
     }
 
     #[test]
-    fn sample_notes_is_the_display_name_and_mock_stays_the_stored_key() {
-        assert_eq!(Provider::Mock.name(), "Sample notes");
-        assert_eq!(Provider::model_label("mock"), "Sample notes");
-        assert_eq!(Provider::Mock.secret_key(), "reader.mock");
-        assert_eq!(Provider::Mock.models(), &["mock"]);
+    fn no_provider_is_the_default_state_and_stays_unlisted() {
+        assert_eq!(Provider::NotConnected.name(), "No provider");
+        assert_eq!(Provider::model_label("mock"), "mock");
+        assert_eq!(Provider::NotConnected.secret_key(), "reader.none");
+        assert_eq!(Provider::NotConnected.models(), &[] as &[&str]);
     }
 
     #[test]
@@ -5309,18 +5299,17 @@ mod tests {
         for p in Provider::ALL {
             assert_eq!(
                 p.models().is_empty(),
-                matches!(p, Provider::LmStudio),
+                matches!(p, Provider::LmStudio | Provider::NotConnected),
                 "{p:?}"
             );
         }
     }
 
-    /// F08: Sample notes says it needs no network, as a fact in the fixed vocabulary, and
-    /// a ChatGPT sign-in never reads "No key yet".
+    /// F08: no provider connected says so as a fact, and a ChatGPT sign-in never reads "No key yet".
     #[test]
     fn provider_tiles_say_no_network_as_a_fact_and_sign_in_never_key() {
-        let (sub, state) = provider_tile_copy(Provider::Mock, false, false, true, "mock");
-        assert_eq!(sub, "On this device, no network");
+        let (sub, state) = provider_tile_copy(Provider::NotConnected, false, false, true, "");
+        assert_eq!(sub, "No provider connected");
         assert_eq!(state, "");
         let (sub, state) = provider_tile_copy(Provider::ChatGpt, false, false, false, "gpt");
         assert_eq!(sub, "Sign in with your ChatGPT plan");
@@ -5348,14 +5337,14 @@ mod tests {
             );
         }
         assert!(
-            !listed.contains(&Provider::Mock),
-            "no selection is the mock's shape"
+            !listed.contains(&Provider::NotConnected),
+            "no selection is its shape"
         );
         assert!(
             !listed.contains(&Provider::Anthropic),
             "hidden for now, code kept"
         );
-        assert!(Provider::listed(true).any(|p| p == Provider::LocalFake));
+        assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
     }
 
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
@@ -5374,9 +5363,9 @@ mod tests {
                 "{hidden:?} shows one extra row after the three"
             );
         }
-        let mock = ReaderPrefs::default();
+        let fresh = ReaderPrefs::default();
         let listed: Vec<Provider> = Provider::listed(false).collect();
-        assert_eq!(Provider::saved_hidden_row(&mock, &listed), None);
+        assert_eq!(Provider::saved_hidden_row(&fresh, &listed), None);
         let openai = ReaderPrefs {
             provider: Provider::OpenAi,
             ..ReaderPrefs::default()

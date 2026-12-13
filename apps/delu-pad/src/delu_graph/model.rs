@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use delu_ai::{CompletionRequest, CompletionResponse, LlmClient, LlmError, ModelRef, SessionKey};
+use delu_ai::{CompletionResponse, LlmClient, LlmError, ModelRef, SessionKey};
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
@@ -32,7 +32,7 @@ use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, 
 #[cfg(target_family = "wasm")]
 use super::build::Step;
 use super::build::{BuildJob, Built, UpdateOutcome};
-use super::checks::{self, Checked, RelationMock};
+use super::checks::{self, Checked};
 use super::core::{ActionError, Confirmation, GraphCore, ProposalCard};
 use super::prefs::GraphPrefs;
 use super::usage::{UsageLedger, UsageRecord};
@@ -97,7 +97,7 @@ pub(crate) enum Phase {
 pub(crate) struct LlmHandle {
     pub(crate) client: delu_reader::SharedLlm<Egress>,
     pub(crate) model: ModelRef,
-    pub(crate) mock: bool,
+    pub(crate) test_double: bool,
     pub(crate) refusal: Option<String>,
     /// The consent sheet has not been answered for this provider: no check may send.
     pub(crate) disclosure_held: bool,
@@ -123,18 +123,6 @@ pub(crate) struct GraphStatus {
     pub(crate) cap_micro: u64,
     pub(crate) layout_hot: bool,
     pub(crate) error: Option<String>,
-}
-
-enum Runner {
-    Mock,
-    Real(delu_reader::SharedLlm<Egress>),
-}
-
-async fn run_check(r: Runner, req: CompletionRequest) -> Result<CompletionResponse, LlmError> {
-    match r {
-        Runner::Mock => RelationMock.complete(req).await,
-        Runner::Real(c) => c.complete(req).await,
-    }
 }
 
 /// The graph of one window's library.
@@ -1057,13 +1045,9 @@ impl GraphModel {
             return;
         }
         self.checking = true;
-        let runner = if llm.mock {
-            Runner::Mock
-        } else {
-            Runner::Real(llm.client.clone())
-        };
+        let client = llm.client.clone();
         let mut req = plan.request.clone();
-        let (mut model, mock) = (llm.model.clone(), llm.mock);
+        let (mut model, test_double) = (llm.model.clone(), llm.test_double);
         // Relation checks run on the light tier where the provider has a tier map (delu_ai::AiTask).
         if let Some(t) = model.provider.tier_model_for(
             delu_ai::AiTask::RelationCheck.default_tier(),
@@ -1080,12 +1064,17 @@ impl GraphModel {
         cx.spawn(async move |this, cx| {
             let t0 = web_time::Instant::now();
             #[cfg(not(target_family = "wasm"))]
-            let result = cx.background_executor().spawn(run_check(runner, req)).await;
+            let result = {
+                let c = client.clone();
+                cx.background_executor()
+                    .spawn(async move { c.complete(req).await })
+                    .await
+            };
             #[cfg(target_family = "wasm")]
-            let result = run_check(runner, req).await;
+            let result = client.complete(req).await;
             let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
             let _ = this.update(cx, |m, cx| {
-                m.finish_check(&plan, &model, mock, result, ms, cx)
+                m.finish_check(&plan, &model, test_double, result, ms, cx)
             });
         })
         .detach();
@@ -1095,7 +1084,7 @@ impl GraphModel {
         &mut self,
         plan: &checks::Plan,
         model: &ModelRef,
-        mock: bool,
+        test_double: bool,
         result: Result<CompletionResponse, LlmError>,
         ms: u64,
         cx: &mut Context<Self>,
@@ -1103,7 +1092,7 @@ impl GraphModel {
         self.checking = false;
         let now = now_ms();
         let name = model.to_string();
-        if !mock {
+        if !test_double {
             let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
             let cost_micro = delu_ai::PriceTable::bundled()
                 .price_for(&model.model)
@@ -1121,7 +1110,7 @@ impl GraphModel {
         }
         match result {
             Ok(resp) => {
-                let cost = match (&self.spend, mock) {
+                let cost = match (&self.spend, test_double) {
                     (Some(s), false) => {
                         let mut s = s.borrow_mut();
                         let c = s.record(now, &model.model, &resp.usage);
@@ -1158,7 +1147,7 @@ impl GraphModel {
                     cost,
                     plan.pairs.len(),
                     proposed,
-                    mock,
+                    test_double,
                 ));
                 if let Some(c) = &self.core {
                     c.write_state("usage.jsonl", &self.usage.to_text());
@@ -1194,7 +1183,7 @@ impl GraphModel {
         let per = self
             .usage
             .records()
-            .filter(|r| !r.mock)
+            .filter(|r| !r.test_double)
             .map(|r| r.cost_micro)
             .max()
             .unwrap_or(1_000);

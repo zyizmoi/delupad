@@ -5870,7 +5870,10 @@ mod set_aside_tests {
             r#"{"prefs_schema":1,"reader":{"provider":"martian","max_notes":3}}"#,
         )
         .unwrap();
-        assert_eq!(p.reader.provider, crate::delu_settings::Provider::Mock);
+        assert_eq!(
+            p.reader.provider,
+            crate::delu_settings::Provider::NotConnected
+        );
         assert_eq!(p.reader.max_notes, 3);
     }
 }

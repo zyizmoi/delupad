@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Stages the show-off library (platforms/web/delu-demo, about 150 plain Markdown notes) with what Delu
 would have left behind after a few weeks of use, so it looks alive before any AI call:
+With --no-delu (the shipped seed) the sidecars and the relations log are left out entirely: the
+notes, pins and times ship, but no made-up Delu reads do.
 
 - margin notes and contradictions as annotation sidecars (.delu/annotations/<note id>.jsonl)
 - proposed relations in the decision log (.delu/graph/relations.jsonl, docs/spec/specs/idea-visualisation.md 8.3)
@@ -13,6 +15,8 @@ its note first, and so is every [[wikilink]]: a quote or link that no longer mat
 usage: platforms/web/demo_library.py <dest dir>            for the web bundle: times stay "@NOW-<ms>@" and
                                                            .web/times, which src/web.rs turns into real times
        platforms/web/demo_library.py <dest dir> --native   for a folder the Mac app opens: real times, file mtimes
+       platforms/web/demo_library.py <dest dir> --no-delu  shipped seed only: the notes, pins and times, with no
+                                                           annotation sidecars and no relations log (no made-up reads)
        platforms/web/demo_library.py --check               only the checks
 
 The web bundle is packed by platforms/web/build.sh as libraries/delu-demo.qmdb (the page's default library,
@@ -391,20 +395,23 @@ def unquote_times(text):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     native = "--native" in sys.argv
+    no_delu = "--no-delu" in sys.argv
     notes = read_notes(SRC)
     check(notes)
     if "--check" in sys.argv:
         print(f"demo_library: {len(notes)} notes, {len(MARGIN)} margin notes, {len(PROPOSED)} proposals: all quotes and links match")
         return
     if len(args) != 1:
-        fail("usage: demo_library.py <dest dir> [--native] | --check")
+        fail("usage: demo_library.py <dest dir> [--native] [--no-delu] | --check")
     dest = os.path.abspath(args[0])
     if os.path.isdir(dest) and os.listdir(dest):
         fail(f"{dest} is not empty: this only writes into a new or empty folder")
     shutil.copytree(SRC, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".DS_Store"))
-    files = {".delu/graph/relations.jsonl": relations(notes), ".delu/library/meta/demoseed.json": pins()}
-    for nid, text in annotations(notes).items():
-        files[f".delu/annotations/{nid}.jsonl"] = text
+    files = {".delu/library/meta/demoseed.json": pins()}
+    if not no_delu:
+        files[".delu/graph/relations.jsonl"] = relations(notes)
+        for nid, text in annotations(notes).items():
+            files[f".delu/annotations/{nid}.jsonl"] = text
     now_ms = int(time.time() * 1000)
     for rel, text in files.items():
         text = unquote_times(text)

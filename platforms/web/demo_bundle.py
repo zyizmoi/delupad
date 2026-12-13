@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Pack the demo seed as the first-launch library of the native desktop and Android builds.
 
-`platforms/web/delu-demo` is staged by `demo_library.py` (its margin notes, proposed
-relations, pins and last-changed times) and packed by `bundle.py --inline-pictures`: the
-pictures go inside, because the app unpacks this bundle onto a disk, where there is no lazy
-fetcher. The result is committed as `apps/delu-pad/demo/demo.qmdb` and embedded in the
+`platforms/web/delu-demo` is staged by `demo_library.py --no-delu` (the notes, pins and
+last-changed times ship; no annotation sidecars and no relations log, so a fresh install shows
+no made-up Delu reads) and packed by `bundle.py --inline-pictures`: the pictures go inside,
+because the app unpacks this bundle onto a disk, where there is no lazy fetcher. The result is committed as `apps/delu-pad/demo/demo.qmdb` and embedded in the
 desktop binary (`apps/delu-pad/src/welcome.rs`, `include_bytes!`); `scripts/android-build.sh`
 copies it into the APK's assets, and a first launch unpacks it into a library named "Demo".
 
-The sidecars keep their times as `@NOW-<ms>@`; the app fills them in at first launch, so the
-demo reads as if it were written over recent months, however old the build is.
+The seed's times keep their `@NOW-<ms>@` form (in `.web/times`); the app fills them in at first
+launch, so the demo reads as if it were written over recent months, however old the build is.
 
 usage: platforms/web/demo_bundle.py <out.qmdb>            write the bundle
        platforms/web/demo_bundle.py --verify <file.qmdb>  fail unless <file> matches the seed
@@ -28,8 +28,9 @@ import bundle  # noqa: E402  (beside this script)
 
 
 def stage(dest):
-    """The demo seed, staged the way the web build stages it (times as @NOW- markers)."""
-    subprocess.run([sys.executable, os.path.join(HERE, 'demo_library.py'), dest], check=True)
+    """The shipped seed, staged the way the web release build stages it (times as @NOW- markers,
+    no Delu sidecars or relations)."""
+    subprocess.run([sys.executable, os.path.join(HERE, 'demo_library.py'), dest, '--no-delu'], check=True)
 
 
 def read(path):

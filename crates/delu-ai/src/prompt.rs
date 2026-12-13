@@ -136,6 +136,7 @@ pub fn escape_untrusted(s: &str) -> String {
     out
 }
 
+#[cfg(feature = "mock")]
 /// Inverse of [`escape_untrusted`] for the tag escapes.
 pub(crate) fn unescape(s: &str) -> String {
     s.replace("&lt;", "<")
@@ -353,12 +354,14 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
     req
 }
 
+#[cfg(feature = "mock")]
 /// An attribute-carrying tag found in a prompt message.
 pub(crate) struct Tagged {
     pub(crate) attrs: Vec<(String, String)>,
     pub(crate) body: String,
 }
 
+#[cfg(feature = "mock")]
 impl Tagged {
     pub(crate) fn attr(&self, key: &str) -> Option<&str> {
         self.attrs
@@ -367,7 +370,7 @@ impl Tagged {
             .map(|(_, v)| v.as_str())
     }
 }
-
+#[cfg(feature = "mock")]
 /// Parses `<tag a="b">body</tag>` elements (bodies are unescaped).
 pub(crate) fn parse_tagged(text: &str, tag: &str) -> Vec<Tagged> {
     let open = format!("<{tag} ");
@@ -398,7 +401,7 @@ pub(crate) fn parse_tagged(text: &str, tag: &str) -> Vec<Tagged> {
     }
     out
 }
-
+#[cfg(feature = "mock")]
 fn parse_attrs(s: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = s;

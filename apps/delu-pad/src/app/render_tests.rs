@@ -383,6 +383,8 @@ fn open_files_with<'a>(
         });
         cx.run_until_parked();
     }
+    #[cfg(not(target_family = "wasm"))]
+    mock_bridge(&ws, cx);
     (ws, cx)
 }
 
@@ -544,7 +546,7 @@ fn crumb_frames_keep_clear_of_the_status(cx: &mut TestAppContext, width: f32) {
     });
     cx.run_until_parked();
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let at = (width, 900.);
     draw(cx, &ws, at);
@@ -1041,6 +1043,46 @@ fn consent_pending(
     cx.update(|_, app| crate::delu_consent::pending(app, id))
 }
 
+/// The heuristic stand-in behind the bridge, with the pacing the production mock model had:
+/// for the many render tests that read a note through Check me without a provider. The app
+/// itself has no stand-in any more (no provider means the refusing client), so tests install
+/// this one explicitly; storing the current choice keeps `reader_sync_client` from replacing
+/// it until the prefs choice actually changes.
+#[cfg(not(target_family = "wasm"))]
+fn mock_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    use std::sync::Arc;
+
+    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = Arc::new(delu_ai::MockLlm::new());
+    let client = crate::delu_egress::Egress::with_fake_llm_http(
+        shared,
+        delu_ports::ReplayHttp::new(),
+        false,
+    );
+    let hold = client.test_hold();
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "mock".into(),
+        },
+        test_double: true,
+        refusal: None,
+        hold: hold.clone(),
+        builtin_key: false,
+    };
+    ws.update(cx, |w, cx| {
+        if let Some(bridge) = w.reader.bridge.as_mut() {
+            bridge.set_client(&built);
+        }
+        w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+        w.reader.test_double = true;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+        w.reader.consent_held = false;
+    });
+}
+
 /// A counting `MockLlm` and `ReplayHttp` behind the bridge's Egress, so a run or a Jev call shows.
 #[cfg(not(target_family = "wasm"))]
 fn fake_bridge_http(
@@ -1060,7 +1102,7 @@ fn fake_bridge_http(
             provider: delu_ai::ProviderKind::Anthropic,
             model: "claude-haiku-5-5".into(),
         },
-        mock: false,
+        test_double: false,
         refusal: None,
         hold: hold.clone(),
         builtin_key: false,
@@ -1068,7 +1110,7 @@ fn fake_bridge_http(
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
         bridge.set_client(&built);
-        w.reader.mock = false;
+        w.reader.test_double = false;
         w.reader.refusal = None;
         w.reader.llm = Some((built.client.clone(), built.model.clone()));
         w.reader.hold = Some(hold);

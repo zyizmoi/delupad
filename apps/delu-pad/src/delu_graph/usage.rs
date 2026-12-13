@@ -30,14 +30,16 @@ pub(crate) struct UsageRecord {
     pub(crate) ttl: String,
     /// How long the call took.
     pub(crate) ms: u64,
-    /// What it cost, millionths of a dollar. 0 for the mock.
+    /// What it cost, millionths of a dollar. 0 for a test double.
     pub(crate) cost_micro: u64,
     /// Pairs sent.
     pub(crate) pairs: u8,
     /// Proposals that passed the local checks.
     pub(crate) proposed: u8,
-    /// True for the mock model.
-    pub(crate) mock: bool,
+    /// True for a call a test double answered (never in the app). Older builds stored this as
+    /// `mock`; the alias still reads those lines.
+    #[serde(alias = "mock")]
+    pub(crate) test_double: bool,
 }
 
 impl UsageRecord {
@@ -50,7 +52,7 @@ impl UsageRecord {
         cost_micro: u64,
         pairs: usize,
         proposed: usize,
-        mock: bool,
+        test_double: bool,
     ) -> Self {
         Self {
             at,
@@ -65,7 +67,7 @@ impl UsageRecord {
             cost_micro,
             pairs: u8::try_from(pairs).unwrap_or(u8::MAX),
             proposed: u8::try_from(proposed).unwrap_or(u8::MAX),
-            mock,
+            test_double,
         }
     }
 }
@@ -114,7 +116,7 @@ impl UsageLedger {
     #[cfg(test)]
     pub(crate) fn hit_rate(&self) -> Option<f64> {
         let (mut read, mut all) = (0_u64, 0_u64);
-        for r in self.records.iter().filter(|r| !r.mock) {
+        for r in self.records.iter().filter(|r| !r.test_double) {
             read += u64::from(r.cache_read);
             all += u64::from(r.cache_read) + u64::from(r.cache_write) + u64::from(r.uncached);
         }
@@ -127,7 +129,7 @@ impl UsageLedger {
             .records
             .iter()
             .rev()
-            .filter(|r| !r.mock)
+            .filter(|r| !r.test_double)
             .take(3)
             .collect();
         real.len() == 3 && real.iter().all(|r| r.cache_write > 0 && r.cache_read == 0)
@@ -138,7 +140,7 @@ impl UsageLedger {
 mod tests {
     use super::*;
 
-    fn rec(read: u32, write: u32, mock: bool) -> UsageRecord {
+    fn rec(read: u32, write: u32, test_double: bool) -> UsageRecord {
         let u = Usage {
             input: 100,
             cache_read: read,
@@ -146,7 +148,16 @@ mod tests {
             output: 50,
             ..Usage::default()
         };
-        UsageRecord::new(1, "anthropic/claude-haiku-5-5", &u, 900, 700, 5, 1, mock)
+        UsageRecord::new(
+            1,
+            "anthropic/claude-haiku-5-5",
+            &u,
+            900,
+            700,
+            5,
+            1,
+            test_double,
+        )
     }
 
     #[test]
@@ -164,14 +175,14 @@ mod tests {
     }
 
     #[test]
-    fn delu_three_writes_without_a_read_flag_the_layout_and_the_mock_does_not_count() {
+    fn delu_three_writes_without_a_read_flag_the_layout_and_a_test_double_does_not_count() {
         let mut l = UsageLedger::default();
         for _ in 0..3 {
             l.push(rec(0, 500, false));
         }
         assert!(l.cache_layout_suspect());
         l.push(rec(0, 0, true));
-        assert!(l.cache_layout_suspect(), "the mock is ignored");
+        assert!(l.cache_layout_suspect(), "a test double is ignored");
         l.push(rec(500, 0, false));
         assert!(!l.cache_layout_suspect());
         assert_eq!(UsageLedger::default().hit_rate(), None);
