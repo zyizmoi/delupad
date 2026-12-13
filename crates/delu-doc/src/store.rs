@@ -3983,7 +3983,20 @@ impl Store {
         doc: &Document,
         disk: Option<&str>,
     ) -> (String, Vec<(PathBuf, String)>) {
-        if !self.is_markdown(id) {
+        self.serialize_as(id, doc, disk, self.is_markdown(id))
+    }
+
+    /// `serialize_with_copies` in a chosen format: M5 needs it for a note
+    /// no longer in the index, whose format the index no longer records
+    /// but the editor's loaded baseline still carries.
+    fn serialize_as(
+        &self,
+        id: &str,
+        doc: &Document,
+        disk: Option<&str>,
+        markdown: bool,
+    ) -> (String, Vec<(PathBuf, String)>) {
+        if !markdown {
             let portable = self.portable_sources(id, doc);
             let doc = portable.as_ref().unwrap_or(doc);
             if !self.flat && !doc.doc_links().is_empty() {
@@ -6156,7 +6169,16 @@ impl Store {
     /// 放弃修改 (保存失败): the edits given up are kept as a version, never written to the file.
     pub fn keep_unsaved(&self, id: &str, doc: &Document) {
         let disk = crate::vfs::read_to_string(self.path(id)).ok();
-        let text = self.serialize_doc(id, doc, disk.as_deref());
+        // M5: a note no longer in the index (deleted elsewhere while open)
+        // has no format on record, so `serialize_doc` would write its
+        // discarded edits as DocxXML whatever they were. The editor's
+        // loaded baseline still carries the format: Markdown unless the
+        // baseline is DocxXML verbatim (the same test `keep_version` uses).
+        let markdown = self.is_markdown(id)
+            || self.loaded.borrow().get(id).is_some_and(|base| {
+                !crate::docxml::parse(base).is_ok_and(|d| crate::docxml::serialize(&d) == *base)
+            });
+        let text = self.serialize_as(id, doc, disk.as_deref(), markdown).0;
         if disk.as_deref() != Some(text.as_str()) {
             self.keep_version(id, &text, true, true);
         }
@@ -9158,7 +9180,9 @@ mod tests {
 
     /// M5: the note is deleted elsewhere while open (the listing drops its
     /// id), then the failed save is discarded: the given-up edits are still
-    /// kept as a version, readable back as the note they came from.
+    /// kept as a version, readable back as the note they came from, in the
+    /// note's own format (Markdown here, from the loaded baseline) rather
+    /// than DocxXML by default.
     #[test]
     fn discarded_edits_survive_the_note_leaving_the_index() {
         let lib = Lib::new("discarded-kept");
@@ -9169,14 +9193,16 @@ mod tests {
         crate::vfs::remove_file(s.path(&id)).unwrap();
         s.list();
         assert!(s.file_path(&id).is_none(), "the listing dropped the id");
-        let editor = crate::markdown::parse_file("Typed before it vanished.\n", "Note", None);
+        let editor = crate::markdown::parse_file("Typed **before** it vanished.\n", "Note", None);
         s.keep_unsaved(&id, &editor);
         let kept = kept(&s, &id);
         assert!(
-            kept.iter().any(|t| t.contains("Typed before it vanished.")),
-            "{kept:?}"
+            kept.iter()
+                .any(|t| t.contains("Typed **before** it vanished.")),
+            "kept as Markdown, not DocxXML: {kept:?}"
         );
         let v = &s.versions(&id)[0];
+        assert!(v.name.ends_with(".md"), "a Markdown version: {}", v.name);
         assert!(
             s.version_document(&id, &v.name)
                 .unwrap()
