@@ -131,7 +131,7 @@ Plain scrolling, arrow keys, clicks in the text, find-in-note (⌘F) next and pr
 
 ### 6.1 Buttons
 
-**Desktop, wide and expanded classes.** Two icon buttons at the left of the 44 px top bar, before the crumb: `chevron-left` and `chevron-right` (Nucleo UI Outline 18), 28 × 28 hit area, radius 6, 2 px apart, 12 px before the crumb. Ink `--ink-3`; hover fill `--paper-3`; disabled `--ink-4` with no hover and no tooltip key. They are always present, so the crumb never shifts.
+**Desktop, wide and expanded classes.** Two icon buttons at the left of the 44 px top bar, before the crumb: `chevron-left` and `chevron-right` (Lucide pinned 0.544.0, 0.83 scale), 28 × 28 hit area, radius 6, 2 px apart, 12 px before the crumb. Ink `--ink-3`; hover fill `--paper-3`; disabled `--ink-4` with no hover and no tooltip key. They are always present, so the crumb never shifts.
 
 - Sidebar shown: the arrows start 16 px from the sidebar's right hairline.
 - Sidebar hidden: the arrows follow the sidebar toggle (and the macOS traffic lights, using `design::chrome::bar_clear`).
@@ -413,7 +413,7 @@ The designer's pass (4 Dec 2026) departs from the sections above on the points b
 
 | # | This spec says | The mockups draw | Why |
 |---|---|---|---|
-| 1 | §6.1: the pair is `chevron-left` and `chevron-right` | `arrow-left` and `arrow-right` (Nucleo UI Outline 18, both already in the app's icons) | Beside the crumb's "›", a greyed "›" reads as one more level. Rule: arrows are history; a chevron always has a name next to it ("‹ Parking reform", "Essays › Title") |
+| 1 | §6.1: the pair is `chevron-left` and `chevron-right` | `arrow-left` and `arrow-right` (Lucide pinned 0.544.0 at 0.83 scale, both already in the app's icons) | Beside the crumb's "›", a greyed "›" reads as one more level. Rule: arrows are history; a chevron always has a name next to it ("‹ Parking reform", "Essays › Title") |
 | 2 | §6.1: enabled ink `--ink-3` | `--ink-2`, the ghost icon button, the same as More | Colour is the only sign that an arrow works, and `--ink-3` is too close to the disabled `--ink-4` |
 | 3 | §6.1: a disabled arrow has no tooltip | It has a plain one, "Back ⌘[", with no place | A grey arrow in a fresh window should still say what it is |
 | 4 | §6.1: the history menu is rows only | A one-word label at the top, "Back" or "Forward", and the nearest row selected when it opens | The two lists look alike; Enter on a just-opened list is a plain Back |

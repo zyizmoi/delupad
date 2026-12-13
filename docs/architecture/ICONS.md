@@ -1,133 +1,188 @@
 # Icon inventory
 
-Where every interface icon comes from, for the licence summary in [THIRD_PARTY.md](../../THIRD_PARTY.md). Each SVG also names its source in a comment on its first line, except the Lucide and project-drawn editor icons, which follow the conventions below.
+Where every interface icon comes from, for the licence summary in [THIRD_PARTY.md](../../THIRD_PARTY.md). Each SVG also names its source in a comment on its first line. `cargo xtask guard no-nucleo` fails if any shipped asset again names or derives from the retired commercial icon set Delupad does not hold a licence for (swapped out December 2026; proposal and coverage recount in `design/mockup-icons-replace.html`).
 
-## Drawing to match Nucleo UI Outline 18
+## Drawing rules: Lucide pinned, at 0.83 scale
 
-Project-drawn icons that sit beside Nucleo ones (the shell, the block handle, the slash and 转换为 menus) follow the measurements of the Nucleo files in `assets/icons/`:
+Interface icons are Lucide (ISC), pinned at `lucide-static` 0.544.0, vendored file by file (`LICENSE-lucide` beside each folder; re-probe the pin before copying — current Lucide main has since removed/renamed `bold`, `trash-2`, `circle-help`), drawn at <b>0.83 geometry scale</b>:
 
-- An 18 × 18 `viewBox`, no fill, `stroke="currentColor"`, `stroke-width="1.5"`, `stroke-linecap="round"`, `stroke-linejoin="round"`.
-- Coordinates on the quarter grid, edges of horizontal and vertical strokes on .75 or .25 (`2.75`, `15.25`) so a 1.5 stroke lands on whole pixels at 18 px.
-- The drawing spans about 2.75 to 15.25 (12.5 units); wide marks such as Code may reach 1.75 to 16.25, and nothing goes past 1.5 from an edge.
-- Parallel strokes 3.5 apart centre to centre (BulletList, Quote), which leaves 2 units clear; never less than 1.5 clear.
-- Frames of 12.5 units round their corners by 2 (`doc-blocks`), small boxes of 4.5 to 5 by 1 to 1.75 (ListTodo); no sharp corners.
-- Letters and digits are built from the same 1.5 strokes with round ends, at the size Nucleo's Heading1–6 draw them (a cap height of 8.5), not set in a typeface.
-- Shown at 12 px (the block handle) the stroke is 1 px and at 16 px (menus) 1.33 px; check a new icon at both, in the handle's blue and grey and in the dark look.
+- A 24 × 24 `viewBox`, `fill="none"`, `stroke="currentColor"`, `stroke-width="2"`, `stroke-linecap="round"`, `stroke-linejoin="round"`, with the Lucide drawing wrapped in `<g transform="translate(12 12) scale(0.83) translate(-12 -12)">`. Lucide spans ~83% of its box; at 0.83 the span is ~69% (the retired set's optical size) while the stroke stays 2/24 — span and weight both match what the app drew at 18 px before.
+- Coordinates stay on Lucide's paths — no hand-tuning of vendored geometry. Filled states Lucide does not ship (`pin-filled`, `tree-triangle`, editor `pause-filled`) are project-drawn fills on the same Lucide geometry (fill + stroke `currentColor`, MIT), the pin tilted 45° everywhere (one shape, outline and filled).
+- Project-drawn icons that sit beside them (the shell, the block handle, the slash and 转换为 menus, graph and palette faces) are redrawn to the same 24 box under the same 0.83 scale, so effective stroke matches Lucide exactly (1.66): former 18-grid drawings at scale 1.107 with stroke 1.5 (catalogue pair 1.4), former 16-grid drawings at scale 1.245 with stroke 1.333 (`dl-check-bold` 1.778, keeping its 4:3 extra weight). The group transform re-grids the original paths (x24/src-box, then x0.83). A redrawn file's opening comment says so.
+- Size-fitted editor drawings keep their fitted grids (12/14/16/48: code folds, editor eye, equation-error, todo-check, reminders, triangles, file-type glyphs) — they are drawn for one in-place size, not as interface glyphs. The Delu brand marks (`delu-mark`, `delu-mark-error`) are cut by `scripts/brand-assets.sh`; do not edit by hand.
+- Check a new icon at 12 px (block handle), 16 px (menus, toolbar) and 20 px (touch), in light and dark.
 
-Each project-drawn file opens with a comment beginning 本项目绘制 that says what it shows.
+Each project-drawn file opens with a comment beginning Delupad project artwork (or 本项目绘制 on older files) that says what it shows.
 
-## `assets/icons/`: 69 Nucleo icons
+## `assets/icons/`: 130 icons
 
-Nucleo UI Outline 18, UI Fill 18 and UI Essential Outline 18, under the project’s commercial Nucleo licence (up to 100 icons in an open-source project). 69 files draw on 60 distinct Nucleo icons: several names reuse one icon (for example `code` and `braces` are both Code, `doc` and `file-text` both FileContent). They are excluded from the MIT licence and may not be extracted into an icon set.
+Lucide pinned at `lucide-static` 0.544.0 (ISC), drawn at 0.83 geometry scale, swapped in December 2026 from the retired commercial icon set (74 distinct meanings; 69 files then, several names sharing one drawing). Project artwork (MIT) redrawn to the same rules. Checked 2026-12-13 against the pinned package by file name and shape. Three former files with no call site (`circle-filled`, `info-mark`, `search-clear`) were deleted rather than replaced.
 
-Checked 2026-11-24 against the official packages `nucleo-ui-outline-18` 1.5.0 and `nucleo-ui-essential-outline-18` 1.1.8 by comparing the drawn shapes.
-
-| File | Set | Nucleo icon | Check |
-|---|---|---|---|
-| `arrow-left.svg` | UI Outline 18 | ArrowLeft | identical to the package |
-| `arrow-redo.svg` | UI Outline 18 | Redo | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-27) |
-| `arrow-right.svg` | UI Outline 18 | ArrowRight | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-27) |
-| `arrow-undo.svg` | UI Outline 18 | Undo | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-27) |
-| `batch.svg` | UI Outline 18 | ListCheckbox | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-26; CheckList before) |
-| `bin.svg` | UI Outline 18 | Trash 2 | Trash 2 as exported from the Nucleo app; matches an earlier Nucleo export exactly; the 1.5.0 package draws Trash2 slightly differently. |
-| `bold.svg` | UI Outline 18 | TextBold | identical to the package |
-| `braces.svg` | UI Outline 18 | Code | identical to the package |
-| `check.svg` | UI Outline 18 | Check | identical to the package |
-| `chevron-down.svg` | UI Outline 18 | ChevronDown | identical to the package |
-| `chevron-left.svg` | UI Outline 18 | ChevronLeft | Same polyline as ChevronLeft, points listed in reverse order. |
-| `chevron-right.svg` | UI Outline 18 | ChevronRight | identical to the package |
-| `circle-filled.svg` | UI Outline 18 | ShapeCircle | identical to the package |
-| `circle-question.svg` | UI Outline 18 | CircleQuestion | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-27) |
-| `code.svg` | UI Outline 18 | Code | identical to the package |
-| `copy.svg` | UI Outline 18 | Copy | identical to the package |
-| `divider.svg` | UI Outline 18 | Minus | identical to the package |
-| `doc-md.svg` | UI Outline 18 | FileContent | FileContent with MD lettering added by the project. |
-| `doc.svg` | UI Outline 18 | FileContent | identical to the package |
-| `ellipsis.svg` | UI Outline 18 | Dots | identical to the package |
-| `expand.svg` | UI Outline 18 | Expand | Expand, the same four corners in absolute path notation. |
-| `export.svg` | UI Outline 18 | FileExport | identical to the package |
-| `eye-open.svg` | UI Outline 18 | Eye | identical to the package |
-| `eye.svg` | UI Outline 18 | Eye | identical to the package |
-| `file-text.svg` | UI Outline 18 | FileContent | identical to the package |
-| `folder-input.svg` | UI Outline 18 | FolderDownload | identical to the package |
-| `folder-plus.svg` | UI Outline 18 | FolderPlus | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-25) |
-| `heading-1.svg` | UI Outline 18 | Heading1 | identical to the package |
-| `heading-2.svg` | UI Outline 18 | Heading2 | identical to the package |
-| `heading-3.svg` | UI Outline 18 | Heading3 | identical to the package |
-| `image-broken.svg` | UI Outline 18 | Image | identical to the package |
-| `indent-decrease.svg` | UI Outline 18 | TextOutdentLeft | identical to the package |
-| `indent-increase.svg` | UI Outline 18 | TextOutdentRight | identical to the package |
-| `info-mark.svg` | UI Outline 18 | CircleInfo | CircleInfo without its circle: the “i” drawn on top of `circle-filled`. |
-| `info.svg` | UI Outline 18 | CircleInfo | identical to the package |
-| `italic.svg` | UI Outline 18 | TextItalic | identical to the package |
-| `keyboard.svg` | UI Outline 18 | Keyboard | identical to the package |
-| `layer-front.svg` | UI Outline 18 | LayerFront | identical to the package |
-| `list-ordered.svg` | UI Outline 18 | OrderedList | identical to the package |
-| `list-todo.svg` | UI Outline 18 | ListTodo | identical to the package |
-| `list.svg` | UI Outline 18 | BulletList | identical to the package |
-| `lock.svg` | UI Outline 18 | Lock | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-27) |
-| `minus.svg` | UI Outline 18 | Minus | Minus, the same line written as a path. |
-| `page-width.svg` | UI Outline 18 | ArrowsExpandX | identical to the package |
-| `palette.svg` | UI Outline 18 | Palette2 | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0) |
-| `pen-line.svg` | UI Outline 18 | Pen | identical to the package |
-| `pin-filled.svg` | UI Fill 18 | PinTack | identical to the package |
-| `pin-off.svg` | UI Outline 18 | PinTackSlash | identical to the package |
-| `pin.svg` | UI Outline 18 | PinTack | identical to the package |
-| `plus.svg` | UI Outline 18 | Plus | identical to the package |
-| `printer.svg` | UI Outline 18 | Print | identical to the package |
-| `quote.svg` | UI Outline 18 | Quote | identical to the package |
-| `restore.svg` | UI Outline 18 | ArrowRotateAnticlockwise | identical to the package |
-| `search-clear.svg` | UI Outline 18 | CircleXmark | identical to the package |
-| `search.svg` | UI Outline 18 | Magnifier | identical to the package |
-| `settings-gear.svg` | UI Outline 18 | Gear3 | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-26) |
-| `sidebar.svg` | UI Outline 18 | LayoutLeft | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-26); shows and hides the sidebar alike |
-| `sigma.svg` | UI Outline 18 | MathFunction | identical to the package |
-| `sort-down.svg` | UI Outline 18 | SortNumDescending | identical to the package |
-| `star.svg` | UI Outline 18 | Star | identical to the package |
-| `strikethrough.svg` | UI Outline 18 | TextStrikethrough | identical to the package |
-| `text-search.svg` | UI Outline 18 | TextASparkle | identical to the package |
-| `todo-check.svg` | UI Outline 18 | Check | identical to the package |
-| `tree-triangle.svg` | UI Fill 18 | CaretRight | Fill 18 CaretRight; not checked against a package (no UI Fill 18 package was available); the header and the comma path style match the other Nucleo 1.5.1 files. |
-| `underline.svg` | UI Outline 18 | TextUnderline | identical to the package |
-| `view-grid.svg` | UI Outline 18 | Grid | identical to the package (taken from `nucleo-ui-outline-18` 1.5.0, 2026-11-26); four squares, as Finder draws its icon view, also on the folder header's 显示 while the folder is a grid |
-| `view-list.svg` | UI Outline 18 | BulletList | identical to the package |
-| `view-settings.svg` | UI Outline 18 | Sliders | identical to the package |
-| `x.svg` | UI Outline 18 | Xmark | identical to the package |
-
-The 15 project-drawn icons in this folder (MIT; `diamond`, as Nucleo has no diamond outline) are listed in THIRD_PARTY.md; each opens with a comment saying so.
-
-## `assets/editor-icons/`: 167 icons
-
-24 are Nucleo UI Outline 18 icons, the block types (the block handle, the slash menu and 转换为) and the colour pickers' `palette`, taken unchanged from `nucleo-ui-outline-18` 1.5.0 on 2026-11-25 and counted against the same licence as `assets/icons/`; with them go the project-drawn `callout` and `divider`, drawn to the rules above. 57 come from [Lucide](https://lucide.dev) (ISC, see `assets/editor-icons/LICENSE-lucide`): 51 unchanged and 6 adapted or taken from an earlier Lucide version. The other 87 were drawn by the project and are distributed under MIT; most of the older ones keep Lucide's 24 px grid and 2 px stroke. Lucide checked 2026-11-24 against the shapes in `lucide-react` (several versions up to 1.70).
-
-| File | Nucleo UI Outline 18 icon |
+| File | Source |
 |---|---|
-| `alarm-clock.svg` | AlarmClock |
-| `braces.svg` | BracketsCurly |
-| `button.svg` | Button |
-| `columns-2.svg` | GridLayoutCols |
-| `file-text.svg` | FileContent |
-| `heading-1.svg` | Heading1 |
-| `heading-2.svg` | Heading2 |
-| `heading-3.svg` | Heading3 |
-| `heading-4.svg` | Heading4 |
-| `heading-5.svg` | Heading5 |
-| `heading-6.svg` | Heading6 |
-| `image.svg` | Image |
-| `link.svg` | Link |
-| `list.svg` | BulletList |
-| `list-ordered.svg` | OrderedList |
-| `list-tree.svg` | ListTree |
-| `palette.svg` | Palette2 (the colour pickers; the same file as `assets/icons/palette.svg`) |
-| `paperclip.svg` | Paperclip |
-| `quote.svg` | Quote |
-| `sigma.svg` | MathFunction |
-| `table.svg` | Table |
-| `timer.svg` | Stopwatch |
-| `todo.svg` | CheckboxChecked |
-| `type.svg` | Text |
+| `arrow-down.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `arrow-left.svg` | Lucide `arrow-left` (ISC, pinned 0.544.0), 0.83 scale |
+| `arrow-redo.svg` | Lucide `redo-2` (ISC, pinned 0.544.0), 0.83 scale |
+| `arrow-right.svg` | Lucide `arrow-right` (ISC, pinned 0.544.0), 0.83 scale |
+| `arrow-undo.svg` | Lucide `undo-2` (ISC, pinned 0.544.0), 0.83 scale |
+| `arrow-up.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `batch.svg` | Lucide `list-checks` (ISC, pinned 0.544.0), 0.83 scale |
+| `bin.svg` | Lucide `trash-2` (ISC, pinned 0.544.0), 0.83 scale |
+| `bold.svg` | Lucide `bold` (ISC, pinned 0.544.0), 0.83 scale |
+| `braces.svg` | Lucide `code` (ISC, pinned 0.544.0), 0.83 scale |
+| `check.svg` | Lucide `check` (ISC, pinned 0.544.0), 0.83 scale |
+| `chevron-down.svg` | Lucide `chevron-down` (ISC, pinned 0.544.0), 0.83 scale |
+| `chevron-left.svg` | Lucide `chevron-left` (ISC, pinned 0.544.0), 0.83 scale |
+| `chevron-right.svg` | Lucide `chevron-right` (ISC, pinned 0.544.0), 0.83 scale |
+| `circle-question.svg` | Lucide `circle-help` (ISC, pinned 0.544.0), 0.83 scale |
+| `clipboard.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `code.svg` | Lucide `code` (ISC, pinned 0.544.0), 0.83 scale |
+| `copy.svg` | Lucide `copy` (ISC, pinned 0.544.0), 0.83 scale |
+| `delu-grip.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `delu-key.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `delu-mark-error.svg` | Project artwork (MIT), brand mark — see below |
+| `delu-mark.svg` | Project artwork (MIT), brand mark — see below |
+| `delu-tri.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `diamond.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `disclosure.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `divider.svg` | Lucide `minus` (ISC, pinned 0.544.0), 0.83 scale |
+| `dl-arrow-l.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-arrow-r.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-beside.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-check-bold.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-check.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-chev-d.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-chev-r.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-filter.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-fit.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-folder-plus.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-graph.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-list.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-lock.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-mic.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-minus.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-ne.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-pause.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-play.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-plus.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-refresh.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-reply.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-route.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-search.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-sort.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-table.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-target.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `dl-x.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `doc-blocks.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `doc-md.svg` | Lucide `file-text` + project MD lettering (MIT), 0.83 scale |
+| `doc.svg` | Lucide `file-text` (ISC, pinned 0.544.0), 0.83 scale |
+| `dots.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ellipsis.svg` | Lucide `ellipsis` (ISC, pinned 0.544.0), 0.83 scale |
+| `expand.svg` | Lucide `expand` (ISC, pinned 0.544.0), 0.83 scale |
+| `export.svg` | Lucide `file-output` (ISC, pinned 0.544.0), 0.83 scale |
+| `eye-open.svg` | Lucide `eye` (ISC, pinned 0.544.0), 0.83 scale |
+| `eye.svg` | Lucide `eye` (ISC, pinned 0.544.0), 0.83 scale |
+| `file-text.svg` | Lucide `file-text` (ISC, pinned 0.544.0), 0.83 scale |
+| `folder-input.svg` | Lucide `folder-down` (ISC, pinned 0.544.0), 0.83 scale |
+| `folder-open.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `folder-plus.svg` | Lucide `folder-plus` (ISC, pinned 0.544.0), 0.83 scale |
+| `folder.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-check.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-date.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-link.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-lock.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-multi.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-number.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-select.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `ft-text.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `globe.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `grip.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `heading-1.svg` | Lucide `heading-1` (ISC, pinned 0.544.0), 0.83 scale |
+| `heading-2.svg` | Lucide `heading-2` (ISC, pinned 0.544.0), 0.83 scale |
+| `heading-3.svg` | Lucide `heading-3` (ISC, pinned 0.544.0), 0.83 scale |
+| `image-broken.svg` | Lucide `image` (ISC, pinned 0.544.0), 0.83 scale |
+| `import.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `inbox.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `indent-decrease.svg` | Lucide `list-indent-decrease` (ISC, pinned 0.544.0), 0.83 scale |
+| `indent-increase.svg` | Lucide `list-indent-increase` (ISC, pinned 0.544.0), 0.83 scale |
+| `info.svg` | Lucide `info` (ISC, pinned 0.544.0), 0.83 scale |
+| `italic.svg` | Lucide `italic` (ISC, pinned 0.544.0), 0.83 scale |
+| `keyboard.svg` | Lucide `keyboard` (ISC, pinned 0.544.0), 0.83 scale |
+| `kind-assumption.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `kind-contradiction.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `kind-counterpoint.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `kind-fallacy.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `layer-front.svg` | Lucide `layers-2` (ISC, pinned 0.544.0), 0.83 scale |
+| `link-chain.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `list-ordered.svg` | Lucide `list-ordered` (ISC, pinned 0.544.0), 0.83 scale |
+| `list-todo.svg` | Lucide `list-todo` (ISC, pinned 0.544.0), 0.83 scale |
+| `list.svg` | Lucide `list` (ISC, pinned 0.544.0), 0.83 scale |
+| `lock.svg` | Lucide `lock` (ISC, pinned 0.544.0), 0.83 scale |
+| `marker.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `minus.svg` | Lucide `minus` (ISC, pinned 0.544.0), 0.83 scale |
+| `note-bubble.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `page-width.svg` | Lucide `move-horizontal` (ISC, pinned 0.544.0), 0.83 scale |
+| `palette.svg` | Lucide `palette` (ISC, pinned 0.544.0), 0.83 scale |
+| `panel-left.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `pen-line.svg` | Lucide `pen-line` (ISC, pinned 0.544.0), 0.83 scale |
+| `pin-filled.svg` | Lucide `pin` tilted, filled variant (project fill, MIT), 0.83 scale |
+| `pin-off.svg` | Lucide `pin-off` (ISC, pinned 0.544.0), 0.83 scale |
+| `pin-tack.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `pin.svg` | Lucide `pin` tilted 45° (ISC, pinned), 0.83 scale |
+| `plus.svg` | Lucide `plus` (ISC, pinned 0.544.0), 0.83 scale |
+| `printer.svg` | Lucide `printer` (ISC, pinned 0.544.0), 0.83 scale |
+| `quote.svg` | Lucide `quote` (ISC, pinned 0.544.0), 0.83 scale |
+| `restore.svg` | Lucide `rotate-ccw` (ISC, pinned 0.544.0), 0.83 scale |
+| `search.svg` | Lucide `search` (ISC, pinned 0.544.0), 0.83 scale |
+| `settings-gear.svg` | Lucide `settings` (ISC, pinned 0.544.0), 0.83 scale |
+| `sidebar.svg` | Lucide `panel-left` (ISC, pinned 0.544.0), 0.83 scale |
+| `sigma.svg` | Lucide `sigma` (ISC, pinned 0.544.0), 0.83 scale |
+| `sliders.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `sort-down.svg` | Lucide `arrow-down-1-0` (ISC, pinned 0.544.0), 0.83 scale |
+| `star.svg` | Lucide `star` (ISC, pinned 0.544.0), 0.83 scale |
+| `strikethrough.svg` | Lucide `strikethrough` (ISC, pinned 0.544.0), 0.83 scale |
+| `text-search.svg` | Project A + sparkle (MIT), Lucide rules, 0.83 scale |
+| `today.svg` | Project artwork (MIT), redrawn to Lucide 24/2 rules |
+| `todo-check.svg` | Lucide `check` (ISC, pinned 0.544.0), 0.83 scale |
+| `tree-triangle.svg` | Lucide `play` filled variant (project fill, MIT), 0.83 scale |
+| `underline.svg` | Lucide `underline` (ISC, pinned 0.544.0), 0.83 scale |
+| `view-grid.svg` | Lucide `layout-grid` (ISC, pinned 0.544.0), 0.83 scale |
+| `view-list.svg` | Lucide `list` (ISC, pinned 0.544.0), 0.83 scale |
+| `view-settings.svg` | Lucide `sliders-horizontal` (ISC, pinned 0.544.0), 0.83 scale |
+| `x.svg` | Lucide `x` (ISC, pinned 0.544.0), 0.83 scale |
 
-24 files, each a different Nucleo icon, 14 of them found nowhere else in the project (AlarmClock, BracketsCurly, Button, CheckboxChecked, GridLayoutCols, Heading4, Heading5, Heading6, Link, ListTree, Paperclip, Stopwatch, Table, Text); the other ten (Palette2, FileContent, Heading1–3, Image, BulletList, OrderedList, Quote, MathFunction) are already in `assets/icons/`. With them the project uses 87 distinct Nucleo icons of the 100 its licence allows.
+## `assets/editor-icons/`: 164 icons
+
+The block types (block handle, slash menu, 转换为), the colour pickers' `palette`, and 55 further Lucide files are Lucide (ISC, pinned at `lucide-static` 0.544.0, drawn at 0.83 geometry scale — see the rules above); `pin`/`pin-filled` are the tilted Lucide pin (outline and project-filled variant). The 24 block-type files swapped in December 2026 from the retired commercial icon set:
+
+| File | Lucide icon (pinned) |
+|---|---|
+| `alarm-clock.svg` | Lucide `alarm-clock` |
+| `braces.svg` | Lucide `braces` |
+| `button.svg` | Lucide `square-mouse-pointer` |
+| `columns-2.svg` | Lucide `columns-2` |
+| `file-text.svg` | Lucide `file-text` |
+| `heading-1.svg` | Lucide `heading-1` |
+| `heading-2.svg` | Lucide `heading-2` |
+| `heading-3.svg` | Lucide `heading-3` |
+| `heading-4.svg` | Lucide `heading-4` |
+| `heading-5.svg` | Lucide `heading-5` |
+| `heading-6.svg` | Lucide `heading-6` |
+| `image.svg` | Lucide `image` |
+| `link.svg` | Lucide `link` |
+| `list.svg` | Lucide `list` |
+| `list-ordered.svg` | Lucide `list-ordered` |
+| `list-tree.svg` | Lucide `list-tree` |
+| `palette.svg` | Lucide `palette` |
+| `paperclip.svg` | Lucide `paperclip` |
+| `quote.svg` | Lucide `quote` |
+| `sigma.svg` | Lucide `sigma` |
+| `table.svg` | Lucide `table` |
+| `timer.svg` | Lucide `timer` |
+| `todo.svg` | Lucide `square-check-big` |
+| `type.svg` | Lucide `type` |
+
+24 files. With them go the project-drawn filled variants on Lucide geometry (`pause-filled`; `pin-filled` above). Three editor files with no call site (`circle-filled`, `info-mark`, `search-clear`) were deleted rather than replaced, as in `assets/icons/`. The other Lucide files, re-pinned to 0.544.0 geometry and scaled alike (exceptions: `emoji-objects` keeps its project-added filament and `smile` keeps its vendored drawing — only the 0.83 wrap was applied):
 
 | File | Lucide icon |
 |---|---|
@@ -191,10 +246,10 @@ The 15 project-drawn icons in this folder (MIT; `diamond`, as Nucleo has no diam
 
 The sidebar library tile is `assets/branding/delu-pad-symbol-small.svg`, the Delupad logo symbol (project artwork, MIT), not an interface icon. All logo files are listed in `design/logo/INVENTORY.md`.
 
-Drawn by the project, phone toolbar and selection bar, in `assets/icons/` (5, MIT, not Nucleo): `marker`, `note-bubble`, `arrow-up`, `arrow-down`, `clipboard`.
+Drawn by the project, phone toolbar and selection bar, in `assets/icons/` (5, MIT, redrawn to the unified rules above): `marker`, `note-bubble`, `arrow-up`, `arrow-down`, `clipboard`.
 
 The Delu mark `delu-mark` (project artwork, MIT) is the kit's one-colour small symbol (`design/logo/svg/delu-pad-symbol-small-black.svg`: the dreaming pad with shut eyes, a round mouth and the turned corner), filled with `currentColor` and given 8 units of air so it sits with the 16 px set. `scripts/brand-assets.sh` cuts it from the kit; do not edit it by hand. It stands for Delu as an agent or character in the settings nav, the reader status, the palette, margin card headers, the graph panels and the touch layouts, tinted with the ink of the text beside it; it replaced the glasses icon. The live face in the voice surfaces, the filed toast and the first-run page is the same drawing in layers, also one colour (`delu_face::Coat::Mono`). Only the sidebar's library tile (and the phone's library header) keeps the live coloured face: that is the app's logo.
 
 `delu-mark-error` is the same mark with the kit's worried mouth, a soft wave (`design/logo/svg/delu-pad-symbol-small-worried-black.svg`, also cut by `scripts/brand-assets.sh`). Code never names either file: `delu_face::mark(troubled)` picks one, and `troubled` is true while the line beside the mark says that something Delu tried went wrong (`delu_reader::state::State::troubled`). It is ink like the other one, never red. design/motion.md §5, "Worried", lists what counts.
 
-Drawn by the project (86): `align-center`, `align-left`, `align-right`, `batch`, `bin`, `bold`, `button-link`, `callout`, `caption`, `caret-down`, `caret-up`, `catalogue-collapse`, `catalogue-list`, `circle-filled`, `code`, `code-fold-down`, `code-fold-right`, `column-add`, `copy`, `distribute-cols`, `divider`, `doc`, `doc-blue`, `doc-blue-lines`, `doc-info`, `emoji-activity`, `emoji-nature`, `emoji-people`, `emoji-places`, `emoji-symbols`, `equation-error`, `eye`, `file-fold`, `file-g-audio`, `file-g-code`, `file-g-excel`, `file-g-image`, `file-g-pdf`, `file-g-ppt`, `file-g-text`, `file-g-video`, `file-g-word`, `file-g-zip`, `file-page`, `grip-vertical`, `header-col`, `header-row`, `home`, `home-filled`, `image-broken`, `indent-align`, `info-mark`, `italic`, `keyboard`, `merge-cells`, `one-to-one`, `page-width`, `play-filled`, `plus`, `reminder`, `reminder-filled`, `replace`, `row-add`, `scissors`, `search-clear`, `sort-down`, `spinner`, `split-cells`, `strikethrough`, `swatch-none`, `todo-check`, `tree-triangle`, `triangle-down`, `triangle-right`, `underline`, `valign-bottom`, `valign-middle`, `valign-top`, `view-card`, `view-grid`, `view-list`, `view-preview`, `view-settings`, `view-text`, `volume-2`, `volume-x`.
+Drawn by the project (83; three unused files deleted in the swap — `circle-filled`, `info-mark`, `search-clear` — and `callout`/`divider`/`catalogue-collapse`/`catalogue-list` redrawn to the unified rules; the 24-grid drawings are drawn at 0.83 scale like the Lucide ones, size-fitted ones kept fitted): `align-center`, `align-left`, `align-right`, `batch`, `bin`, `bold`, `button-link`, `callout`, `caption`, `caret-down`, `caret-up`, `catalogue-collapse`, `catalogue-list`, `code`, `code-fold-down`, `code-fold-right`, `column-add`, `copy`, `distribute-cols`, `divider`, `doc`, `doc-blue`, `doc-blue-lines`, `doc-info`, `emoji-activity`, `emoji-nature`, `emoji-people`, `emoji-places`, `emoji-symbols`, `equation-error`, `eye`, `file-fold`, `file-g-audio`, `file-g-code`, `file-g-excel`, `file-g-image`, `file-g-pdf`, `file-g-ppt`, `file-g-text`, `file-g-video`, `file-g-word`, `file-g-zip`, `file-page`, `grip-vertical`, `header-col`, `header-row`, `home`, `home-filled`, `image-broken`, `indent-align`, `italic`, `keyboard`, `merge-cells`, `one-to-one`, `page-width`, `play-filled`, `plus`, `reminder`, `reminder-filled`, `replace`, `row-add`, `scissors`, `sort-down`, `spinner`, `split-cells`, `strikethrough`, `swatch-none`, `todo-check`, `tree-triangle`, `triangle-down`, `triangle-right`, `underline`, `valign-bottom`, `valign-middle`, `valign-top`, `view-card`, `view-grid`, `view-list`, `view-preview`, `view-settings`, `view-text`, `volume-2`, `volume-x`.
