@@ -1068,15 +1068,21 @@ fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
         cx.debug_bounds("pal-cap-- []").is_none(),
         "no Turn-block cap without a keyboard either (QA3)"
     );
-    // QA3: the bottom chip row clipped at the phone's right edge; every chip fits inside it
-    let chips = cx.debug_bounds("pal-chips").expect("the chip row");
-    for chip in ["chip-cmd", "chip-tag", "chip-link", "chip-blk"] {
-        let b = cx.debug_bounds(chip).unwrap_or_else(|| panic!("{chip}"));
-        assert!(
-            b.right() <= chips.right() + px(1.),
-            "{chip} runs past the chip row: {b:?} vs {chips:?}"
-        );
-    }
+    // QA3: the bottom chip row clipped at the phone's right edge; every chip
+    // fits inside it — at 390 and at 360 (the compact phone chips).
+    let all_chips_fit = |cx: &mut VisualTestContext| {
+        let chips = cx.debug_bounds("pal-chips").expect("the chip row");
+        for chip in ["chip-cmd", "chip-tag", "chip-link", "chip-blk"] {
+            let b = cx.debug_bounds(chip).unwrap_or_else(|| panic!("{chip}"));
+            assert!(
+                b.right() <= chips.right() + px(1.),
+                "{chip} runs past the chip row: {b:?} vs {chips:?}"
+            );
+        }
+    };
+    all_chips_fit(cx);
+    draw(cx, &ws, (360., 844.));
+    all_chips_fit(cx);
 
     // a hardware keyboard: the PC notation, in the palette and the menu alike
     touch_device(cx, true);

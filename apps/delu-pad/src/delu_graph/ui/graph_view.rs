@@ -2529,7 +2529,7 @@ impl Workspace {
             Some((n, rest)) => (
                 format!("{} notes connect so far", fmt_n(n)),
                 format!(
-                    "The other {} are loose, in a row at the bottom. Link one with [[ and it joins the graph.",
+                    "The other {} are loose, in a row at the bottom. Link one to another note (type @ or [[) and it joins the graph.",
                     fmt_n(rest)
                 ),
                 "Show loose notes",
@@ -2652,19 +2652,19 @@ impl Workspace {
             (
                 "Nothing to draw yet",
                 format!(
-                    "None of your {} notes connect yet. Link two with [[ and the graph starts there.",
+                    "None of your {} notes connect yet. Link two together — type @ or [[ in one and pick the other — and the graph starts there.",
                     fmt_n(notes)
                 ),
             )
         } else if notes == 1 {
             (
                 "One note so far",
-                "Write another and link the two with [[. The graph fills in as you go.".to_string(),
+                "Write another note and link the two together: type @ or [[ in one and pick the other. The graph fills in as you go.".to_string(),
             )
         } else {
             (
                 "Nothing to draw yet",
-                "Write a few notes and link them with [[. The graph fills in as you go."
+                "Write a few notes and link them together. In a note, type @ or [[ and pick one to link to. The graph fills in as you go."
                     .to_string(),
             )
         };

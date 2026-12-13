@@ -42,7 +42,7 @@ fn main() {
 
 ## Links and tags
 
-Link to another note with two brackets, like [[Welcome to Delupad]]. The note you link to shows the link back as a backlink. Press `Cmd+K` (`Ctrl+K`) to find any note.
+To link to another note, type `@` (or `[[`) and pick its title, like [[Welcome to Delupad]]. The other note lists your link under Linked here. Press `Cmd+K` (`Ctrl+K`) to find any note.
 
 Add tags at the top of a note, in a short block between two lines of `---`:
 

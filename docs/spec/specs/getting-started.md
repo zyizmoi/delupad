@@ -35,7 +35,7 @@ nothing and needs no provider.
 | # | Screen | Idea it teaches | Live preview |
 |---|---|---|---|
 | 1 | Getting started | Delupad asks questions while you write | The pad mark beside six lines of page, one phrase underlined |
-| 2 | Start typing | The page is blocks; `#` and `/` are the doors | Tappable `#` / `/` chips change the sample page |
+| 2 | Start typing | The page is blocks; `#` and `/` are the doors | Tappable `#` / `/` / `@ link to a note` chips change the sample page |
 | 3 | It asks, you answer | The reader underlines and asks; it never writes | A margin card on a dashed underline, your pear fill beside it |
 | 4 | Your notes, connected | Notes and the ideas inside them, in your own words | A note opened into a ring of idea discs, linked to two other notes |
 | 5 | Notes about the same thing | Similar notes and repeated questions, found on this device | The Graph sample with dotted Similar lines and a solid Same-question line added; Download / Not now |
@@ -139,7 +139,10 @@ Copy goes through `tr()` like the rest of the app (owner decision
 13 Dec 2026). The shipped copy is 107 words in total (titles and
 lines; `#`, `/` and a key combination each count as one word; the
 phone variant of screen 4's second line is one word shorter and
-carries no palette hint, at 101):
+carries no palette hint, at 101). Screen 2's `@ link to a note` chip
+(linking-discoverable, owner decision 14 Dec 2026) is preview text like
+the other chip labels — it adds no instructional words, so the 107-word
+count and the 110-word cap stand:
 
 | Screen | Title | Line | Why the line earns its place |
 |---|---|---|---|
@@ -162,11 +165,12 @@ What each preview shows, and why no more words are needed:
    first run, "Your notes are saved in …" once a library exists)
    with two link-style buttons ("Choose another place…" and "Use a
    folder I already have…") — §11.1. It never gates Begin.
-2. **Start typing.** A live sample page. Two chips sit in the sample itself —
-   `#` and `/` — and pressing one re-draws the sample (a heading
-   appears; the block menu opens a thumb's height). A mono file chip,
-   `first-note.md`, sits at the sample's foot: notes are plain files,
-   shown, not said. (Phone copy keeps the same words.)
+2. **Start typing.** A live sample page. Three chips sit in the sample
+   itself — `#`, `/` and `@ link to a note` — and pressing one re-draws
+   the sample (a heading appears; the block menu opens a thumb's
+   height; a note title lands in the sentence as a chip). A mono file
+   chip, `first-note.md`, sits at the sample's foot: notes are plain
+   files, shown, not said. (Phone copy keeps the same words.)
 3. **It asks, you answer.** One paragraph, two marks: your words
    carry a pear fill, Delu's question hangs on a dashed underline with
    its card in the margin — kind label, one question, and the three

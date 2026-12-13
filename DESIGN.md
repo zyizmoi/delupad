@@ -491,7 +491,7 @@ The Confirm toast is the reference: `--raised`, 1 px `--rule-2`, radius 10, pop 
 
 ### Empty states
 
-Anatomy: centred block 360 wide at about 44 % height. A 44 px `--paper-3` tile (radius 10) with a 22 px icon, heading 19/700 with -0.02 em, body 14/1.5 `--ink-2`, at most one default button. Example: "Nothing to draw yet. Write a few notes and link them with [[ ]]. The graph fills in as you go."
+Anatomy: centred block 360 wide at about 44 % height. A 44 px `--paper-3` tile (radius 10) with a 22 px icon, heading 19/700 with -0.02 em, body 14/1.5 `--ink-2`, at most one default button. Example: "Nothing to draw yet. Write a few notes and link them together. In a note, type @ or [[ and pick one to link to. The graph fills in as you go."
 
 Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 
@@ -657,7 +657,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 | Fixed, right | Check me, hide keyboard |
 
 - In a reply or your own note it drops to bold, italic, link, undo, redo, Done.
-- In the palette it becomes prefix chips: `>` commands, `#` tags, `[[` links, `/` blocks.
+- In the palette it becomes prefix chips: `>` commands, `#` tags, `@` link to a note, `/` blocks.
 - With a hardware keyboard there is no toolbar. The first physical key press turns key-cap hints on.
 - The caret stays at least 72 px above the toolbar. The dock and status strip hide while the keyboard is up.
 - The slash menu takes the shape the space allows: popover at the caret (320 px free), list docked on the toolbar (226 high, 44 px rows), or one row of tiles (56 high).
@@ -805,13 +805,13 @@ Tiles are 16 px squares, radius 5, filled with the canvas colour so the line see
 | Has areas | The "Loose notes n" pill, bottom left |
 | No areas, expanded or wide window | One row along the bottom, under a hairline and the title "Loose notes · n" in mono 11: as many of the most recently edited as fit on one line (250 px each), then "+n more" |
 | No areas, compact or medium window | The pill |
-| No connections at all | The empty state, and no row or pill: the sidebar is already that list. With more than one note the body reads "None of your 412 notes connect yet. Link two with [[ and the graph starts there." |
+| No connections at all | The empty state, and no row or pill: the sidebar is already that list. With more than one note the body reads "None of your 412 notes connect yet. Link two together — type @ or [[ in one and pick the other — and the graph starts there." |
 
 "+n more" is a small button: 24 high, radius 6, `--raised`, 1 px `--rule-2`, 12/600 `--ink-2`; `--paper-3` and `--rule-3` while the list is open.
 
-The pill, the row's title, "+n more" and the palette command "Loose notes" open one list, in the 340 side panel (the drawer on a portrait tablet, a sheet on a phone). Head: the ring, "Loose notes", the count, close. One line of help: "Not tied to anything yet. Link one with [[ and it joins the graph." Then the notes, newest first, grouped by when they were last edited ("This week", "November", "Earlier in 2026"): the ring, the title in sans 13/500, the folder in mono 11. Rows are 36 high (48 on touch). The first row is selected when the list opens; ↑ and ↓ move, ↵ opens the note, Esc closes the list (a second Esc leaves the Graph, §10b). Opening a note from the list is an ordinary step in history, so Back returns to the Graph. The foot reads "405 loose · newest first".
+The pill, the row's title, "+n more" and the palette command "Loose notes" open one list, in the 340 side panel (the drawer on a portrait tablet, a sheet on a phone). Head: the ring, "Loose notes", the count, close. One line of help: "Not tied to anything yet. Link to one from another note (type @ or [[) and it joins the graph." Then the notes, newest first, grouped by when they were last edited ("This week", "November", "Earlier in 2026"): the ring, the title in sans 13/500, the folder in mono 11. Rows are 36 high (48 on touch). The first row is selected when the list opens; ↑ and ↓ move, ↵ opens the note, Esc closes the list (a second Esc leaves the Graph, §10b). Opening a note from the list is an ordinary step in history, so Back returns to the Graph. The foot reads "405 loose · newest first".
 
-When loose notes outnumber connected ones the status strip counts both sides: "412 notes · 7 connected · 405 loose". The first-open card has a second wording, for a library of twelve notes or more that has no areas: "7 notes connect so far" and "The graph draws the notes that connect. The other 405 are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[.", with "Show loose notes" and "Got it". A library with areas gets the card about areas; never both.
+When loose notes outnumber connected ones the status strip counts both sides: "412 notes · 7 connected · 405 loose". The first-open card has a second wording, for a library of twelve notes or more that has no areas: "7 notes connect so far" and "The other 405 are loose, in a row at the bottom. Link one to another note (type @ or [[) and it joins the graph.", with "Show loose notes" and "Got it". A library with areas gets the card about areas; never both.
 
 - Do: let a loose note stay loose. The list has one line of help and asks for nothing.
 - Don't: draw loose notes as dots, a spiral or a cloud. Don't badge the count, suggest links for them, or repeat the earlier-note search notice in the list.
