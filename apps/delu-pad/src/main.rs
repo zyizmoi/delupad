@@ -504,6 +504,7 @@ pub(crate) fn init_app(cx: &mut App) {
     startup::mark("app:init-done");
 }
 
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 /// Whether a first launch opens the Demo library: a first launch that is not scripted,
 /// not fixed by `DELU_HOME`, and not a beta build (owner, 13 Dec 2026: beta ships no
 /// demo; dev and alpha keep it, and the web demo is its own path).
@@ -641,7 +642,7 @@ fn main() {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(target_family = "wasm", target_os = "android"))))]
 mod first_run_tests {
     use super::first_run_opens_demo;
 
