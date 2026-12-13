@@ -1,5 +1,5 @@
 //! H1 recovery (docs/audit-data-safety, REVIEW-h1 F5): a save refused
-//! because the file changed outside Delu Pad merges instead of writing
+//! because the file changed outside Delupad merges instead of writing
 //! over the outside change; both sides survive in History, Undo restores
 //! the editor text, peers get the merge, and a merge that cannot land
 //! keeps the save-failed dialog path.

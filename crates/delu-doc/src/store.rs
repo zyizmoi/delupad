@@ -6218,7 +6218,6 @@ impl Store {
         true
     }
 
-
     /// The text `id`'s editor loaded (its save baseline), if one is held. The base
     /// of a three-way merge when a save refuses with [`ChangedOnDisk`] (H1).
     pub fn baseline_text(&self, id: &str) -> Option<String> {
@@ -6683,7 +6682,10 @@ impl Store {
                         crate::versions::PinReason::Overwritten,
                     ) {
                         Ok(crate::versions::SnapshotOutcome::Written) => {
-                            crate::versions::fit_budget(&self.history_base(), crate::time::now_ms());
+                            crate::versions::fit_budget(
+                                &self.history_base(),
+                                crate::time::now_ms(),
+                            );
                         }
                         Ok(_) => {}
                         Err(e) => {
@@ -9062,8 +9064,7 @@ mod tests {
         assert!(s.save_editor(&id, &editor).is_err());
         let ours = s.editor_text(&id, &editor).unwrap();
         s.keep_unsaved(&id, &editor);
-        let merged =
-            delu_sync::merge_markdown(&base, &ours, &outside, ("Delu Pad", "outside")).text;
+        let merged = delu_sync::merge_markdown(&base, &ours, &outside, ("Delupad", "outside")).text;
         s.adopt_merged(&id, &merged, &outside).unwrap();
         let landed = crate::vfs::read_to_string(&file).unwrap();
         assert!(landed.contains("First line, edited here."), "{landed}");
@@ -9107,8 +9108,7 @@ mod tests {
         assert!(s.save_editor(&id, &editor).is_err());
         let ours = s.editor_text(&id, &editor).unwrap();
         s.keep_unsaved(&id, &editor);
-        let merged =
-            delu_sync::merge_markdown(&base, &ours, &outside, ("Delu Pad", "outside")).text;
+        let merged = delu_sync::merge_markdown(&base, &ours, &outside, ("Delupad", "outside")).text;
         s.adopt_merged(&id, &merged, &outside).unwrap();
         assert!(
             kept(&s, &id).contains(&outside),
@@ -9147,8 +9147,7 @@ mod tests {
             crate::markdown::parse_file("First line, edited here.\n\nSecond line.\n", "Note", None);
         assert!(s.save_editor(&id, &editor).is_err());
         let ours = s.editor_text(&id, &editor).unwrap();
-        let merged =
-            delu_sync::merge_markdown(&base, &ours, &outside, ("Delu Pad", "outside")).text;
+        let merged = delu_sync::merge_markdown(&base, &ours, &outside, ("Delupad", "outside")).text;
         let (_, written) = s.adopt_merged(&id, &merged, &outside).unwrap();
         assert_eq!(written, crate::vfs::read_to_string(&file).unwrap());
         // Expecting the computed merge string refuses once the write
@@ -9182,7 +9181,7 @@ mod tests {
         let ours = s.editor_text(&id, &editor).unwrap();
         s.keep_unsaved(&id, &editor);
         let merged =
-            delu_sync::merge_markdown(&base_text, &ours, &outside, ("Delu Pad", "outside")).text;
+            delu_sync::merge_markdown(&base_text, &ours, &outside, ("Delupad", "outside")).text;
         s.adopt_merged(&id, &merged, &outside).unwrap();
         // Later saves push past a per-document limit of 1 with ordinary
         // (unpinned) forced snapshots, as another program saving every few
@@ -9288,7 +9287,6 @@ mod tests {
         assert!(lib.0.join("Renamed.md").fs_exists());
         assert!(!old.fs_exists());
     }
-
 
     /// C04-06: a save replaces the note's file but keeps the mode the user gave it.
     #[cfg(unix)]
@@ -10483,7 +10481,7 @@ mod tests {
             "original\n",
             &ours,
             "from another app\n",
-            ("Delu Pad", "outside"),
+            ("Delupad", "outside"),
         )
         .text;
         s.adopt_merged(&id, &merged, "from another app\n").unwrap();
