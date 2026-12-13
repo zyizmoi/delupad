@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Personal Linux x86_64 build for the owner: Delu Pad with the Perf HUD and the opencode-go key
+# Personal Linux x86_64 build for the owner: Delupad with the Perf HUD and the opencode-go key
 # baked in, packed as a tarball and an AppImage. Never published; the artifacts contain the key.
 # It builds no library: a fresh Linux first launch unpacks the demo into Documents/Demo, as every build does.
 #

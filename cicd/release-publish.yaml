@@ -35,7 +35,7 @@ steps:
   - name: tag
     description: an annotated tag (signed once a signing key exists; see VERSIONING.md, section 9.3)
     depends: guard
-    run: 'git tag -a "v${VERSION}" -m "Delu Pad ${VERSION}"'
+    run: 'git tag -a "v${VERSION}" -m "Delupad ${VERSION}"'
 
   - name: push
     description: push main and the tag to origin in one atomic push (both or neither); nothing builds or uploads on the remote

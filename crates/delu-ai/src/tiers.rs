@@ -1,6 +1,6 @@
 //! Which model answers which job: the three tiers and the one place that maps them to models.
 //!
-//! Every AI call site in Delu Pad is an [`AiTask`]. Each task has a default [`ModelTier`], and the
+//! Every AI call site in Delupad is an [`AiTask`]. Each task has a default [`ModelTier`], and the
 //! user may override a task's tier ([`TierSettings`]). A provider then maps a tier to a model and a
 //! reasoning effort ([`ProviderKind::tier_model`]). Only OpenCode Go has a tier map today (it
 //! sells all three kinds of model under one key); every other provider keeps the one model the user

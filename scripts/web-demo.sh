@@ -36,7 +36,7 @@ out, port, lib = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 TAG = b'<script src="demo-default.js"></script>\n'
 JS = ('window.DELU_LIBRARY = "%s"; /* scripts/web-demo.sh */\n' % lib).encode()
 # /reset: the browser's saved copy of this library (src/web/persist.js keeps it in OPFS as delu-vault-<name>) is removed.
-RESET = ("""<!doctype html><meta charset="utf-8"><title>Delu Pad demo: reset</title>
+RESET = ("""<!doctype html><meta charset="utf-8"><title>Delupad demo: reset</title>
 <body style="font: 14px/1.5 system-ui; margin: 48px; color: #333"><p id="s">Starting the demo library again…</p>
 <script>
 (async () => {

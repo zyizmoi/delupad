@@ -1,6 +1,6 @@
 [package]
 name = "delu-embed"
-description = "Local text embeddings for Delu Pad: a static (model2vec style) embedder, an int8 flat index, and a lazy loader"
+description = "Local text embeddings for Delupad: a static (model2vec style) embedder, an int8 flat index, and a lazy loader"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

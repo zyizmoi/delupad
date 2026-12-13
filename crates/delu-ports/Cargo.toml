@@ -1,6 +1,6 @@
 [package]
 name = "delu-ports"
-description = "Platform ports for Delu Pad: vault, clock, ids, secrets, HTTP"
+description = "Platform ports for Delupad: vault, clock, ids, secrets, HTTP"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

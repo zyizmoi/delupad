@@ -79,7 +79,7 @@ fn open(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("Delu Pad Components".into()),
+            title: Some("Delupad Components".into()),
             ..Default::default()
         }),
         window_min_size: Some(size(px(720.), px(480.))),

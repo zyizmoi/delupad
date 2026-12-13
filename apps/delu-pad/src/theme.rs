@@ -440,7 +440,7 @@ pub fn mix(a: u32, b: u32, t: f32) -> Hsla {
     ta(m(ch(16)), m(ch(8)), m(ch(0)), 1.)
 }
 
-/// Delu Pad: the neutrals are the warm paper-and-ink tokens of `delu_theme` (so `N900` is `--ink`,
+/// Delupad: the neutrals are the warm paper-and-ink tokens of `delu_theme` (so `N900` is `--ink`,
 /// `N300` `--rule`), the former blue accent ramp `B*` is the neutral ink ramp (`B500` is `--ink`, `B100` `--paper-3`):
 /// pear is never chrome, only the logo, Check me, the callout glyph and the writer's highlights (`Token::Hl*`).
 ///
@@ -537,7 +537,7 @@ pub mod craft {
     pub const CHROME: u32 = 0xe7e3da;
 }
 
-/// Delu Pad's bundled faces (assets/fonts/delu, SIL OFL; registered by `delu_fonts`): Bricolage
+/// Delupad's bundled faces (assets/fonts/delu, SIL OFL; registered by `delu_fonts`): Bricolage
 /// Grotesque for the interface and every AI word, Newsreader for the writer's prose, Geist Mono
 /// for paths, code and file chrome. Same on every platform, so the app reads alike everywhere.
 pub const UI_FONT: &str = "Bricolage Grotesque";
@@ -723,7 +723,7 @@ impl Theme {
         c(craft::R500)
     }
 
-    // ---- Delu Pad shell
+    // ---- Delupad shell
     /// A light gray tint separates the sidebar from the white page while keeping wallpaper colors calm.
     /// The document pane paints its own opaque white surface.
     pub fn window() -> Hsla {
@@ -1030,7 +1030,7 @@ pub fn heading_weight(level: u8) -> gpui::FontWeight {
     }
 }
 
-/// Page title: Delu Pad uses 34 / 55.25 Bold, larger than the 21pt
+/// Page title: Delupad uses 34 / 55.25 Bold, larger than the 21pt
 /// reference `.pageTitle`, to match preview typography; the larger title is
 /// an intentional deviation, not a measurement.
 pub const TITLE: BlockMetrics = BlockMetrics {
@@ -1055,7 +1055,7 @@ mod linux_tests {
                 .unwrap_or_else(|e| panic!("{name} ({family}): {e}"));
             (
                 format!("{:?}", ts.font_metrics(id)),
-                "Delu Pad 中"
+                "Delupad 中"
                     .chars()
                     .map(|c| ts.glyph_for_char(id, c))
                     .collect::<Vec<_>>(),

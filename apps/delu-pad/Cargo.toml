@@ -116,7 +116,7 @@ log = "0.4"
 jpeg-decoder = { version = "0.3", default-features = false }
 png = "0.18"
 # Mermaid code blocks drawn as diagrams (src/mermaid.rs), vendored (vendor/pele-rs/README.md):
-# the 13 diagram types Delu Pad drew before 0.2.0, each a feature of its own.
+# the 13 diagram types Delupad drew before 0.2.0, each a feature of its own.
 pele-rs = { path = "../../vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
 
 # Delu: UI-free crates of the root workspace (see src/delu_reader/).
@@ -228,7 +228,7 @@ windows-registry = "0.5"
 webview2-com = "0.38"
 windows = { version = "0.61", features = ["Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Memory", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
-# The app tier: Delu Pad's own relaxed table (cargo cannot merge a member table with
+# The app tier: Delupad's own relaxed table (cargo cannot merge a member table with
 # [workspace.lints]). unsafe is denied crate-wide; each module that needs it (windowing, printing,
 # the allocator, JNI, the devtools driver) opts in with a scoped allow and a reason.
 [lints.rust]

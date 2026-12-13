@@ -2090,7 +2090,7 @@ fn base_named(kind: &str, name: &str, feishu: bool) -> Option<Hsla> {
 fn base_css(feishu: bool, name: &str, name_en: &str, description: &str) -> String {
     let st = Style::plain(feishu);
     let mut out = format!(
-        "/*\n * Delu Pad document theme: {name_en}\n *\n * Each property shows its current value. Save edits to see them immediately.\n * See docs/THEMES.md for selectors and properties.\n */\n\n:root {{\n"
+        "/*\n * Delupad document theme: {name_en}\n *\n * Each property shows its current value. Save edits to see them immediately.\n * See docs/THEMES.md for selectors and properties.\n */\n\n:root {{\n"
     );
     out += &format!(
         "  --theme-name: \"{name}\";\n  --theme-name-en: \"{name_en}\";\n  --theme-author: \"delu\";\n  --theme-description: \"{description}\";\n  /* Block rendering style: craft or feishu */\n  --theme-base: {};\n",
@@ -2168,7 +2168,7 @@ fn base_css(feishu: bool, name: &str, name_en: &str, description: &str) -> Strin
 const CRAFT_DESCRIPTION: &str =
     "Craft for macOS 的文档样式：SF Pro 15 / 22，虚点分隔线，蓝色强调。";
 #[cfg(test)]
-const FEISHU_DESCRIPTION: &str = "Delu Pad's default page: Newsreader prose at 20 / 31, Bricolage Grotesque headings, paper and ink with a pear highlighter.";
+const FEISHU_DESCRIPTION: &str = "Delupad's default page: Newsreader prose at 20 / 31, Bricolage Grotesque headings, paper and ink with a pear highlighter.";
 
 #[cfg(test)]
 mod tests {

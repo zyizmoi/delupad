@@ -1,4 +1,4 @@
-# Delu Pad dev commands: 'just' or 'just --list' shows them all.
+# Delupad dev commands: 'just' or 'just --list' shows them all.
 # Each recipe runs one script in scripts/ (or the one command it needs). NAME=VALUE arguments after
 # the recipe become environment variables for that script: 'just web PORT=8840', 'just dev LIB=target/dev-library'.
 
@@ -45,7 +45,7 @@ dev-release *args:
 dev-demo *args:
     env "$@" scripts/mac-demo.sh
 
-# Release build bundled as target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip). Opening needs DELU_HOME on a scratch library, or DELU_OWNER_REAL_LIBRARY=1 for the owner's real one.
+# Release build bundled as target/delu-mac/Delupad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip). Opening needs DELU_HOME on a scratch library, or DELU_OWNER_REAL_LIBRARY=1 for the owner's real one.
 app *args:
     env OPEN=1 "$@" scripts/mac-app.sh
 

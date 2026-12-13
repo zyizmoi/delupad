@@ -244,7 +244,7 @@ pub fn init() {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     write(&format!(
-        "start Delu Pad {} ({exe})",
+        "start Delupad {} ({exe})",
         crate::buildinfo::display()
     ));
 }
@@ -471,7 +471,7 @@ pub fn fatal(what: &str, err: &anyhow::Error) -> ! {
             MessageBoxW(
                 std::ptr::null_mut(),
                 wide(&text).as_ptr(),
-                wide("Delu Pad").as_ptr(),
+                wide("Delupad").as_ptr(),
                 0x10,
             );
         }

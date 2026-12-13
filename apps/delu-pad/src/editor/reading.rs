@@ -42,8 +42,8 @@ impl Editor {
                 delu_doc::not_utf8::NOT_UTF8_LABEL,
             )
             .description(crate::settings::tr(
-                "这个文件不是 UTF-8 文本，Delu Pad 没有打开也没有改动它。在别的编辑器里转成 UTF-8 后，它会出现在文档库里。",
-                "This file is not UTF-8 text, so Delu Pad did not open or change it. Convert it to UTF-8 in another editor and it will appear in the library.",
+                "这个文件不是 UTF-8 文本，Delupad 没有打开也没有改动它。在别的编辑器里转成 UTF-8 后，它会出现在文档库里。",
+                "This file is not UTF-8 text, so Delupad did not open or change it. Convert it to UTF-8 in another editor and it will appear in the library.",
             ))
         } else {
             let me = cx.entity().downgrade();

@@ -1,6 +1,6 @@
-# Delu Pad for the web
+# Delupad for the web
 
-The website's example notebooks (`site/public/notebooks/`, not in this repo) run Delu Pad itself, compiled for wasm32. The web and desktop apps share their source. GPUI's single-threaded web backend in `vendor/gpui/crates/gpui_platform_web` builds on the stable toolchain.
+The website's example notebooks (`site/public/notebooks/`, not in this repo) run Delupad itself, compiled for wasm32. The web and desktop apps share their source. GPUI's single-threaded web backend in `vendor/gpui/crates/gpui_platform_web` builds on the stable toolchain.
 
 ## Platform differences
 

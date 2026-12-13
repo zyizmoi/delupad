@@ -585,7 +585,7 @@ impl Editor {
         };
         let active = matches!(&self.menu, Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) if *block == id);
         // design::toolbar::block_handle: an outline ButtonGroup
-        // Delu Pad: a bare "+" and grip (design/mockup.html, "Slash menu and block drag").
+        // Delupad: a bare "+" and grip (design/mockup.html, "Slash menu and block drag").
         let tone = crate::delu_palette::ink(if active {
             crate::delu_theme::Token::Ink
         } else {

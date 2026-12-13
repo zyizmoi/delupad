@@ -454,7 +454,7 @@ pub fn scenarios() -> Vec<Scenario> {
     s.schema = true;
     s.headers = vec![
         ("http-referer".into(), "https://delu.pad".into()),
-        ("x-title".into(), "Delu Pad".into()),
+        ("x-title".into(), "Delupad".into()),
     ];
     v.push(
         s.check("ok", ok)
@@ -466,7 +466,7 @@ pub fn scenarios() -> Vec<Scenario> {
             })
             .check("custom headers sent", |o| {
                 header_is(o, "http-referer", "https://delu.pad")
-                    && header_is(o, "x-title", "Delu Pad")
+                    && header_is(o, "x-title", "Delupad")
             })
             .check("cache_control marks reach the wire", |o| {
                 !marks(o).is_empty()

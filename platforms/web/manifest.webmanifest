@@ -1,6 +1,6 @@
 {
-  "name": "Delu Pad",
-  "short_name": "Delu Pad",
+  "name": "Delupad",
+  "short_name": "Delupad",
   "description": "A writing app where Delu reads your drafts and asks questions, but never writes a word.",
   "start_url": "./",
   "scope": "./",

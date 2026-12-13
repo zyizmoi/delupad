@@ -1,8 +1,8 @@
-Delu Pad keeps no database of your writing. Every note is a plain `.md` file inside a folder you own, and folders in the sidebar are folders on disk.
+Delupad keeps no database of your writing. Every note is a plain `.md` file inside a folder you own, and folders in the sidebar are folders on disk.
 
 ## Open any folder
 
-Point Delu Pad at an existing folder of Markdown, such as an Obsidian vault, and it opens as it is. Files you add or change in another editor show up here.
+Point Delupad at an existing folder of Markdown, such as an Obsidian vault, and it opens as it is. Files you add or change in another editor show up here.
 
 ## Sync
 

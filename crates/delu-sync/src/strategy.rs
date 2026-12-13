@@ -109,7 +109,7 @@ pub fn conflict_copy_name(path: &str, device: &str, date: &str) -> String {
 /// assert!(delu_sync::gitattributes().contains(".delu/annotations/*.jsonl merge=union"));
 /// ```
 pub fn gitattributes() -> &'static str {
-    "# Written by Delu Pad. Annotation and relation logs are append-only: keep every line from both sides.\n\
+    "# Written by Delupad. Annotation and relation logs are append-only: keep every line from both sides.\n\
      .delu/annotations/*.jsonl merge=union\n\
      .delu/graph/*.jsonl merge=union\n"
 }

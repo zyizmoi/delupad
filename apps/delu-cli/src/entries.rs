@@ -236,7 +236,7 @@ impl Session {
         if !ok {
             return Err(
                 fail("bad_place", format!("{} cannot hold child pages", it.path)).hint(
-                    "a Delu Pad document (not a Markdown file) or a folder with a own document can",
+                    "a Delupad document (not a Markdown file) or a folder with a own document can",
                 ),
             );
         }
@@ -376,7 +376,7 @@ impl Session {
             return Err(fail(
                 "bad_args",
                 format!(
-                    "{} is a {kind}: only a Delu Pad document has an icon",
+                    "{} is a {kind}: only a Delupad document has an icon",
                     it.path
                 ),
             ));
@@ -411,7 +411,7 @@ impl Session {
             "info_row": if row.hidden { json!("off") } else { json!([row.created.then_some("created"), row.modified.then_some("modified")].into_iter().flatten().collect::<Vec<_>>()) } }))
     }
 
-    /// Convert to Markdown / Convert to Delu Pad document: what would be lost is listed first, and `force` goes ahead.
+    /// Convert to Markdown / Convert to Delupad document: what would be lost is listed first, and `force` goes ahead.
     pub(crate) fn convert(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         let markdown = match arg(a, "to") {
@@ -558,7 +558,7 @@ impl Session {
             _ => {
                 return Err(fail(
                     "bad_args",
-                    format!("export to FILE.md: {ext:?} is not one Delu Pad writes"),
+                    format!("export to FILE.md: {ext:?} is not one Delupad writes"),
                 )
                 .hint("PDF and printing need the app (Download as › PDF)"));
             }

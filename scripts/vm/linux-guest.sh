@@ -285,7 +285,7 @@ wait_window() { # <comp> <pid> <seconds>
         sway_cmd -t get_tree 2>/dev/null | grep -qi 'delu' && return 0 ;;
       x11)
         if command -v xwininfo >/dev/null 2>&1; then
-          DISPLAY=:99 xwininfo -root -tree 2>/dev/null | grep -qi 'Delu Pad' && return 0
+          DISPLAY=:99 xwininfo -root -tree 2>/dev/null | grep -qi 'Delupad' && return 0
         elif [ "$n" -ge 5 ]; then
           return 0 # no xwininfo in this image: pid-alive settle is the wait
         fi ;;
@@ -653,7 +653,7 @@ for c in json.load(open(sys.argv[1])):
       screenshot sway "$OUT/shot-resized.png"
     else
       local wid
-      wid=$(DISPLAY=:99 xdotool search --name "Delu Pad" 2>/dev/null | head -1)
+      wid=$(DISPLAY=:99 xdotool search --name "Delupad" 2>/dev/null | head -1)
       [ -n "$wid" ] && DISPLAY=:99 xdotool windowsize "$wid" 900 700 >> "$OUT/resize.log" 2>&1 || true
       sleep 2
       screenshot x11 "$OUT/shot-resized.png"

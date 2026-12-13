@@ -562,7 +562,7 @@ fn keep_times(store: &mut Store, id: &str, src: &Path) {
 
 impl Session {
     /// `delu guide import`: this build's welcome notes as a new folder (numbered when the name is
-    /// taken) at the top of the top-level folder `--in` names, else the one Delu Pad first put
+    /// taken) at the top of the top-level folder `--in` names, else the one Delupad first put
     /// them in (the default library), else the first.
     pub(crate) fn guide_import(&mut self, a: &Value) -> R<Value> {
         let top = match arg(a, "folder") {

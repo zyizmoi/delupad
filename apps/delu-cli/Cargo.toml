@@ -4,7 +4,7 @@
 # but the library through the API), committed as one transaction.
 [package]
 name = "delu-cli"
-description = "The Delu Pad library from the command line: read, search, edit and script it"
+description = "The Delupad library from the command line: read, search, edit and script it"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

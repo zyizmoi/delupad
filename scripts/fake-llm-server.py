@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fake LLM server for checking Delu Pad's provider path without a real key (development only).
+"""A fake LLM server for checking Delupad's provider path without a real key (development only).
 
 It speaks two wire formats on 127.0.0.1:8819 (CORS open, so the web build can call it):
 

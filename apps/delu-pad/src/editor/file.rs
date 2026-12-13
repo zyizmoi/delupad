@@ -403,7 +403,7 @@ fn file_block_from_path(p: &Path) -> Option<Block> {
     Some(Block::new(BlockKind::File(f), RichText::default()))
 }
 
-/// Whether an attachment can be shown outside Delu Pad (Quick Look, the
+/// Whether an attachment can be shown outside Delupad (Quick Look, the
 /// system's app for it, or its folder). Not on Android: a private file has no
 /// URI another app may read there, so the platform's reveal and open-with are
 /// no-ops and their buttons are hidden (V02-13).
@@ -962,7 +962,7 @@ impl Editor {
         .then_some(h)
     }
 
-    /// 打开: a file Delu Pad edits (`local_files::opens_here`) in a window of
+    /// 打开: a file Delupad edits (`local_files::opens_here`) in a window of
     /// its own, where it is; any other as `preview_file`.
     pub(super) fn open_file(&mut self, p: Option<&Path>, cx: &mut Context<Self>) {
         match p.filter(|p| p.fs_is_file()) {

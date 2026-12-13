@@ -120,7 +120,7 @@ run_all() {
   mkdir -p "$WORK/home" "$OUT/shots"
   cp -a "$DEMO"/. "$WORK/home"/ || die "demo copy failed"
 
-  local appbin="$DIST/Delu Pad.app/Contents/MacOS/delu-pad"
+  local appbin="$DIST/Delupad.app/Contents/MacOS/delu-pad"
   [[ -x "$appbin" ]] || die "release app binary missing: $appbin"
   local devbin="$DIST/delu-pad-devtools"
   local fail=0 st=0

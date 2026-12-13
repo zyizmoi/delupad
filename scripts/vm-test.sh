@@ -242,7 +242,7 @@ ensure_linux_build() { # <force 0|1>
 
 ensure_mac_builds() { # <force 0|1>
   local force=$1
-  local app="$root/target/delu-mac/Delu Pad.app"
+  local app="$root/target/delu-mac/Delupad.app"
   local triple devbin
   triple=$(rustc -vV | sed -n 's/^host: //p')
   devbin="$root/target/$triple/desktop-dev/delu-pad"
@@ -462,8 +462,8 @@ run_macos() { # <shots 0|1> <force-build 0|1> <live 0|1>
   mkdir -p "$rundir/out" "$rundir/dist"
   stage_demo "$rundir/demo"
   triple=$(rustc -vV | sed -n 's/^host: //p')
-  cp -Rc "$root/target/delu-mac/Delu Pad.app" "$rundir/dist/Delu Pad.app" 2>/dev/null \
-    || cp -R "$root/target/delu-mac/Delu Pad.app" "$rundir/dist/Delu Pad.app"
+  cp -Rc "$root/target/delu-mac/Delupad.app" "$rundir/dist/Delupad.app" 2>/dev/null \
+    || cp -R "$root/target/delu-mac/Delupad.app" "$rundir/dist/Delupad.app"
   cp -c "$root/target/$triple/desktop-dev/delu-pad" "$rundir/dist/delu-pad-devtools" 2>/dev/null \
     || cp "$root/target/$triple/desktop-dev/delu-pad" "$rundir/dist/delu-pad-devtools"
   WORK_VM=$(unique_work_vm delu-mac-run)

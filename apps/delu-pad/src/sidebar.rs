@@ -285,7 +285,7 @@ impl Workspace {
             else {
                 return vec![];
             };
-            // 转换为 Markdown / 转换为 Delu Pad 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
+            // 转换为 Markdown / 转换为 Delupad 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
             let convertible = !m.batch && kind.is_doc() && doc == m.id;
             let item = |id: &'static str, ic: &'static str, label: &'static str| {
                 MenuItem::new(id)
@@ -477,8 +477,8 @@ impl Workspace {
                             if markdown { "doc" } else { "doc-md" },
                             if markdown {
                                 crate::settings::tr(
-                                    "转换为 Delu Pad 文档",
-                                    "Convert to Delu Pad note",
+                                    "转换为 Delupad 文档",
+                                    "Convert to Delupad note",
                                 )
                             } else {
                                 crate::settings::tr("转换为 Markdown", "Convert to Markdown")

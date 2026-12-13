@@ -1,4 +1,4 @@
-//! Delu Pad's "paper & ink" palette (design/design-notes.md, section 3).
+//! Delupad's "paper & ink" palette (design/design-notes.md, section 3).
 //!
 //! Tokens are authored in OKLCH, as in the design notes, and converted to sRGB
 //! here; each carries a light and a dark value. The hue stays fixed between the

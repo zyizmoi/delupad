@@ -958,7 +958,7 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "NewDoc" => (0, "新建文档", "New note"),
         "QuickNew" => (0, "新建笔记窗口", "New note window"),
         "CloseWindow" => (0, "关闭窗口", "Close window"),
-        "HideApp" => (0, "隐藏 Delu Pad", "Hide Delu Pad"),
+        "HideApp" => (0, "隐藏 Delupad", "Hide Delupad"),
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
         "OpenSettings" => (0, "打开设置", "Open Settings"),

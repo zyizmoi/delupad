@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack a Delu Pad library folder into one .qmdb bundle for the web build.
+"""Pack a Delupad library folder into one .qmdb bundle for the web build.
 
 A bundle is a run of [u32 LE path length][path][u32 LE data length][data], paths
 relative to the library and joined with '/'. src/web.rs unpacks it into memory.
@@ -37,7 +37,7 @@ def pack(root, out, inline_pictures=False):
     # Every [[link]] in the welcome note names a note in this library, case-insensitively (audit #33):
     # a broken promise fails the build rather than shipping.
     def check_welcome():
-        path = os.path.join(root, 'Welcome to Delu Pad.md')
+        path = os.path.join(root, 'Welcome to Delupad.md')
         if not os.path.isfile(path):
             return
         text = open(path, encoding='utf-8').read()

@@ -17,7 +17,7 @@ fn base() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(vfs::temp_dir)
 }
 
-/// Test-only roots. Enabled by Delu Pad's bin tests as a dev-dependency feature: nothing an app
+/// Test-only roots. Enabled by Delupad's bin tests as a dev-dependency feature: nothing an app
 /// test resolves about this computer lands in the user's home. Each test asks for a fresh root;
 /// paths are temp-dir paths and a debug assertion names any path that escapes.
 #[cfg(feature = "test-state-root")]

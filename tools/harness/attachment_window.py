@@ -1,4 +1,4 @@
-"""An attachment Delu Pad edits itself opens in a window of its own (scratch library).
+"""An attachment Delupad edits itself opens in a window of its own (scratch library).
 
 A Markdown file and a PDF are inserted into a page as attachments (视频或文件). Then:
 the Markdown card, clicked, opens in a second window that edits the attachment's own

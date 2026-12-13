@@ -1,4 +1,4 @@
-//! Delu Pad's bundled typefaces (SIL OFL, licences beside them in assets/fonts/delu).
+//! Delupad's bundled typefaces (SIL OFL, licences beside them in assets/fonts/delu).
 //!
 //! Static instances cut from the official variable fonts, Latin subset, so startup stays
 //! light and weight selection is the same on every platform (design notes, section 9):

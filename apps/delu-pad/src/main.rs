@@ -273,7 +273,7 @@ pub(crate) fn main_window_options(
             None
         },
         titlebar: Some(TitlebarOptions {
-            title: Some("Delu Pad".into()),
+            title: Some("Delupad".into()),
             appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
             traffic_light_position: Some(crate::design::chrome::lights_at()),
         }),

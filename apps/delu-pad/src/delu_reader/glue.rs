@@ -1324,7 +1324,7 @@ impl Workspace {
         // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
         self.shell.check_at.set(Some(web_time::Instant::now()));
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
-        // A vault a newer Delu Pad changed: read it, write nothing; the status line says why.
+        // A vault a newer Delupad changed: read it, write nothing; the status line says why.
         if self.reader.read_only {
             cx.notify();
             return;

@@ -1,6 +1,6 @@
 [package]
 name = "delu-core"
-description = "UI-free Delu Pad app model: vault index, links, editing, annotations, search"
+description = "UI-free Delupad app model: vault index, links, editing, annotations, search"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

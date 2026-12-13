@@ -44,7 +44,7 @@ impl SidecarVault {
         v
     }
 
-    /// Whether a newer Delu Pad has changed this vault's format: then nothing under `.delu/` is written.
+    /// Whether a newer Delupad has changed this vault's format: then nothing under `.delu/` is written.
     pub(crate) fn access(&self) -> Access {
         self.access
     }
