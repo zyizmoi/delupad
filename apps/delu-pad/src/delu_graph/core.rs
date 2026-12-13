@@ -1415,7 +1415,12 @@ pub(crate) mod tests {
         let e = core.petgraph().unwrap().edge(&edge).unwrap();
         assert_eq!(e.status, Status::Dismissed);
         // ... and a changed passage lets the pair be a candidate again.
-        std::fs::write(dir.join("Lots.md"), format!("{LOTS}\nA new thought.\n")).unwrap();
+        // (Scoped dismissal: lapses when the quoted passage itself changes.)
+        std::fs::write(
+            dir.join("Lots.md"),
+            "# Lots\n\nMinimum lot sizes remain the same old trick for making housing cost more.\n",
+        )
+        .unwrap();
         build(&mut core, None);
         assert!(
             core.petgraph()

@@ -195,13 +195,17 @@ pub(crate) fn live_decisions(
             if let (Some(ra), Some(rb)) = (&r.a_idea, &r.b_idea)
                 && matches!(r.status, Status::Proposed | Status::Dismissed)
                 && !r.basis.is_empty()
-                && let (Some(ha), Some(hb)) = (idea_hash_of(&ra.id), idea_hash_of(&rb.id))
             {
-                let now = [
-                    format!("p:{ha:016x}{hb:016x}"),
-                    format!("p:{hb:016x}{ha:016x}"),
-                ];
-                if !now.contains(&r.basis) {
+                // An idea that no longer resolves (edited away, id reminted) lapses
+                // the record too: its basis cannot match any current hash.
+                let now = match (idea_hash_of(&ra.id), idea_hash_of(&rb.id)) {
+                    (Some(ha), Some(hb)) => Some([
+                        format!("p:{ha:016x}{hb:016x}"),
+                        format!("p:{hb:016x}{ha:016x}"),
+                    ]),
+                    _ => None,
+                };
+                if !now.is_some_and(|basis_now| basis_now.contains(&r.basis)) {
                     lapsed_scoped.insert((
                         r.edge.clone(),
                         Some(ra.id.clone()),
