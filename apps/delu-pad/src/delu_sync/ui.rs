@@ -14,9 +14,9 @@ use super::native::Secrets;
 use super::prefs;
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
+use crate::design::{Badge, Field, FieldSize, Switch};
 #[cfg(not(target_family = "wasm"))]
 use crate::design::{Button, ButtonSize};
-use crate::design::{Field, FieldSize};
 use crate::input::{TextField, TextFieldEvent};
 
 /// A URL's host, without user info or port. `None` when there is no scheme and host yet.
@@ -334,6 +334,34 @@ pub(crate) fn row_pub(
         .into_any_element()
 }
 
+/// The Delu Sync row's words while the gate holds, shared by every gated caller.
+pub(crate) const DELU_SYNC_OFF_DESC: &str = "Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.";
+
+/// A greyed-out sync row for a build that cannot sync (beta, and Delu Sync on
+/// the web): the live row's words in the disabled ink, a small trailing
+/// “Coming soon” badge and an off switch at half opacity. The switch only
+/// draws — nothing takes the click, so nothing behind the row can start.
+pub(crate) fn coming_soon_row(title: &'static str, desc: &'static str) -> AnyElement {
+    crate::settings::row_off(
+        title,
+        Some(desc.into()),
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .debug_selector(|| "sync-coming-soon".to_owned())
+                    .child(
+                        Badge::outline("Coming soon")
+                            .text_color(crate::design::color::muted_foreground()),
+                    ),
+            )
+            .child(Switch::new(false).disabled(true)),
+    )
+    .into_any_element()
+}
+
 /// The wall clock in Unix seconds, for Delu Sync status lines.
 pub(crate) fn now_secs_pub() -> u64 {
     now_secs()
@@ -402,6 +430,9 @@ impl Workspace {
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         ensure_ui(cx);
+        if super::gate::sync_off() {
+            return self.sync_groups_off(cx);
+        }
         let ui = cx.global::<SyncUi>();
         let (remote, user, device, token, editing) = (
             ui.remote.clone(),
@@ -576,6 +607,39 @@ impl Workspace {
         ];
         groups.push(self.dsync_group(cx));
         groups
+    }
+
+    /// The sync sections while the gate holds (beta builds): git sync and
+    /// Delu Sync as greyed “Coming soon” rows, and the refused-files fact,
+    /// which is about the library, not about sync. No live control is built.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn sync_groups_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![
+            coming_soon_row(
+                "Sync with a remote",
+                "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
+            ),
+            coming_soon_row("Delu Sync", DELU_SYNC_OFF_DESC),
+        ];
+        if !self.refused.is_empty() {
+            let n = self.refused.len();
+            rows.push(row(
+                delu_doc::not_utf8::NOT_UTF8_LABEL,
+                if n == 1 {
+                    "1 file in the library was not opened or changed.".to_owned()
+                } else {
+                    format!("{n} files in the library were not opened or changed.")
+                },
+                crate::settings::button("sync-refused-show", "Show").on_click(cx.listener(
+                    |w, _, window, cx| {
+                        if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
+                            w.show_refused_group(&f, window, cx);
+                        }
+                    },
+                )),
+            ));
+        }
+        vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
     }
 
     /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.

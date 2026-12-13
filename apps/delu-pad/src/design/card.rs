@@ -91,6 +91,7 @@ pub struct Item {
     title_selector: Option<&'static str>,
     description: Option<SharedString>,
     description_key_hints: bool,
+    disabled: bool,
     actions: Vec<AnyElement>,
 }
 impl Styled for Item {
@@ -111,6 +112,7 @@ impl Item {
             title_selector: None,
             description: None,
             description_key_hints: false,
+            disabled: false,
             actions: vec![],
         }
     }
@@ -131,6 +133,13 @@ impl Item {
         self.description_key_hints = true;
         self
     }
+
+    /// Greyed out: title and description in the disabled ink (`--ink-4`),
+    /// for a row whose control cannot be used in this build (beta sync).
+    pub fn disabled(mut self, on: bool) -> Self {
+        self.disabled = on;
+        self
+    }
 }
 impl RenderOnce for Item {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
@@ -141,12 +150,23 @@ impl RenderOnce for Item {
             title_selector,
             description,
             description_key_hints,
+            disabled,
             actions,
         } = self;
+        let words = if disabled {
+            color::disabled()
+        } else {
+            color::foreground()
+        };
+        let desc_words = if disabled {
+            color::disabled()
+        } else {
+            color::muted_foreground()
+        };
         let title_row = div()
             .text_size(px(g.text))
             .line_height(px(g.text * 1.375))
-            .text_color(color::foreground())
+            .text_color(words)
             .child(label(title));
         let title_row = match title_selector {
             Some(selector) => title_row.debug_selector(move || selector.into()),
@@ -154,7 +174,7 @@ impl RenderOnce for Item {
         };
         let description = description.map(|s| {
             let mut style = window.text_style();
-            style.color = color::muted_foreground();
+            style.color = desc_words;
             let text = if description_key_hints {
                 crate::design::badge::key_hint_prose(s, &style).into_any_element()
             } else {
@@ -163,7 +183,7 @@ impl RenderOnce for Item {
             div()
                 .text_size(px(g.text))
                 .line_height(px(g.text * 1.5))
-                .text_color(color::muted_foreground())
+                .text_color(desc_words)
                 .child(text)
         });
         let caller = std::mem::take(d.style());

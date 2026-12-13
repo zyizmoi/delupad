@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad — Beta sync “Coming soon” mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Closed-beta sync rows (owner decision, 13 Dec 2026): native desktop beta
+ * builds and the web build show Delu Sync and git sync greyed out with
+ * “Coming soon”. No new colours: the greyed row is the existing disabled
+ * vocabulary — title and description in --ink-4 (design-notes §3,
+ * “Disabled and decorative only”), the switch off at 50% opacity (the
+ * design system’s Switch.disabled; mockups’ .btn[aria-disabled] is .42).
+ * Same tokens and window language as design/mockup-delu-sync.html. */
+.th-light{
+  --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+}
+.th-dark{
+  --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:oklch(93.2% 0.012 85);color:#1c1712;font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+.board{max-width:1160px;margin:0 auto;padding:48px 32px 72px}
+.wordmark{font-weight:800;font-size:44px;line-height:1;letter-spacing:-0.045em}
+.wordmark mark{background:oklch(91% 0.17 108);color:oklch(27% 0.05 108);padding:0 .12em;border-radius:6px}
+.lede{font-family:var(--font-prose);font-size:20px;line-height:1.45;color:oklch(37% 0.012 70);max-width:62ch;margin-top:16px}
+.lede code{font-family:var(--font-mono);font-size:12.5px}
+.shot{margin-top:52px}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,24ch) minmax(0,64ch);gap:32px;align-items:baseline;margin-bottom:20px}
+.shot h2{font-size:25px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot figcaption p{font-size:14.5px;line-height:1.55;color:oklch(37% 0.012 70)}
+.shot figcaption p b{color:oklch(21% 0.012 70)}
+.pair{display:flex;flex-wrap:wrap;gap:40px}
+.stack{display:grid;gap:26px;width:660px;max-width:100%}
+.tag{display:block;font-size:12px;color:oklch(49.5% 0.012 75);margin-bottom:8px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.note{font-size:13px;color:oklch(37% 0.012 70);max-width:76ch;margin-top:16px;line-height:1.55}
+.note b{color:oklch(21% 0.012 70)}
+.note code{font-family:var(--font-mono);font-size:12px}
+
+/* window + Settings pane (real layout: 216 section list, flat rows) */
+.win{background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-note);display:flex;flex-direction:column}
+.winbar{height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--paper-2);border-bottom:1px solid var(--rule)}
+.winbar .dot{width:11px;height:11px;border-radius:50%;background:var(--rule-2)}
+.winbar .wtitle{font-size:12px;color:var(--ink-3);margin-left:8px}
+.winbody{display:flex;min-height:0;flex:1}
+.setside{width:216px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:14px 10px;font-size:13px;color:var(--ink-2)}
+.setside .back{display:flex;align-items:center;gap:6px;font-weight:650;color:var(--ink);padding:4px 8px 12px}
+.setside .srow{display:flex;align-items:center;min-height:28px;padding:4px 8px;border-radius:6px;margin-bottom:1px}
+.setside .srow.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.setmain{flex:1;min-width:0;padding:26px 40px 30px}
+.setmain h1{font-size:28px;font-weight:750;letter-spacing:-0.025em;line-height:1.1}
+.setmain .intro{font-size:14.5px;color:var(--ink-2);margin-top:6px;max-width:64ch}
+.sgroup{margin-top:26px}
+.scap{font-size:12.5px;font-weight:650;color:var(--ink-3);padding-bottom:7px;border-bottom:1px solid var(--rule)}
+.srow2{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:28px;align-items:center;padding:11px 0;border-bottom:1px solid var(--rule)}
+.srow2.last{border-bottom:0}
+.srow2 .t{font-size:13px;font-weight:600;line-height:1.35}
+.srow2 .d{font-size:12px;line-height:1.45;color:var(--ink-3);margin-top:2px;max-width:58ch}
+.footline{font-size:12px;color:var(--ink-3);margin-top:10px;max-width:72ch;line-height:1.5}
+
+/* the disabled row: --ink-4 words, switch off at 50%, no pointer */
+.srow2.off .t{color:var(--ink-4)}
+.srow2.off .d{color:var(--ink-4)}
+.sw{width:44px;height:26px;flex:none;border-radius:999px;border:1px solid var(--rule-3);background:var(--paper-3);position:relative}
+.sw i{position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-2)}
+.sw.off{opacity:.5;pointer-events:none}
+.ctl{display:flex;align-items:center;gap:10px}
+.soon{font-size:11.5px;font-weight:600;color:var(--ink-3);white-space:nowrap;border:1px solid var(--rule-2);border-radius:999px;padding:2px 9px;background:var(--paper-2)}
+.desktoponly{font-size:12.5px;color:var(--ink-3);white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="wordmark"><mark>delu</mark> pad</div>
+  <p class="lede">Closed beta, no sync (owner decision, 13 Dec 2026). In a beta
+  build — and for Delu Sync in the web build — the sync rows stay in Settings,
+  greyed out, switched off, and say “Coming soon”. Nothing behind them can be
+  turned on: no switch, no “Sync now”, no round, no key saved. The rows are
+  drawn only in this state; the full rows return when the build is not beta.</p>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Desktop beta — Settings › Vault and files</h2>
+      <p><b>Both syncs greyed.</b> Title and description in <b>--ink-4</b> (words
+      unchanged from the live rows), the switch off at half opacity, and a small
+      trailing <b>“Coming soon”</b> tag (the design system’s badge) — exactly the
+      existing disabled and tag styles. The <code>.delu/</code> footline under
+      the group goes away with them.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="stack th-light">
+        <span class="tag">Beta build · light</span>
+        <div class="win">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Settings</span></div>
+          <div class="winbody">
+            <nav class="setside">
+              <div class="back">‹ Back to note</div>
+              <div class="srow">General</div>
+              <div class="srow">Editor</div>
+              <div class="srow">Appearance</div>
+              <div class="srow">Delu</div>
+              <div class="srow on">Vault and files</div>
+              <div class="srow">Shortcuts</div>
+              <div class="srow">About</div>
+            </nav>
+            <div class="setmain">
+              <h1>Vault and files</h1>
+              <p class="intro">Your notes folder, and how copies of it travel.</p>
+              <div class="sgroup">
+                <div class="scap">Sync</div>
+                <div class="srow2 off">
+                  <div>
+                    <div class="t">Sync with a remote</div>
+                    <div class="d">Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.</div>
+                  </div>
+                  <div class="ctl"><span class="soon">Coming soon</span><span class="sw off"><i></i></span></div>
+                </div>
+                <div class="srow2 off last">
+                  <div>
+                    <div class="t">Delu Sync</div>
+                    <div class="d">Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.</div>
+                  </div>
+                  <div class="ctl"><span class="soon">Coming soon</span><span class="sw off"><i></i></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="stack th-dark">
+        <span class="tag">Beta build · dark</span>
+        <div class="win">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Settings</span></div>
+          <div class="winbody">
+            <nav class="setside">
+              <div class="back">‹ Back to note</div>
+              <div class="srow">General</div>
+              <div class="srow">Editor</div>
+              <div class="srow">Appearance</div>
+              <div class="srow">Delu</div>
+              <div class="srow on">Vault and files</div>
+              <div class="srow">Shortcuts</div>
+              <div class="srow">About</div>
+            </nav>
+            <div class="setmain">
+              <h1>Vault and files</h1>
+              <p class="intro">Your notes folder, and how copies of it travel.</p>
+              <div class="sgroup">
+                <div class="scap">Sync</div>
+                <div class="srow2 off">
+                  <div>
+                    <div class="t">Sync with a remote</div>
+                    <div class="d">Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.</div>
+                  </div>
+                  <div class="ctl"><span class="soon">Coming soon</span><span class="sw off"><i></i></span></div>
+                </div>
+                <div class="srow2 off last">
+                  <div>
+                    <div class="t">Delu Sync</div>
+                    <div class="d">Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.</div>
+                  </div>
+                  <div class="ctl"><span class="soon">Coming soon</span><span class="sw off"><i></i></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note"><b>Not shown, by design:</b> no palette “Review this merge”
+    while sync is off, no sync status in the top bar, no Delu Sync sheets.
+    A beta build whose saved preferences say sync was on simply never starts
+    a round; the saved settings are left untouched for later builds.</p>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Web build — Delu Sync only</h2>
+      <p>The git row keeps today’s web words (“Desktop app only” — git hosts
+      still refuse browser requests). The Delu Sync row is the same greyed
+      “Coming soon” as beta, until the browser-held-key rewrite: no rounds and
+      no secret saved in the browser by this build.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="stack th-light">
+        <span class="tag">Web build · light</span>
+        <div class="win">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Settings</span></div>
+          <div class="winbody">
+            <nav class="setside">
+              <div class="back">‹ Back to note</div>
+              <div class="srow">General</div>
+              <div class="srow">Editor</div>
+              <div class="srow">Appearance</div>
+              <div class="srow">Delu</div>
+              <div class="srow on">Vault and files</div>
+              <div class="srow">Shortcuts</div>
+              <div class="srow">About</div>
+            </nav>
+            <div class="setmain">
+              <h1>Vault and files</h1>
+              <p class="intro">Your notes folder, and how copies of it travel.</p>
+              <div class="sgroup">
+                <div class="scap">Sync</div>
+                <div class="srow2">
+                  <div>
+                    <div class="t">Sync with a remote</div>
+                    <div class="d">Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab.</div>
+                  </div>
+                  <div class="ctl"><span class="desktoponly">Desktop app only</span></div>
+                </div>
+                <div class="srow2 off last">
+                  <div>
+                    <div class="t">Delu Sync</div>
+                    <div class="d">Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.</div>
+                  </div>
+                  <div class="ctl"><span class="soon">Coming soon</span><span class="sw off"><i></i></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+</div>
+</body>
+</html>

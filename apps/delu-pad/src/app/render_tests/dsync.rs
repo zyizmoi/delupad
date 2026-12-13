@@ -312,6 +312,8 @@ fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
     let _serial = serial_guard();
+    // The beta gate is forced live so the prompt stands under --features beta too (M3).
+    crate::delu_sync::gate::set_for_test(Some(false));
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
@@ -381,6 +383,40 @@ fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("epoch-raise-dialog").is_none(),
         "dismissed for this launch"
+    );
+    crate::delu_reader::vault::set_support_for_test(None);
+    crate::delu_sync::gate::set_for_test(None);
+}
+
+/// M3 (beta gate): while sync is gated off, the epoch-raise prompt never
+/// stands, even in a synced vault whose format raise is due — a gated build
+/// syncs nothing, so it must not offer a format raise. Forced on, so this
+/// runs under both feature sets (under `--features beta` the build answer
+/// is off too).
+#[gpui::test]
+fn epoch_raise_prompt_stays_down_while_sync_is_gated(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    crate::delu_sync::gate::set_for_test(Some(true));
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    std::fs::create_dir_all(root.join(".delu")).unwrap();
+    std::fs::write(root.join(".delu/format.json"), "{\"epoch\":1}\n").unwrap();
+    delu_prefs(true, &root);
+    let support2 = delu_annot::Support::new(
+        delu_annot::Epoch::new(2).unwrap(),
+        delu_annot::Epoch::new(2).unwrap(),
+        delu_annot::Epoch::FIRST,
+    )
+    .unwrap();
+    crate::delu_reader::vault::set_support_for_test(Some(support2));
+    draw(cx, &ws, (1100., 820.));
+    crate::delu_sync::gate::set_for_test(None);
+    assert!(
+        cx.debug_bounds("epoch-raise-dialog").is_none(),
+        "no epoch prompt while sync is gated"
     );
     crate::delu_reader::vault::set_support_for_test(None);
 }

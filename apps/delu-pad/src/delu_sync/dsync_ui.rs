@@ -261,6 +261,9 @@ impl Workspace {
     /// The library Delu Sync effectively runs for now: on for it, not paused,
     /// and not still undecided at the git-on warning. `None` while off here.
     pub(crate) fn dsync_effective_root(&self) -> Option<PathBuf> {
+        if super::gate::sync_off() {
+            return None;
+        }
         let root = self.sync_library_root()?;
         let p = prefs::get();
         if !enabled_for_root(&p, &root) || p.delu_paused || self.sync.native.delu_stopped {
@@ -392,6 +395,11 @@ impl Workspace {
     // -- the Settings group ---------------------------------------------------
 
     pub(crate) fn dsync_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        if super::gate::sync_off() {
+            // Gated callers draw this row inside the one Sync group; returning the bare
+            // row here keeps any other caller from ever building a live control.
+            return super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_OFF_DESC);
+        }
         let p = prefs::get();
         let root = self.sync_library_root();
         let on_here = root.as_deref().is_some_and(|r| enabled_for_root(&p, r));
@@ -1217,6 +1225,9 @@ impl Workspace {
     fn pending_epoch_prompt(
         &mut self,
     ) -> Option<(PathBuf, delu_annot::Epoch, delu_annot::Epoch, u64)> {
+        if super::gate::sync_off() {
+            return None;
+        }
         let root = self.sync_library_root()?;
         if self.epoch_prompt_off.contains(&root) {
             return None;
@@ -1226,9 +1237,6 @@ impl Workspace {
         {
             return due.map(|(from, to, asked)| (root.clone(), from, to, asked));
         }
-        // TODO(beta-gate, M3): also require `!gate::sync_off()` here once the
-        // beta-build gate lands. Beta/web keep saved sync-on prefs by design
-        // while syncing nothing, so they must not offer a format raise.
         let due =
             (|p: &super::prefs::SyncPrefs| -> Option<(delu_annot::Epoch, delu_annot::Epoch, u64)> {
                 if !enabled_for_root(p, &root) && !git_on_for(p, &root) {
