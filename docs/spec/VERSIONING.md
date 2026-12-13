@@ -1,6 +1,6 @@
 # Versioning: a proposal
 
-Status: accepted by the owner on 4 Dec 2026 and implemented (see "Implementation notes" at the end). Decisions: SemVer 0.x from 0.1.0; lockstep versions for the app and every crate; stable and nightly channels now (beta later); 0.1.0 is an internal "Foundation" tag and is not published. Written 4 Dec 2026. The research, the sources and the five decisions that need the owner are in [research/research-versioning.md](../research/research-versioning.md).
+Status: accepted by the owner on 4 Dec 2026 and implemented (see "Implementation notes" at the end). Decisions: SemVer 0.x from 0.1.0; lockstep versions for the app and every crate; stable and nightly channels now (beta later); 0.1.0 is an internal "Foundation" tag and is not published. Written 4 Dec 2026. The research, the sources and the five decisions that need the owner are in [research/research-versioning.md](../research/research-versioning.md). **Updated 13 Dec 2026: an `alpha` channel (the owner's own devices, embedded key, local only) and an active `beta` channel (closed beta, no key, the only hosted channel) were added; see sections 7 and 9.**
 
 Reading order: the facts today (section 1), the rules (2 to 8), the release machinery (9 to 11), what 0.1.0 and 1.0 mean (12), and the work this implies (13).
 
@@ -173,10 +173,11 @@ Frontmatter keys Delu writes (the `id:` line, the relation keys from Confirm) ar
 | Channel | Who | Built from | Tag | Notes |
 |---|---|---|---|---|
 | **stable** | everyone, the default | the release commit | `v0.1.3` | Signed later. The only channel that may move a vault's epoch. |
-| **beta** | opt-in testers | a `release/X.Y` branch, 3 days or more before stable | `v0.2.0-beta.1` | Only for minors (milestones, epoch bumps). Patch releases go from main with no beta. Marked "pre-release" on GitHub. |
+| **alpha** | the owner only, on their own devices (Mac, Pixel, Surface) | `main` | `v0.2.0-alpha.1` | Carries the embedded key. **Local only** (added 13 Dec 2026): built here, delivered over the tailnet, never uploaded or hosted anywhere and never in a feed. |
+| **beta** | opt-in testers | `main` via `just owner-release --beta` (a `release/X.Y` branch only if a public beta later needs freezing) | `v0.2.0-beta.1` | Only for minors (milestones, epoch bumps). Patch releases go from main with no beta. **Active now for the closed beta (13 Dec 2026): never carries a key, and the only hosted channel (through the release feed; see [release-feed.md](specs/release-feed.md)).** |
 | **nightly** | the owner and agents | main, when CI is green and there are commits since the last build | rolling tag `nightly` | Desktop and web only. Own bundle id (`app.delu.pad.nightly`) and data folder. Web on its own subdomain: OPFS is scoped to the origin, so a sub-path would share data with stable. |
 
-Zed (stable, preview, nightly), Ghostty (stable plus a rolling `tip` build) and Lapce (releases plus a rolling `nightly` pre-release) use this pattern. We start with stable and nightly and add beta at the first public milestone (decision 3 in the research note).
+Zed (stable, preview, nightly), Ghostty (stable plus a rolling `tip` build) and Lapce (releases plus a rolling `nightly` pre-release) use this pattern. Stable and nightly as before; `alpha` and `beta` (13 Dec 2026) are pre-release channels on the next minor's line, with separate counters (`alpha.N` < `beta.N` < the stable core), cut from `main` by `just owner-release` (`scripts/release-internal.sh`): alpha by default for the owner's own devices, beta for the closed beta. The Pixel test APKs agents install while testing are neither channel and keep the plain build stamp. Details and sources: [docs/development/versioning.md](../development/versioning.md#owner-releases).
 
 ## 8. Changelog and release notes
 
@@ -202,6 +203,8 @@ Each `docs/releases/X.Y.Z.md` has fixed sections: *What's new*, *Fixed*, *Your f
 Tag: `vX.Y.Z`, annotated (signed once a key exists). One tag per release for the whole repo, matching the lockstep decision. A stable tag is never moved; a mistake is fixed by the next patch.
 
 Release commit: `chore(release): v0.1.1`, holding only the version bump (every file in section 3), `Cargo.lock`, `CHANGELOG.md` and `docs/releases/0.1.1.md`.
+
+Owner releases (alpha and beta alike) use the same shape with two differences: the subject is `chore(release): 0.2.0-alpha.1` or `chore(release): 0.2.0-beta.1` (no `v` prefix, plus a `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer), and the annotated tag stays local - the script never pushes, publishes, uploads or deploys (alpha is local-only by construction; a beta reaches its feed only through the separate feed step), so section 9.2's manual publishing is untouched.
 
 ### 9.1 Two Dagu DAGs, so publishing is a separate, deliberate act
 
