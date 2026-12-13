@@ -109,6 +109,14 @@ pub trait HistoryHook {
         _other_device: &str,
     ) {
     }
+    /// Called after `path`'s conditional delete has landed (the file
+    /// is gone), with the same bytes `before_remove` saw. Default: no-op.
+    /// Anything that must only happen for a delete that actually
+    /// landed — moving a note to the Trash, say — belongs here, never
+    /// in `before_remove`: a delete that then refuses (`Changed`,
+    /// unwritable) must leave the note and its History untouched
+    /// (R2-B1).
+    fn after_remove(&mut self, _path: &str, _old_bytes: &[u8]) {}
 }
 
 /// A history hook that does nothing (tests and headless runs).
@@ -1787,7 +1795,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .remove_if_unchanged(&vault_path, expected_hash)
             .await
         {
-            Ok(()) => Ok(Ok(())),
+            // Only a delete that landed earns `after_remove`: a
+            // refused delete leaves the file (and its History)
+            // exactly as it was (R2-B1).
+            Ok(()) => {
+                self.history.after_remove(path, &old_bytes);
+                Ok(Ok(()))
+            }
             Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
             Err(_) => Ok(Err(SkipReason::UnwritablePath)),
         }

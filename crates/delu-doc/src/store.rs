@@ -6912,16 +6912,23 @@ impl Store {
     }
 
     /// Put a note into the 回收站 from its pre-sync History snapshot
-    /// (H1): a sync round deleted the note's file, so the store would
-    /// otherwise drop it from the index on the next scan and leave its
-    /// History unreachable — not listed, not in the Trash. The newest
-    /// pre-sync-pinned snapshot becomes the trashed file and the whole
-    /// History follows it into `history-trash`, so restoring from the
-    /// Trash brings the note and its History back together. Callers
-    /// run this right after taking the pre-sync snapshot (the sync
-    /// hook, or just after a pull that deleted the file). Returns
-    /// whether the note went to the Trash; a note with no pre-sync
-    /// copy, a folder, a 本机文件, or one already trashed stays put.
+    /// (H1), but only for a note a sync round truly deleted (R2-B1):
+    /// callers run this after the delete landed (Delu Sync's
+    /// `after_remove`, or just after a git pull), never before. The
+    /// decision is made on a fresh rescan, then rechecked under the
+    /// library write lock (`begin_write`, respected even from a
+    /// second `Store` instance): a note the other device renamed or
+    /// moved is still live — the same id at its new path, or
+    /// byte-identical content at a new path under a fresh
+    /// (path-derived) id — and is never trashed; in the second case
+    /// its History follows it to the live id instead of landing in
+    /// `history-trash`. Only when the id is gone from every live
+    /// path does the newest pre-sync-pinned snapshot become the
+    /// trashed file, the whole History following it into
+    /// `history-trash`, so restoring from the Trash brings the note
+    /// and its History back together. Returns whether the note went
+    /// to the Trash; a note with no pre-sync copy, a folder, a
+    /// 本机文件, or one already trashed stays put.
     pub fn trash_sync_deleted(&mut self, id: &str) -> Result<bool> {
         if !safe_entry_id(id) || self.trash.contains_key(id) {
             return Ok(false);
@@ -6944,7 +6951,32 @@ impl Store {
         let Some(bytes) = rescued else {
             return Ok(false);
         };
-        let target = self.trash_path(id);
+        // Fresh rescan first (it locks for itself; holding
+        // `begin_write` across it would self-deadlock on the flock):
+        // renames and moves resolve here to a live id.
+        let _ = self.list();
+        if self.index.contains_key(id) {
+            return Ok(false);
+        }
+        if let Some(other) = self.live_content_match(&bytes, id) {
+            crate::versions::move_history(&base, id, &other);
+            return Ok(false);
+        }
+        // Under the write lock from here, rechecked: the live store
+        // (or this store's own `begin_write` refresh) may have found
+        // the note again meanwhile.
+        let _lock = self.begin_write()?;
+        if self.trash.contains_key(id) || self.index.contains_key(id) {
+            return Ok(false);
+        }
+        if let Some(other) = self.live_content_match(&bytes, id) {
+            crate::versions::move_history(&base, id, &other);
+            return Ok(false);
+        }
+        let target = self
+            .internal()
+            .join("trash")
+            .join(format!("{id}.{}", ext_of(&meta)));
         if target.fs_try_exists()? {
             return Ok(false);
         }
@@ -6978,6 +7010,21 @@ impl Store {
             ));
         }
         Ok(true)
+    }
+
+    /// The live note (not `exclude`, not a folder or 本机文件) whose
+    /// file on disk is byte-identical to `bytes`: a rename or move
+    /// the rescan indexed under a fresh id (R2-B1).
+    fn live_content_match(&self, bytes: &[u8], exclude: &str) -> Option<String> {
+        for (other, meta) in &self.index {
+            if other == exclude || meta.folder.is_some() || meta.local() {
+                continue;
+            }
+            if crate::vfs::read(self.path(other)).is_ok_and(|b| b == bytes) {
+                return Some(other.clone());
+            }
+        }
+        None
     }
 
     pub fn trash_dir(&self) -> PathBuf {

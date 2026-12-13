@@ -725,8 +725,8 @@ impl AppHistory {
     }
 
     /// Move the note `id` into the Trash from its pre-sync snapshot
-    /// (H1; see `Store::trash_sync_deleted`). Used when a sync delete
-    /// has landed (git pull) as well as from `before_remove` below.
+    /// (H1/R2-B1; see `Store::trash_sync_deleted`). Used when a sync
+    /// delete has landed (git pull, or `after_remove` below).
     pub(crate) fn trash_sync_deleted(&self, id: &str) -> Result<bool, String> {
         match &self.store {
             HistoryStore::Ready(store) => store
@@ -768,6 +768,16 @@ impl AppHistory {
                  fix the library folder, then sync again"
             )),
         }
+    }
+
+    /// The store id for `path` in this store's index (stale until a
+    /// rescan — exactly what `after_remove` needs: the mapping as it
+    /// stood when the snapshot was taken).
+    fn note_id_at(&self, path: &str) -> Option<String> {
+        let HistoryStore::Ready(store) = &self.store else {
+            return None;
+        };
+        store.lock().ok()?.ids_at(path).into_iter().next()
     }
 
     /// Snapshot both sides of one git clash through this same store
@@ -815,14 +825,23 @@ impl HistoryHook for AppHistory {
     }
 
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
-        // Snapshot first, then follow a deleted note into the Trash
-        // (H1): the engine deletes the file next, and without the
-        // Trash entry its History would be unreachable.
-        let note_id = self.snapshot_presync_path(path, old_bytes)?;
-        if let Some(id) = &note_id {
-            self.trash_sync_deleted(id).map(|_| ())?;
+        // Snapshot only (R2-B1): the Trash move waits for
+        // `after_remove`, when the delete has landed. A delete that
+        // then refuses leaves the note and its History untouched.
+        self.snapshot_presync_path(path, old_bytes).map(|_| ())
+    }
+
+    #[allow(clippy::print_stderr)]
+    fn after_remove(&mut self, path: &str, _old_bytes: &[u8]) {
+        // The delete landed. Trash only a true delete (H1/R2-B1):
+        // `trash_sync_deleted` rescans and leaves a renamed/moved
+        // note live — History following it — instead of trashing it.
+        let Some(id) = self.note_id_at(path) else {
+            return;
+        };
+        if let Err(e) = self.trash_sync_deleted(&id) {
+            eprintln!("[delu-sync] could not move sync-deleted {path} to the Trash: {e}");
         }
-        Ok(())
     }
 
     fn on_clash(
@@ -1751,10 +1770,30 @@ mod tests {
         let mut history = AppHistory::open(&dir);
         history
             .before_remove("Plan.md", b"# Plan\n\nMine.\n")
-            .expect("snapshot and trash the sync-deleted note");
-        // The engine deletes the file next; the rescan must not lose it.
-        std::fs::remove_file(dir.join("Plan.md")).expect("engine delete");
+            .expect("snapshot the sync-deleted note");
+        // R2-B1: before the delete lands nothing is trashed yet —
+        // the note is still live with its History in place.
         let internal = dir.join(delu_doc::store::INTERNAL);
+        {
+            let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
+            assert!(
+                store.list_trash().is_empty(),
+                "not trashed before the delete"
+            );
+            assert!(
+                store.list().iter().any(|e| e.id == plan_id),
+                "still a live note before the delete lands"
+            );
+            assert_eq!(
+                delu_doc::versions::list(&internal, &plan_id, false).len(),
+                1
+            );
+            assert!(delu_doc::versions::list(&internal, &plan_id, true).is_empty());
+        }
+        // The engine deletes the file, and only then does after_remove
+        // follow the note into the Trash; the rescan must not lose it.
+        std::fs::remove_file(dir.join("Plan.md")).expect("engine delete");
+        history.after_remove("Plan.md", b"# Plan\n\nMine.\n");
         let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
         let trash = store.list_trash();
         assert!(
@@ -1783,6 +1822,148 @@ mod tests {
             delu_doc::versions::list(&internal, &plan_id, false).len(),
             1
         );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_delete_that_does_not_land_leaves_note_and_history_untouched() {
+        // R2-B1 scenario 2: `before_remove` snapshots, then the
+        // conditional delete refuses (the person typed during the
+        // round), so `after_remove` never runs. The note stays live,
+        // its History stays put, and the Trash stays empty.
+        let dir = std::env::temp_dir().join(format!("delu-sync-noland-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("Plan.md"), "# Plan\n\nMine.\n").expect("note");
+        let plan_id = {
+            let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
+            let _ = store.list();
+            store.ids_at("Plan.md").into_iter().next().expect("note id")
+        };
+        let mut history = AppHistory::open(&dir);
+        history
+            .before_remove("Plan.md", b"# Plan\n\nMine.\n")
+            .expect("snapshot only");
+        // No delete, no after_remove: the file (with newer text) stays.
+        std::fs::write(dir.join("Plan.md"), "# Plan\n\nMine, edited.\n").expect("edit");
+        let internal = dir.join(delu_doc::store::INTERNAL);
+        let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
+        assert!(
+            store.list_trash().is_empty(),
+            "nothing trashed: {:?}",
+            store.list_trash()
+        );
+        assert!(
+            store.list().iter().any(|e| e.id == plan_id),
+            "the note is still live under its id"
+        );
+        assert_eq!(
+            delu_doc::versions::list(&internal, &plan_id, false).len(),
+            1,
+            "its History stayed in place"
+        );
+        assert!(
+            delu_doc::versions::list(&internal, &plan_id, true).is_empty(),
+            "nothing in history-trash"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn renamed_or_moved_note_keeps_its_history_and_skips_the_trash() {
+        // R2-B1 scenario 1 (Delu Sync side): the other device renamed
+        // or moved the note — write new path + remove old path. The
+        // note stays live at its new path, nothing is trashed, and
+        // its History follows it (never history-trash).
+        for new_path in ["Renamed.md", "Sub/Plan.md"] {
+            let dir =
+                std::env::temp_dir().join(format!("delu-sync-rename-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("dir");
+            let bytes: &[u8] = b"# Plan\n\nMine.\n";
+            std::fs::write(dir.join("Plan.md"), bytes).expect("note");
+            let plan_id = {
+                let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
+                let _ = store.list();
+                store.ids_at("Plan.md").into_iter().next().expect("note id")
+            };
+            let mut history = AppHistory::open(&dir);
+            history.before_remove("Plan.md", bytes).expect("snapshot");
+            // The rename/move lands: new path written, old path gone.
+            if let Some(parent) = dir.join(new_path).parent() {
+                std::fs::create_dir_all(parent).expect("parent");
+            }
+            std::fs::write(dir.join(new_path), bytes).expect("new path");
+            std::fs::remove_file(dir.join("Plan.md")).expect("old path gone");
+            history.after_remove("Plan.md", bytes);
+            let internal = dir.join(delu_doc::store::INTERNAL);
+            let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
+            assert!(
+                store.list_trash().is_empty(),
+                "a rename/move is not a delete ({new_path}): {:?}",
+                store.list_trash()
+            );
+            assert!(
+                delu_doc::versions::list(&internal, &plan_id, true).is_empty(),
+                "History never landed in history-trash ({new_path})"
+            );
+            let listed = store.list();
+            assert!(
+                listed.iter().any(|e| e.meta.rel == new_path),
+                "the note is live at {new_path}: {listed:?}"
+            );
+            let live_id = store
+                .ids_at(new_path)
+                .into_iter()
+                .next()
+                .expect("live note id at the new path");
+            assert!(
+                !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
+                "History followed the note to {new_path} (id {live_id})"
+            );
+            std::fs::remove_dir_all(&dir).expect("cleanup");
+        }
+    }
+
+    #[test]
+    fn trash_sync_deleted_waits_for_the_library_write_lock() {
+        // R2-B1: from a second Store instance, the Trash move respects
+        // `begin_write` — it waits while another writer holds the
+        // library lock instead of writing the Trash/index over it.
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!("delu-sync-lock-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let bytes: &[u8] = b"# Plan\n\nMine.\n";
+        std::fs::write(dir.join("Plan.md"), bytes).expect("note");
+        {
+            let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
+            let _ = store.list();
+        }
+        let mut history = AppHistory::open(&dir);
+        history.before_remove("Plan.md", bytes).expect("snapshot");
+        std::fs::remove_file(dir.join("Plan.md")).expect("delete landed");
+        // The write lock lives under the test state root, which is
+        // per-thread in tests: the worker adopts this thread's root
+        // so both writers contend for the same lock file (in the app
+        // the data dir is one per machine).
+        let state_root = delu_doc::app_dirs::data_dir();
+        let guard = delu_doc::store::library_write_lock(&dir).expect("hold the write lock");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            delu_doc::app_dirs::set_test_root(state_root);
+            let _ = tx.send(history.trash_sync_deleted_path("Plan.md"));
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_millis(400)).is_err(),
+            "blocked while the library write lock is held"
+        );
+        drop(guard);
+        let result = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("completes once the lock is released");
+        assert!(result.expect("trash after lock"));
+        let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
+        assert_eq!(store.list_trash().len(), 1, "the note reached the Trash");
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

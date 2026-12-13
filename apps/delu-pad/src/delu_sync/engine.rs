@@ -344,6 +344,89 @@ mod tests {
         }
     }
 
+    /// R2-B1 end to end: a rename, then a move, on the other device
+    /// must not trash the note or its History on this device — the
+    /// note stays live at its new path with its History attached.
+    #[test]
+    fn a_rename_and_a_move_on_the_other_device_keep_history_and_skip_the_trash() {
+        let remote = temp("remote5");
+        git2::Repository::init_bare(&remote).unwrap();
+        let (a, b) = (temp("a5"), temp("b5"));
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nOne.\n").unwrap();
+        let ta = target(&a, "laptop", &remote);
+        let tb = target(&b, "phone", &remote);
+        let none = Credentials::none();
+        let now = 1_796_342_400;
+        sync_once(&ta, &none, now).unwrap();
+        sync_once(&tb, &none, now + 1).unwrap();
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        let _ = store_b.list();
+        let plan_id = store_b.ids_at("Plan.md").into_iter().next().unwrap();
+        drop(store_b);
+        let internal = b.join(delu_doc::store::INTERNAL);
+        // A renames the note (same bytes); the rename syncs to B.
+        std::fs::rename(a.join("Plan.md"), a.join("Renamed.md")).unwrap();
+        sync_once(&ta, &none, now + 2).unwrap();
+        sync_once(&tb, &none, now + 3).unwrap();
+        assert!(!b.join("Plan.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(b.join("Renamed.md")).unwrap(),
+            "# Plan\n\nOne.\n"
+        );
+        {
+            let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+            assert!(
+                store_b.list_trash().is_empty(),
+                "a rename is not a delete: {:?}",
+                store_b.list_trash()
+            );
+            assert!(
+                delu_doc::versions::list(&internal, &plan_id, true).is_empty(),
+                "History did not land in history-trash"
+            );
+            let _ = store_b.list();
+            let live_id = store_b
+                .ids_at("Renamed.md")
+                .into_iter()
+                .next()
+                .expect("the renamed note is live");
+            assert!(
+                !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
+                "History followed the rename (id {live_id})"
+            );
+        }
+        // A moves it into a folder; the move syncs to B the same way.
+        std::fs::create_dir_all(a.join("Sub")).unwrap();
+        std::fs::rename(a.join("Renamed.md"), a.join("Sub/Renamed.md")).unwrap();
+        sync_once(&ta, &none, now + 4).unwrap();
+        sync_once(&tb, &none, now + 5).unwrap();
+        assert!(!b.join("Renamed.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(b.join("Sub/Renamed.md")).unwrap(),
+            "# Plan\n\nOne.\n"
+        );
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        assert!(
+            store_b.list_trash().is_empty(),
+            "a move is not a delete: {:?}",
+            store_b.list_trash()
+        );
+        assert!(delu_doc::versions::list(&internal, &plan_id, true).is_empty());
+        let _ = store_b.list();
+        let live_id = store_b
+            .ids_at("Sub/Renamed.md")
+            .into_iter()
+            .next()
+            .expect("the moved note is live");
+        assert!(
+            !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
+            "History followed the move (id {live_id})"
+        );
+        for d in [remote, a, b] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     #[test]
     fn committing_twice_makes_one_commit() {
         let remote = temp("r2");
