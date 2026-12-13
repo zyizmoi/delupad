@@ -153,7 +153,7 @@ pub(crate) struct Card {
     pub(crate) fallacy: Option<String>,
     pub(crate) title: String,
     pub(crate) body: String,
-    /// For a doubtful anchor ("not sure where"): the heading it may belong under.
+    /// For a doubtful anchor ("not sure where"): the heading it currently sits under.
     pub(crate) hint: Option<String>,
     pub(crate) question: Option<String>,
     /// Earlier notes quoted by a contradiction.
