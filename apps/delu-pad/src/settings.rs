@@ -445,6 +445,17 @@ pub struct Preferences {
     /// Fetch `http(s)` images referenced by documents. Off by default: the one place a note's own
     /// content can make the app call a host (docs/architecture/network.md).
     pub remote_images: bool,
+    /// Check for updates automatically (update.rs, feature `updater`): off by default, and
+    /// the field is inert in builds without the feature (no row, no check). A new key: no
+    /// schema bump.
+    #[serde(default)]
+    pub check_for_updates: bool,
+    /// The last automatic or manual update check (Unix seconds; 0 never). Cadence only.
+    #[serde(default)]
+    pub last_update_check: u64,
+    /// The version the user skipped in the update offer; empty when none.
+    #[serde(default)]
+    pub skipped_update_version: String,
     /// Older builds' 快速新建笔记 switch. Read once: off clears that shortcut's key instead
     /// (`shortcuts::init`), and it is written back on; a cleared key is off now.
     pub quick_hotkey: bool,
@@ -605,6 +616,9 @@ impl Default for Preferences {
             theme: String::new(),
             feishu: true,
             remote_images: false,
+            check_for_updates: false,
+            last_update_check: 0,
+            skipped_update_version: String::new(),
             quick_hotkey: true,
             appearance: String::new(),
             seen_version: String::new(),
@@ -3343,6 +3357,46 @@ fn mb_text(bytes: u64) -> String {
     }
 }
 
+/// Stages verified AppImage bytes over the running AppImage's own path: write the
+/// `.new` sibling, make it executable, then rename over the live file (the running
+/// process keeps its open inode; the next launch is the new version). Linux only; every
+/// other platform's installer is its own (Sparkle on macOS, the browser on web).
+#[cfg(all(feature = "updater", target_os = "linux"))]
+fn stage_appimage(bytes: &[u8]) -> Result<(), String> {
+    let Some(appimage) = std::env::var_os("APPIMAGE") else {
+        return Err(
+            "This build cannot replace itself. Download the new version from the notes page."
+                .to_string(),
+        );
+    };
+    let path = std::path::PathBuf::from(appimage);
+    let Some(name) = path.file_name() else {
+        return Err("Could not stage the update (no file name).".to_string());
+    };
+    let staged = path.with_file_name(format!("{}.new", name.to_string_lossy()));
+    std::fs::write(&staged, bytes).map_err(|e| format!("Could not stage the update ({e})"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755));
+    }
+    std::fs::rename(&staged, &path).map_err(|e| format!("Could not stage the update ({e})"))
+}
+
+/// Non-Linux builds cannot stage an AppImage; the row says to download instead.
+#[cfg(all(
+    feature = "updater",
+    not(target_os = "linux"),
+    not(target_os = "macos"),
+    not(target_family = "wasm")
+))]
+fn stage_appimage(_bytes: &[u8]) -> Result<(), String> {
+    Err(
+        "This build cannot replace itself. Download the new version from the notes page."
+            .to_string(),
+    )
+}
+
 impl Workspace {
     /// Change preferences and refresh what depends on them.
     /// 正文字号's stepper moved to `pref`: the note and the sample redraw at once; the preferences and
@@ -3430,6 +3484,360 @@ impl Workspace {
             refresh_all(self, cx);
         }
         cx.notify();
+    }
+
+    /// The updater switch moved. On macOS Sparkle mirrors it (and background-checks at
+    /// once when it turns on); elsewhere turning it on checks at once. Turning it off
+    /// never fetches. Automatic checks otherwise run only from launch (see
+    /// `update_launched`), at most one a day.
+    #[cfg(feature = "updater")]
+    fn update_switch_changed(&mut self, on: bool, _cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        crate::update::set_automatic(on);
+        #[cfg(not(target_os = "macos"))]
+        if on {
+            self.update_run_check(false, _cx);
+        }
+    }
+
+    /// One launch, main windows only. On macOS this also starts Sparkle. The shared
+    /// daily gate decides: with the switch off (the default) nothing is sent.
+    #[cfg(feature = "updater")]
+    pub(crate) fn update_launched(&mut self, cx: &mut Context<Self>) {
+        use crate::update::feed;
+        #[cfg(target_os = "macos")]
+        crate::update::sparkle_start();
+        let p = prefs();
+        if feed::check_due(p.check_for_updates, p.last_update_check, unix_now()) {
+            self.update_run_check(false, cx);
+        }
+    }
+
+    /// "Check now": a manual check always bypasses the cadence, never the platform
+    /// stand-downs (Flatpak, web, unconfigured), which explain instead of fetching.
+    #[cfg(feature = "updater")]
+    fn update_check_now(&mut self, cx: &mut Context<Self>) {
+        self.update_run_check(true, cx);
+    }
+
+    #[cfg(feature = "updater")]
+    fn update_run_check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        use crate::update::feed::{self, UpdateState};
+        if feed::is_flatpak() {
+            feed::set_state(UpdateState::Unavailable(
+                tr(
+                    "更新来自你的软件中心（Flatpak）。",
+                    "Updates come from your software centre (Flatpak).",
+                )
+                .into(),
+            ));
+            cx.notify();
+            return;
+        }
+        if cfg!(target_family = "wasm") {
+            feed::set_state(UpdateState::Unavailable(
+                tr(
+                    "网页版会在本站发布新版本时更新——重新加载页面即可。",
+                    "The web build updates when this site serves a new version — reload the page.",
+                )
+                .into(),
+            ));
+            cx.notify();
+            return;
+        }
+        if !feed::configured() {
+            feed::set_state(UpdateState::Unavailable(
+                tr(
+                    "这个构建没有配置更新源。",
+                    "This build has no update feed configured.",
+                )
+                .into(),
+            ));
+            cx.notify();
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.set_pref(|p| p.last_update_check = unix_now(), cx);
+            if manual {
+                crate::update::check_now();
+            } else {
+                crate::update::check_in_background();
+            }
+            feed::set_state(UpdateState::Checking);
+            cx.notify();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Belt and braces behind `check_due`: an automatic check with the switch
+            // off sends nothing, whatever the caller.
+            if !manual && !prefs().check_for_updates {
+                feed::set_state(UpdateState::Idle);
+                return;
+            }
+            self.set_pref(|p| p.last_update_check = unix_now(), cx);
+            feed::set_state(UpdateState::Checking);
+            cx.notify();
+            let http = crate::delu_egress::models_http();
+            let skipped = prefs().skipped_update_version;
+            cx.spawn(async move |this, cx| {
+                let outcome = match feed::fetch_manifest(&*http).await {
+                    Ok(bytes) => feed::evaluate(
+                        &bytes,
+                        feed::pubkey_b64(),
+                        env!("CARGO_PKG_VERSION"),
+                        unix_now(),
+                        feed::platform_key(),
+                        (!skipped.is_empty()).then_some(skipped.as_str()),
+                        manual,
+                    )
+                    .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                };
+                let _ = this.update(cx, |_, cx| {
+                    let state = match outcome {
+                        Ok(feed::Outcome::UpToDate) => UpdateState::UpToDate,
+                        Ok(feed::Outcome::Available(m)) => UpdateState::Available(m),
+                        Ok(feed::Outcome::Skipped(v)) => UpdateState::Skipped(v),
+                        Ok(feed::Outcome::WithdrawnRunning(v)) => UpdateState::Withdrawn(v),
+                        Err(e) => UpdateState::Failed(e),
+                    };
+                    feed::set_state(state);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// The offer's "Update" (not macOS, not web): download the signed artifact, verify
+    /// it against the manifest, then stage it over the running AppImage atomically.
+    /// Any failure keeps the running version and says so in the row.
+    #[cfg(all(
+        feature = "updater",
+        not(target_os = "macos"),
+        not(target_family = "wasm")
+    ))]
+    fn update_apply(&mut self, cx: &mut Context<Self>) {
+        use crate::update::feed::{self, UpdateState};
+        let UpdateState::Available(manifest) = feed::state() else {
+            return;
+        };
+        feed::set_state(UpdateState::Checking);
+        cx.notify();
+        let http = crate::delu_egress::models_http();
+        cx.spawn(async move |this, cx| {
+            let staged: Result<String, String> =
+                match feed::fetch_artifact(&*http, &manifest.artifact.url).await {
+                    Ok(bytes) => {
+                        match feed::verify_artifact(&bytes, &manifest.artifact, feed::pubkey_b64())
+                        {
+                            Ok(()) => {
+                                let version = manifest.version.clone();
+                                cx.background_executor()
+                                    .spawn(async move { stage_appimage(&bytes).map(|()| version) })
+                                    .await
+                            }
+                            Err(e) => Err(e.to_string()),
+                        }
+                    }
+                    Err(e) => Err(e),
+                };
+            let _ = this.update(cx, |_, cx| {
+                feed::set_state(match staged {
+                    Ok(version) => UpdateState::ReadyToRestart(version),
+                    Err(e) => UpdateState::Failed(e),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Restart now" after an AppImage is staged: relaunch the replaced file, then quit
+    /// through the app's normal quit path (saves flush first). macOS never reaches this:
+    /// Sparkle's own driver owns install and restart there.
+    #[cfg(feature = "updater")]
+    fn update_restart(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if let Some(appimage) = std::env::var_os("APPIMAGE") {
+            let _ = std::process::Command::new(appimage).spawn();
+            cx.quit();
+            return;
+        }
+        crate::update::feed::set_state(crate::update::feed::UpdateState::Idle);
+        cx.notify();
+    }
+
+    /// The updater rows (feature `updater` in this build; shipped builds without the
+    /// feature have no row at all): the switch, Check now, and the one-line state —
+    /// including "ready, restart" — in plain words.
+    #[cfg(feature = "updater")]
+    fn update_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::update::feed::{self, UpdateState};
+        let title = tr("检查更新", "Check for updates");
+        if feed::is_flatpak() {
+            return vec![
+                row(
+                    title,
+                    desc(tr(
+                        "更新来自你的软件中心（Flatpak）。",
+                        "Updates come from your software centre (Flatpak).",
+                    )),
+                    div(),
+                )
+                .into_any_element(),
+            ];
+        }
+        if cfg!(target_family = "wasm") {
+            return vec![row(
+                title,
+                desc(tr(
+                    "网页版会在本站发布新版本时更新——重新加载页面即可。",
+                    "The web build updates when this site serves a new version — reload the page.",
+                )),
+                div(),
+            )
+            .into_any_element()];
+        }
+        if !feed::configured() {
+            return vec![
+                row(
+                    title,
+                    desc(tr(
+                        "这个构建没有配置更新源。",
+                        "Not available in this build.",
+                    )),
+                    div(),
+                )
+                .into_any_element(),
+            ];
+        }
+        let host = feed::host_label();
+        let about: SharedString = if host.is_empty() {
+            tr(
+                "每天一次。只发送一次获取更新源的请求，不发送任何标识或笔记内容。关闭时不检查。",
+                "Once a day. Sends only one request for the update feed — no identifier and no note text. Nothing is checked while off.",
+            )
+            .into()
+        } else {
+            format!(
+                "{} {host} {}",
+                tr("每天一次，从", "Once a day, from"),
+                tr(
+                    "。只发送一次获取更新源的请求，不发送任何标识或笔记内容。关闭时不检查。",
+                    ". Sends only one request for the update feed — no identifier and no note text. Nothing is checked while off.",
+                )
+            )
+            .into()
+        };
+        let p = prefs();
+        let mut rows = vec![
+            row(
+                title,
+                Some(about),
+                switch("pref-update-check", p.check_for_updates).on_click(cx.listener(
+                    |w, _, _, cx| {
+                        let on = !prefs().check_for_updates;
+                        w.set_pref(|pr| pr.check_for_updates = on, cx);
+                        w.update_switch_changed(on, cx);
+                    },
+                )),
+            )
+            .into_any_element(),
+            row(
+                tr("现在检查", "Check now"),
+                desc(tr("随时可以点。", "Any time.")),
+                button("pref-update-check-now", tr("检查", "Check"))
+                    .on_click(cx.listener(|w, _, _, cx| w.update_check_now(cx))),
+            )
+            .into_any_element(),
+        ];
+        let updates = tr("更新", "Updates");
+        match feed::state() {
+            UpdateState::Idle => {}
+            UpdateState::Checking => rows
+                .push(row(updates, desc(tr("正在检查…", "Checking…")), div()).into_any_element()),
+            UpdateState::UpToDate => rows.push(
+                row(
+                    updates,
+                    desc(tr("Delupad 已是最新版本。", "Delupad is up to date.")),
+                    div(),
+                )
+                .into_any_element(),
+            ),
+            UpdateState::Available(m) => {
+                let about: SharedString = if m.notes.is_empty() {
+                    tr("有新版本可用。", "A new version is available.").into()
+                } else {
+                    m.notes.clone().into()
+                };
+                #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
+                let control = button("pref-update-now", tr("更新", "Update"))
+                    .on_click(cx.listener(|w, _, _, cx| w.update_apply(cx)))
+                    .into_any_element();
+                // On macOS the offer is Sparkle's own dialog; on web there is no fetch.
+                #[cfg(any(target_os = "macos", target_family = "wasm"))]
+                let control = div().into_any_element();
+                rows.push(
+                    row(format!("Delupad {}", m.version), Some(about), control).into_any_element(),
+                );
+                let version = m.version.clone();
+                rows.push(
+                    row(
+                        tr("跳过这个版本", "Skip this version"),
+                        None,
+                        button("pref-update-skip", tr("跳过", "Skip")).on_click(cx.listener(
+                            move |w, _, _, cx| {
+                                w.set_pref(|pr| pr.skipped_update_version = version.clone(), cx);
+                                crate::update::feed::set_state(
+                                    crate::update::feed::UpdateState::Idle,
+                                );
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .into_any_element(),
+                );
+            }
+            UpdateState::ReadyToRestart(version) => rows.push(
+                row(
+                    format!("Delupad {version}"),
+                    desc(tr(
+                        "Delupad 已准备好。重启 Delupad 完成更新。",
+                        "Delupad is ready. Restart Delupad to finish updating.",
+                    )),
+                    button("pref-update-restart", tr("立即重启", "Restart now"))
+                        .on_click(cx.listener(|w, _, _, cx| w.update_restart(cx))),
+                )
+                .into_any_element(),
+            ),
+            UpdateState::Skipped(version) => rows.push(
+                row(
+                    format!("Delupad {version}"),
+                    desc(tr("你已跳过这个版本。", "You skipped this version.")),
+                    button("pref-update-unskip", tr("仍然检查", "Check anyway")).on_click(
+                        cx.listener(|w, _, _, cx| {
+                            w.set_pref(|pr| pr.skipped_update_version.clear(), cx);
+                            w.update_check_now(cx);
+                        }),
+                    ),
+                )
+                .into_any_element(),
+            ),
+            UpdateState::Withdrawn(version) => rows.push(
+                row(
+                    format!("Delupad {version}"),
+                    desc(tr("这个版本已被撤回。", "This version was withdrawn.")),
+                    div(),
+                )
+                .into_any_element(),
+            ),
+            UpdateState::Failed(msg) | UpdateState::Unavailable(msg) => {
+                rows.push(row(updates, Some(msg.into()), div()).into_any_element());
+            }
+        }
+        rows
     }
 
     pub(crate) fn reload_themes(&mut self, cx: &mut Context<Self>) {
@@ -3789,14 +4197,25 @@ impl Workspace {
                     .into_any_element(),
                     row(
                         tr("遥测与远程资源", "Telemetry and remote assets"),
-                        desc(tr(
-                            "没有。没有统计、崩溃报告、更新检查、远程字体或第三方资源。",
-                            "None. No analytics, crash reports, update check, remote fonts or third-party assets.",
-                        )),
+                        // With the updater feature on, the switch above is the one update
+                        // path; shipped builds (feature off) keep the plain "none" line.
+                        desc(if cfg!(feature = "updater") {
+                            tr(
+                                "没有。没有统计、崩溃报告、远程字体或第三方资源。更新检查就是下面的开关。",
+                                "None. No analytics, crash reports, remote fonts or third-party assets. Update checks are the switch below.",
+                            )
+                        } else {
+                            tr(
+                                "没有。没有统计、崩溃报告、更新检查、远程字体或第三方资源。",
+                                "None. No analytics, crash reports, update check, remote fonts or third-party assets.",
+                            )
+                        }),
                         div().into_any_element(),
                     )
                     .into_any_element(),
                 ];
+                #[cfg(feature = "updater")]
+                rows.extend(self.update_rows(cx));
                 if cfg!(target_family = "wasm") {
                     rows.push(
                         row(
