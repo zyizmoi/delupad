@@ -42,6 +42,23 @@ export async function claimLibraryLock() {
       .catch(() => resolve(true));
   });
 }
+
+// M3 hand-off: queue for the lock without ifAvailable. When the leader
+// tab goes away the callback runs: `canTake()` (the Rust side's answer,
+// false while this tab holds unsaved edits) decides — a tab that cannot
+// take it releases the lock to the next in line and stays read-only; a
+// clean tab reloads the page, which loads the leader's saved tree and
+// claims the lock as the new leader.
+export function queueLibraryLeadership(canTake) {
+  if (!navigator.locks) return;
+  navigator.locks
+    .request("delu-pad-library", { mode: "exclusive" }, async () => {
+      if (!canTake()) return;
+      location.reload();
+      await new Promise(() => {}); // until the reload lands
+    })
+    .catch(() => {});
+}
 export function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }

@@ -30,6 +30,8 @@ extern "C" {
     async fn request_persist() -> JsValue;
     #[wasm_bindgen(js_name = claimLibraryLock, catch)]
     async fn claim_library_lock() -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name = queueLibraryLeadership)]
+    fn queue_library_leadership(can_take: &js_sys::Function);
     async fn sleep(ms: f64);
     #[wasm_bindgen(js_name = installLifecycle)]
     fn install_lifecycle(cb: &js_sys::Function, unsaved: &js_sys::Function);
@@ -206,6 +208,48 @@ struct State {
     /// Each folder file's last-modified time (ms) as this tab last read or wrote it, by path
     /// under the root: a save writes over a file only while the folder still holds that version.
     disk_times: HashMap<String, f64>,
+}
+
+// The running workspace, for putting its editor read-only when this tab
+// loses the library lock (M3). Set once at web start, beside the sync
+// lifecycle's own registration.
+thread_local! {
+    static WORKSPACE: std::cell::RefCell<
+        Option<(gpui::WeakEntity<crate::app::Workspace>, gpui::AsyncApp)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Remembers the workspace for [`apply_tab_read_only`].
+pub(crate) fn note_workspace(weak: gpui::WeakEntity<crate::app::Workspace>, app: gpui::AsyncApp) {
+    WORKSPACE.with(|w| *w.borrow_mut() = Some((weak, app)));
+}
+
+/// Whether this tab leads the saver (M3): the lock decision is in and won.
+/// Delu Sync rounds run only here, never in a follower tab.
+pub(crate) fn is_leader() -> bool {
+    state(|s| s.decided && s.leader)
+}
+
+/// Whether this tab lost the library lock and runs read-only (M3).
+pub(crate) fn tab_read_only() -> bool {
+    state(|s| s.decided && !s.leader)
+}
+
+/// Whether this tab may take over when the leader goes away (M3): a clean
+/// buffer only. Dirty edits are the person's to copy first; the hand-off
+/// notice says so and the lock passes to the next tab in line.
+fn tab_can_lead() -> bool {
+    !vfs::has_changes() && state(|s| s.held.is_empty())
+}
+
+/// Puts the registered workspace's open editor read-only (M3 follower).
+fn apply_tab_read_only() {
+    WORKSPACE.with(|w| {
+        if let Some((weak, app)) = w.borrow().as_ref() {
+            let mut app = app.clone();
+            let _ = weak.update(&mut app, |ws, cx| ws.apply_tab_read_only(cx));
+        }
+    });
 }
 
 thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); static STARTED: Cell<bool> = const { Cell::new(false) }; }
@@ -622,6 +666,21 @@ pub(crate) fn start() {
             notice(
                 "This library is open in another tab. This tab is read-only: edits here are not saved.",
             );
+            // Truly read-only here, and queued to lead (by reload) when
+            // the leader tab goes away and this tab is clean.
+            apply_tab_read_only();
+            let can_take = Closure::<dyn FnMut() -> bool>::new(|| {
+                if tab_can_lead() {
+                    true
+                } else {
+                    notice(
+                        "The other tab closed. This tab has unsaved edits that were never saved: copy them now, then reload this tab to take over.",
+                    );
+                    false
+                }
+            });
+            queue_library_leadership(can_take.as_ref().unchecked_ref());
+            can_take.forget();
         }
     });
     let cb = Closure::<dyn FnMut()>::new(|| wasm_bindgen_futures::spawn_local(flush()));
