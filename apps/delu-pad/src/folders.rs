@@ -670,6 +670,10 @@ impl Workspace {
             link("top".into(), self.folder_name(&root), self.top_crumb(&root)).into_any_element();
         // A top-level folder's own page is the top-level folder: its name is the page's title, not a crumb before it.
         let own = crate::shared_store::top_of_row(&id).is_some();
+        // In a tight header the top-level folder's own crumb folds away with the middle:
+        // it is the secondary part, and left unsqueezed it starved this folder's name to
+        // nothing at phone widths (QA 45/46: "Umbr" and no folder). The "…" still opens it.
+        let mut shown = !own && !fold;
         let mut crumbs = div()
             .min_w_0()
             .overflow_hidden()
@@ -677,21 +681,29 @@ impl Workspace {
             .items_center()
             .text_size(px(crate::ui::crumb_size()))
             .line_height(px(20.))
-            .when(!own, |d| d.child(first));
+            .when(shown, |d| d.child(first));
         for (i, e) in path.iter().enumerate() {
             if folds && i >= from && i < to {
                 if let Some(m) = more.take() {
-                    crumbs = crumbs.child(sep()).child(m);
+                    if shown {
+                        crumbs = crumbs.child(sep());
+                    }
+                    crumbs = crumbs.child(m);
+                    shown = true;
                 }
                 continue;
             }
-            crumbs = crumbs.child(sep()).child(link(
+            if shown {
+                crumbs = crumbs.child(sep());
+            }
+            crumbs = crumbs.child(link(
                 e.id.clone(),
                 display_title(&e.title),
                 Some(e.id.clone()),
             ));
+            shown = true;
         }
-        crumbs.when(!own, |d| d.child(sep())).child(
+        crumbs.when(shown, |d| d.child(sep())).child(
             div()
                 .min_w_0()
                 .px(px(4.))

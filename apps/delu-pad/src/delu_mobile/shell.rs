@@ -1268,6 +1268,7 @@ impl Workspace {
         lib_name: &str,
         files: usize,
         safe_bottom: f32,
+        show_name: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
@@ -1295,20 +1296,22 @@ impl Workspace {
                     .font_family(crate::theme::MONO_FONT)
                     .text_size(px(11.5))
                     .text_color(ink3)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(40.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .debug_selector(|| "lib-foot-name".into())
-                            .child(if lib_name.is_empty() {
-                                "notes".to_string()
-                            } else {
-                                lib_name.to_owned()
-                            }),
-                    )
+                    .when(show_name, |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w(px(40.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .debug_selector(|| "lib-foot-name".into())
+                                .child(if lib_name.is_empty() {
+                                    "notes".to_string()
+                                } else {
+                                    lib_name.to_owned()
+                                }),
+                        )
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -1411,13 +1414,22 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(10.))
+                        .min_w_0()
                         .child(crate::delu_face::face(28., window))
-                        .child(lib_name.clone())
-                        .child(icon("dl-chev-d", 18., ink3)),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(lib_name.clone()),
+                        )
+                        .when(super::env(cx).size.0 >= 360., |d| {
+                            d.child(icon("dl-chev-d", 18., ink3))
+                        }),
                     cx,
                 ),
             )
-            .child(div().ml_auto().child(self.voice_mic_button(true, cx)))
             .child(
                 div()
                     .id("lib-settings")
@@ -1455,7 +1467,7 @@ impl Workspace {
                 cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             });
-        let footer = self.phone_library_footer(&lib_name, files, safe.bottom, cx);
+        let footer = self.phone_library_footer(&lib_name, files, safe.bottom, true, cx);
         let _ = window;
         div()
             .size_full()
@@ -1555,7 +1567,7 @@ impl Workspace {
                                 .text_ellipsis()
                                 .child(lib_name.clone()),
                         )
-                        .child(icon("dl-chev-d", 16., ink3)),
+                        .when(width >= 340., |d| d.child(icon("dl-chev-d", 16., ink3))),
                     cx,
                 ),
             )
@@ -1620,7 +1632,7 @@ impl Workspace {
                 }),
             );
         let foot = if compact {
-            self.phone_library_footer(&lib_name, files, env.safe.bottom, cx)
+            self.phone_library_footer(&lib_name, files, env.safe.bottom, width >= 340., cx)
         } else {
             div()
                 .flex_none()
