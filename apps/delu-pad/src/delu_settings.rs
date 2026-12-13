@@ -645,6 +645,8 @@ pub struct ReaderPrefs {
     pub model: String,
     /// When it reads.
     pub cadence: Cadence,
+    /// Also check when I save (explicit saves only; autosaves do not count). Default off.
+    pub on_save_check: bool,
     /// On battery, read only on request.
     pub battery_on_ask: bool,
     /// Notes per read, 1 to [`MAX_NOTES`].
@@ -681,6 +683,7 @@ impl Default for ReaderPrefs {
             provider: Provider::Mock,
             model: String::new(),
             cadence: Cadence::Paragraph,
+            on_save_check: false,
             battery_on_ask: true,
             max_notes: 3,
             kinds: [true; 5],
@@ -747,6 +750,7 @@ impl ReaderPrefs {
             max_per_run: usize::from(self.max_notes),
             on_battery_manual_only: self.battery_on_ask,
             enabled_kinds,
+            on_save: self.on_save_check,
             ..delu_ai::ReaderSettings::default()
         }
     }
@@ -3266,6 +3270,23 @@ impl Workspace {
             .child(label("When Delu reads"))
             .child(seg)
             .child(hint)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_h(px(if t { 48. } else { 30. }))
+                    .text_size(px(if t { 15. } else { 13. }))
+                    .child("Also check when I save")
+                    .child(
+                        switch("reader-on-save", prefs.on_save_check)
+                            .debug_selector(|| "reader-on-save".into())
+                            .ml_auto()
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.set_pref(|p| p.reader.on_save_check = !p.reader.on_save_check, cx)
+                            })),
+                    ),
+            )
             .children(sync_el)
             .into_any_element()
     }

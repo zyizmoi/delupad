@@ -573,6 +573,18 @@ impl Bridge {
         Ok(self.session.filed(&self.ws, &vp, &refs, now_ms(), env)?)
     }
 
+    /// The note was explicitly saved and "Also check when I save" may read it now (F10):
+    /// every dirty block, under the automatic gates. `None` when the setting is off, a
+    /// gate holds it, or nothing changed enough.
+    pub(crate) fn saved(
+        &mut self,
+        path: &str,
+        env: EnvState,
+    ) -> Result<Option<PendingRun>, BridgeError> {
+        let vp = Self::path(path)?;
+        Ok(self.session.on_save(&self.ws, &vp, now_ms(), env)?)
+    }
+
     /// Runs that should start at `now`: settled paragraphs, when every gate is open.
     pub(crate) fn tick_at(&mut self, now: u64, env: EnvState) -> Vec<PendingRun> {
         self.session.tick(&self.ws, now, env)

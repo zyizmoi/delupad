@@ -1302,6 +1302,52 @@ impl Workspace {
         self.reader_check_me_from(0, cx)
     }
 
+    /// An explicit save landed (`Workspace::flush`): when "Also check when I save" is on,
+    /// read the note's dirty blocks now (F10). Autosaves never reach here. The automatic
+    /// holds (daily limit, no provider ready) stay calm, as in `reader_evaluate`; a
+    /// consent hold opens the sheet instead of sending.
+    pub(crate) fn reader_after_save(&mut self, cx: &mut Context<Self>) {
+        if self.preview.is_some()
+            || self.view != crate::app::View::Doc
+            || self.reader.path.is_none()
+            || self.reader.bridge.is_none()
+            || self.reader.read_only
+            || self.reader.refusal.is_some()
+            || !self
+                .reader
+                .spend
+                .borrow()
+                .allows_auto(super::clock::now_ms())
+        {
+            return;
+        }
+        if let Some(id) = self.current.as_deref()
+            && self.refused.iter().any(|f| f.id == id)
+        {
+            return;
+        }
+        self.reader_sync_client(cx);
+        if self.reader.consent_held {
+            if crate::delu_consent::auto_allowed(cx, cx.entity_id()) {
+                crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx);
+            }
+            return;
+        }
+        self.reader_sync_now(cx);
+        let Some(path) = self.reader.path.clone() else {
+            return;
+        };
+        let env = self.reader_sense().env_state();
+        let run = self
+            .reader
+            .bridge
+            .as_mut()
+            .and_then(|b| b.saved(&path, env).ok().flatten());
+        if let Some(run) = run {
+            self.reader_start(run, cx);
+        }
+    }
+
     /// The same, with how many times this intent has already been resumed: a person's own press
     /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
     fn reader_check_me_from(&mut self, resumes: u8, cx: &mut Context<Self>) {
