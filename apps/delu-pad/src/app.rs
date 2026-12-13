@@ -793,6 +793,10 @@ pub struct Workspace {
     /// once their own windows are up, and shows only for what belongs in it (`open_paths`).
     pub(crate) for_files: bool,
     pub folder_current: Option<String>,
+    /// Landing on an empty folder focuses its "New note" button (folders.rs
+    /// `focus_empty_new`); creating a folder itself suppresses that once, because its
+    /// rename field owns the keys instead.
+    pub(crate) empty_focus_suppressed: bool,
     /// The 新建 menu open: the folder it creates in, where it hangs, and the "+" it hangs from (its
     /// key), which shows open by that key rather than by matching where it now sits.
     pub create_menu: Option<(Option<String>, Point<Pixels>, SharedString)>,
@@ -1459,6 +1463,7 @@ impl Workspace {
             for_files: false,
             sidebar_drag: false,
             folder_current: None,
+            empty_focus_suppressed: false,
             create_menu: None,
             create_nav: Default::default(),
             crumb_menu: None,
@@ -1606,6 +1611,7 @@ impl Workspace {
     fn open_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if crate::settings::prefs().start_folder || cfg!(target_family = "wasm") {
             self.view = View::Default;
+            self.focus_empty_default(window, cx);
             return;
         }
         // Nothing read yet (a first launch, the guides all at `opened == 0`): the default folder's
@@ -1640,7 +1646,22 @@ impl Workspace {
                 self.reveal_in_tree(&id);
                 self.try_open_at(&id, true, window, cx);
             }
-            None => self.view = View::Default,
+            None => {
+                self.view = View::Default;
+                self.focus_empty_default(window, cx);
+            }
+        }
+    }
+
+    /// The default page holds an empty folder (or an empty library): land with its
+    /// "New note" button focused (docs/spec/specs/empty-states.md §4–§5).
+    fn focus_empty_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let empty = match self.default_folder() {
+            Some(row) => self.level_entries(Some(&row)).is_empty(),
+            None => true,
+        };
+        if empty {
+            self.focus_empty_new(window, cx);
         }
     }
 
