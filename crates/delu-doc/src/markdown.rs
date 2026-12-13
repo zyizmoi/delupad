@@ -386,19 +386,7 @@ impl Writer<'_> {
         let mut prev_list = false;
         let mut prev: Option<&BlockKind> = None;
         let mut seq = 0u32;
-        // A grid is what its columns hold, one after another, as it reads back: with the blocks around it.
-        fn flat<'a>(bs: &'a [Block], out: &mut Vec<&'a Block>) {
-            for b in bs {
-                if b.kind == BlockKind::Grid {
-                    b.children.iter().for_each(|c| flat(&c.children, out))
-                } else {
-                    out.push(b)
-                }
-            }
-        }
-        let mut blocks = vec![];
-        flat(bs, &mut blocks);
-        for b in blocks {
+        for b in bs {
             let list = b.kind.is_list();
             // Different kinds of list are separate lists.
             // An item numbered on its own starts a new list (read back, a tight one would continue the last).
@@ -721,7 +709,20 @@ impl Writer<'_> {
                 None => String::new(),
             },
             BlockKind::Table(t) => table(t, self.opts.file, &mut |k| self.object_link(k)),
-            BlockKind::Grid | BlockKind::Column { .. } => self.blocks(&b.children),
+            // BRIEF §4.1: `> [!columns]` holding `> > [!column]` per column; ratios have no file form.
+            BlockKind::Grid => {
+                let mut cols: Vec<String> = Vec::with_capacity(b.children.len());
+                for c in &b.children {
+                    let body = self.blocks(&c.children);
+                    cols.push(if body.is_empty() || body.trim() == BLANK {
+                        "> [!column]".to_string()
+                    } else {
+                        format!("> [!column]\n{}", indent(&body, "> "))
+                    });
+                }
+                indent(&format!("[!columns]\n{}", cols.join("\n\n")), "> ")
+            }
+            BlockKind::Column { .. } => self.blocks(&b.children),
             // An add-on block: Markdown has nothing for it.
             BlockKind::Countdown(_) => String::new(),
             BlockKind::File(f) => self
@@ -4076,6 +4077,66 @@ mod tests {
     }
 
     #[test]
+    fn columns_and_toggle_round_trip_in_markdown() {
+        // BRIEF §4.1 on disk: `> [!columns]` holding `> > [!column]`, and a toggle as a
+        // folded callout (`> [!note]-`).
+        let src = "> [!columns]\n> > [!column]\n> > Left\n>\n> > [!column]\n> > Right\n\n> [!note]- Folded\n> Hidden\n";
+        let doc = parse_file(src, "t", None);
+        assert!(
+            matches!(doc.blocks[0].kind, BlockKind::Grid),
+            "{:?}",
+            doc.blocks[0].kind
+        );
+        let cols = &doc.blocks[0].children;
+        assert_eq!(cols.len(), 2);
+        assert_eq!(cols[0].children[0].text.text, "Left");
+        assert_eq!(cols[1].children[0].text.text, "Right");
+        assert!(
+            matches!(&doc.blocks[1].kind, BlockKind::Callout { md: Some(m), .. } if m == "note-"),
+            "{:?}",
+            doc.blocks[1].kind
+        );
+        assert_eq!(write_file(&doc, "", None), src);
+        let twice = write_file(
+            &parse_file(&write_file(&doc, "", None), "t", None),
+            "",
+            None,
+        );
+        assert_eq!(twice, src);
+        // A grid built by the editor (even ratios) writes the same form.
+        let grid = Block::new(BlockKind::Grid, RichText::default()).with_children(vec![
+            Block::new(BlockKind::Column { ratio: 0.5 }, RichText::default())
+                .with_children(vec![Block::text("A")]),
+            Block::new(BlockKind::Column { ratio: 0.5 }, RichText::default())
+                .with_children(vec![Block::text("B")]),
+        ]);
+        let doc = Document {
+            blocks: vec![grid],
+            ..parse_file("", "t", None)
+        };
+        assert_eq!(
+            write_file(&doc, "", None),
+            "> [!columns]\n> > [!column]\n> > A\n>\n> > [!column]\n> > B\n"
+        );
+    }
+
+    #[test]
+    fn block_ids_round_trip_and_stay_out_of_the_text() {
+        // A trailing `^id` on a paragraph, and its own-line form after a quote (BRIEF §4.1).
+        let src = "A claim. ^c1\n\n> quoted\n\n^q7\n\nPlain.\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(doc.blocks[0].md_id.as_deref(), Some("c1"));
+        assert_eq!(doc.blocks[0].text.text, "A claim.");
+        assert_eq!(doc.blocks[1].md_id.as_deref(), Some("q7"));
+        assert_eq!(doc.blocks.len(), 3);
+        // Written back byte for byte, and spliced untouched.
+        assert_eq!(write_file(&doc, "", None), src);
+        assert_eq!(preserved(src, |_| {}), src);
+        // Minted only when set (a block link picked it): the writer adds it, nothing else does.
+        let mut doc = parse_file("A claim.\n\nPlain.\n", "t", None);
+        assert_eq!(doc.blocks.iter().filter(|b| b.md_id.is_some()).count(), 0);
+        doc.blocks[1].md_id = Some("p9".into());
+        assert_eq!(write_file(&doc, "", None), "A claim.\n\nPlain. ^p9\n");
         // A trailing `^id` on a callout's title line is the title block's: written back there.
         let src = "> [!note]- Folded ^c9\n> Hidden\n";
         let doc = parse_file(src, "t", None);
@@ -4088,6 +4149,9 @@ mod tests {
         assert_eq!(find_md_id(&doc, "#^C1"), Some(doc.blocks[0].id));
         assert_eq!(find_md_id(&doc, "#^nope"), None);
         assert_eq!(find_md_id(&doc, "#^"), None);
+    }
+
+    #[test]
     fn inline_equations_are_not_escaped() {
         let text = "a $X_t + \\alpha*b*$ z\n";
         let mut out = text.to_string();
@@ -5513,12 +5577,16 @@ mod tests {
     }
 
     /// Found by the format fuzzer: a grid was written apart from the blocks around it, list items
-    /// in it and next to it as separate lists, which read back (the grid gone) as one.
+    /// in it and next to it as separate lists, which read back (the grid gone) as one. It is
+    /// written as the columns callout (BRIEF §4.1) instead, kept whole between its neighbours.
     #[test]
     fn a_grid_is_written_with_the_blocks_around_it() {
         let doc = crate::docxml::parse("<title></title><checkbox done=\"false\">a</checkbox><grid><column width-ratio=\"0.5\"><checkbox done=\"true\">b</checkbox></column><column width-ratio=\"0.5\"><ol><li>c</li></ol></column></grid><ol><li>d</li></ol>").unwrap();
         let md = write_file(&doc, "", None);
-        assert_eq!(md, "- [ ] a\n- [x] b\n\n1. c\n2. d\n");
+        assert_eq!(
+            md,
+            "- [ ] a\n\n> [!columns]\n> > [!column]\n> > - [x] b\n>\n> > [!column]\n> > 1. c\n\n1. d\n"
+        );
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 

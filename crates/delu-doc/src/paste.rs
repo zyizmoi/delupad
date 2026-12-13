@@ -1845,6 +1845,7 @@ fn md_callout(lines: &[&str], off: Off, depth: usize) -> Option<Block> {
         None,
         depth + 1,
     );
+    let titled = title.is_some();
     if let Some(t) = title {
         let mut t = md_inline(&t);
         let n = t.len();
@@ -1853,6 +1854,40 @@ fn md_callout(lines: &[&str], off: Off, depth: usize) -> Option<Block> {
     }
     if kids.is_empty() {
         kids.push(Block::text(""));
+    }
+    // `> [!columns]` holding only `> > [!column]` callouts is a grid (BRIEF §4.1), written back
+    // by the Markdown writer in the same form; ratios are even, as the file cannot hold them.
+    if !titled
+        && md
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("columns"))
+        && !kids.is_empty()
+    {
+        let mut columns: Vec<Block> = Vec::with_capacity(kids.len());
+        let mut grid = true;
+        for k in &kids {
+            match &k.kind {
+                BlockKind::Callout { md: Some(m), .. } if m.eq_ignore_ascii_case("column") => {
+                    columns.push(
+                        Block::new(BlockKind::Column { ratio: 0. }, RichText::default())
+                            .with_children(k.children.clone()),
+                    );
+                }
+                _ => {
+                    grid = false;
+                    break;
+                }
+            }
+        }
+        if grid {
+            let ratio = 1.0 / columns.len() as f32;
+            for c in &mut columns {
+                if let BlockKind::Column { ratio: r } = &mut c.kind {
+                    *r = ratio;
+                }
+            }
+            return Some(Block::new(BlockKind::Grid, RichText::default()).with_children(columns));
+        }
     }
     let kind = BlockKind::Callout {
         emoji,
