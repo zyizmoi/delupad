@@ -110,5 +110,40 @@ fn main() {
             "{n:>6} notes  resident at the end             {:>8.1} MB\n",
             rss_mb()
         );
+        // Idea re-anchoring for one edited 5 KB note (graph-idea-nodes slice 2): target < 1 ms.
+        {
+            use delu_graph::{extract_ideas, finish_drafts, idea_ref, match_idea_ids};
+            let base = "The bill arrives monthly and it arrives whether the car moved or not at all today. ".repeat(18);
+            let edited = base.replace("moved", "travelled");
+            let doc = delu_md::parse(&base);
+            let mut old_drafts = extract_ideas(&base, &doc);
+            finish_drafts(&base, &mut old_drafts);
+            let note_key = v.notes[0].key.clone();
+            let old_refs: Vec<_> = old_drafts
+                .iter()
+                .map(|d| {
+                    idea_ref(
+                        &note_key,
+                        delu_graph::IdeaId::derive(&note_key, d.hash, d.occurrence),
+                        d,
+                        &base,
+                        "",
+                    )
+                })
+                .collect();
+            let doc2 = delu_md::parse(&edited);
+            let mut new_drafts = extract_ideas(&edited, &doc2);
+            finish_drafts(&edited, &mut new_drafts);
+            let t = Instant::now();
+            let (_ids, report) = match_idea_ids(&note_key, &old_refs, &edited, &new_drafts);
+            println!(
+                "{n:>6} notes  idea match, one 5 KB edit        {:>7.3} ms  (kept {}, split {}, merged {}, detached {})",
+                ms(t),
+                report.kept,
+                report.split,
+                report.merged,
+                report.detached
+            );
+        }
     }
 }

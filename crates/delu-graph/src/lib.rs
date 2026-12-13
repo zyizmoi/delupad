@@ -87,11 +87,12 @@ pub use excerpt::{EXCERPT_CHARS, excerpt};
 pub(crate) use extract::extract_find;
 pub use extract::{
     ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
-    content_hash, ingest,
+    content_hash, ingest, ingest_with_previous,
 };
 pub use graph::GraphData;
 pub use ideas::{
-    IdeaDraft, extract_ideas, finish_drafts, idea_label, plain_text, text_hash, u32_range,
+    IdeaDraft, IdeaMatchReport, extract_ideas, finish_drafts, idea_label, idea_ref, match_idea_ids,
+    plain_text, text_hash, u32_range,
 };
 pub use ids::{AreaId, EdgeId, IdeaId, MAX_REASON_CHARS, NodeId, NoteKey, Reason, Weight};
 pub use label::{c_tf_idf, hub_note, hub_of, shared_keywords, term_counts, words_grounded_in};

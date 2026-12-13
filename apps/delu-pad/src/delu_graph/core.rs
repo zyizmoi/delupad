@@ -158,6 +158,8 @@ pub(crate) struct GraphCore {
     keys: Vec<NoteKey>,
     resolver: StemResolver,
     embedded: HashMap<NoteKey, EmbeddedNote>,
+    /// Idea refs of the last build, beside `embedded`, for matching ids across edits.
+    idea_refs: HashMap<NoteKey, Vec<delu_graph::IdeaRef>>,
     cache_dirty: bool,
     undo: Option<Undo>,
     /// Edge changes since the areas were found (an update finds them again past a threshold).
@@ -190,6 +192,7 @@ impl GraphCore {
             keys: Vec::new(),
             resolver: StemResolver::new(std::iter::empty()),
             embedded: HashMap::new(),
+            idea_refs: HashMap::new(),
             cache_dirty: false,
             undo: None,
             churn: 0,
@@ -370,6 +373,7 @@ impl GraphCore {
             annotations: annotations.0,
             annotation_keys: annotations.1,
             previous: std::mem::take(&mut self.embedded),
+            previous_ideas: std::mem::take(&mut self.idea_refs),
             now,
         }
     }
@@ -383,6 +387,7 @@ impl GraphCore {
             .into_iter()
             .map(|e| (e.key.clone(), e))
             .collect();
+        self.idea_refs = built.idea_refs;
         self.cache_dirty |= built.vectors_changed;
         self.engine = Some(built.engine);
         self.churn = 0;
@@ -467,6 +472,7 @@ impl GraphCore {
             embedder,
             decisions,
             annotation_notes: annotations.1.values().cloned().collect(),
+            previous_ideas: self.idea_refs.clone(),
             churn: self.churn,
             now,
         };
@@ -485,6 +491,7 @@ impl GraphCore {
                 let u = *u;
                 self.engine = Some(u.engine);
                 self.embedded = u.embedded;
+                self.idea_refs = u.idea_refs;
                 self.cache_dirty |= u.vectors_changed;
                 self.churn = u.churn;
                 self.apply_pending();

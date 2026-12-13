@@ -196,6 +196,56 @@ impl GraphData {
         })
     }
 
+    /// Replaces one note's idea nodes in place (an incremental update): existing slots are
+    /// reused in order, surplus slots become empty-range tombstones no view draws, and any
+    /// further ideas are appended. Returns the node ids of the new ideas, in order. Edges
+    /// touching replaced ideas are the caller's to drop before adding fresh ones.
+    pub fn replace_note_ideas(&mut self, note: NodeId, ideas: Vec<IdeaNode>) -> Vec<NodeId> {
+        let mut slots: Vec<usize> = Vec::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            if let NodeData::Idea(old) = &n.data
+                && old.note == note
+            {
+                slots.push(i);
+            }
+        }
+        let mut out = Vec::with_capacity(ideas.len());
+        for (k, idea) in ideas.into_iter().enumerate() {
+            if k < slots.len() {
+                let idx = slots[k];
+                if let Some(NodeData::Idea(old)) = self.nodes.get(idx).map(|n| &n.data) {
+                    self.ideas.remove(&old.id);
+                }
+                self.ideas.insert(
+                    idea.id.clone(),
+                    NodeId(u32::try_from(idx).unwrap_or(u32::MAX)),
+                );
+                if let Some(node) = self.nodes.get_mut(idx) {
+                    node.data = NodeData::Idea(idea);
+                    out.push(node.id);
+                }
+            } else {
+                out.push(self.add_idea(idea));
+            }
+        }
+        for &idx in slots.iter().skip(out.len()) {
+            if let Some(node) = self.nodes.get_mut(idx)
+                && let NodeData::Idea(old) = &node.data
+            {
+                self.ideas.remove(&old.id);
+                node.data = NodeData::Idea(IdeaNode {
+                    id: old.id.clone(),
+                    note,
+                    bytes: 0..0,
+                    hash: 0,
+                    heading_block: u32::MAX,
+                    list_item: false,
+                });
+            }
+        }
+        out
+    }
+
     /// Adds an edge unless one with the same id exists. Returns whether it was added.
     pub fn add_edge(&mut self, edge: Edge) -> bool {
         if self.by_id.contains_key(&edge.id) {

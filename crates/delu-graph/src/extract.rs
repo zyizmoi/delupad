@@ -508,6 +508,27 @@ pub fn ingest(
     now: i64,
     data: &mut GraphData,
 ) -> Vec<ParsedNote> {
+    ingest_with_previous(
+        notes,
+        resolver,
+        cfg,
+        now,
+        data,
+        &std::collections::HashMap::new(),
+    )
+}
+
+/// Like [`ingest`], but idea ids of a changed note are matched against the refs of its
+/// previous extraction (graph-idea-nodes 3.2), so an edit inside an idea keeps its id by
+/// anchor instead of minting a new one. Notes absent from `previous` derive ids fresh.
+pub fn ingest_with_previous(
+    notes: &[NoteSource],
+    resolver: &dyn LinkResolver,
+    cfg: &ExtractConfig,
+    now: i64,
+    data: &mut GraphData,
+    previous: &std::collections::HashMap<NoteKey, Vec<crate::IdeaRef>>,
+) -> Vec<ParsedNote> {
     let mut nodes = Vec::with_capacity(notes.len());
     for n in notes {
         let title = delu_md::title(&n.text, n.key.title_hint());
@@ -524,7 +545,8 @@ pub fn ingest(
     }
     let mut parsed = Vec::with_capacity(notes.len());
     for (n, node) in notes.iter().zip(nodes) {
-        parsed.push(read_note(n, node, resolver, cfg, now, data));
+        let prev = previous.get(&n.key).map_or(&[][..], Vec::as_slice);
+        parsed.push(read_note(n, node, resolver, cfg, now, prev, data));
     }
     parsed
 }
@@ -557,6 +579,7 @@ fn read_note(
     resolver: &dyn LinkResolver,
     cfg: &ExtractConfig,
     now: i64,
+    previous_ideas: &[crate::IdeaRef],
     data: &mut GraphData,
 ) -> ParsedNote {
     let text = n.text.as_str();
@@ -673,10 +696,18 @@ fn read_note(
     }
     let mut ideas = crate::extract_ideas(text, &doc);
     crate::finish_drafts(text, &mut ideas);
-    for d in &ideas {
+    let idea_ids: Vec<IdeaId> = if previous_ideas.is_empty() {
+        ideas
+            .iter()
+            .map(|d| IdeaId::derive(&n.key, d.hash, d.occurrence))
+            .collect()
+    } else {
+        crate::match_idea_ids(&n.key, previous_ideas, text, &ideas).0
+    };
+    for (d, id) in ideas.iter().zip(idea_ids) {
         if let Some(bytes) = crate::u32_range(&d.bytes) {
             data.add_idea(IdeaNode {
-                id: IdeaId::derive(&n.key, d.hash, d.occurrence),
+                id: id.clone(),
                 note: node,
                 bytes,
                 hash: d.hash,
