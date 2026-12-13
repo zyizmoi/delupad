@@ -1245,8 +1245,8 @@ impl Workspace {
         let search = crate::design::focus::control(search, 6., true, false, window, cx);
 
         // Today, Inbox and Pinned: fixed rows, as in the mockup's sidebar (sun, tray
-        // with its count, pin). Each opens its list page in the main pane; nothing
-        // expands in the sidebar, so Pinned and Graph below never move.
+        // with its count when it holds notes, pin). Each opens its list page in the
+        // main pane; nothing expands in the sidebar, so Pinned and Graph below never move.
         let inbox_n = self.sidebar_model.quick[Quick::Inbox.index()].len();
         let mut quick_rows = div()
             .flex_none()
@@ -1255,7 +1255,7 @@ impl Workspace {
             .gap(px(1.))
             .px(px(8.))
             .child(self.quick_row(Quick::Today, None, cx))
-            .child(self.quick_row(Quick::Inbox, Some(inbox_n), cx))
+            .child(self.quick_row(Quick::Inbox, (inbox_n > 0).then_some(inbox_n), cx))
             .child(self.quick_row(Quick::Pinned, None, cx));
 
         // Unfiled voice notes: a row under Pinned, hidden at 0 (spec §7.6)
