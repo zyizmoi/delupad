@@ -265,6 +265,62 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
+/// Origins the adapters answer CORS for by default (slice 6): the local
+/// development range the web build is served on (ports 8840–8860, both
+/// loopback names). The hosted web origin joins this list with the
+/// hosted-beta hostname decision (deploy doc section 11 Q4); operators
+/// add their own origins through `cors_origins` (the axum binary's
+/// `DELU_SYNC_CORS_ORIGINS`, the Worker's same-named var), appended to
+/// these defaults. CORS is not the authorisation boundary — every data
+/// call still needs a device signature — so this list only decides
+/// which browsers may run the protocol code at all.
+#[must_use]
+pub fn default_cors_origins() -> &'static [String] {
+    static ORIGINS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let mut origins = Vec::with_capacity(42);
+        for port in 8840..=8860_u16 {
+            origins.push(format!("http://localhost:{port}"));
+            origins.push(format!("http://127.0.0.1:{port}"));
+        }
+        origins
+    });
+    &ORIGINS
+}
+
+/// Parses an operator's comma-separated CORS origins (trimmed, empties
+/// dropped, no other validation: an origin that never matches a browser
+/// `Origin` simply never answers).
+#[must_use]
+pub fn parse_cors_origins(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+/// The origin to echo in `Access-Control-Allow-Origin`, when `origin`
+/// is on the allowlist. Exact match only: no wildcards, no suffix rules.
+#[must_use]
+pub fn cors_allowed_origin<'a>(origin: Option<&'a str>, allowlist: &[String]) -> Option<&'a str> {
+    let origin = origin?;
+    allowlist
+        .iter()
+        .find(|allowed| allowed.as_str() == origin)
+        .map(|_| origin)
+}
+
+/// The CORS response headers both adapters send for an allowed origin:
+/// the protocol's methods and `X-Delu-*` headers only, `Retry-After`
+/// exposed for the client's backoff, and no credentials (signed
+/// requests carry their own authority; cookies are never used).
+pub const CORS_ALLOW_METHODS: &str = "GET, POST, PUT, PATCH, DELETE";
+/// Request headers the protocol sends (see `cors_allowed_origin`).
+pub const CORS_ALLOW_HEADERS: &str = "X-Delu-Device, X-Delu-Timestamp, X-Delu-Nonce, X-Delu-Signature, X-Delu-Creation-Secret, Content-Type";
+/// Response headers the protocol reads across origins.
+pub const CORS_EXPOSE_HEADERS: &str = "Retry-After";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,5 +457,38 @@ mod tests {
         assert_eq!(source_key("::ffff:192.0.2.7"), "192.0.2.7");
         assert_eq!(source_key("::ffff:198.51.100.9"), "198.51.100.9");
         assert_eq!(source_key("unknown"), "unknown");
+    }
+
+    #[test]
+    fn cors_allowlist_is_exact_and_defaults_to_the_dev_range() {
+        let defaults = default_cors_origins();
+        assert_eq!(defaults.len(), 42);
+        assert_eq!(
+            cors_allowed_origin(Some("http://localhost:8840"), defaults),
+            Some("http://localhost:8840")
+        );
+        assert_eq!(
+            cors_allowed_origin(Some("http://127.0.0.1:8860"), defaults),
+            Some("http://127.0.0.1:8860")
+        );
+        assert_eq!(
+            cors_allowed_origin(Some("http://localhost:8861"), defaults),
+            None
+        );
+        assert_eq!(
+            cors_allowed_origin(Some("https://localhost:8840"), defaults),
+            None
+        );
+        assert_eq!(
+            cors_allowed_origin(Some("http://localhost:8840.evil.example"), defaults),
+            None
+        );
+        assert_eq!(cors_allowed_origin(None, defaults), None);
+        let custom = parse_cors_origins(" https://delu.example , ,http://localhost:9000 ");
+        assert_eq!(custom, ["https://delu.example", "http://localhost:9000"]);
+        assert_eq!(
+            cors_allowed_origin(Some("https://delu.example"), &custom),
+            Some("https://delu.example")
+        );
     }
 }

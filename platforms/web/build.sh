@@ -70,17 +70,23 @@ cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$repo/THIRD_PARTY.md" "$out/"
 sed "s|name=\"delu-version\" content=\"[^\"]*\"|name=\"delu-version\" content=\"$stamp\"|" "$out/index.html" > "$out/index.html.tmp" && mv "$out/index.html.tmp" "$out/index.html"
 cp "$here/icons/favicon.ico" "$out/favicon.ico"
 # CSP: hash every inline script of the page (they change with the file, so the hashes are computed here), and
-# let quick builds, never the release, reach the dev proxy. The release page names no localhost.
-dev_connect=""; if [ -n "$FAST" ]; then dev_connect="http://127.0.0.1:$proxy_port http://localhost:$proxy_port"; else cp "$here/_headers" "$out/_headers"; fi
-python3 - "$out/index.html" "$dev_connect" <<'PY'
+# let quick builds, never the release, reach the dev proxy and loopback (Delu Sync against a local server).
+# DELU_WEB_CONNECT_ORIGINS (space-separated http(s) origins) adds build-time connect-src entries, e.g. a
+# self-hosted Delu Sync server origin: the browser build can only reach origins this list names.
+dev_connect=""; if [ -n "$FAST" ]; then dev_connect="http://127.0.0.1:$proxy_port http://localhost:$proxy_port http://localhost:* http://127.0.0.1:*"; else cp "$here/_headers" "$out/_headers"; fi
+build_connect=${DELU_WEB_CONNECT_ORIGINS:-}
+python3 - "$out/index.html" "$dev_connect" "$build_connect" <<'PY'
 import base64, hashlib, re, sys
-path, dev = sys.argv[1], sys.argv[2]
+path, dev, extra = sys.argv[1], sys.argv[2], sys.argv[3]
+for token in extra.split():
+    if not re.fullmatch(r"https?://[A-Za-z0-9.-]+(:[0-9]+)?", token):
+        sys.exit(f"build.sh: DELU_WEB_CONNECT_ORIGINS token is not a plain origin: {token!r}")
 html = open(path, encoding="utf-8").read()
 hashes = [
     "'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode("utf-8")).digest()).decode() + "'"
     for m in re.finditer(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", html, re.S)
 ]
-html = html.replace("__SCRIPT_HASHES__", " ".join(hashes)).replace(" __DEV_CONNECT__", (" " + dev) if dev else "")
+html = html.replace("__SCRIPT_HASHES__", " ".join(hashes)).replace(" __DEV_CONNECT__", (" " + dev) if dev else "").replace(" __BUILD_CONNECT__", (" " + extra) if extra else "")
 open(path, "w", encoding="utf-8").write(html)
 PY
 # A content hash in the wasm URL (QA 56 E1): the dev server marks the page and the JS no-cache,

@@ -66,6 +66,27 @@ pub(crate) fn sync_http() -> HttpArc {
     lazy_http()
 }
 
+/// The web build's Delu Sync transport, behind the `Send + Sync` bound the
+/// shared client ports carry: a fieldless unit (stateless in the browser,
+/// where each send is a page `fetch`) in front of the same transport.
+#[cfg(target_family = "wasm")]
+struct FreshFetch;
+
+#[cfg(target_family = "wasm")]
+impl HttpClient for FreshFetch {
+    fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        Box::pin(async move {
+            let http = delu_llm::FetchHttp::new();
+            http.send(request).await
+        })
+    }
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn sync_http_web() -> Arc<dyn HttpClient + Send + Sync> {
+    Arc::new(FreshFetch)
+}
+
 /// A shared LLM client (the native one must cross threads for a run off the UI thread).
 #[cfg(not(target_family = "wasm"))]
 pub(crate) type Shared = SharedLlm<dyn LlmClient + Send + Sync>;

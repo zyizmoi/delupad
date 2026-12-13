@@ -1,15 +1,22 @@
 //! What sync draws: the status line, the conflict banner, the merge view and the Settings
 //! section. Colours are the design tokens (design/design-notes.md); parts are the design system's.
 
+#[cfg(not(target_family = "wasm"))]
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+#[cfg(not(target_family = "wasm"))]
+use super::EmbedPhase;
+#[cfg(not(target_family = "wasm"))]
 use super::model::Status;
+#[cfg(not(target_family = "wasm"))]
 use super::native::Secrets;
-use super::{EmbedPhase, prefs};
+use super::prefs;
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
-use crate::design::{Button, ButtonSize, Field, FieldSize};
+#[cfg(not(target_family = "wasm"))]
+use crate::design::{Button, ButtonSize};
+use crate::design::{Field, FieldSize};
 use crate::input::{TextField, TextFieldEvent};
 
 /// A URL's host, without user info or port. `None` when there is no scheme and host yet.
@@ -118,7 +125,7 @@ pub(crate) struct SyncUi {
 
 impl Global for SyncUi {}
 
-fn ensure_ui(cx: &mut Context<Workspace>) {
+pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     if cx.has_global::<SyncUi>() {
         return;
     }
@@ -172,6 +179,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             let _ = prefs::update(|p| p.device = t);
         }
     }));
+    #[cfg(not(target_family = "wasm"))]
     subs.push(
         cx.subscribe(&token, |w, f, ev: &TextFieldEvent, cx| match ev {
             TextFieldEvent::Submit => {
@@ -218,11 +226,25 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                     let prefs_now = prefs::get();
                     let host = super::dsync::host_of(&prefs_now.delu_server_origin())
                         .unwrap_or_else(|| "delu-sync.example.workers.dev".to_owned());
-                    w.sync
-                        .native
-                        .secrets
-                        .get_or_insert_with(Secrets::open)
-                        .set_creation_secret(&host, &t);
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        w.sync
+                            .native
+                            .secrets
+                            .get_or_insert_with(Secrets::open)
+                            .set_creation_secret(&host, &t);
+                    }
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let secrets = w.dsync_secrets_arc();
+                        let key = format!("delu-creation-secret:{host}");
+                        let value = t.clone();
+                        cx.spawn(async move |_, _| {
+                            let _ = secrets.set(&key, delu_ports::SecretValue::new(value)).await;
+                        })
+                        .detach();
+                    }
+                    w.sync.native.delu_creation_saved.insert(host);
                     w.show_toast("Creation secret saved for this server", cx);
                 }
                 f.update(cx, |f, cx| f.set_text("", cx));
@@ -321,6 +343,7 @@ impl Workspace {
     /// "Choose your SSH key": the system's open panel hands the app that one file (the sandbox
     /// allows nothing more); its text is checked and kept in the keychain for this remote's host.
     /// The text is never logged or shown, and the file is read once, at most 64 KiB of it.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_choose_ssh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let remote = prefs::get().remote;
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -383,6 +406,7 @@ impl Workspace {
             reason = "web-only: only the browser's shell shows the sync top bar"
         )
     )]
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_top_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = prefs::get();
         let n = self.sync_items().len();
@@ -431,6 +455,7 @@ impl Workspace {
     }
 
     /// The sync and earlier-note-search sections of Settings (Vault and files).
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         ensure_ui(cx);
         let ui = cx.global::<SyncUi>();
@@ -610,6 +635,7 @@ impl Workspace {
     }
 
     /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = prefs::get().meaning_search;
         let ink3 = delu::color(Token::Ink3);
