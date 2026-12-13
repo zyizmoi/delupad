@@ -464,26 +464,26 @@ mod tests {
         let defaults = default_cors_origins();
         assert_eq!(defaults.len(), 42);
         assert_eq!(
-            cors_allowed_origin(Some("http://localhost:8840"), &defaults),
+            cors_allowed_origin(Some("http://localhost:8840"), defaults),
             Some("http://localhost:8840")
         );
         assert_eq!(
-            cors_allowed_origin(Some("http://127.0.0.1:8860"), &defaults),
+            cors_allowed_origin(Some("http://127.0.0.1:8860"), defaults),
             Some("http://127.0.0.1:8860")
         );
         assert_eq!(
-            cors_allowed_origin(Some("http://localhost:8861"), &defaults),
+            cors_allowed_origin(Some("http://localhost:8861"), defaults),
             None
         );
         assert_eq!(
-            cors_allowed_origin(Some("https://localhost:8840"), &defaults),
+            cors_allowed_origin(Some("https://localhost:8840"), defaults),
             None
         );
         assert_eq!(
-            cors_allowed_origin(Some("http://localhost:8840.evil.example"), &defaults),
+            cors_allowed_origin(Some("http://localhost:8840.evil.example"), defaults),
             None
         );
-        assert_eq!(cors_allowed_origin(None, &defaults), None);
+        assert_eq!(cors_allowed_origin(None, defaults), None);
         let custom = parse_cors_origins(" https://delu.example , ,http://localhost:9000 ");
         assert_eq!(custom, ["https://delu.example", "http://localhost:9000"]);
         assert_eq!(
