@@ -149,6 +149,21 @@ pub(crate) struct Stroke {
     dash: Option<[f32; 2]>,
 }
 
+impl Stroke {
+    /// This stroke in another opacity (a sample preview fading its lines in).
+    pub(crate) fn faded(self, alpha: f32) -> Self {
+        Self {
+            color: self.color.opacity(alpha),
+            ..self
+        }
+    }
+
+    /// The stroke's colour, for painting the path it built.
+    pub(crate) fn color(&self) -> Hsla {
+        self.color
+    }
+}
+
 pub(crate) fn stroke_of(s: EdgeStyle, proposed: bool, count: u16) -> Stroke {
     let (color, width, dash) = match s {
         EdgeStyle::Link => (tok(Token::Rule2), 1., None),
