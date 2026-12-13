@@ -6209,6 +6209,7 @@ impl Store {
         true
     }
 
+
     /// The text `id`'s editor loaded (its save baseline), if one is held. The base
     /// of a three-way merge when a save refuses with [`ChangedOnDisk`] (H1).
     pub fn baseline_text(&self, id: &str) -> Option<String> {
@@ -9278,6 +9279,7 @@ mod tests {
         assert!(lib.0.join("Renamed.md").fs_exists());
         assert!(!old.fs_exists());
     }
+
 
     /// C04-06: a save replaces the note's file but keeps the mode the user gave it.
     #[cfg(unix)]

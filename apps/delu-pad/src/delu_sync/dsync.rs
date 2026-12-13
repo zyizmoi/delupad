@@ -1364,10 +1364,15 @@ pub(crate) async fn run_round(
     // removed, so the pass must not run at all — notes missing from
     // disk for other reasons are never trashed. Its failures are
     // logged, never turned into a round error.
+    let mut trashed: Vec<String> = Vec::new();
     if result.is_ok() {
         let now_ms = u64::try_from(ports.clock.now_ms()).unwrap_or(0);
         match history.finish_sync_removed(now_ms) {
             Ok(report) => {
+                // The outcome sentence counts true deletes the pass
+                // trashed, not every removed path (a rename's old path
+                // is not a deletion).
+                trashed = report.trashed.iter().map(|(_, path)| path.clone()).collect();
                 for (id, why) in &report.failed {
                     eprintln!("[delu-sync] sync-removed pass failed for {id}: {why}");
                 }
@@ -1376,7 +1381,10 @@ pub(crate) async fn run_round(
         }
     }
     history.fit_budget();
-    result
+    result.map(|mut r| {
+        r.remote_deletes = trashed;
+        r
+    })
 }
 
 /// H2 restore over the library at `root`: writes the base copies back over
@@ -2161,6 +2169,7 @@ mod tests {
             b"merged"
         );
     }
+
 
     /// H1: a purged vault's `vault_not_found` is a typed outcome, never the
     /// generic refusal (the substring check it replaces never matched).
