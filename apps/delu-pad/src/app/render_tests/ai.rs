@@ -113,42 +113,34 @@ fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
     });
 }
 
-/// F11: the Check me button names its scope: from the caret with a collapsed caret in
-/// the note, the selection while text is selected.
+/// B1: Check me reads the whole note even with a selection open, and its label never
+/// changes (the scoped reads are the palette's explicit commands). The essay gives
+/// the mock cards on more than one paragraph; a selection-scoped read stops at one.
 #[gpui::test]
-fn check_me_button_names_its_scope(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
+fn check_me_reads_the_whole_note_even_with_a_selection(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
     draw(cx, &ws, (1360., 900.));
-    let block_text = |w: &Workspace, cx: &gpui::App| {
-        let ed = w.editor.as_ref().expect("the note is open");
-        let b = ed.read(cx).core.doc.blocks[0].clone();
-        (b.id, b.text.text.len())
-    };
-    ws.update(cx, |w, cx| {
-        let (block, len) = block_text(w, cx);
-        let ed = w.editor.as_ref().expect("the note is open");
-        ed.update(cx, |e, _| {
-            e.core.sel = delu_doc::editor::core::Selection::caret(
-                delu_doc::editor::core::Pos::new(block, len / 2),
-            );
-        });
-        assert_eq!(
-            w.reader_check_label(cx),
-            "Check from here",
-            "a collapsed caret checks from the caret"
-        );
-        ed.update(cx, |e, _| {
-            e.core.sel = delu_doc::editor::core::Selection {
-                anchor: delu_doc::editor::core::Pos::new(block, 0),
-                head: delu_doc::editor::core::Pos::new(block, len / 2),
-            };
-        });
-        assert_eq!(
-            w.reader_check_label(cx),
-            "Check selection",
-            "a selection checks the selection"
-        );
-    });
+    select_words(&ws, cx, "folklore, copied from one city");
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        if ws.read_with(cx, |w, _| w.reader.cards.len() >= 2) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
+    assert!(
+        cards >= 2,
+        "the whole note was read, not only the selection: {cards} cards"
+    );
 }
 
 /// H1: "Also check when I save" fires on an explicit save (⌘S) only — never on the
