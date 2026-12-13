@@ -694,6 +694,7 @@ impl Workspace {
     /// The scene of the current build, made once per change.
     pub(crate) fn gx_scene(&mut self, cx: &mut Context<Self>) -> Option<Rc<Scene>> {
         if self.gx.scene.is_none() || self.gx.dirty {
+            self.graph.update(cx, |g, cx| g.retry_pending_layout(cx));
             let g = self.graph.read(cx);
             // engine busy (a big library updating in the background): keep the last drawn state
             let Some(data) = g.data() else {
