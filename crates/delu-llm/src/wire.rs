@@ -38,11 +38,14 @@ pub(crate) struct Rewrite {
     pub(crate) marks: Option<Marks>,
     /// OpenRouter: only route to upstreams that honour every parameter we send.
     pub(crate) require_parameters: bool,
+    /// Ollama only: the `num_ctx` to set in `options`, with `keep_alive` written beside it.
+    /// `None` on every other wire.
+    pub(crate) ollama_num_ctx: Option<u32>,
 }
 
 impl Rewrite {
     pub(crate) fn is_noop(&self) -> bool {
-        self.marks.is_none() && !self.require_parameters
+        self.marks.is_none() && !self.require_parameters && self.ollama_num_ctx.is_none()
     }
 
     /// The rewritten body, or `None` when the body is not a JSON object (it is then sent as is).
@@ -67,6 +70,17 @@ impl Rewrite {
                     root.insert("provider".into(), json!({ "require_parameters": true }));
                 }
             }
+        }
+        if let Some(num_ctx) = self.ollama_num_ctx {
+            match root.get_mut("options").and_then(Value::as_object_mut) {
+                Some(o) => {
+                    o.insert("num_ctx".into(), json!(num_ctx));
+                }
+                None => {
+                    root.insert("options".into(), json!({ "num_ctx": num_ctx }));
+                }
+            }
+            root.insert("keep_alive".into(), json!("5m"));
         }
         serde_json::to_vec(&v).ok().map(Bytes::from)
     }
@@ -196,6 +210,7 @@ mod tests {
         let r = Rewrite {
             marks: Some(marks(Layout::Messages)),
             require_parameters: false,
+            ollama_num_ctx: None,
         };
         let out = run(&r, &body);
         assert_eq!(count(&out), 2);
@@ -226,6 +241,7 @@ mod tests {
         let r = Rewrite {
             marks: Some(marks(Layout::Chat)),
             require_parameters: true,
+            ollama_num_ctx: None,
         };
         let out = run(&r, &body);
         assert_eq!(count(&out), 2, "{out}");
@@ -250,6 +266,7 @@ mod tests {
             &Rewrite {
                 marks: Some(m),
                 require_parameters: false,
+                ollama_num_ctx: None,
             },
             &body,
         );
@@ -263,6 +280,7 @@ mod tests {
             &Rewrite {
                 marks: None,
                 require_parameters: true,
+                ollama_num_ctx: None,
             },
             &body,
         );
@@ -277,6 +295,7 @@ mod tests {
         let r = Rewrite {
             marks: Some(marks(Layout::Messages)),
             require_parameters: false,
+            ollama_num_ctx: None,
         };
         assert!(r.apply(b"not json").is_none());
         assert!(r.apply(b"[1,2]").is_none());
@@ -297,6 +316,7 @@ mod tests {
             &Rewrite {
                 marks: Some(m),
                 require_parameters: false,
+                ollama_num_ctx: None,
             },
             &body,
         );
@@ -304,5 +324,26 @@ mod tests {
             out["messages"][0]["content"][0]["cache_control"]["ttl"],
             "1h"
         );
+    }
+
+    #[test]
+    fn ollama_gets_num_ctx_and_keep_alive_in_the_body() {
+        let r = Rewrite {
+            marks: None,
+            require_parameters: false,
+            ollama_num_ctx: Some(8192),
+        };
+        let body = json!({"model": "llama3.1:8b", "messages": [{"role": "user", "content": "hi"}]});
+        let out = run(&r, &body);
+        assert_eq!(out["options"], json!({ "num_ctx": 8192 }));
+        assert_eq!(out["keep_alive"], json!("5m"));
+        // An existing options object keeps its other settings.
+        let body = json!({"options": {"temperature": 0.2}, "messages": []});
+        let out = run(&r, &body);
+        assert_eq!(
+            out["options"],
+            json!({ "temperature": 0.2, "num_ctx": 8192 })
+        );
+        assert!(!r.is_noop());
     }
 }
