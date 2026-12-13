@@ -539,8 +539,26 @@ impl Writer<'_> {
         } else {
             text
         };
+        // Blocks that carry a trailing ` ^id` on their own line (paragraphs, headings, list
+        // items): the suffix goes on that line, before any nested children, so a minted id
+        // never splits a list. Other kinds get the own-line form after the block.
+        let trailing_id = matches!(
+            b.kind,
+            BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. }
+        );
+        let id_suffix = if trailing_id {
+            b.md_id
+                .as_ref()
+                .map_or_else(String::new, |id| format!(" ^{id}"))
+        } else {
+            String::new()
+        };
         let s = match &b.kind {
-            BlockKind::Text => nested(self, text),
+            BlockKind::Text => nested(self, format!("{text}{id_suffix}")),
             BlockKind::Heading { level, .. } => {
                 // `#`s at its end after a space (or alone) would be the heading's closing ones: escaped.
                 let mut text = text;
@@ -550,14 +568,17 @@ impl Writer<'_> {
                 }
                 nested(
                     self,
-                    format!("{} {text}", "#".repeat((*level).clamp(1, 6) as usize)),
+                    format!(
+                        "{} {text}{id_suffix}",
+                        "#".repeat((*level).clamp(1, 6) as usize)
+                    ),
                 )
             }
-            BlockKind::Bullet => nested(self, format!("- {text}")),
-            BlockKind::Ordered { .. } => nested(self, format!("{seq}. {text}")),
+            BlockKind::Bullet => nested(self, format!("- {text}{id_suffix}")),
+            BlockKind::Ordered { .. } => nested(self, format!("{seq}. {text}{id_suffix}")),
             BlockKind::Todo { done } => nested(
                 self,
-                format!("- [{}] {text}", if *done { "x" } else { " " }),
+                format!("- [{}] {text}{id_suffix}", if *done { "x" } else { " " }),
             ),
             BlockKind::Code { lang, .. } => {
                 // A label we know no language by (`dataview`) is written as it was read.
@@ -765,7 +786,12 @@ impl Writer<'_> {
             return s;
         }
         match &b.kind {
-            BlockKind::Text | BlockKind::Heading { .. } => format!("{s} ^{id}"),
+            // Already carried on the block's own line above.
+            BlockKind::Text
+            | BlockKind::Heading { .. }
+            | BlockKind::Bullet
+            | BlockKind::Ordered { .. }
+            | BlockKind::Todo { .. } => s,
             _ => format!("{s}\n\n^{id}"),
         }
     }
@@ -1946,7 +1972,14 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
     }
     fn lift(b: &mut Block, relaxed: bool) {
         if b.md_id.is_none()
-            && matches!(b.kind, BlockKind::Text | BlockKind::Heading { .. })
+            && matches!(
+                b.kind,
+                BlockKind::Text
+                    | BlockKind::Heading { .. }
+                    | BlockKind::Bullet
+                    | BlockKind::Ordered { .. }
+                    | BlockKind::Todo { .. }
+            )
             && let Some((at, id)) = trailing_id(&b.text.text)
             // (what remains must still be words: a bare `&nbsp;` is the empty paragraph's
             // written form, and the writer escapes it once it stands alone)
@@ -1995,11 +2028,15 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
                 && blocks[i].children.is_empty()
                 && blocks[i - 1].md_id.is_none()
                 // (only after a block the writer gives the own-line form to: after a
-                // paragraph or heading it would write the trailing form instead and
-                // rewrite an untouched file, so there the line stays visible words)
+                // paragraph, heading or list item it would write the trailing form
+                // instead and rewrite an untouched file, so there the line stays words)
                 && !matches!(
                     blocks[i - 1].kind,
-                    BlockKind::Text | BlockKind::Heading { .. }
+                    BlockKind::Text
+                        | BlockKind::Heading { .. }
+                        | BlockKind::Bullet
+                        | BlockKind::Ordered { .. }
+                        | BlockKind::Todo { .. }
                 ))
             .then(|| blocks[i].text.text.strip_prefix('^').map(str::to_string))
             .flatten()
@@ -4211,6 +4248,39 @@ mod tests {
             assert_eq!(write_file(&doc, "", None), src, "{src:?}");
             assert_eq!(preserved(src, |_| {}), src, "{src:?}");
         }
+        // A list item carries its id trailing on its own line (Obsidian's form): minting
+        // one never splits the list, and an ordered list stays stable across writes.
+        for src in [
+            "- a\n- b ^b9\n- c\n",
+            "1. a\n2. b ^b9\n3. c\n",
+            "- [ ] a\n- [x] b ^b9\n",
+        ] {
+            let doc = parse_file(src, "t", None);
+            let item = doc
+                .blocks
+                .iter()
+                .find(|b| b.md_id.is_some())
+                .unwrap_or_else(|| panic!("no id lifted in {src:?}: {doc:?}"));
+            assert_eq!(item.md_id.as_deref(), Some("b9"), "{src:?}");
+            assert_eq!(write_file(&doc, "", None), src, "{src:?}");
+            assert_eq!(preserved(src, |_| {}), src, "{src:?}");
+            let twice = write_file(
+                &parse_file(&write_file(&doc, "", None), "t", None),
+                "",
+                None,
+            );
+            assert_eq!(twice, src, "{src:?}");
+        }
+        // Minted on the middle item of a list built in the editor: same trailing form.
+        let mut doc = parse_file("- a\n- b\n- c\n", "t", None);
+        doc.blocks[1].md_id = Some("b9".into());
+        assert_eq!(write_file(&doc, "", None), "- a\n- b ^b9\n- c\n");
+        // A parent item's id sits on its marker line, before its children.
+        let src = "- a ^p1\n  - child\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(doc.blocks[0].md_id.as_deref(), Some("p1"), "{doc:?}");
+        assert_eq!(write_file(&doc, "", None), "- a ^p1\n    - child\n");
+        assert_eq!(preserved(src, |_| {}), src);
     }
 
     #[test]
