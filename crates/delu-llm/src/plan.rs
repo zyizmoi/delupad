@@ -13,6 +13,7 @@ use rig::completion::{CachePoint, CacheRetention, CompletionRequest, Effort, Mes
 use rig::message::UserContent;
 use rig::operation::Completion;
 use rig::providers::anthropic::AnthropicConfig;
+use rig::providers::ollama::OllamaConfig;
 use rig::providers::openai::extension::OpenAiOptions;
 use rig::providers::openai::wire::{
     Auth as RigAuth, Dialect, OPENCODE_GO, OPENROUTER, OpenAIConfig, Route,
@@ -179,10 +180,10 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             }
             cfg.connect(http).chat(model_id).into()
         }
+        ProviderKind::Ollama => ollama_model(http, base.as_deref(), key, model_id),
         other => {
             let default = match other {
                 ProviderKind::Google => "https://generativelanguage.googleapis.com/v1beta/openai",
-                ProviderKind::Ollama => "http://localhost:11434/v1",
                 ProviderKind::LmStudio => "http://localhost:1234/v1",
                 ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
                 _ => return Err(LlmError::Unsupported(other.to_string())),
@@ -204,6 +205,34 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             breakpoints: planned.breakpoints,
         },
     })
+}
+
+/// The Ollama model on its native wire, not the OpenAI-compatible one: Ollama's docs
+/// say the `/v1` endpoint has no way to set the context size, while `/api/chat`
+/// honours `options.num_ctx` (and top-level `keep_alive`). Our body hook writes
+/// both (see `ollama_num_ctx`).
+fn ollama_model(
+    http: Transport,
+    base: Option<&str>,
+    key: String,
+    model_id: String,
+) -> DynModel<Completion> {
+    let mut cfg = OllamaConfig::new();
+    if let Some(b) = base {
+        cfg = cfg.with_base_url(native_root(b));
+    }
+    if !key.is_empty() {
+        cfg = cfg.with_api_key(key);
+    }
+    cfg.connect(http).native_completion(model_id).into()
+}
+
+/// The daemon root for Ollama's native wire: an override saved with the old
+/// OpenAI-compatible `/v1` suffix loses it, so the path is `/api/chat`, not
+/// `/v1/api/chat`.
+fn native_root(base: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
 }
 
 /// Refuses an endpoint that is not https or a local plain-http server. The endpoint that will really

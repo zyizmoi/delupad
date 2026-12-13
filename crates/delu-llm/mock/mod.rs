@@ -156,6 +156,7 @@ fn respond(path: &str, headers: &[(String, String)], body: &str) -> Reply {
     });
     let anth = path.ends_with("/messages");
     let resp = path.ends_with("/responses");
+    let native = path.ends_with("/api/chat");
     let err = |status: u16, kind: &str, msg: &str| {
         if anth {
             json(
@@ -266,6 +267,12 @@ fn respond(path: &str, headers: &[(String, String)], body: &str) -> Reply {
                 json(200, full)
             }
         }
+        _ if native => json(
+            200,
+            format!(
+                r#"{{"model":"llama3","created_at":"2026-01-01T00:00:00Z","message":{{"role":"assistant","content":"{text}"}},"done":true,"done_reason":"stop","prompt_eval_count":5000,"eval_count":20}}"#
+            ),
+        ),
         _ => json(
             200,
             format!(
