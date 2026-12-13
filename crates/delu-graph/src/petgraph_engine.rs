@@ -185,7 +185,16 @@ impl PetGraphEngine {
                 NodeIndex::new(e.to.index()),
                 u32::try_from(i).unwrap_or(u32::MAX),
             );
-            if e.status.is_visible() {
+            // Note degree counts note-level edges only: an idea-touching edge must not
+            // inflate its note end's degree (review M4).
+            let note_level = !matches!(
+                self.data.node(e.from).map(|n| &n.data),
+                Some(NodeData::Idea(_))
+            ) && !matches!(
+                self.data.node(e.to).map(|n| &n.data),
+                Some(NodeData::Idea(_))
+            );
+            if e.status.is_visible() && note_level {
                 for n in [e.from, e.to] {
                     if let Some(d) = degree.get_mut(n.index()) {
                         *d += 1;
@@ -201,6 +210,17 @@ impl PetGraphEngine {
         self.data
             .note_id(key)
             .ok_or_else(|| GraphError::UnknownNote(key.to_string()))
+    }
+
+    /// True when either end of `e` is an idea node (note-level counts exclude these).
+    fn touches_idea(&self, e: &crate::Edge) -> bool {
+        matches!(
+            self.data.node(e.from).map(|n| &n.data),
+            Some(NodeData::Idea(_))
+        ) || matches!(
+            self.data.node(e.to).map(|n| &n.data),
+            Some(NodeData::Idea(_))
+        )
     }
 
     fn endpoint(&self, n: NodeId) -> Endpoint {
@@ -368,7 +388,7 @@ impl GraphEngine for PetGraphEngine {
         let mut edges: BTreeMap<EdgeType, usize> = BTreeMap::new();
         let mut proposed = 0;
         for e in self.data.edges() {
-            if e.status.is_visible() {
+            if e.status.is_visible() && !self.touches_idea(e) {
                 *edges.entry(e.ty).or_insert(0) += 1;
             }
             proposed += usize::from(e.status == Status::Proposed);

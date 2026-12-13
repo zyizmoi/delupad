@@ -134,10 +134,9 @@ pub fn add_same_question_edges(
         // The same pair at idea level, when both questions sit in ideas.
         let idea_node = |p: &ParsedNote, qid: usize| -> Option<(crate::NodeId, crate::IdeaId)> {
             let qi = p.questions.get(qid)?.idea?;
-            data.ideas_of(p.node)
-                .filter(|(_, i)| !i.bytes.is_empty())
-                .nth(qi)
-                .map(|(nid, i)| (nid, i.id.clone()))
+            let nid = (*p.idea_nodes.get(qi)?)?;
+            let idea = data.idea(nid)?;
+            Some((nid, idea.id.clone()))
         };
         let qia = owner.get(qa).map(|(_, qi)| *qi);
         let qib = owner.get(qb).map(|(_, qi)| *qi);
