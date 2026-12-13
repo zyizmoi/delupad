@@ -426,6 +426,7 @@ impl Workspace {
             self.sync.embed_total = None;
             self.sync.embed_verifying = false;
         }
+        self.sync.embed_armed = on;
         let _ = crate::delu_sync::prefs::update(|p| p.meaning_search = on);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
@@ -443,6 +444,7 @@ impl Workspace {
     /// the moment (see `graph_open`).
     pub(crate) fn web_embed_kick(&mut self, cx: &mut Context<Self>) {
         if demo_hashing()
+            || !self.sync.embed_armed
             || !crate::delu_sync::prefs::get().meaning_search
             || self.sync.embed != EmbedPhase::Off
         {
@@ -580,7 +582,12 @@ impl Workspace {
                         None => "Downloading from huggingface.co\u{2026}".to_owned(),
                     }
                 }
-                EmbedPhase::Off => "Downloading from huggingface.co\u{2026}".to_owned(),
+                EmbedPhase::Off if self.sync.embed_armed => {
+                    "Downloading from huggingface.co\u{2026}".to_owned()
+                }
+                EmbedPhase::Off => {
+                    "Not downloaded yet. Turn on to download it (30 MB, once), then it runs on this device.".to_owned()
+                }
             }
         };
         div()
@@ -610,9 +617,14 @@ impl Workspace {
                             ),
                     )
                     .child(div().ml_auto().flex_none().child(
-                        crate::settings::switch("search-meaning", on).on_click(
-                            cx.listener(move |w, _, _, cx| w.sync_set_meaning_search(!on, cx)),
-                        ),
+                        crate::settings::switch("search-meaning", on).on_click(cx.listener(
+                            move |w, _, _, cx| {
+                                let arm_only = on
+                                    && matches!(w.sync.embed, EmbedPhase::Off)
+                                    && !w.sync.embed_armed;
+                                w.sync_set_meaning_search(!on || arm_only, cx)
+                            },
+                        )),
                     )),
             )
             .child(
