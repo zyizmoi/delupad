@@ -217,7 +217,7 @@ def library(tmp):
     os.makedirs(settings, exist_ok=True)
     with open(os.path.join(settings, "preferences.json"), "w") as fh:
         json.dump({"seen_version": "0.2.0", "start_folder": False, "auto_update": False,
-                   "developer_mode": True, "joyride_seen": True}, fh)
+                   "developer_mode": True, "getting_started_seen": True}, fh)
     return lib
 
 
