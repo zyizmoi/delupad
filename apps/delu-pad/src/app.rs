@@ -1124,6 +1124,15 @@ impl Workspace {
                 }
             });
         }
+        // The updater's one automatic moment (feature `updater` only): a main window's
+        // first defer, gated by the switch and the daily cadence in `update_launched`.
+        // With the feature off this block does not exist in the binary.
+        #[cfg(feature = "updater")]
+        if !quick {
+            cx.defer_in(window, |w, _window, cx| {
+                w.update_launched(cx);
+            });
+        }
         // One Esc press identity for the whole dispatch: interceptors run
         // once per keystroke before both the action and key-listener passes.
         let esc_weak = cx.entity().downgrade();
