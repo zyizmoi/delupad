@@ -16,7 +16,7 @@ use crate::search::doc_icon;
 use crate::settings::display_title;
 use crate::store::Entry;
 use crate::theme::Theme;
-use crate::trash::{empty_state, list_header_text, row_hover, row_line};
+use crate::trash::{list_header_text, row_hover, row_line};
 use crate::ui::{ROW_RADIUS, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
@@ -1848,6 +1848,8 @@ impl Workspace {
     pub(crate) fn render_page_list(
         &self,
         entries: &Rc<Vec<Entry>>,
+        folder: &str,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let list_scroll = &self.folder_page.folder_list_scroll;
@@ -1903,7 +1905,9 @@ impl Workspace {
         }
         header = header.child(div().w(px(60.)).flex_none());
         let entries = entries.clone();
-        // Nothing here: the illustration in the rows' place, as before the rows were virtual.
+        // Nothing here: the shared empty-folder block in the rows' place
+        // (docs/spec/specs/empty-states.md §4; `render_folder` intercepts the empty
+        // folder first, so this covers any other empty listing of the page).
         let rows = if entries.is_empty() {
             div()
                 .id("page-rows")
@@ -1913,10 +1917,7 @@ impl Workspace {
                 .track_scroll(&list_scroll.0.borrow().base_handle)
                 .px(px(24.))
                 .pb(px(24.))
-                .child(div().pt(px(72.)).child(empty_state(
-                    "illus/empty-list.svg",
-                    crate::settings::text("当前列表暂无内容"),
-                )))
+                .child(self.folder_empty_block(folder, window, cx))
                 .into_any_element()
         } else {
             uniform_list(

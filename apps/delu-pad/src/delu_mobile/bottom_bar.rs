@@ -38,6 +38,11 @@ const NARROW_BELOW: f32 = 390.;
 /// Below this the Check me pill shows its glyph alone (and the Delu mark goes),
 /// which keeps the label whole on a 320 px phone.
 const TIGHT_BELOW: f32 = 360.;
+/// At and above this width the Search pill carries its word; below it the pill is the
+/// 48 px icon circle (aria-labelled), so the notes pill keeps its whole label at 360 px
+/// even with the dock mic present (empty-states §6, review B1). The Search word is the
+/// first thing the dock gives up, never the notes label.
+const SEARCH_LABEL_MIN: f32 = 400.;
 
 fn bar_pad(width: f32) -> f32 {
     if width < NARROW_BELOW { 10. } else { 14. }
@@ -91,22 +96,41 @@ pub(crate) fn phone_bottom_bar(
         .border_color(delu::color(Token::Rule))
         .font_family(crate::theme::UI_FONT)
         .child(
+            // Labelled pill where the width allows, icon circle below it (aria-labelled):
+            // the notes pill is the dock's only flexible child, so a labelled Search at
+            // 360-390 px starved it into truncation (review B1).
             div()
                 .id("bb-search")
                 .debug_selector(|| "bb-search".into())
+                .aria_label(crate::settings::tr("搜索", "Search"))
                 .relative()
                 .flex_none()
-                .size(px(CONTROL))
+                .h(px(CONTROL))
+                .when(width >= SEARCH_LABEL_MIN, |d| d.px(px(14.)).gap(px(6.)))
+                .when(width < SEARCH_LABEL_MIN, |d| {
+                    d.w(px(CONTROL)).justify_center()
+                })
                 .rounded_full()
                 .border_1()
                 .border_color(delu::color(Token::Rule2))
                 .bg(delu::color(Token::Raised))
                 .flex()
                 .items_center()
-                .justify_center()
                 .cursor_pointer()
+                .text_size(px(14.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(delu::color(Token::Ink))
                 .on_click(move |_, w, cx| s(w, cx))
-                .child(crate::design::icon("search", 20., delu::color(Token::Ink))),
+                .child(crate::design::icon("search", 20., delu::color(Token::Ink)))
+                .when(width >= SEARCH_LABEL_MIN, |d| {
+                    d.child(
+                        div()
+                            .debug_selector(|| "bb-search-label".into())
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(crate::settings::tr("搜索", "Search")),
+                    )
+                }),
         )
         .child(
             div()

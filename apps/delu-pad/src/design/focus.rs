@@ -245,6 +245,45 @@ pub fn autofocus(handle: &FocusHandle) {
     });
 }
 
+/// The first rendered autofocus-marked control, if any. A page that lands with its one
+/// action already in hand (an empty folder's "New note", specs/empty-states.md §4) is no
+/// `Scope` layer, so `enter` never runs for it: the landing code asks here instead, a
+/// frame on, and focuses what the render marked.
+fn marked(window: &Window) -> Option<FocusHandle> {
+    AUTOFOCUS.with(|a| {
+        a.borrow()
+            .iter()
+            .filter_map(|h| h.upgrade())
+            .find(|h| h.is_rendered(window))
+    })
+}
+
+/// Put the keys on the first rendered autofocus-marked control; whether one was found.
+pub fn focus_marked(window: &mut Window, cx: &mut App) -> bool {
+    match marked(window) {
+        Some(h) => {
+            window.focus(&h, cx);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Whether the keys sit somewhere that is neither `own` (a page's root handle) nor a
+/// marked control: the user (or another surface) took the focus deliberately, so a
+/// landing-focus retry must stop instead of stealing it back.
+pub fn focus_elsewhere(window: &Window, cx: &App, own: &FocusHandle) -> bool {
+    match window.focused(cx) {
+        None => false,
+        Some(f) => &f != own && marked(window).as_ref() != Some(&f),
+    }
+}
+/// Whether an autofocus-marked control currently holds the keys (ring or not: the ring
+/// follows the keyboard modality, the focus does not).
+pub fn marked_focused(window: &Window) -> bool {
+    marked(window).is_some_and(|h| h.is_focused(window))
+}
+
 /// Once the layer `scope` (just focused) is drawn, the focus goes to the control marked `autofocus`
 /// inside it: for a layer that keeps its own handle rather than a `Scope`.
 pub fn enter_later(scope: &FocusHandle, window: &mut Window) {

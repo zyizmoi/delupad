@@ -2752,11 +2752,29 @@ impl Workspace {
             );
         }
         page = page.child(div().mt(px(6.)).child(mono_chip("first-note.md", false)));
+        // One line for the palette (docs/spec/specs/empty-states.md §6): a complement to
+        // the permanent labelled entries, pointer layouts only — touch has no ⌘K to teach.
+        let hint = (!crate::delu_mobile::touch_targets()).then(|| {
+            let k = crate::shortcuts::keys("\u{2318}K").to_string();
+            div()
+                .debug_selector(|| "gs-palette-hint".into())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .mt(px(8.))
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .text_color(c(Token::Ink3))
+                .child(mono_chip(&k, false))
+                .child(tr("查找笔记和命令。", "finds notes and commands."))
+        });
         div()
             .flex()
             .flex_col()
             .child(line)
             .child(div().mt(px(24.)).child(page))
+            .children(hint)
     }
 
     /// Screen 3: the reader underlines and asks; it never writes.

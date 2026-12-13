@@ -22,6 +22,8 @@ mod dsync;
 
 mod editor;
 
+mod empty_states;
+
 mod formatting;
 
 mod getting_started;

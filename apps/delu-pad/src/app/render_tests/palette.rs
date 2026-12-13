@@ -792,7 +792,7 @@ fn the_palette_placeholder_is_the_designs_phrase(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, cx| {
         assert_eq!(
             w.search.read(cx).placeholder().as_ref(),
-            "Search or jump to\u{2026}"
+            "Search or do anything\u{2026}"
         )
     });
 }
