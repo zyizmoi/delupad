@@ -154,6 +154,9 @@ pub(crate) struct Flow {
     nat_card_h: Option<f32>,
     /// What the card adds beyond top padding + body + footer (its borders), at rest.
     overhead: f32,
+    /// The width class (`compact`) `overhead` was measured at; until a fitting frame
+    /// measures it for this class, the borders alone stand in (exact, review H2).
+    overhead_for: Option<bool>,
     /// True only for the very first showing: the arrival takes `--dur-long`.
     first_run: bool,
     /// The bundled themes were loaded for the appearance screen in this window.
@@ -202,6 +205,7 @@ impl Flow {
         self.graph_seen = false;
         self.body_bounds.set(None);
         self.nat_card_h = None;
+        self.overhead_for = None;
         self.dir = 0;
         self.seq = self.seq.wrapping_add(1);
     }
@@ -1949,9 +1953,19 @@ impl Workspace {
                 // card's `border_1`; the phone sheet has no bottom border), while the
                 // flight's explicit `.h()` is the border box — overhead must carry the
                 // borders or every flight starts and ends short by them (review M1).
+                // Overhead is only measurable when the content fits: clamped, `bh` is
+                // the scrolled content's full height while `ch` is capped, and the
+                // difference would poison every later flight (review H2) — so clamping
+                // is decided by overflow (natural vs measured outer height), never by
+                // comparing against `card_max_h` (a clamped padding box reads just
+                // under it). Until a fitting frame measures this width class, the
+                // borders alone are the exact overhead.
                 let borders = if compact { 1. } else { 2. };
-                if ch < card_max_h - 0.5 {
+                if pad + bh + fh + borders <= ch + borders + 0.5 {
                     f.overhead = ch - pad - bh - fh + borders;
+                    f.overhead_for = Some(compact);
+                } else if f.overhead_for != Some(compact) {
+                    f.overhead = borders;
                 }
                 f.nat_card_h = Some((pad + bh + fh + f.overhead).min(card_max_h));
             }
