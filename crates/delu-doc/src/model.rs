@@ -1174,12 +1174,14 @@ impl Block {
         self
     }
 
-    /// Deep clone with fresh ids (used for paste / duplicate).
+    /// Deep clone with fresh ids (used for paste / duplicate). The on-disk `^id` is
+    /// carried, not dropped: pasting a block moves it, and the id a user's own `^word`
+    /// already had must not silently vanish from the file (a duplicate shares the id
+    /// until it is re-minted, exactly as pasted text would).
     pub fn fresh_ids(&self) -> Block {
         let mut b = self.clone();
         fn walk(b: &mut Block) {
             b.id = BlockId::new();
-            b.md_id = None;
             for c in &mut b.children {
                 walk(c);
             }

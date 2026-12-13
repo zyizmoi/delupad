@@ -4281,6 +4281,16 @@ mod tests {
         assert_eq!(doc.blocks[0].md_id.as_deref(), Some("p1"), "{doc:?}");
         assert_eq!(write_file(&doc, "", None), "- a ^p1\n    - child\n");
         assert_eq!(preserved(src, |_| {}), src);
+        // A user's own ^word survives paste/duplicate: the fresh clone keeps the id (with
+        // a new in-memory id), so the file still carries it instead of dropping it.
+        let doc = parse_file("e = mc ^2\n", "t", None);
+        assert_eq!(doc.blocks[0].md_id.as_deref(), Some("2"));
+        let fresh = doc.blocks[0].fresh_ids();
+        assert_eq!(fresh.md_id.as_deref(), Some("2"));
+        assert_ne!(fresh.id, doc.blocks[0].id);
+        let mut doc2 = doc.clone();
+        doc2.blocks[0] = fresh;
+        assert_eq!(write_file(&doc2, "", None), "e = mc ^2\n");
     }
 
     #[test]
