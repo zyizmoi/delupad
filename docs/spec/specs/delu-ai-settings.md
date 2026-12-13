@@ -196,7 +196,7 @@ States:
 | Not connected | Sub: "Sign in with your ChatGPT plan". Detail: button "Continue with ChatGPT"; one line "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain." | Plus the privacy note below |
 | Connecting | Button becomes "Waiting for the browser…" and is inert; nothing else moves | The browser holds OpenAI's sign-in pages; Delupad shows no spinner (§9) |
 | Connected | Row sub becomes the model name. Detail: "Signed in as {name}" with check; indicator beside the model line; "Manage usage" link; button "Sign out" | Privacy note below stays visible |
-| Free, identity only | Connected shape, but the detail says: "Signed in as {name}. A Free plan has no plan usage to share in Delupad." + the OpenAI API key field offered in its place ("Use your own OpenAI API key instead") | No plan request is ever attempted on this account |
+| Free, identity only | Connected shape, but the detail says: "Signed in as {name}. A Free plan has no plan usage to share in Delupad." + the OpenAI API key field offered in its place ("Use your own OpenAI API key instead") | No plan request is ever attempted on this account. Eligibility is the granted `chatgpt.tokens.use.direct` scope, not a JWT plan claim (review B2, 13 Dec 2026): an identity grant without that scope completes sign-in and lands here. Verified by mocked-token tests; a real Free sign-in is still owner-unverified |
 | Error or limit | Inline fact line under the button, as today. Plan limit leads with the link: "ChatGPT plan limit reached. Manage usage in ChatGPT settings." then the cap fact | Declined scope, network failure and limit are three different sentences; never one generic error |
 
 Privacy note (tier 1, under the detail, §14 consequence):
@@ -275,6 +275,10 @@ How it connects:
   appear with their real terms beside them; whether a given key
   may call them is answered by the call itself and shown honestly
   (Not available state below).
+  Note (review L6, 13 Dec 2026): under a user's own Console key the Jev gate is
+  not wired — decision calls run only on the built-in alpha key's Go credentials.
+  That is conservative and compliant (Go models never read notes either way); the
+  gate comes with the user-key decision path when note-critique use is confirmed.
 
 **The model picker and its terms.** A picker, because here a choice
 exists. Two free models are always offered beside the paid models

@@ -270,10 +270,12 @@ async fn drive(
     use futures::StreamExt;
     use rig_core::streaming::{Item, StreamEvent as Rig};
 
-    let mut stream = built
-        .model
-        .stream(built.request)
-        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
+    let mut stream = built.model.stream(built.request).map_err(|e| {
+        (
+            errors::map_model(&e, &provider, &model),
+            errors::model_unavailable(&e, &model),
+        )
+    })?;
     loop {
         #[cfg(not(target_family = "wasm"))]
         let next = tokio::time::timeout(TIMEOUT, stream.next())
@@ -289,7 +291,10 @@ async fn drive(
         match next {
             None => break,
             Some(Err(e)) => {
-                return Err((errors::map(&e), errors::model_unavailable(&e, &model)));
+                return Err((
+                    errors::map_model(&e, &provider, &model),
+                    errors::model_unavailable(&e, &model),
+                ));
             }
             Some(Ok(Item::Event(Rig::Text { text, .. }))) => emit(delu_ai::StreamEvent::Text(text)),
             Some(Ok(Item::Event(Rig::Reasoning { text, .. }))) => {
@@ -300,10 +305,12 @@ async fn drive(
             Some(Ok(_)) => {}
         }
     }
-    let reply = stream
-        .finish()
-        .await
-        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
+    let reply = stream.finish().await.map_err(|e| {
+        (
+            errors::map_model(&e, &provider, &model),
+            errors::model_unavailable(&e, &model),
+        )
+    })?;
     errors::finish(&reply, &built.usage).map_err(|e| (e, false))
 }
 

@@ -150,14 +150,14 @@ pub struct OpenCodePickerRow {
     pub id: String,
     /// A name for people (the id itself when the table has no name).
     pub name: String,
-    /// The terms line beside the row; "Decision calls only" for Go-plan chat models.
+    /// The terms line beside the row; "Decision calls only" for Go-plan chat models,
+    /// "Terms not checked" for a model the bundled table does not know.
     pub tag: String,
     /// True when the model rides only a Go plan: it cannot be picked for reads.
     pub go_only: bool,
     /// True for the two free-tier models.
     pub free: bool,
 }
-
 /// The picker rows for a saved key: the two free models first (always offered), then the
 /// paid models the key's Console list returned, then any Go-plan chat models the Go list
 /// carried that the Console list did not. Trains-on-content models are absent. With no
@@ -189,7 +189,10 @@ pub fn opencode_picker_rows(console: &[String], go: &[String]) -> Vec<OpenCodePi
         let tag = if effective_go_only {
             "Decision calls only".to_owned()
         } else {
-            known.map_or_else(String::new, |m| m.tag.to_owned())
+            // Fail closed on unknown ids (review M3): a model OpenCode adds later
+            // could train on your content, so an untagged row must never read as
+            // checked. The bundled table is the only source of a terms claim.
+            known.map_or_else(|| "Terms not checked".to_owned(), |m| m.tag.to_owned())
         };
         let free = id == OPENCODE_DEFAULT_MODEL || id == OPENCODE_FREE_FLASH_MODEL;
         rows.push(OpenCodePickerRow {
@@ -299,5 +302,13 @@ mod tests {
             "OpenCode only allows its free models in its own app. Pick another model, or use a Go subscription key."
         );
         assert_eq!(button, "Use DeepSeek V4.1 Flash instead");
+    }
+
+    #[test]
+    fn unknown_models_fail_closed_with_terms_not_checked() {
+        let rows = opencode_picker_rows(&["some-new-model-9".into()], &[]);
+        let row = rows.iter().find(|r| r.id == "some-new-model-9").unwrap();
+        assert_eq!(row.tag, "Terms not checked");
+        assert!(!row.go_only && !row.free);
     }
 }

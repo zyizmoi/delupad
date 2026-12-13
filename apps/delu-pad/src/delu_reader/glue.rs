@@ -1577,6 +1577,9 @@ impl Workspace {
                 cx.notify();
             }
             Some(Err(e)) => {
+                if let super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(le)) = &e {
+                    self.reader_note_model_refused(le, cx);
+                }
                 self.reader_trouble_at(&key, e.friendly(), cx);
                 cx.notify();
             }
@@ -1843,6 +1846,19 @@ impl Workspace {
         if self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
             self.mobile_check_sync(cx);
+        }
+    }
+
+    /// OpenCode Not available state (spec §4.3): a typed
+    /// [`delu_ai::LlmError::ModelRefused`] for the picked free model persists the
+    /// refusal, so Settings tags its picker row and shows its card — even after a
+    /// restart. Decided here from the typed error, never from friendly text.
+    fn reader_note_model_refused(&mut self, err: &delu_ai::LlmError, cx: &mut Context<Self>) {
+        let choice = crate::delu_settings::reader_choice(cx);
+        if let Some(model) =
+            crate::delu_settings::opencode_refused_free_model(choice.provider, &choice.model, err)
+        {
+            crate::delu_settings::note_opencode_unavailable(self, cx, model);
         }
     }
 

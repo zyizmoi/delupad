@@ -249,6 +249,65 @@ mod tests {
     }
 
     #[test]
+    fn opencode_refusal_is_typed_and_only_for_the_named_free_model() {
+        let m = "muse-ember-1.1-free";
+        let oc = ProviderKind::OpenCode;
+        // 403 naming the model: refused for this key, typed.
+        assert_eq!(
+            map_model(
+                &resp(
+                    403,
+                    r#"{"error":"muse-ember-1.1-free is not available with this key"}"#,
+                    None
+                ),
+                &oc,
+                m
+            ),
+            LlmError::ModelRefused { model: m.into() }
+        );
+        // 404 naming the model: refused too (a Go-plan model under a key without Go).
+        assert!(matches!(
+            map_model(
+                &resp(404, "model muse-ember-1.1-free not found", None),
+                &oc,
+                m
+            ),
+            LlmError::ModelRefused { .. }
+        ));
+        // A wrong key (401), a bare 403 and a busy 503 are not a model refusal.
+        assert_eq!(
+            map_model(&resp(401, "bad key", None), &oc, m),
+            LlmError::Auth
+        );
+        assert_eq!(
+            map_model(&resp(403, "bad key", None), &oc, m),
+            LlmError::Auth
+        );
+        assert_eq!(
+            map_model(&resp(503, "busy", None), &oc, m),
+            LlmError::Unavailable { status: 503 }
+        );
+        // A refusal naming another model is not this pick's refusal.
+        assert_eq!(
+            map_model(
+                &resp(403, "deepseek-v4.1-flash-free not for you", None),
+                &oc,
+                m
+            ),
+            LlmError::Auth
+        );
+        // Other providers keep the generic mapping (the Go fall-back path is unchanged).
+        assert_eq!(
+            map_model(
+                &resp(403, "muse-ember-1.1-free not available", None),
+                &ProviderKind::OpenCodeGo,
+                m
+            ),
+            LlmError::Auth
+        );
+    }
+
+    #[test]
     fn transport_and_encode_errors_do_not_panic() {
         assert!(matches!(
             map(&ProviderError::Truncated),
