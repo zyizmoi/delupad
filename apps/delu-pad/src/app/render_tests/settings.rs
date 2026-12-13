@@ -719,11 +719,6 @@ fn settings_close_fades_out_from_where_it_was(cx: &mut TestAppContext) {
         if w >= 1000. {
             assert!(open_nav.is_some(), "{at}: the section column is drawn");
         }
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
-            Some("Parking".to_owned()),
-            "{at}: the exit row names the note"
-        );
         // close, held on the first frame of the exit: the whole surface is still there, at its place
         crate::design::motion::freeze(Some(Duration::ZERO));
         ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
@@ -736,11 +731,6 @@ fn settings_close_fades_out_from_where_it_was(cx: &mut TestAppContext) {
         assert!(
             cx.debug_bounds("page-text").is_some(),
             "{at}: the note is drawn underneath"
-        );
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
-            Some("Parking".to_owned()),
-            "{at}: the exit row keeps the note's name while the page fades"
         );
         assert_eq!(
             ws.read_with(cx, |v, _| v.settings_fade.p()),

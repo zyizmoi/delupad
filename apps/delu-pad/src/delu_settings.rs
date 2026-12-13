@@ -2250,50 +2250,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The way out of Settings: the first row of the column that replaced the library, named
-    /// after the place Back goes to ("‹ Parking reform", "‹ Notes"), with an esc key cap. Long
-    /// names are cut; the tooltip carries all of it (DESIGN.md 10b).
-    pub(crate) fn settings_exit_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let t = td();
-        // while the page fades out, the row keeps the name it had when Settings opened: the step
-        // back has already moved the history, and a label is never re-read mid-fade
-        let name = if self.view != crate::app::View::Settings && self.settings_fade.moving() {
-            self.settings_exit_to
-                .clone()
-                .unwrap_or_else(|| self.back_name())
-        } else {
-            self.back_name()
-        };
-        div()
-            .id("settings-exit")
-            .h(px(if t { 44. } else { 28. }))
-            .flex_none()
-            .px(px(if t { 12. } else { 8. }))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(if t { 10. } else { 6. }))
-            .cursor_pointer()
-            .text_color(ink(Token::Ink))
-            .hover(|s| s.bg(ink(Token::Paper3).opacity(0.6)))
-            .active(|s| s.bg(ink(Token::Paper3)).top(px(1.)))
-            .child(glyph("chevron-left", 16., ink(Token::Ink3)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(if t { 15. } else { 13. }))
-                    .font_weight(FontWeight(600.))
-                    .child(name.clone()),
-            )
-            .when(!t, |d| d.child(kbd("esc")))
-            .tip(&format!("Back to {name}"), Some("Esc"))
-            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
-    }
-
     /// The one way out of Settings (owner, 14 Dec 2026): a labelled
     /// "Back to note" at the top left of the page bar. No Done button, no
     /// title-bar ✕ (that reads as closing the window); Esc does the same.
@@ -2338,7 +2294,6 @@ impl Workspace {
         let list = phone && phone_list_open(cx);
         // the tablet portrait's section list is a popup under the bar; the phone's is its own screen
         let popup_open = !phone && layout == Layout::Overlay && pages_popup_open(cx);
-        let exit = (!phone && popup_open).then(|| self.settings_exit_row(cx));
         let pages = popup_open.then(|| {
             let row_h = if delu_mobile::touch_targets() {
                 44.
@@ -2388,7 +2343,6 @@ impl Workspace {
                     .rounded(px(12.))
                     .shadow(crate::delu_palette::pop_shadow())
                     .occlude()
-                    .children(exit)
                     .children(rows),
             )
             .with_priority(2)
