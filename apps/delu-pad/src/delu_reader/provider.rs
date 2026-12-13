@@ -44,6 +44,9 @@ pub(crate) struct Choice {
     pub(crate) key: Option<SecretValue>,
     /// Someone is signed in with ChatGPT (only asked for that provider).
     pub(crate) chatgpt: bool,
+    /// The request runs on the key the build provides (dev keychain, a personal build's baked key,
+    /// or the dev proxy's keychain key), not one the author saved in the app.
+    pub(crate) builtin_key: bool,
 }
 
 impl fmt::Debug for Choice {
@@ -53,6 +56,7 @@ impl fmt::Debug for Choice {
             .field("model", &self.model)
             .field("key", &self.key.as_ref().map(|_| "<set>"))
             .field("chatgpt", &self.chatgpt)
+            .field("builtin_key", &self.builtin_key)
             .finish()
     }
 }
@@ -156,6 +160,7 @@ mod tests {
             model: provider.models().first().copied().unwrap_or("").to_owned(),
             key: key.map(SecretValue::new),
             chatgpt: false,
+            builtin_key: false,
         }
     }
 
@@ -232,6 +237,7 @@ mod tests {
             model: "fake-anthropic".into(),
             key: None,
             chatgpt: false,
+            builtin_key: false,
         })
         .unwrap()
         .unwrap();
@@ -245,6 +251,7 @@ mod tests {
             model: "fake-openai-compatible".into(),
             key: None,
             chatgpt: false,
+            builtin_key: false,
         })
         .unwrap()
         .unwrap();

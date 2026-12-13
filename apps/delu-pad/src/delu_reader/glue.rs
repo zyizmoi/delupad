@@ -884,6 +884,7 @@ impl Workspace {
                 mock: built.mock,
                 refusal: built.refusal.clone(),
                 disclosure_held: self.reader.consent_held,
+                builtin_key: choice.builtin_key,
             },
             cx,
         );

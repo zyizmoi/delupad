@@ -1269,12 +1269,24 @@ pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
     }
 }
 
+/// True when `p` will run on the built-in key: the build provides one and the author's own store
+/// has none (the order `resolve_key` uses), or the dev proxy holds the keychain key for the page.
+/// The `OpenCode Go` tier map keys its built-in-key model off this fact.
+fn uses_builtin_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
+    #[cfg(feature = "dev-proxy")]
+    if p == Provider::ProxyOpenCodeGo {
+        return true;
+    }
+    secret_of(secrets, p).is_none() && builtin::present(p)
+}
+
 /// What the reader should run on now: the saved provider and model, and its key from the store.
 /// The store is not touched for providers that need no key (the mock, local servers).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
     let mut prefs = crate::settings::prefs().reader;
     let p = effective_provider(&prefs);
     prefs.pick_provider(p);
+    let builtin_key = uses_builtin_key(&secrets(cx), p);
     let key = (p.caps().auth == Auth::ApiKey)
         .then(|| resolve_key(&secrets(cx), p))
         .flatten();
@@ -1284,6 +1296,7 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
         model: prefs.model().to_owned(),
         key,
         chatgpt,
+        builtin_key,
     }
 }
 
@@ -3849,6 +3862,7 @@ mod tests {
             model: "claude-haiku-5-5".into(),
             key: key.then(|| SecretValue::new("sk-test")),
             chatgpt: false,
+            builtin_key: false,
         };
         assert!(
             !consent_held(&p, Some(&choice(Provider::Anthropic, false))),
@@ -4092,6 +4106,10 @@ mod tests {
     #[test]
     fn a_dev_proxy_provider_runs_native_under_dev_options_only() {
         assert!(Provider::listed(true).any(|q| q == Provider::ProxyOpenCodeGo));
+        assert!(
+            uses_builtin_key(&MemorySecretStore::new(), Provider::ProxyOpenCodeGo),
+            "the proxy holds the dev keychain key"
+        );
         assert!(!Provider::listed(false).any(|q| q.is_dev_proxy()));
         let p = ReaderPrefs {
             provider: Provider::ProxyOpenCodeGo,
@@ -4140,6 +4158,10 @@ mod tests {
                 .is_ok_and(|o| o.status.success());
             if added {
                 assert!(builtin::present(Provider::Anthropic));
+                assert!(
+                    uses_builtin_key(&s, Provider::Anthropic),
+                    "no own key saved: the run uses the built-in key"
+                );
                 assert_eq!(
                     builtin::label(Provider::Anthropic),
                     "From dev keychain",
@@ -4169,6 +4191,10 @@ mod tests {
                     "own key wins"
                 );
                 assert!(
+                    !uses_builtin_key(&s, Provider::Anthropic),
+                    "an own key saved: the run keeps the shipped defaults"
+                );
+                assert!(
                     !builtin::present(Provider::Ollama),
                     "local servers have no key"
                 );
@@ -4182,6 +4208,7 @@ mod tests {
             assert!(!builtin::present(Provider::Anthropic));
             assert_eq!(builtin::label(Provider::Anthropic), "");
             assert_eq!(resolve_key(&s, Provider::Anthropic), None);
+            assert!(!uses_builtin_key(&s, Provider::Anthropic));
         }
     }
 

@@ -262,6 +262,8 @@ pub(crate) struct Built {
     pub(crate) refusal: Option<String>,
     /// The consent gate every call of this client passes through.
     pub(crate) hold: HoldFlag,
+    /// The request runs on the built-in key (see `Choice::builtin_key`).
+    pub(crate) builtin_key: bool,
 }
 
 /// Builds the egress for `c`. `bearer` serves the ChatGPT provider.
@@ -280,6 +282,7 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
         mock: true,
         refusal,
         hold: hold.clone(),
+        builtin_key: false,
     };
     match target(c) {
         Ok(None) => mock(None),
@@ -300,6 +303,7 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
                     mock: false,
                     refusal: None,
                     hold,
+                    builtin_key: c.builtin_key,
                 },
                 Err(e) => Built {
                     refusal: Some(e),

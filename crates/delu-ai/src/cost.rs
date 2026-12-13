@@ -125,6 +125,10 @@ impl PriceTable {
             // 01:00-04:00 and 06:00-10:00 UTC; the table keeps the base price.
             ("deepseek-v4-1-flash", price(150_000, 600_000, 3_000, 0, 0)),
             ("hy4-flash", price(70_000, 281_000, 3_000, 0, 0)),
+            // Muse Ember 1.1 on OpenCode Go (GET /v1/models, 13 Dec 2026): free for a limited
+            // time. The canonical id is priced too, so a bare `meta/muse-ember-1.1` counts.
+            ("muse-ember-1-1-free", price(0, 0, 0, 0, 0)),
+            ("muse-ember-1-1", price(0, 0, 0, 0, 0)),
         ];
         Self {
             entries: entries
@@ -309,6 +313,32 @@ mod tests {
         };
         let c = t.cost("jev-1.14", &u).unwrap();
         assert_eq!(c, MicroUsd(21)); // $0.000021
+    }
+
+    #[test]
+    fn the_builtin_key_model_is_priced_at_its_listed_free_price() {
+        let t = PriceTable::bundled();
+        assert_eq!(
+            t.price_for("muse-ember-1.1-free"),
+            Some(price(0, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            t.cost(
+                "muse-ember-1.1-free",
+                &Usage {
+                    input: 100_000,
+                    output: 10_000,
+                    ..Usage::default()
+                }
+            ),
+            Some(MicroUsd(0)),
+            "a reported cost still wins over the table"
+        );
+        let reported = Usage {
+            reported_cost: Some(MicroUsd(7)),
+            ..Usage::default()
+        };
+        assert_eq!(t.cost("muse-ember-1.1-free", &reported), Some(MicroUsd(7)));
     }
 
     #[test]
