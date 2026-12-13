@@ -125,10 +125,6 @@ proxy *args:
 web-ai *args:
     env "$@" scripts/web-ai.sh
 
-# Fake LLM server on 127.0.0.1:8819. Arguments go to the script: 'just fake-llm --port 8820'.
-fake-llm *args:
-    python3 scripts/fake-llm-server.py "$@"
-
 # Dev API keys in the Keychain: forwards its arguments to scripts/keys.sh (e.g. just keys set anthropic).
 keys *args:
     scripts/keys.sh "$@"
@@ -207,7 +203,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, patches, secrets, version, size, screenshots ('just guard brand').
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, no-mock, patches, secrets, version, size, screenshots ('just guard brand').
 guard *args:
     cargo xtask guard "$@"
 
@@ -226,7 +222,7 @@ sync-worker port="8841":
     sh crates/delu-sync-server/scripts/workerd-conformance.sh {{port}}
 # Delu evals against the mock baseline, as the CI's evals step runs them (evals/README.md).
 evals *args:
-    cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
+    cargo run -p delu-evals -- --client mock --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
 # Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts; 'just clean-agents --auto --apply' is the safe hourly sweep (scripts/clean-agents.sh).
 clean-agents *args:
