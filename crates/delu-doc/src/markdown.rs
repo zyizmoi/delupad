@@ -1993,7 +1993,14 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
             let own = (blocks[i].md_id.is_none()
                 && matches!(blocks[i].kind, BlockKind::Text)
                 && blocks[i].children.is_empty()
-                && blocks[i - 1].md_id.is_none())
+                && blocks[i - 1].md_id.is_none()
+                // (only after a block the writer gives the own-line form to: after a
+                // paragraph or heading it would write the trailing form instead and
+                // rewrite an untouched file, so there the line stays visible words)
+                && !matches!(
+                    blocks[i - 1].kind,
+                    BlockKind::Text | BlockKind::Heading { .. }
+                ))
             .then(|| blocks[i].text.text.strip_prefix('^').map(str::to_string))
             .flatten()
             .filter(|id| valid(id));
@@ -4186,6 +4193,21 @@ mod tests {
         for src in ["`x ^y`\n", "[a ^b](http://x.y)\n", "**bold ^y**\n"] {
             let doc = parse_file(src, "t", None);
             assert!(doc.blocks[0].md_id.is_none(), "{src:?}");
+            assert_eq!(write_file(&doc, "", None), src, "{src:?}");
+            assert_eq!(preserved(src, |_| {}), src, "{src:?}");
+        }
+        // An own-line `^id` after a paragraph or heading stays visible words there (the
+        // writer's trailing form would rewrite an untouched file); after a quote it lifts.
+        for src in [
+            "Hello\n\n^abc\n",
+            "Para\n\n^abc\n\nNext\n",
+            "# Head\n\n^h1\n",
+        ] {
+            let doc = parse_file(src, "t", None);
+            assert!(
+                doc.blocks.iter().all(|b| b.md_id.is_none()),
+                "{src:?}: {doc:?}"
+            );
             assert_eq!(write_file(&doc, "", None), src, "{src:?}");
             assert_eq!(preserved(src, |_| {}), src, "{src:?}");
         }
