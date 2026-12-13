@@ -275,13 +275,16 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
 /// call still needs a device signature — so this list only decides
 /// which browsers may run the protocol code at all.
 #[must_use]
-pub fn default_cors_origins() -> Vec<String> {
-    let mut origins = Vec::with_capacity(42);
-    for port in 8840..=8860_u16 {
-        origins.push(format!("http://localhost:{port}"));
-        origins.push(format!("http://127.0.0.1:{port}"));
-    }
-    origins
+pub fn default_cors_origins() -> &'static [String] {
+    static ORIGINS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let mut origins = Vec::with_capacity(42);
+        for port in 8840..=8860_u16 {
+            origins.push(format!("http://localhost:{port}"));
+            origins.push(format!("http://127.0.0.1:{port}"));
+        }
+        origins
+    });
+    &ORIGINS
 }
 
 /// Parses an operator's comma-separated CORS origins (trimmed, empties
