@@ -215,3 +215,106 @@ fn confirmed_with_refs_writes_the_same_frontmatter_key() {
         target: "Lots".into(),
     };
 }
+
+/// M1 (review round 1): after a rename, a decision is still found by the ids the
+/// rebuild produces: refs re-keyed to the new path pair by text hash and keep ids.
+#[test]
+fn decision_found_by_rebuilt_ids_after_rename() {
+    use delu_graph::{ExtractConfig, GraphData, StemResolver, ingest_with_previous};
+    use std::collections::HashMap;
+    let text_a = "# A\n\nParking mandates are a hidden tax on every renter in the city today.\n";
+    let notes1 = vec![
+        delu_graph::NoteSource::new(k("a.md"), text_a),
+        delu_graph::NoteSource::new(
+            k("b.md"),
+            "# B\n\nMinimum lot sizes are the same trick here.\n",
+        ),
+    ];
+    let resolver1 = StemResolver::new(notes1.iter().map(|n| &n.key));
+    let mut g1 = GraphData::default();
+    let parsed1 = ingest_with_previous(
+        &notes1,
+        &resolver1,
+        &ExtractConfig::default(),
+        0,
+        &mut g1,
+        &HashMap::new(),
+    );
+    let draft_a = parsed1[0].ideas[0].clone();
+    let ref_a = delu_graph::idea_ref(
+        &k("a.md"),
+        g1.ideas_of(parsed1[0].node)
+            .next()
+            .expect("idea")
+            .1
+            .id
+            .clone(),
+        &draft_a,
+        text_a,
+        "",
+    );
+    let ev = proposed("e1", 1, "p:x", ref_a.clone(), idea_ref("b.md", 5));
+    let places = Places::default()
+        .reconcile(
+            &[PlaceNote {
+                path: "a.md",
+                id: Some("x"),
+                hash: 1,
+            }],
+            ["a.md"],
+        )
+        .reconcile(
+            &[PlaceNote {
+                path: "Essays/a.md",
+                id: Some("x"),
+                hash: 1,
+            }],
+            [],
+        );
+    let moved = Decisions::fold(&[ev]).follow(&places);
+    let mut ref_a2 = ref_a.clone();
+    ref_a2.note = k("Essays/a.md");
+    let mut previous: HashMap<NoteKey, Vec<delu_graph::IdeaRef>> = HashMap::new();
+    previous.insert(k("Essays/a.md"), vec![ref_a2]);
+    let notes2 = vec![
+        delu_graph::NoteSource::new(k("Essays/a.md"), text_a),
+        delu_graph::NoteSource::new(
+            k("b.md"),
+            "# B\n\nMinimum lot sizes are the same trick here.\n",
+        ),
+    ];
+    let resolver2 = StemResolver::new(notes2.iter().map(|n| &n.key));
+    let mut g2 = GraphData::default();
+    let parsed2 = ingest_with_previous(
+        &notes2,
+        &resolver2,
+        &ExtractConfig::default(),
+        0,
+        &mut g2,
+        &previous,
+    );
+    let rebuilt_id = g2
+        .ideas_of(parsed2[0].node)
+        .next()
+        .expect("rebuilt idea")
+        .1
+        .id
+        .clone();
+    assert_eq!(
+        rebuilt_id, ref_a.id,
+        "rename keeps the idea id by hash pairing"
+    );
+    let new_edge = EdgeId::derive(EdgeType::Supports, "Essays/a.md", "b.md", "");
+    let b_id = moved
+        .get(&new_edge)
+        .and_then(|d| d.b_idea.as_ref())
+        .map(|r| r.id.clone())
+        .expect("b ref");
+    assert_eq!(
+        moved
+            .get_idea(&new_edge, &rebuilt_id, &b_id)
+            .map(|d| d.status),
+        Some(Status::Proposed),
+        "decision found by the ids the rebuild produces"
+    );
+}
