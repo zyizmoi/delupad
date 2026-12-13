@@ -6,11 +6,7 @@
 
 # Delupad
 
-Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
-
 Delupad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
-
-**Status: in development (0.1.0 on main).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default until you connect a provider in Settings › Delu AI (for example a ChatGPT sign-in, an OpenAI key or OpenCode Go). A closed beta for macOS and Linux is hosted at beta.example.com with no key in the build and the one-line installer in [docs/beta/tester-guide.md](docs/beta/tester-guide.md). The beta builds are unsigned and not notarized yet. The owner's alpha builds carry the owner's key and stay local only. Channels are in [docs/spec/VERSIONING.md](docs/spec/VERSIONING.md). First runs open Getting started instead of a tour, and a new desktop install defaults to `Documents/Delupad/notes`. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
 ## Features
 
@@ -44,6 +40,8 @@ Write in blocks, and let Delu ask questions about what you wrote. Delu never wri
 - Dictate a note where your device supports dictation. It is filed as a new note you can edit.
 - Choose light or dark, a page theme and a text size, and hide the chrome with Focus mode when you only want to write.
 - Sync to your own git remote from desktop and Android (the closed beta has no sync yet), or use any sync tool with the notes folder.
+
+**Status: in development (0.1.0 on main).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default until you connect a provider in Settings › Delu AI (for example a ChatGPT sign-in, an OpenAI key or OpenCode Go). A closed beta for macOS and Linux is hosted at beta.example.com with no key in the build and the one-line installer in [docs/beta/tester-guide.md](docs/beta/tester-guide.md). The beta builds are unsigned and not notarized yet. The owner's alpha builds carry the owner's key and stay local only. Channels are in [docs/spec/VERSIONING.md](docs/spec/VERSIONING.md). First runs open Getting started instead of a tour, and a new desktop install defaults to `Documents/Delupad/notes`. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
 ## Privacy and network
 
