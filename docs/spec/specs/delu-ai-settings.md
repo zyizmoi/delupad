@@ -53,7 +53,7 @@ and the one a first-time user expects).
 
 | Row in Connect list | How the user connects | Where the words go | Builds |
 |---|---|---|---|
-| ChatGPT | "Continue with ChatGPT" sign-in (SIWC plan usage: Go, Plus, Pro, Business plans; Free signs in but has no plan usage) | OpenAI (`api.openai.com`), under the user's ChatGPT data-controls setting | Desktop only; hidden on web and on phone (§4.1, open question 1) |
+| ChatGPT | "Continue with ChatGPT" sign-in (SIWC plan usage: Go, Plus, Pro, Business plans; Free signs in but has no plan usage) | OpenAI (`api.openai.com`), under the user's ChatGPT data-controls setting | Desktop and Android; hidden on web (§4.1) |
 | OpenAI | The user's own API key, pasted or typed | OpenAI (`api.openai.com`), API terms: no training, abuse logs up to 30 days by default | Everywhere |
 | OpenCode | The user's own Console API key (`oc_sk_…`), pasted or typed; Delupad reads the key's model list. In internal alpha builds it arrives connected with the build's own key instead (§4.3) | OpenCode (`opencode.ai`), then the model maker's terms per model | Everywhere the web build can call it (CORS checked in the dev slice, §4.3); the built-in form only in internal alpha builds |
 
@@ -179,13 +179,13 @@ the missing product behaviour.
 
 | Condition (§11/§15) | On this screen |
 |---|---|
-| Local runtime only; desktop sign-in, hidden on web | Row and detail exist only where `caps().runs` allows; the web build never lists ChatGPT. Phone: desktop only per owner decision (open question 1) |
+| Local runtime only; desktop and Android sign-in, hidden on web | Row and detail exist only where `caps().runs` allows (`DesktopAndAndroid`); the web build never lists ChatGPT. Android phones show the sign-in like desktop (owner decision 13 Dec 2026) |
 | Plans Go, Plus, Pro, Business may share plan usage; Free gets identity sign-in only | Free state below: sign-in completes, no plan requests are attempted, and the detail offers the OpenAI API key field instead |
-| Express consent before background use | Two gates, both existing machinery: the first-use confirmation (below) names automatic reads before sign-in finishes, and the consent sheet still holds every automatic read until accepted (§6). "After each paragraph" and "Every 5 minutes" send nothing while held |
+| Express consent before background use | Two gates, both existing machinery: the first-use confirmation (below) names automatic reads before sign-in finishes, and the consent sheet still holds every automatic read until accepted (§6). "After each paragraph" and "Every 5 minutes" send nothing while held. Picking ChatGPT never changes the cadence default: automatic checks stay as saved (owner decision 13 Dec 2026) |
 | First-sign-in confirmation, shown once ("You're using your ChatGPT plan… Got it") | A confirmation card over the detail, once per signed-in account: "You're using your ChatGPT plan in Delupad" + one line "Delupad sends paragraphs it reads, automatically or when you press Check me, only after you confirm where they go." + button "Got it". Stored per account beside the tokens; declining signs out |
 | Persistent "Using ChatGPT plan" indicator near the model selector | The static model line reads "GPT-6.1 Terra · Using ChatGPT plan" whenever ChatGPT is chosen and connected. It is text beside the model, in ink, at every width |
 | "Manage usage" link to `https://chatgpt.com/settings/usage` | In the connected detail and on the daily line; a plan-limit error leads with it (state table below) |
-| Button wording and branding | "Continue with ChatGPT" as the connect button (OpenAI's guideline wording; open question 4 covers the change from today's "Sign in with ChatGPT"). Delupad's own name in the flow; no implied OpenAI endorsement anywhere on the page |
+| Button wording and branding | "Continue with ChatGPT" as the connect button, everywhere including error copy ("Continue with ChatGPT in Settings") (OpenAI's guideline wording, owner decision 13 Dec 2026). Delupad's own name in the flow; no implied OpenAI endorsement anywhere on the page |
 | User's own requests only; connected-app only; no charge for plan use | Product rules, stated in the spec so the dev slices keep them: tokens live in this device's keychain under Delupad's service name, made only through this flow, never lent to another tool, and plan use is never gated behind a Delupad purchase |
 | Tokens local, under the user's control; never a password | Today's copy stays: "Delupad never asks for your ChatGPT password." in the full privacy text (More) |
 
@@ -295,13 +295,13 @@ models page, 13 Dec 2026):
   applies).
 
 Paid rows carry the same style of tag from the bundled privacy
-table ("No training · Zero retention" where OpenCode publishes it;
-"Trains on your content" where it does not). A trains-on-content
-model needs the warning box before it becomes the saved model
-("This model trains on what you send. Pick it only for notes you
-are happy to share." + button "Use this model"), as before. The
-default when a key first connects is the first paid no-training
-chat model from the key's list (open question 3).
+table ("No training · Zero retention" where OpenCode publishes it).
+Models that train on your content are hidden: not listed in the
+picker at all (owner decision 13 Dec 2026). The default when a key
+first connects is `muse-ember-1.1-free`; when the key cannot use
+it, the Not available state (§below) offers the paid fallback,
+DeepSeek V4.1 Flash (`deepseek-v4.1-flash`, owner decision
+13 Dec 2026).
 
 **Not available with this key.** OpenCode's docs say free-tier chat
 models answer 403 to third-party clients on a pay-as-you-go key,
@@ -505,8 +505,8 @@ excluded by name where it appears.
    tag "Free for a limited time · No training · Retained 30 days ·
    Some regions · Daily limit" and `deepseek-v4.1-flash-free` with
    "Free for a limited time · Zero retention · No training"
-   verbatim; a trains-on-content model needs its warning acceptance
-   before it becomes the saved model; a Go-plan chat model carries
+   verbatim; a trains-on-content model is absent from the picker;
+   a Go-plan chat model carries
    "Decision calls only" and cannot become the read model.
 8. `opencode_not_available_state` — a free model whose call answers
    that this key cannot use it lands in the Not available state
@@ -553,29 +553,27 @@ only where noted: slice 3 (OpenCode) before the Getting started AI step
 | 5. More restructure | Advanced → More; Earlier-note search under it; tier-1 copy per §3/§4 (privacy notes short forms, full forms in the privacy block); consent sheet plan line | Tests 11, 12 |
 | 6. QA | Web build in Orca at 1280 and 390 against `design/mockup-delu-ai-settings.html`, light and dark; keyboard walk; reduced-motion walk; `cargo xtask guard brand` clean | This spec's §3/§8 verified by eye |
 
-## 11. Open questions for the owner
+## 11. Decisions recorded, and what is still open
 
-1. ChatGPT on Android phones: today the caps allow desktop and
-   Android. This spec follows your "desktop only" and hides the row
-   on phone (the mockup card says "Sign in on desktop"). Preferred,
-   or should Android show the sign-in?
-2. ChatGPT and automatic reads: Plus plan usage is shared with
-   other apps and capped there (`provider-terms.md` §11). Should
-   picking ChatGPT default the cadence to "Only when I ask" (saved
-   choice otherwise untouched), or keep today's saved default?
-3. OpenCode default model: when a key's list is first read, Delupad
-   preselects the first paid no-training chat model (§4.3). Prefer
-   a named default instead — DeepSeek V4.1 Flash's paid id
-   `deepseek-v4.1-flash` is cheap — or first-listed?
-4. Button words: OpenAI's guidelines say "Continue with ChatGPT";
-   the app today says "Sign in with ChatGPT" (and Getting started
-   error copy says "Sign in with ChatGPT in Settings"). Adopt the
-   guideline wording everywhere, or keep today's?
-5. Trains-on-content OpenCode models: warn-and-accept in the picker
-   (this spec), or not list them at all until a model qualifies?
-6. Saved hidden provider (§5): an extra row after the three, as
-   specified, or a one-line banner under Connect ("Connected with
-   Anthropic — More providers are not shown yet")?
+Owner answers, 13 Dec 2026 (mockups approved with the chat
+decisions applied):
+
+1. ChatGPT sign-in shows on desktop and Android; hidden on web
+   (was open question 1).
+2. ChatGPT keeps today's automatic-check cadence default; no
+   special "Only when I ask" default (was open question 2).
+3. OpenCode default model on first connect: `muse-ember-1.1-free`,
+   falling back to `deepseek-v4.1-flash` with the Not available
+   copy when the key cannot use it (was open question 3; §4.3).
+4. Button wording: "Continue with ChatGPT" everywhere, including
+   error copy (was open question 4).
+5. Models that train on your content: hidden, not listed (was
+   open question 5; §4.3, test 7).
+6. Saved hidden provider (§5): an extra row after the three (was
+   open question 6).
+
+Still open:
+
 7. Intro line: "Delu asks questions about your writing. It never
    writes for you." (exactly 64 chars). Keep, or prefer today's
    margin wording even though it runs two characters over the

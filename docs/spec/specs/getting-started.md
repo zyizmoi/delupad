@@ -31,14 +31,16 @@ already picked.
 | 4 | Add AI | The questions come from a model you connect — or skip | Connect rows; picking one opens sign-in or a key field in place |
 | 5 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
 
-Controls on every screen: a close affordance, **Not now** (skip,
-ghost), **Back** (outline, absent on screen 1) and one primary
-control — Begin, Continue, Continue, Continue, then **Start
-writing** on screen 5. Screen 5's primary label is the exit the
-whole flow promises: a caret in the open note. One exception, on
-screen 4 only: **Not now** there means "not this step" and advances
-to screen 5 (§5.2); the close affordance, Esc and system Back still
-leave the whole flow from screen 4 as from every screen.
+Controls on every screen: a close affordance, **Skip** (ghost; it
+advances to the next screen from any screen, and on screen 5 it
+finishes the flow, like Start writing), **Back** (outline, absent
+on screen 1) and one primary control — Begin, Continue, Continue,
+Continue, then **Start writing** on screen 5. Screen 5's primary
+label is the exit the whole flow promises: a caret in the open
+note. Leaving early is the close affordance's job, with Esc and
+system Back alongside it: those three leave the whole flow from
+any screen and write `getting_started_seen` (§5.2). Skip means the
+same thing on every screen (owner decision 13 Dec 2026).
 
 ## 2. Research notes
 
@@ -171,7 +173,7 @@ One screen, four groups, one sample page that re-draws live. Browsing
 is free order: any control can move any number of times; every move
 writes its preference at once through the existing Settings handlers
 (`set_pref` paths in `settings.rs`), so the app behind the pop-up and
-the preview agree, and Not now keeps whatever was picked.
+the preview agree, and Skip keeps whatever was picked.
 
 | Group | Control | Writes | Preselected |
 |---|---|---|---|
@@ -244,9 +246,10 @@ closed/open), one renderer.
   panel, drawer, sheet or note, makes no AI call, and writes nothing
   except the preferences in §4 and §7 and any credential saved on
   screen 4 (§5.4).
-- **It never blocks writing.** There is no required step: Not now, the
-  close affordance, Esc and system Back all leave the flow from any
-  screen (screen 4's Not now advances instead, §5.2), landing in the
+- **It never blocks writing.** There is no required step: Skip
+  advances to the next screen from any screen, and the close
+  affordance, Esc and system Back leave the flow from any screen
+  (§5.2), landing in the
   editor with the caret where it was. No account, key, provider or
   folder choice stands between first launch and the first typed
   word — screen 4's sign-in and key entry are optional credential
@@ -257,14 +260,13 @@ closed/open), one renderer.
 
 ### 5.2 Skip, finish, resume, reopen
 
-- **Finish** (Start writing on screen 5) and **skip** (Not now, close,
-  Esc, system Back, from any screen) both write
-  `getting_started_seen = true` at the moment of the press. Already-made
-  appearance picks stay made (§4), and a credential saved on screen 4
-  stays saved (§5.4). Nothing else writes it: a crash or window close
-  mid-flow leaves it false. The one exception to the skip rule is
-  screen 4's **Not now**, which advances to screen 5 and writes
-  nothing: it skips the step, not the flow (open question 6).
+- **Finish** (Start writing or Skip on screen 5) and **close** (the
+  close affordance, Esc, system Back, from any screen) both write
+  `getting_started_seen = true` at the moment of the press.
+  Already-made appearance picks stay made (§4), and a credential
+  saved on screen 4 stays saved (§5.4). Nothing else writes it:
+  Skip on screens 1–4, a crash and a window close mid-flow all
+  leave it false.
 - **Not resumable.** A mid-flow quit restarts at Welcome next launch.
   Five screens are cheaper than resume state, and a restarted flow
   preselects the current stored preferences and connection state, so
@@ -276,6 +278,9 @@ closed/open), one renderer.
   replacing the joyride's "Take the tour" row and command. Reopening
   never clears `getting_started_seen`; closing a reopened flow by any
   route simply closes it.
+  With a provider already connected, reopen skips the AI screen:
+  Continue from screen 3 lands on screen 5 (§5.4, owner decision
+  13 Dec 2026).
 - **Existing users** who finished or skipped the joyride
   (`joyride_seen == true`) are marked `getting_started_seen` on first
   load of the new build and never see the flow uninvited. Users who
@@ -326,21 +331,23 @@ would put a key field inside the teaching image.
   still gated just in time, whenever it happens. Sign-in's browser
   trip is authentication, not a reader call, and it is the user's
   own press that starts it.
-- **Skipping.** Not now on this screen advances to screen 5 without
-  connecting; Continue with a row picked does the same with the
-  credential saved. Back returns to screen 3. Esc, the close
-  affordance and system Back leave the whole flow with the usual
-  skip semantics (§5.2).
+- **Skipping.** Skip on this screen advances to screen 5 without
+  connecting, exactly as on every other screen; Continue with a
+  row picked does the same with the credential saved. Back
+  returns to screen 3. Esc and the close affordance leave the
+  whole flow (§5.2).
 - **Platform variance is the Settings rule, not a second one.** Rows
-  that cannot run here are absent: ChatGPT on web and on phone. The
+  that cannot run here are absent: ChatGPT on web. The
   OpenCode key field works everywhere it can run; alpha builds
   arrive with OpenCode already connected (built-in key, no field,
   `delu-ai-settings.md` §4.3). On web the screen shows OpenAI and
   OpenCode (once its CORS support is verified), never ChatGPT.
 - **Reopen.** Starting at screen 2 (§5.2), the flow passes through
-  this screen with the current connection preselected. The flow
-  never removes a saved key or sign-in; disconnecting stays in
-  Settings › Delu AI.
+  this screen with the current connection preselected — unless a
+  provider is already connected, when reopen skips this screen
+  entirely (screen 3 advances straight to screen 5; owner decision
+  13 Dec 2026). The flow never removes a saved key or sign-in;
+  disconnecting stays in Settings › Delu AI.
 
 ## 6. Motion, accessibility, cost
 
@@ -439,16 +446,20 @@ selection-bar suites must stay green untouched.
    (a key save; sign-in's OAuth trip is faked and is not a reader
    call), pick on screen 5, skip and finish record zero reader
    calls on the `MockLlm` counter and zero consent prompts.
-4. `skip_and_done_write_seen_from_every_screen` — table-driven over
-   Not now, close, Esc and Start writing at each of the five
-   screens; system Back on Compact included. Screen 4's Not now
-   advancing instead of finishing is test 13.
+4. `skip_advances_and_close_finishes_from_every_screen` —
+   table-driven over Skip (advances on screens 1–4, finishes on
+   screen 5), close, Esc, Start writing and system Back (Compact)
+   at each of the five screens: only finish controls write
+   `getting_started_seen`; Skip on screens 1–4 leaves it false.
+   Screen 4's Skip-without-connecting is test 13.
 5. `appearance_picks_write_the_settings_keys` — each screen-5 control
    writes its §7 key with the picker's exact value mapping, and the
    preview state follows (fog on veils the non-caret paragraphs in the
    sample; off clears it at once).
-6. `reopen_preselects_current_prefs_and_keeps_seen` — palette command
-   and Settings row open at screen 2 with stored values selected;
+6. `reopen_preselects_current_prefs_and_keeps_seen` — palette
+   command and Settings row open at screen 2 with stored values
+   selected; with a provider already connected, Continue from
+   screen 3 lands on screen 5 (the AI screen is skipped, §5.4);
    closing early leaves `getting_started_seen` true.
 7. `consent_hides_the_flow_and_it_resumes_on_the_same_screen` —
    opening the consent sheet mid-flow draws no card; closing it
@@ -472,10 +483,10 @@ selection-bar suites must stay green untouched.
     (test) secret store and sets `reader.provider`; zero reader
     calls and zero consent prompts are recorded; Continue reaches
     screen 5.
-13. `ai_step_not_now_advances_without_connecting` — Not now on
-    screen 4 lands on screen 5 with the provider still the mock,
-    no key saved, and `getting_started_seen` still false until an
-    exit control writes it.
+13. `ai_step_skip_advances_without_connecting` — Skip on screen 4
+    lands on screen 5 with the provider still the mock, no key
+    saved, and `getting_started_seen` still false until a finish
+    control writes it.
 14. `ai_step_rows_follow_platform` — the web shape has no ChatGPT
     row; an alpha shape shows OpenCode connected with its built-in
     label and no key field; other shapes show the `oc_sk_` field.
@@ -517,10 +528,8 @@ pop-up needs none of it.
    one-time offer of the new flow instead?
 5. Reopen entries are the palette command and Settings › General. Add
    the welcome note ("Start here") as a third door, or keep two?
-6. Screen 4's **Not now** advances instead of leaving the flow
-   (§5.2) — the one screen where the word changes meaning. Keep
-   this, or should it leave the flow like every other screen, with
-   Continue-with-nothing-picked as the advance?
-7. Reopening the flow passes the AI screen with the current
-   connection preselected (§5.4). Prefer reopen to skip screen 4
-   entirely when a provider is already connected?
+6. Decided 13 Dec 2026: Skip means the same on every screen — it
+   advances, and finishes on screen 5; only the close affordance,
+   Esc and system Back leave the whole flow early (§5.2).
+7. Decided 13 Dec 2026: reopening with a provider already
+   connected skips the AI screen (§5.4).
