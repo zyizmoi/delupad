@@ -204,5 +204,5 @@ for row in "${puts[@]}"; do  # nonempty-array
   size=$(wc -c <"$src" | tr -d ' ')
   cf ${CFARGS[@]+"${CFARGS[@]}"} r2 objects put "$key" --bucket-name "$BUCKET" --file="$src" --content-type="$ctype" --content-length="$size"
 done
-printf 'Uploaded %s to %s; testers install with: curl -fsSL https://beta.example.com/install.sh | sh\n' "$VERSION" "$BUCKET"
+printf 'Uploaded %s to %s; testers install with: curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh\n' "$VERSION" "$BUCKET"
 print_cache_rules
