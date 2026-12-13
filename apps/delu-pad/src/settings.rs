@@ -2052,7 +2052,7 @@ fn segmented_off(
     let g = crate::design::geo();
     let mut track = Segmented::new().named(id);
     if let Some(h) = seg_h {
-        track = track.h(h + 2. * g.seg_pad + 1.);
+        track = track.h(h + 2. * g.seg_pad);
     }
     track.children(labels.iter().enumerate().map(|(i, label)| {
         let on = on.clone();
