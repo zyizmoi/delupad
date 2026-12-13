@@ -1398,7 +1398,7 @@ impl Page {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
-            Page::Graph => "How notes connect, and what Delu looks for.",
+            Page::Graph => "See how your notes connect. Delu suggests; it never writes your words.",
             Page::Voice => "Speak a note instead of typing it.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
             #[cfg(feature = "perf-hud")]
@@ -4090,8 +4090,30 @@ impl Workspace {
             group("group-editing", Some(tr("编辑", "Editing")), vec![
                 // Typewriter scrolling's home since ux-simplify slice 7: the ⋯ menu row is
                 // gone; ⌘⇧T still turns it, and no View preset touches it.
-                row(tr("打字机模式滚动", "Typewriter scrolling"), desc(tr("当前行停在窗口中间。", "Keeps the current line centred.")),
-                    switch("pref-typewriter", p.typewriter).on_click(cx.listener(|w, _, _, cx| w.set_typewriter(!crate::settings::typewriter(), false, cx)))).into_any_element(),
+                row(tr("把我正在写的行放在中间", "Keep my line in the middle"), desc(tr("你正在写的行会停在正文中间。", "The line you are writing stays centred as you type.")),
+                    div().flex().items_center().gap(px(12.))
+                        .child(
+                            div()
+                                .debug_selector(|| "pref-typewriter-preview".into())
+                                .flex_none()
+                                .w(px(140.))
+                                .h(px(52.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+                                .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .px(px(10.))
+                                .gap(px(2.))
+                                .when(!p.typewriter, |d| d.justify_start().pt(px(6.)))
+                                .child(div().font_family(crate::theme::PROSE_FONT).text_size(px(11.)).text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3)).child(tr("上一行", "line above")))
+                                .child(div().font_family(crate::theme::PROSE_FONT).text_size(px(11.)).font_weight(FontWeight(700.)).text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink)).child(tr("正在写的行", "current line")))
+                                .child(div().font_family(crate::theme::PROSE_FONT).text_size(px(11.)).text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3)).child(tr("下一行", "line below"))),
+                        )
+                        .child(switch("pref-typewriter", p.typewriter).on_click(cx.listener(|w, _, _, cx| w.set_typewriter(!crate::settings::typewriter(), false, cx))))).into_any_element(),
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("第一段文字并入标题。关闭后光标留在正文。", "The first paragraph joins the title. Off: the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("普通、插入和可视模式。", "Normal, Insert and Visual modes.").into()),
@@ -4395,6 +4417,108 @@ impl Workspace {
                         "document theme {sel_name} · text size {size_label}"
                     )),
             );
+        // Row previews (connections-settings spec §7): a static miniature
+        // that follows its switch, so an effect you cannot see on this
+        // page is visible here. Drawn once per draw, no frames at rest.
+        let dim_color = if crate::settings::paragraph_focus() {
+            crate::delu_theme::color(crate::delu_theme::Token::Ink3)
+        } else {
+            crate::delu_theme::color(crate::delu_theme::Token::Ink2)
+        };
+        let dim_preview = div()
+            .debug_selector(|| "pref-fog-preview".into())
+            .flex_none()
+            .w(px(150.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+            .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+            .px(px(10.))
+            .py(px(7.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(11.))
+                    .text_color(dim_color)
+                    .child(tr("其他段落变淡…", "Others fade…")),
+            )
+            .child(
+                div()
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(11.))
+                    .font_weight(FontWeight(700.0))
+                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink))
+                    .child(tr("这一段不变。", "This one stays.")),
+            )
+            .child(
+                div()
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(11.))
+                    .text_color(dim_color)
+                    .child(tr("……你写字时。", "…while you write here.")),
+            );
+        let outline_preview = div()
+            .debug_selector(|| "pref-outline-preview".into())
+            .flex_none()
+            .w(px(168.))
+            .h(px(64.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+            .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+            .overflow_hidden()
+            .flex()
+            .when(!pr.hide_outline, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w(px(52.))
+                        .border_r_1()
+                        .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule))
+                        .px(px(8.))
+                        .py(px(7.))
+                        .text_size(px(10.5))
+                        .line_height(px(15.))
+                        .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink2))
+                        .child(
+                            div()
+                                .font_weight(FontWeight(700.0))
+                                .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink))
+                                .child(tr("计划", "Plan")),
+                        )
+                        .child(div().child(tr("费用", "Costs"))),
+                )
+            })
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(7.))
+                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink))
+                    .child(
+                        div()
+                            .font_family(crate::theme::UI_FONT)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight(750.0))
+                            .child(tr("计划", "Plan")),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::PROSE_FONT)
+                            .text_size(px(11.))
+                            .child(tr("正文……", "Body text…")),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::UI_FONT)
+                            .text_size(px(11.))
+                            .font_weight(FontWeight(700.0))
+                            .pt(px(3.))
+                            .child(tr("费用", "Costs")),
+                    ),
+            );
         let rows = div()
             .w_full()
             .flex()
@@ -4419,9 +4543,12 @@ impl Workspace {
                     } else {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
-                        segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
+                        div().flex().items_center().gap(px(8.))
+                            .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0x15120f)))
+                            .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0x000000)))
+                            .child(segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
                             !dark_look, None,
-                            |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx)).into_any_element()
+                            |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx))).into_any_element()
                 },
                 row(tr("动画", "Motion"), Some(if crate::design::paper::still() {
                     tr("纸面模式开启时为关。", "Off while Paper mode is on.").into()
@@ -4431,7 +4558,7 @@ impl Workspace {
                     segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match pr.motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
                         crate::design::paper::still(), None,
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
-                row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the device saves power or runs hot.").into()), {
+                row(tr("纸面模式", "Paper mode"), Some(tr("静止画面，黑白墨色。自动：设备省电或发热时停止动画。", "Still screen, black on white. Auto: stops moving things when the device saves power or runs hot.").into()), {
                     let pref = crate::design::paper::PaperPref::from_setting(&pr.paper);
                     let words = paper_setting_words();
                     let sel = words.iter().position(|w| *w == pref.to_setting()).unwrap_or(0);
@@ -4441,30 +4568,65 @@ impl Workspace {
                     #[cfg(not(target_family = "wasm"))]
                     let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("自动", "Auto"), tr("开启", "On")], sel,
                         |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
-                    control
+                    div().flex().items_center().gap(px(8.))
+                        .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0xffffff)))
+                        .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(crate::delu_theme::color(crate::delu_theme::Token::Paper)))
+                        .child(control)
                 }).into_any_element(),
-                row(tr("标题随行", "Titles travel"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
+                row(tr("标题滑入", "Title glides in"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
                     "打开笔记时，标题会从列表滑到页面上。"
                 } else {
                     "需要把动画设为活泼。"
                 }, if crate::design::motion::level() == crate::design::motion::Level::Playful {
-                    "A note's title glides from the list to the page when you open it."
+                    "When you open a note, its title slides from the list to the page."
                 } else {
                     "Needs Motion set to Playful."
                 }).into()), {
                     let on = title_travel_on();
                     let enabled = crate::design::motion::level() == crate::design::motion::Level::Playful;
-                    switch("pref-title-travel", on)
-                        .disabled(!enabled)
-                        .when(enabled, |s| s.on_click(cx.listener(|w, _, _, cx| {
-                            let next = if title_travel_on() { "off" } else { "" };
-                            w.set_pref(|p| p.title_travel = next.into(), cx);
-                        })))
+                    let mini_color = if enabled {
+                        crate::delu_theme::color(crate::delu_theme::Token::Ink2)
+                    } else {
+                        crate::delu_theme::color(crate::delu_theme::Token::Ink4)
+                    };
+                    let mini = |label: &'static str, bold: bool| {
+                        div()
+                            .flex_none()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+                            .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+                            .px(px(6.))
+                            .py(px(2.))
+                            .text_size(px(11.))
+                            .when(bold, |d| d.font_weight(FontWeight(700.)))
+                            .text_color(mini_color)
+                            .child(label)
+                    };
+                    div().flex().items_center().gap(px(12.))
+                        .child(
+                            div()
+                                .debug_selector(|| "pref-title-travel-preview".into())
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(mini(tr("标题", "Title"), false))
+                                .child(div().text_size(px(12.)).text_color(mini_color).child("\u{2192}"))
+                                .child(mini(tr("标题", "Title"), true)),
+                        )
+                        .child(
+                            switch("pref-title-travel", on)
+                                .disabled(!enabled)
+                                .when(enabled, |s| s.on_click(cx.listener(|w, _, _, cx| {
+                                    let next = if title_travel_on() { "off" } else { "" };
+                                    w.set_pref(|p| p.title_travel = next.into(), cx);
+                                }))),
+                        )
                 }).into_any_element(),
             ]))
             // 界面, then 文档: each font before its size, and the document theme last.
             .child(group("group-interface", Some(tr("界面", "Interface")), vec![
-                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), "", cx).into_any_element(),
+                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), tr("界面按钮和菜单。你的正文仍用自己的字体。", "Buttons and menus. Your writing keeps its own font."), cx).into_any_element(),
                 row(tr("界面字号", "Interface size"), None, {
                     let sel = match pr.ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
                     segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
@@ -4475,10 +4637,11 @@ impl Workspace {
                 self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
                     tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
                 row(tr("其他段落变淡", "Dim other paragraphs"), None,
+                    div().flex().items_center().gap(px(12.)).child(dim_preview).child(
                     switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
                         let on = !crate::settings::paragraph_focus();
                         w.set_paragraph_focus(on, false, cx);
-                    }))).into_any_element(),
+                    })))) .into_any_element(),
                 row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
                 row_wrapped(tr("正文字号", "Text size"), None, {
                     let body = themes::active().num("page.size");
@@ -4502,8 +4665,9 @@ impl Workspace {
                             .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{pt} pt")))
                             .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
                 }).into_any_element(),
-                row(tr("文档大纲", "Outline"), None,
-                    switch("pref-outline", !pr.hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+                row(tr("文档大纲", "Outline"), Some(tr("标题会列在页面旁边。没有标题的笔记没有可列的东西。", "Headings listed beside the page. A note without headings has nothing to list.").into()),
+                    div().flex().items_center().gap(px(12.)).child(outline_preview).child(
+                    switch("pref-outline", !pr.hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx))))).into_any_element(),
             ].into_iter().chain(THEME_CSS.then(|| {
                 row(tr("主题 CSS", "Theme CSS"), Some(where_),
                     div().flex().items_center().gap(px(8.))

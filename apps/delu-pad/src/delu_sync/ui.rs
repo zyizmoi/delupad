@@ -663,7 +663,13 @@ impl Workspace {
         let download_pct =
             super::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
         let status = on.then(|| match &self.sync.embed {
-            EmbedPhase::Off => ("Downloading from huggingface.co\u{2026}".to_owned(), false),
+            EmbedPhase::Off if self.sync.embed_armed => {
+                ("Downloading from huggingface.co\u{2026}".to_owned(), false)
+            }
+            EmbedPhase::Off => (
+                "Not downloaded yet. Turn on to download it (30 MB, once), then it runs on this device.".to_owned(),
+                false,
+            ),
             EmbedPhase::Downloading => (
                 match download_pct {
                     Some(p) if self.sync.embed_verifying => {
@@ -689,7 +695,13 @@ impl Workspace {
                         div().ml(px(8.)).text_size(px(12.)).text_color(ink3).child("finds contradictions in your library"),
                     ))
                     .child(div().ml_auto().child(
-                        crate::settings::switch("search-meaning", on).on_click(cx.listener(move |w, _, _, cx| w.sync_set_meaning_search(!prefs::get().meaning_search, cx))),
+                        crate::settings::switch("search-meaning", on).on_click(cx.listener(move |w, _, _, cx| {
+                            let cur = prefs::get().meaning_search;
+                            let arm_only = cur
+                                && matches!(w.sync.embed, EmbedPhase::Off)
+                                && !w.sync.embed_armed;
+                            w.sync_set_meaning_search(!cur || arm_only, cx)
+                        })),
                     )),
             )
             .child(div().whitespace_normal().text_size(px(12.)).text_color(ink3).child(match &status {

@@ -720,9 +720,6 @@ pub struct Workspace {
     /// and stays drawn on its way out, so the close mirrors the open and neither direction jumps
     /// (design/motion.md, "Navigation").
     pub(crate) settings_fade: crate::design::motion::Fade,
-    /// The place Settings' exit row named when it opened. The step back moves the history first,
-    /// so the row would otherwise be renamed on the first frame of its exit; the ghost keeps it.
-    pub(crate) settings_exit_to: Option<String>,
     /// The window viewport at the last render. A change asks for the frame after it: the editor's
     /// cached view can lay out from the width its prepaint reported before the resize, and a
     /// level with no animation would otherwise keep the old narrow page (web QA 72 N5).
@@ -1441,7 +1438,6 @@ impl Workspace {
             sidebar_anim_target: sidebar_open,
             sidebar_seen_toggles: 0,
             settings_fade: crate::design::motion::Fade::new(false),
-            settings_exit_to: None,
             last_viewport: None,
             margin_shape: crate::delu_mobile::metrics::MarginShape::Column,
             note_arrive: None,
@@ -3272,11 +3268,6 @@ impl Workspace {
         self.shell.lib_open = false;
         self.gx.scope.open = false;
         self.nav_here(cx);
-        // The place Settings' exit row names. Kept for the exit: the step back moves the history
-        // before the page fades, and the row keeps the name it had while the page was open.
-        if view == View::Settings {
-            self.settings_exit_to = Some(self.back_name());
-        }
         cx.notify();
     }
 
