@@ -314,6 +314,9 @@ fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     // The beta gate is forced live so the prompt stands under --features beta too (M3).
     crate::delu_sync::gate::set_for_test(Some(false));
+    // A prerelease-baked build (DELU_PRERELEASE exported) never raises an
+    // epoch by design; pin Stable so the gate is exercised on any build.
+    crate::buildinfo::set_channel_for_test(Some(delu_annot::Channel::Stable));
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
@@ -385,6 +388,7 @@ fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
         "dismissed for this launch"
     );
     crate::delu_reader::vault::set_support_for_test(None);
+    crate::buildinfo::set_channel_for_test(None);
     crate::delu_sync::gate::set_for_test(None);
 }
 
@@ -397,6 +401,7 @@ fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
 fn epoch_raise_prompt_stays_down_while_sync_is_gated(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     crate::delu_sync::gate::set_for_test(Some(true));
+    crate::buildinfo::set_channel_for_test(Some(delu_annot::Channel::Stable));
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
@@ -419,4 +424,5 @@ fn epoch_raise_prompt_stays_down_while_sync_is_gated(cx: &mut TestAppContext) {
         "no epoch prompt while sync is gated"
     );
     crate::delu_reader::vault::set_support_for_test(None);
+    crate::buildinfo::set_channel_for_test(None);
 }
