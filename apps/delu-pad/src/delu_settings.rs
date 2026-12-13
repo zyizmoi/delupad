@@ -1,4 +1,4 @@
-//! Settings > Delu (design/mockup.html, "Bring your own key"): provider list, key field,
+//! Settings > Delu AI (design/mockup.html, "Bring your own key"): provider list, key field,
 //! model, when it reads, caps and what it looks for. Also the settings window's own chrome: the
 //! 216 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
@@ -755,6 +755,12 @@ pub struct ReaderPrefs {
     /// confirmation (by account name), so it shows once per signed-in account.
     #[serde(default)]
     pub chatgpt_confirmed: Vec<String>,
+    /// The OpenCode free model this key could not use, remembered across restarts so the
+    /// failed pick is never left stored as usable (spec §4.3): Settings tags its picker
+    /// row and shows the Not available card until the paid fallback is picked or the key
+    /// changes. A model id only; no key or note text.
+    #[serde(default)]
+    pub opencode_not_available: Option<String>,
     /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
     /// other local preferences; removing a key or “Forget consent” clears it.
@@ -789,6 +795,7 @@ impl Default for ReaderPrefs {
             kinds: [true; 5],
             opencode_terms: false,
             chatgpt_confirmed: Vec::new(),
+            opencode_not_available: None,
             consent_once: false,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
@@ -800,6 +807,18 @@ impl Default for ReaderPrefs {
     }
 }
 
+/// A stable, non-secret fingerprint of a ChatGPT account name (FNV-1a 64, hex): enough
+/// to tell accounts apart for the once-per-account confirmation without storing the
+/// email itself in the library preferences. Not a security hash; tokens stay in the
+/// secret store.
+fn account_hash(account: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in account.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
 impl ReaderPrefs {
     /// Turns `kind` off for good (the Fewer like this answer, A09-14): saved with the
     /// preferences, so the Delu page, every bridge and the next launch agree. Returns whether it
@@ -893,16 +912,19 @@ impl ReaderPrefs {
         self.consent_once = true;
     }
 
-    /// Whether `account` has seen the ChatGPT first-use confirmation.
+    /// Whether `account` has seen the ChatGPT first-use confirmation. Stored as a hash
+    /// (see [`account_hash`]): the account name is an email and stays out of the plain
+    /// library preferences next to the tokens it describes.
     #[must_use]
     pub fn chatgpt_plan_confirmed(&self, account: &str) -> bool {
-        self.chatgpt_confirmed.iter().any(|a| a == account)
+        let h = account_hash(account);
+        self.chatgpt_confirmed.iter().any(|a| a == &h)
     }
 
     /// Records the ChatGPT first-use confirmation for `account` (once per account).
     pub fn confirm_chatgpt_plan(&mut self, account: &str) {
         if !self.chatgpt_plan_confirmed(account) {
-            self.chatgpt_confirmed.push(account.to_owned());
+            self.chatgpt_confirmed.push(account_hash(account));
         }
     }
 
@@ -1435,28 +1457,30 @@ fn live_go_models_for(cx: &App) -> Option<Vec<String>> {
     cx.global::<ReaderUi>().live_go_models.clone()
 }
 
-/// The OpenCode free model this key could not use, if a read said so this session.
-pub(crate) fn opencode_unavailable_model(cx: &App) -> Option<String> {
-    if !cx.has_global::<ReaderUi>() {
-        return None;
-    }
-    cx.global::<ReaderUi>().opencode_unavailable.clone()
+/// The OpenCode free model this key could not use, persisted in the reader preferences
+/// so the state survives a restart (the failed pick is never left stored as usable).
+pub(crate) fn opencode_unavailable_model(_cx: &App) -> Option<String> {
+    crate::settings::prefs()
+        .reader
+        .opencode_not_available
+        .clone()
 }
 
 /// Records the Not available state for `model` (a free model this key cannot use), so
-/// the settings detail shows its card and tags the picker row. Called from the reader's
-/// trouble path when a read is refused for the picked free model.
-pub(crate) fn note_opencode_unavailable(cx: &mut App, model: String) {
-    if cx.has_global::<ReaderUi>() {
-        cx.global_mut::<ReaderUi>().opencode_unavailable = Some(model);
-    }
+/// the settings detail shows its card and tags the picker row. Called from the reader
+/// when a typed [`delu_ai::LlmError::ModelRefused`] names the picked free model.
+pub(crate) fn note_opencode_unavailable(
+    w: &mut Workspace,
+    cx: &mut Context<Workspace>,
+    model: String,
+) {
+    w.set_pref(|p| p.reader.opencode_not_available = Some(model), cx);
 }
 
-/// Clears the Not available state (the paid fallback was picked, or the key changed).
-pub(crate) fn clear_opencode_unavailable(cx: &mut App) {
-    if cx.has_global::<ReaderUi>() {
-        cx.global_mut::<ReaderUi>().opencode_unavailable = None;
-    }
+/// Clears the Not available state (the paid fallback was picked, or the key changed):
+/// the stored pick is usable again, so the tag and card go.
+pub(crate) fn clear_opencode_unavailable(w: &mut Workspace, cx: &mut Context<Workspace>) {
+    w.set_pref(|p| p.reader.opencode_not_available = None, cx);
 }
 
 /// Whether the signed-in ChatGPT account is a Free identity-only sign-in (no plan usage
@@ -1555,8 +1579,6 @@ pub(crate) struct ReaderUi {
     /// OpenCode Go-list ids fetched with the Console list (session-only): a chat model
     /// only there rides a Go plan and may serve decision calls only under a user's key.
     live_go_models: Option<Vec<String>>,
-    /// The OpenCode free model this key could not use (Not available state, session-only).
-    opencode_unavailable: Option<String>,
     /// The Delu page's Advanced disclosure is open (session-only, closed by
     /// default; ux-simplify slice 10). Tier 1 stays on screen either way.
     advanced_open: bool,
@@ -1709,7 +1731,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                 return;
             }
             if !text.is_empty() {
-                clear_opencode_unavailable(cx);
+                clear_opencode_unavailable(w, cx);
                 crate::delu_consent::key_saved(w, cx);
                 w.reader_apply_prefs(cx);
             }
@@ -1741,7 +1763,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         live_models: std::collections::HashMap::new(),
         live_pending: std::collections::HashSet::new(),
         live_go_models: None,
-        opencode_unavailable: None,
         model_bounds: Default::default(),
         _sub: sub,
     });
@@ -1828,6 +1849,7 @@ impl Workspace {
 fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(move || id.to_owned())
         .w(px(28.))
         .h(px(26.))
         .flex()
@@ -2004,20 +2026,26 @@ fn opencode_builtin_form(p: Provider, builtin_present: bool) -> bool {
     p == Provider::OpenCode && builtin_present
 }
 
-/// Whether a failed OpenCode read (spec §4.3 Not available state) is the picked free
-/// model being refused for this key: a free model, an auth-shaped refusal.
-pub(crate) fn opencode_refused_free_model(provider: Provider, model: &str, why: &str) -> bool {
+/// The typed Not-available check (spec §4.3): `Some(model)` when a failed OpenCode read
+/// refused the picked free model for this key. The refusal is decided in `delu-llm`
+/// from the HTTP status and the model name in the body and carried as
+/// [`delu_ai::LlmError::ModelRefused`] — never parsed out of the friendly sentence a
+/// 403 used to become ("couldn't sign in"), which matched nothing and would have
+/// caught busy and bad-key errors alike.
+pub(crate) fn opencode_refused_free_model(
+    provider: Provider,
+    picked: &str,
+    err: &delu_ai::LlmError,
+) -> Option<String> {
     if provider != Provider::OpenCode {
-        return false;
+        return None;
     }
+    let delu_ai::LlmError::ModelRefused { model } = err else {
+        return None;
+    };
     let free =
         model == delu_ai::OPENCODE_DEFAULT_MODEL || model == delu_ai::OPENCODE_FREE_FLASH_MODEL;
-    let w = why.to_ascii_lowercase();
-    free && (w.contains("auth")
-        || w.contains("403")
-        || w.contains("forbidden")
-        || w.contains("unavailable")
-        || w.contains("not available"))
+    (free && model == picked).then(|| model.clone())
 }
 
 /// A provider tile's descriptor (under its name) and state (at its right): the copy pass's
@@ -2649,7 +2677,11 @@ impl Workspace {
                 .pt(px(3.))
                 .pb(px(24.))
                 .child(heading)
-                .child(gap(div()).child(label("Connect").mb(px(9.))).child(grid))
+                .child(
+                    gap(div())
+                        .child(label("Connect").mb(px(9.)))
+                        .child(crate::design::focus::Roving::new("reader-connect", grid)),
+                )
                 .child(gap(div()).child(key))
                 .child(gap(div()).child(model))
                 .children(
@@ -2680,7 +2712,10 @@ impl Workspace {
             .w(px(side))
             .flex_none()
             .child(label("Connect").mb(px(8.)))
-            .child(div().flex().flex_col().gap(px(2.)).children(rows))
+            .child(crate::design::focus::Roving::new(
+                "reader-connect",
+                div().flex().flex_col().gap(px(2.)).children(rows),
+            ))
             .child(match privacy {
                 Some(block) => block,
                 None => privacy_line,
@@ -2887,32 +2922,97 @@ impl Workspace {
         });
         if tile_mode {
             // the phone's two-column cards (design: `.provgrid .pt`)
-            return div()
+            return crate::design::focus::focusable(
+                div()
+                    .id(SharedString::from(format!("reader-provider-{q:?}")))
+                    .debug_selector(move || q.name().to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(56.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(ink(Token::Rule2))
+                    .bg(ink(Token::Raised))
+                    .cursor_pointer()
+                    .when(on, |d| d.border_2().border_color(ink(Token::Ink)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .font_weight(FontWeight(750.))
+                            .text_size(px(14.))
+                            .bg(if on {
+                                ink(Token::Ink)
+                            } else {
+                                ink(Token::Paper3)
+                            })
+                            .text_color(if on {
+                                ink(Token::Paper)
+                            } else {
+                                ink(Token::Ink2)
+                            })
+                            .child(q.tile()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight(650.))
+                                    .text_size(px(14.5))
+                                    .line_height(px(19.))
+                                    .child(q.name()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .text_color(ink(Token::Ink3))
+                                    .whitespace_nowrap()
+                                    .child(if q == Provider::Mock {
+                                        div().child(sub.clone()).into_any_element()
+                                    } else {
+                                        state
+                                    }),
+                            ),
+                    ),
+                10.,
+            )
+            .picked(on)
+            .on_click(on_pick)
+            .into_any_element();
+        }
+        crate::design::focus::focusable(
+            div()
                 .id(SharedString::from(format!("reader-provider-{q:?}")))
                 .debug_selector(move || q.name().to_owned())
-                .flex_1()
-                .min_w_0()
-                .min_h(px(56.))
                 .px(px(10.))
+                .py(px(8.))
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(ink(Token::Rule2))
-                .bg(ink(Token::Raised))
+                .rounded(px(if t { 10. } else { 6. }))
                 .cursor_pointer()
-                .when(on, |d| d.border_2().border_color(ink(Token::Ink)))
+                .when(on, |d| d.bg(ink(Token::Paper3)))
                 .child(
                     div()
                         .flex_none()
-                        .size(px(30.))
-                        .rounded(px(8.))
+                        .size(px(28.))
+                        .rounded(px(6.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .font_weight(FontWeight(750.))
-                        .text_size(px(14.))
+                        .text_size(px(13.))
                         .bg(if on {
                             ink(Token::Ink)
                         } else {
@@ -2932,87 +3032,30 @@ impl Workspace {
                         .child(
                             div()
                                 .font_weight(FontWeight(650.))
-                                .text_size(px(14.5))
-                                .line_height(px(19.))
+                                .text_size(px(if t { 14.5 } else { 13.5 }))
+                                .line_height(px(if t { 19. } else { 18.9 }))
                                 .child(q.name()),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
+                                .text_size(px(if t { 12.5 } else { 12. }))
+                                .line_height(px(16.8))
                                 .text_color(ink(Token::Ink3))
-                                .whitespace_nowrap()
-                                .child(if q == Provider::Mock {
-                                    div().child(sub.clone()).into_any_element()
-                                } else {
-                                    state
-                                }),
+                                .child(sub),
                         ),
                 )
-                .on_click(on_pick)
-                .into_any_element();
-        }
-        div()
-            .id(SharedString::from(format!("reader-provider-{q:?}")))
-            .debug_selector(move || q.name().to_owned())
-            .px(px(10.))
-            .py(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .rounded(px(if t { 10. } else { 6. }))
-            .cursor_pointer()
-            .when(on, |d| d.bg(ink(Token::Paper3)))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(28.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font_weight(FontWeight(750.))
-                    .text_size(px(13.))
-                    .bg(if on {
-                        ink(Token::Ink)
-                    } else {
-                        ink(Token::Paper3)
-                    })
-                    .text_color(if on {
-                        ink(Token::Paper)
-                    } else {
-                        ink(Token::Ink2)
-                    })
-                    .child(q.tile()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(FontWeight(650.))
-                            .text_size(px(if t { 14.5 } else { 13.5 }))
-                            .line_height(px(if t { 19. } else { 18.9 }))
-                            .child(q.name()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(if t { 12.5 } else { 12. }))
-                            .line_height(px(16.8))
-                            .text_color(ink(Token::Ink3))
-                            .child(sub),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(if t { 12.5 } else { 12. }))
-                    .text_color(ink(Token::Ink3))
-                    .child(state),
-            )
-            .on_click(on_pick)
-            .into_any_element()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(if t { 12.5 } else { 12. }))
+                        .text_color(ink(Token::Ink3))
+                        .child(state),
+                ),
+            if t { 10. } else { 6. },
+        )
+        .picked(on)
+        .on_click(on_pick)
+        .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3234,23 +3277,90 @@ impl Workspace {
                                 .text_size(px(12.5))
                                 .line_height(px(18.))
                                 .text_color(ink(Token::Ink3))
-                                .child("A Free plan has no plan usage to share in Delupad."),
+                                .child("A Free plan has no plan usage to share in Delupad. No plan request is attempted."),
                         )
                     })
                 })
                 .children(card)
                 .children(free.then(|| {
-                    div().flex().child(
-                        button(
-                            "reader-chatgpt-use-api-key",
-                            "Use your own OpenAI API key instead",
-                            34.,
+                    let shown = key_of(secrets, Provider::OpenAi).map(|k| mask(&k));
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    input_face("reader-free-key")
+                                        .cursor_text()
+                                        .child(glyph("delu-key", 16., ink(Token::Ink3)))
+                                        .child(match shown {
+                                            Some(s) => div().child(s),
+                                            None => div()
+                                                .text_color(ink(Token::Ink3))
+                                                .child("Paste your OpenAI API key"),
+                                        })
+                                        .on_click(cx.listener(|w, _, window, cx| {
+                                            w.set_pref(
+                                                |p| p.reader.pick_provider(Provider::OpenAi),
+                                                cx,
+                                            );
+                                            let f = {
+                                                let ui = cx.global_mut::<ReaderUi>();
+                                                ui.editing = true;
+                                                ui.field.clone()
+                                            };
+                                            window.focus(&f.focus_handle(cx), cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    button("reader-free-paste", "Paste", 34.).on_click(
+                                        cx.listener(|w, _, _, cx| {
+                                            if let Some(t) =
+                                                cx.read_from_clipboard().and_then(|i| i.text())
+                                            {
+                                                let t = t.trim().to_owned();
+                                                if !t.is_empty() {
+                                                    let secrets =
+                                                        cx.global::<ReaderUi>().secrets.clone();
+                                                    if put_key(&secrets, Provider::OpenAi, &t)
+                                                        .is_err()
+                                                    {
+                                                        cx.global_mut::<ReaderUi>().test =
+                                                            Some(Test::StoreFailed);
+                                                        cx.notify();
+                                                        return;
+                                                    }
+                                                    w.set_pref(
+                                                        |p| {
+                                                            p.reader.pick_provider(
+                                                                Provider::OpenAi,
+                                                            )
+                                                        },
+                                                        cx,
+                                                    );
+                                                    crate::delu_consent::key_saved(w, cx);
+                                                    w.reader_apply_prefs(cx);
+                                                    cx.notify();
+                                                }
+                                            }
+                                        }),
+                                    ),
+                                ),
                         )
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.set_pref(|p| p.reader.pick_provider(Provider::OpenAi), cx);
-                            cx.notify();
-                        })),
-                    )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .line_height(px(18.))
+                                .text_color(ink(Token::Ink3))
+                                .child("Use your own OpenAI API key instead \u{2014} billed separately, per token."),
+                        )
+                        .into_any_element()
                 }))
                 .child(
                     div()
@@ -3450,7 +3560,7 @@ impl Workspace {
                                 cx.notify();
                                 return;
                             }
-                            clear_opencode_unavailable(cx);
+                            clear_opencode_unavailable(w, cx);
                             crate::delu_consent::key_saved(w, cx);
                             w.reader_apply_prefs(cx);
                             let ui = cx.global_mut::<ReaderUi>();
@@ -3534,11 +3644,11 @@ impl Workspace {
                     .child(div().flex().child(
                         button("reader-opencode-fallback", action, 34.).on_click(cx.listener(
                             |w, _, _, cx| {
-                                cx.global_mut::<ReaderUi>().opencode_unavailable = None;
                                 w.set_pref(
                                     |prefs| {
                                         prefs.reader.model =
                                             delu_ai::OPENCODE_PAID_FALLBACK_MODEL.to_owned();
+                                        prefs.reader.opencode_not_available = None;
                                     },
                                     cx,
                                 );
@@ -3648,12 +3758,23 @@ impl Workspace {
             None
         };
         if let Some(line) = static_line {
+            // The picker face in a row, as the mockup draws it: a flex row gives the
+            // face its full height (34, or 48 on touch); in a column its flex_1 basis
+            // would collapse it to the text height (review B3).
             return div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .child(label("Model"))
-                .child(input_face("reader-model").child(line))
+                .child(
+                    div()
+                        .id("reader-model-static")
+                        .debug_selector(|| "reader-model-static".into())
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(input_face("reader-model").child(line)),
+                )
                 .into_any_element();
         }
         let unavailable = opencode_unavailable_model(cx);
@@ -3742,10 +3863,16 @@ impl Workspace {
                         let id = row.id.clone();
                         item = item.on_click(cx.listener(move |w, _, _, cx| {
                             cx.global_mut::<ReaderUi>().model_open = false;
-                            if id == delu_ai::OPENCODE_PAID_FALLBACK_MODEL {
-                                cx.global_mut::<ReaderUi>().opencode_unavailable = None;
-                            }
-                            w.set_pref(|p| p.reader.model = id.clone(), cx);
+                            let fallback = id == delu_ai::OPENCODE_PAID_FALLBACK_MODEL;
+                            w.set_pref(
+                                |p| {
+                                    p.reader.model = id.clone();
+                                    if fallback {
+                                        p.reader.opencode_not_available = None;
+                                    }
+                                },
+                                cx,
+                            );
                         }));
                     }
                     menu = menu.child(item);
@@ -4096,17 +4223,23 @@ impl Workspace {
             .line_height(px(17.))
             .text_color(ink(Token::Ink3))
             .child(usage)
-            .children((prefs.provider == Provider::ChatGpt).then(|| {
-                div()
-                    .id("reader-manage-usage-daily")
-                    .debug_selector(|| "reader-manage-usage-daily".into())
-                    .font_weight(FontWeight(650.))
-                    .text_color(ink(Token::Ink))
-                    .cursor_pointer()
-                    .child("Manage usage")
-                    .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
-                    .into_any_element()
-            }))
+            .children(
+                (prefs.provider == Provider::ChatGpt
+                    && cx
+                        .try_global::<ReaderUi>()
+                        .is_some_and(|ui| ui.account.is_some()))
+                .then(|| {
+                    div()
+                        .id("reader-manage-usage-daily")
+                        .debug_selector(|| "reader-manage-usage-daily".into())
+                        .font_weight(FontWeight(650.))
+                        .text_color(ink(Token::Ink))
+                        .cursor_pointer()
+                        .child("Manage usage")
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
+                        .into_any_element()
+                }),
+            )
             .into_any_element()
     }
 
@@ -5202,35 +5335,58 @@ mod tests {
     /// Spec §9.8: a free model this key cannot use lands in the Not available state.
     #[test]
     fn opencode_not_available_state_detection() {
-        assert!(opencode_refused_free_model(
-            Provider::OpenCode,
-            "muse-ember-1.1-free",
-            "Authentication failed (403)"
-        ));
-        assert!(opencode_refused_free_model(
-            Provider::OpenCode,
-            "deepseek-v4.1-flash-free",
-            "model not available"
-        ));
-        assert!(!opencode_refused_free_model(
-            Provider::OpenCode,
-            "deepseek-v4.1-flash",
-            "Authentication failed (403)"
-        ));
-        assert!(!opencode_refused_free_model(
-            Provider::OpenCode,
-            "muse-ember-1.1-free",
-            "request timed out"
-        ));
-        assert!(!opencode_refused_free_model(
-            Provider::OpenCodeGo,
-            "muse-ember-1.1-free",
-            "Authentication failed (403)"
-        ));
-        let (title, body, button) = delu_ai::opencode_not_available_copy("Muse Ember 1.1 Free");
-        assert_eq!(title, "Muse Ember 1.1 Free doesn't work with this key");
-        assert!(body.contains("only allows its free models in its own app"));
-        assert_eq!(button, "Use DeepSeek V4.1 Flash instead");
+        let refused = |model: &str| delu_ai::LlmError::ModelRefused {
+            model: model.to_owned(),
+        };
+        assert_eq!(
+            opencode_refused_free_model(
+                Provider::OpenCode,
+                "muse-ember-1.1-free",
+                &refused("muse-ember-1.1-free")
+            )
+            .as_deref(),
+            Some("muse-ember-1.1-free")
+        );
+        assert!(
+            opencode_refused_free_model(
+                Provider::OpenCode,
+                "deepseek-v4.1-flash-free",
+                &refused("deepseek-v4.1-flash-free")
+            )
+            .is_some()
+        );
+        assert!(
+            opencode_refused_free_model(
+                Provider::OpenCode,
+                "deepseek-v4.1-flash",
+                &refused("deepseek-v4.1-flash")
+            )
+            .is_none()
+        );
+        assert!(
+            opencode_refused_free_model(
+                Provider::OpenCode,
+                "muse-ember-1.1-free",
+                &delu_ai::LlmError::Network("request timed out".into())
+            )
+            .is_none()
+        );
+        assert!(
+            opencode_refused_free_model(
+                Provider::OpenCode,
+                "muse-ember-1.1-free",
+                &delu_ai::LlmError::Auth
+            )
+            .is_none()
+        );
+        assert!(
+            opencode_refused_free_model(
+                Provider::OpenCodeGo,
+                "muse-ember-1.1-free",
+                &refused("muse-ember-1.1-free")
+            )
+            .is_none()
+        );
     }
 
     /// Spec §9.9: the alpha built-in form exists only where the build supplies a key.

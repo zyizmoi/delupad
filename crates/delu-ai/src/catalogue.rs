@@ -65,7 +65,11 @@ impl ProviderKind {
             Self::OpenAi | Self::OpenAiChatGpt => "openai",
             Self::Google => "google",
             Self::OpenRouter => "openrouter",
-            Self::OpenCodeGo | Self::OpenCode => "opencode-go",
+            // Own key, deliberately not the Go snapshot: the snapshot has no
+            // "opencode" entry, so bundled_catalogue(OpenCode) is empty and the
+            // picker (its `opencode_picker_rows`) is the only model list source.
+            Self::OpenCode => "opencode",
+            Self::OpenCodeGo => "opencode-go",
             Self::VercelAiGateway => "vercel-ai-gateway",
             Self::Ollama => "ollama",
             Self::LmStudio => "lmstudio",

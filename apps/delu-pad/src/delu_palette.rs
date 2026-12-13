@@ -23,7 +23,7 @@ pub(crate) enum Act {
     CheckSelection,
     /// Delu reads from the caret to the end of the note.
     CheckFromHere,
-    /// Delu reads only when the writer asks (the schedule's palette commands; Settings › Delu
+    /// Delu reads only when the writer asks (the schedule's palette commands; Settings › Delu AI
     /// is the schedule's one home, and these set the same choice from the keyboard).
     CadenceParagraph,
     CadenceFive,
@@ -1118,7 +1118,7 @@ impl Workspace {
             .collect()
     }
 
-    /// Picks when Delu reads from a palette command: the same saved choice Settings › Delu
+    /// Picks when Delu reads from a palette command: the same saved choice Settings › Delu AI
     /// carries. While the consent sheet holds Delu, the choice is the sheet's question
     /// (Review), never a silent write; the bridge follows the save through `set_pref`.
     fn pick_cadence(&mut self, cadence: Cadence, cx: &mut Context<Self>) {
