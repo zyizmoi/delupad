@@ -269,6 +269,15 @@ pub fn focus_marked(window: &mut Window, cx: &mut App) -> bool {
     }
 }
 
+/// Whether the keys sit somewhere that is neither `own` (a page's root handle) nor a
+/// marked control: the user (or another surface) took the focus deliberately, so a
+/// landing-focus retry must stop instead of stealing it back.
+pub fn focus_elsewhere(window: &Window, cx: &App, own: &FocusHandle) -> bool {
+    match window.focused(cx) {
+        None => false,
+        Some(f) => &f != own && marked(window).as_ref() != Some(&f),
+    }
+}
 /// Whether an autofocus-marked control currently holds the keys (ring or not: the ring
 /// follows the keyboard modality, the focus does not).
 pub fn marked_focused(window: &Window) -> bool {

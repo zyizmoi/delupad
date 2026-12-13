@@ -1162,7 +1162,7 @@ impl Workspace {
         let search = cx.new(|cx| {
             // the design's phrase (DESIGN.md 10b, design-notes 7); the palette is the command center
             let mut f = TextField::new(
-                crate::settings::tr("搜索或跳转…", "Search or do anything…"),
+                crate::settings::tr("搜索或做任何事…", "Search or do anything…"),
                 cx,
             );
             f.placeholder_color = Theme::text_disabled();

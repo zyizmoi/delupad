@@ -717,27 +717,37 @@ impl Workspace {
     /// `folder_empty_block`): the button marked itself `autofocus` at render, and this
     /// asks for that mark once it is drawn (creating the handle here would be outside
     /// layout, where keyed state may not be touched). A callback can land before the
-    /// frame that draws the button, so it retries a few frames. The callback touches
-    /// only the window (it can run nested inside another update, where an entity update
-    /// would fail); `new_folder` suppresses the landing focus at schedule time instead,
-    /// because its rename owns the keys.
+    /// frame that draws the button, so it retries a few frames (bounded: 8). The callback
+    /// touches only the window (it can run nested inside another update, where an entity
+    /// update would fail); `new_folder` suppresses the landing focus at schedule time
+    /// instead, because its rename owns the keys. Typing guard (review B2): if a text
+    /// input or the editor already has the keys, the retries stop without focusing —
+    /// landing focus must never steal keys from typing that started during navigation.
     pub(crate) fn focus_empty_new(&self, window: &mut Window, _cx: &mut Context<Self>) {
         if self.empty_focus_suppressed {
             return;
         }
-        fn step(left: u32, window: &mut Window) {
+        fn step(root: FocusHandle, left: u32, window: &mut Window) {
             window.on_next_frame(move |window, cx| {
+                // Typing guard (review B2): a text input or the editor already holding
+                // the keys, or focus deliberately moved elsewhere since navigation,
+                // stops the retries — landing focus never steals typing.
+                if crate::design::focus::typing(window)
+                    || crate::design::focus::focus_elsewhere(window, cx, &root)
+                {
+                    return;
+                }
                 if crate::design::focus::marked_focused(window)
                     || crate::design::focus::focus_marked(window, cx)
                 {
                     return;
                 }
                 if left > 0 {
-                    step(left - 1, window);
+                    step(root, left - 1, window);
                 }
             });
         }
-        step(8, window);
+        step(self.focus.clone(), 8, window);
     }
 
     /// An empty folder's centred block (docs/spec/specs/empty-states.md §4, Option A,
@@ -757,7 +767,8 @@ impl Workspace {
         let size = if touch {
             crate::design::ButtonSize::Touch
         } else {
-            crate::design::ButtonSize::Default
+            // Lg (34 px): the prominent primary; Default would be a 28 px toolbar button.
+            crate::design::ButtonSize::Lg
         };
         let library = folder.is_empty();
         let parent: Option<String> = (!library).then(|| folder.to_owned());
@@ -826,7 +837,7 @@ impl Workspace {
                 w.set_create_menu(Some((Some(parent), pos, "empty-import".into())), window, cx);
                 // Land on Import with its submenu open: that row is why the button exists.
                 w.create_nav.sub = true;
-                w.create_nav.sel = Some(Self::create_list().len() - 1);
+                w.create_nav.sel = Some(Self::create_list().len());
                 cx.notify();
             }));
         let block = div()
