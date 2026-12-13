@@ -2079,9 +2079,9 @@ fn provider_tile_copy(
         Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
         Provider::ChatGpt if signed_in => {
             if on {
-                model.to_owned()
+                Provider::model_label(model).to_owned()
             } else {
-                first.to_owned()
+                Provider::model_label(first).to_owned()
             }
         }
         Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
@@ -2089,9 +2089,9 @@ fn provider_tile_copy(
         Provider::OpenCode if !keyed && !builtin::present(q) => "Your own Console key".into(),
         _ if keyed && !first.is_empty() => {
             if on {
-                model.to_owned()
+                Provider::model_label(model).to_owned()
             } else {
-                first.to_owned()
+                Provider::model_label(first).to_owned()
             }
         }
         _ if keyed => "Saved, not tested".into(),
@@ -3201,6 +3201,20 @@ impl Workspace {
             None if keyed => (Some("Saved, not tested."), false),
             None => (Some("No key yet. Paste one, then test it."), false),
         };
+        // Bare (Getting started): no Test key exists to point at, so the status never
+        // says "then test it" (review Lower): the mockup's saved line instead.
+        let (line, good) = if bare {
+            match line {
+                Some("No key yet. Paste one, then test it.") => (Some("No key yet."), good),
+                Some("Saved, not tested.") => (
+                    Some("Saved in your keychain \u{b7} Saved, not tested."),
+                    good,
+                ),
+                other => (other, good),
+            }
+        } else {
+            (line, good)
+        };
         let status = |line: Option<&'static str>| {
             line.map(|l| {
                 div()
@@ -3504,7 +3518,7 @@ impl Workspace {
                 } else {
                     "Uses your ChatGPT plan. Desktop and Android only; the web build cannot sign in."
                 }))
-                .children(provider_privacy_note(p).map(|note| {
+                .children((!bare).then(|| provider_privacy_note(p)).flatten().map(|note| {
                     div()
                         .text_size(px(12.5))
                         .line_height(px(18.))
@@ -3692,12 +3706,18 @@ impl Workspace {
                 .child("Use a personal Console API key with Models access.")
                 .into_any_element()
         });
-        let help: Option<String> = match p {
-            Provider::OpenCode => Some(format!(
-                "Delupad reads the models your key can use. {OPENCODE_PRIVACY_NOTE}"
-            )),
-            Provider::OpenAi => Some(format!("{} {OPENAI_PRIVACY_NOTE}", p.key_line())),
-            _ => provider_privacy_note(p).map(str::to_owned),
+        // Bare (Getting started) carries no help paragraph: the flow's copy budget
+        // is the field, Paste and the status line (review Lower).
+        let help: Option<String> = if bare {
+            None
+        } else {
+            match p {
+                Provider::OpenCode => Some(format!(
+                    "Delupad reads the models your key can use. {OPENCODE_PRIVACY_NOTE}"
+                )),
+                Provider::OpenAi => Some(format!("{} {OPENAI_PRIVACY_NOTE}", p.key_line())),
+                _ => provider_privacy_note(p).map(str::to_owned),
+            }
         };
         let unavailable_card = (p == Provider::OpenCode)
             .then(|| opencode_unavailable_model(cx))
@@ -5415,6 +5435,25 @@ mod tests {
             "ChatGPT plan limit reached. Manage usage in ChatGPT settings."
         );
         assert_eq!(Provider::OpenAi.name(), "OpenAI");
+    }
+
+    /// Spec §9.6 by name: Manage usage rides in the connected detail and on the daily
+    /// line, and a plan limit leads with it at the SIWC URL.
+    #[test]
+    fn manage_usage_link_in_connected_and_limit_states() {
+        assert_eq!(MANAGE_USAGE_URL, "https://chatgpt.com/settings/usage");
+        assert_eq!(
+            format!("{} Manage usage in ChatGPT settings.", chatgpt_limit_copy()),
+            "ChatGPT plan limit reached. Manage usage in ChatGPT settings."
+        );
+        assert!(
+            CHATGPT_PRIVACY_NOTE.contains("data controls"),
+            "the connected detail carries the §14 privacy consequence"
+        );
+        assert_eq!(
+            provider_privacy_note(Provider::ChatGpt),
+            Some(CHATGPT_PRIVACY_NOTE)
+        );
     }
 
     /// Spec §9.8: a free model this key cannot use lands in the Not available state.
