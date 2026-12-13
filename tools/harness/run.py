@@ -1,4 +1,4 @@
-"""Scripted run of Delu Pad against a throwaway library.
+"""Scripted run of Delupad against a throwaway library.
 
 usage: python3 tools/harness/run.py <script.txt> [lib_dir] [work_dir]
   lib_dir  default: tools/harness/lib_clean  (copied fresh every run, never mutated)

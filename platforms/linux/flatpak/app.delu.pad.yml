@@ -1,4 +1,4 @@
-# Delu Pad Flatpak manifest (app id app.delu.pad).
+# Delupad Flatpak manifest (app id app.delu.pad).
 #
 # Personal bundle now, Flathub base later. The binary is the one the existing
 # reproducible Linux builds produce (scripts/linux-personal.sh for the owner's

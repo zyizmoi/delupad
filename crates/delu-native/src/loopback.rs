@@ -19,7 +19,7 @@ use crate::chatgpt_auth::REDIRECT_PATH;
 const POLL: Duration = Duration::from_millis(100);
 const MAX_REQUEST: usize = 16 * 1024;
 
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Delu Pad</title><body style=\"font-family:system-ui;margin:3rem\"><h2>Signed in</h2><p>You can close this tab and return to Delu Pad.</p></body>";
+const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Delupad</title><body style=\"font-family:system-ui;margin:3rem\"><h2>Signed in</h2><p>You can close this tab and return to Delupad.</p></body>";
 
 /// A bound loopback listener.
 ///

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Release web build of the Delu Pad app (web profile + wasm-opt -Oz) into target/web-release.
+# Release web build of the Delupad app (web profile + wasm-opt -Oz) into target/web-release.
 set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"

@@ -1,4 +1,4 @@
-//! The UI-free Delu Pad app model, built over the [`delu_ports`] traits.
+//! The UI-free Delupad app model, built over the [`delu_ports`] traits.
 //!
 //! A [`Workspace`] scans a vault of Markdown notes, keeps an in-memory index (titles, tags,
 //! links, backlinks, search) and owns every write: block edits are splices through

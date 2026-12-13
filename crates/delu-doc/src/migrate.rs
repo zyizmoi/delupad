@@ -339,7 +339,7 @@ pub(super) fn restore(root: &Path) -> Result<RestoreReport> {
 }
 
 /// Whether `root` holds a library of the old layout (FORMAT 3 and older): a
-/// `format.json` at its top that is Delu Pad's marker of FORMAT 3 or older, or
+/// `format.json` at its top that is Delupad's marker of FORMAT 3 or older, or
 /// an `index.json` that reads as the old index beside the `docs` folder of its
 /// notes. Names are matched as the old layout wrote them, so a user's own
 /// `Docs/`, `Trash/` or `Index.json` (one file system ignoring case) is not one,
@@ -442,7 +442,7 @@ pub(super) fn run(root: &Path, warnings: &mut Vec<String>) -> Result<MigrationRe
     let format = reread::<FormatMarker>(&root.join("format.json")).map_or(0, |m| m.format);
     anyhow::ensure!(
         format <= 3,
-        "这个文档库由更新版本的 Delu Pad 创建，请升级后再打开"
+        "这个文档库由更新版本的 Delupad 创建，请升级后再打开"
     );
     if let Some(plan) = reread::<Plan>(&internal.join(PLAN)) {
         settle(root, &plan, warnings);
@@ -1172,7 +1172,7 @@ mod tests {
         )
         .unwrap();
         assert!(legacy(&lib.0));
-        // A newer marker, or one that is not Delu Pad's, is not the old layout's.
+        // A newer marker, or one that is not Delupad's, is not the old layout's.
         crate::vfs::write(lib.0.join("format.json"), r#"{"format": 3, "x": 1}"#).unwrap();
         assert!(old_entries(&lib.0).contains(&"format.json".to_string()));
         assert!(!old_marker(&lib.0.join("format.json")));

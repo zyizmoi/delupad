@@ -35,7 +35,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Dev server for a Delu Pad web build, no cache.")
+    parser = argparse.ArgumentParser(description="Dev server for a Delupad web build, no cache.")
     parser.add_argument("--directory", default=".", help="the build to serve")
     parser.add_argument("--port", type=int, default=8791)
     parser.add_argument("--bind", default="127.0.0.1")

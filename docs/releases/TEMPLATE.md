@@ -1,5 +1,5 @@
 <!-- DRAFT: delete this line when a person has read and edited the notes. scripts/check-release-notes.sh fails while it is here. -->
-# Delu Pad @VERSION@
+# Delupad @VERSION@
 
 ## What's new
 

@@ -8,10 +8,14 @@
 //! 5. The old name does not come back: no tracked file outside the exempt ones contains it in any
 //!    case. Exempt: our own docs (*.md, docs/, design/), which explain what changed from the fork,
 //!    the upstream licence notice, this guard and unmodified upstream Zed source.
+//! 6. The product's two-word name does not come back: no tracked file outside vendor/,
+//!    lockfiles and the allowlist (the rename note, the Windows installer's legacy
+//!    shortcut cleanup) contains it in any case.
 
 use crate::util::{self, Report, git_files, root};
 use anyhow::{Result, bail};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::process::Command;
 
 /// sha256, and the path the retired asset had.
@@ -96,6 +100,28 @@ const REQUIRED: &[&str] = &[
     "platforms/android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
     "platforms/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
 ];
+/// `git grep -nIi <needle>` hits in tracked files, minus `excludes` (pathspecs).
+/// An exit other than 0 (hits) or 1 (none) is an error, not "no hits": a bad
+/// pathspec must not pass as a clean tree.
+fn tracked_hits(root: &Path, needle: &str, excludes: &[&str]) -> Result<Vec<String>> {
+    let mut grep = Command::new("git");
+    let mut args = vec!["grep", "-nIi", needle, "--", "."];
+    args.extend(excludes.iter().copied());
+    grep.current_dir(root).args(args);
+    let out = grep.output()?;
+    match out.status.code() {
+        Some(0 | 1) => {}
+        code => bail!(
+            "git grep failed ({}): {}",
+            code.map_or_else(|| "killed by a signal".to_string(), |c| format!("exit {c}")),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(String::from)
+        .collect())
+}
 
 /// Entry point.
 pub fn run() -> Result<()> {
@@ -163,46 +189,51 @@ pub fn run() -> Result<()> {
 
     // 5. The old name. -I skips binary files. The needle is built, so this file does not hold it.
     let needle = ["qui", "et"].concat();
-    let mut grep = Command::new("git");
-    grep.current_dir(root).args([
-        "grep",
-        "-nIi",
+    let hits = tracked_hits(
+        root,
         &needle,
-        "--",
-        ".",
-        ":!*.md",
-        ":!docs",
-        ":!design",
-        ":!xtask/src/guard/brand.rs",
-        ":!vendor/gpui/crates/gpui/src/profiler/journal.rs",
-        ":!vendor/zed/crates/gpui/src/profiler/journal.rs",
-        // CC0's "quiet enjoyment" clause in upstream notify's licence file (vendor/notify).
-        ":!vendor/notify/LICENSE-CC0",
-    ]);
-    let out = grep.output()?;
-    // git grep exits 0 with hits, 1 with none, and anything else (128: a bad pathspec, not a
-    // repository) on an error, which must not read as "no hits".
-    match out.status.code() {
-        Some(0 | 1) => {}
-        code => bail!(
-            "git grep for the old name failed ({}): {}",
-            code.map_or_else(|| "killed by a signal".to_string(), |c| format!("exit {c}")),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ),
-    }
-    let hits: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(String::from)
-        .collect();
+        &[
+            ":!*.md",
+            ":!docs",
+            ":!design",
+            ":!xtask/src/guard/brand.rs",
+            ":!vendor/gpui/crates/gpui/src/profiler/journal.rs",
+            ":!vendor/zed/crates/gpui/src/profiler/journal.rs",
+            // CC0's "quiet enjoyment" clause in upstream notify's licence file (vendor/notify).
+            ":!vendor/notify/LICENSE-CC0",
+        ],
+    )?;
     if !hits.is_empty() {
         report.bad("the old name is back (outside the allowlist):");
         for h in hits.iter().take(20) {
             eprintln!("{h}");
         }
     }
-    // The dev bundle says Delu Pad Dev.
-    if !util::read("scripts/dev-bundle.sh")?.contains("<string>Delu Pad Dev</string>") {
-        report.bad("scripts/dev-bundle.sh no longer names the dev app Delu Pad Dev");
+    // 6. The product's two-word name (Delupad since 2026-12-13). The needle is built, so
+    //    this file does not hold it either. Outside vendor/, lockfiles and the allowlist:
+    //    the rename note, and the Windows installer, whose [InstallDelete] lines still
+    //    name the pre-rename shortcuts they remove.
+    let product = ["delu", " pad"].concat();
+    let hits = tracked_hits(
+        root,
+        &product,
+        &[
+            ":!Cargo.lock",
+            ":!docs/development/rename-delupad.md",
+            ":!platforms/windows/delu-pad.iss",
+            ":!vendor",
+            ":!xtask/src/guard/brand.rs",
+        ],
+    )?;
+    if !hits.is_empty() {
+        report.bad("the two-word product name is back (outside the allowlist):");
+        for h in hits.iter().take(20) {
+            eprintln!("{h}");
+        }
+    }
+    // The dev bundle says Delupad Dev.
+    if !util::read("scripts/dev-bundle.sh")?.contains("<string>Delupad Dev</string>") {
+        report.bad("scripts/dev-bundle.sh no longer names the dev app Delupad Dev");
     }
     report.finish("passed")
 }

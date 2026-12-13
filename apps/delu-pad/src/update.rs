@@ -1,7 +1,7 @@
-//! Self-update: removed from Delu Pad.
+//! Self-update: removed from Delupad.
 //!
-//! The fork's updater read a manifest from Delu Pad's download server, fetched signed
-//! packages with `curl` and swapped the app bundle. Delu Pad makes no network call of
+//! The fork's updater read a manifest from Delupad's download server, fetched signed
+//! packages with `curl` and swapped the app bundle. Delupad makes no network call of
 //! its own for updates: the code, the Settings row, the sidebar pill, the menu item and
 //! the self-test are gone, along with the delu endpoints and the release signing key.
 //!

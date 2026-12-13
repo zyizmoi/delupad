@@ -42,9 +42,9 @@ echo "hot: queued warm-up build (dx reuses it; DELU_NO_QUEUE=1 skips the queue)"
 cargo build --profile desktop-dev --config 'profile.desktop-dev.strip=false' \
   --target "$host" --no-default-features -p delu-pad --bin delu-pad \
   --features hotpatch,dev-keys,perf-hud,dock-mic
-# The same "Delu Pad Dev.app" skeleton the plain dev run uses, from the shared desktop-dev tree just
+# The same "Delupad Dev.app" skeleton the plain dev run uses, from the shared desktop-dev tree just
 # built; apps/delu-pad/Dioxus.toml names the bundle dx builds for itself the same way, so the
-# hot-patched app also shows as "Delu Pad Dev".
+# hot-patched app also shows as "Delupad Dev".
 "$root/scripts/dev-bundle.sh" "$root/target/$host/desktop-dev/delu-pad" >/dev/null 2>&1 || true
 echo "hot: performance overlay with ⌘⇧P (⌘⌥⇧P if a browser or the system takes it)"
 cd "$root/apps/delu-pad"

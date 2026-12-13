@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The preview build's icon: the app icon with a blue "dev" ribbon across its
 bottom-right corner, so a hand-test build is never taken for the installed app.
-The turned corner of the Delu Pad logo is at the top right, so the ribbon stays clear of it.
+The turned corner of the Delupad logo is at the top right, so the ribbon stays clear of it.
 
     python3 tools/branding/dev_icon.py   # writes apps/delu-pad/assets/branding/app-icon-dev.png
 

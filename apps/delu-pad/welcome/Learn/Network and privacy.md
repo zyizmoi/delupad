@@ -1,6 +1,6 @@
 # Network and privacy
 
-Delu Pad has no account, no telemetry and no server of its own. Your notes are plain Markdown files in a folder you own. This page lists every way something can leave your device, what it sends, and the switch that turns it on. If a path is not on this page, the app does not make it.
+Delupad has no account, no telemetry and no server of its own. Your notes are plain Markdown files in a folder you own. This page lists every way something can leave your device, what it sends, and the switch that turns it on. If a path is not on this page, the app does not make it.
 
 ## The short version
 
@@ -76,4 +76,4 @@ No account, analytics, crash reports, update check, remote fonts or third-party 
 
 Settings › General › Network and privacy repeats the switches. The repository file `docs/architecture/network.md` lists every host, what it sends and the switch that turns it on; `cargo xtask guard network` fails if a shipped source names a host that is not on the allowlist.
 
-Back to [[Welcome to Delu Pad]]. See also [[Delu in the margin]] and [[Your files]].
+Back to [[Welcome to Delupad]]. See also [[Delu in the margin]] and [[Your files]].

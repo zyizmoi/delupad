@@ -29,7 +29,7 @@ fn top_folders(writing: bool) -> R<TopFolders> {
             "fixed",
             "this run's folder list is fixed (DELU_HOME is set)",
         )
-        .hint("unset DELU_HOME to change the folders Delu Pad lists on this computer"));
+        .hint("unset DELU_HOME to change the folders Delupad lists on this computer"));
     }
     Ok(TopFolders::open_with(
         entries,
@@ -126,7 +126,7 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
                     Survey::Big => Some("holds a great many files"),
                 };
                 if let Some(why) = why {
-                    return Err(fail("confirm", format!("{} {why}; Delu Pad shows only its Markdown and Delu Pad documents, skips dependencies, build output and what .gitignore ignores, and adds a hidden .delu/library folder", dir.display())).hint("add --force to add it anyway"));
+                    return Err(fail("confirm", format!("{} {why}; Delupad shows only its Markdown and Delupad documents, skips dependencies, build output and what .gitignore ignores, and adds a hidden .delu/library folder", dir.display())).hint("add --force to add it anyway"));
                 }
             }
             if a.has("dry-run") {
@@ -152,7 +152,7 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
                 format!("{}\n", json!({ "added": folder_json(r, first) }))
             } else {
                 format!(
-                    "added {}\t{}\tkey {key}\n(used where it is, not copied; Delu Pad shows it in the sidebar)\n",
+                    "added {}\t{}\tkey {key}\n(used where it is, not copied; Delupad shows it in the sidebar)\n",
                     r.name(),
                     r.path.display()
                 )
@@ -365,7 +365,7 @@ fn app_key(s: &Session, key: &str) -> R<String> {
         .ok_or_else(|| {
             fail(
                 "not_open",
-                format!("{} is not open in Delu Pad", dir.display()),
+                format!("{} is not open in Delupad", dir.display()),
             )
             .hint(format!(
                 "`delu folders add {}` adds it to the sidebar",
@@ -419,7 +419,7 @@ pub fn open(s: &mut Session, a: &Args, out: &mut String) -> R<()> {
         )
     } else {
         format!(
-            "{} {shown} in Delu Pad\n{url}\n",
+            "{} {shown} in Delupad\n{url}\n",
             if launched { "opening" } else { "would open" }
         )
     };
@@ -471,7 +471,7 @@ fn folder_target(s: &Session, spec: &str) -> R<(Target, String)> {
     ))
 }
 
-/// Hand `url` to the system, which passes it to Delu Pad (launching it when it isn't running).
+/// Hand `url` to the system, which passes it to Delupad (launching it when it isn't running).
 fn launch(url: &str) -> R<()> {
     // Tests: the link is written down in that file instead of handed over. Debug builds only,
     // so a variable in a user's environment never stops a release from opening the app (C13-10).
@@ -510,7 +510,7 @@ fn launch(url: &str) -> R<()> {
                 String::from_utf8_lossy(&o.stderr).trim()
             ),
         )
-        .hint("is Delu Pad installed? Its installer registers delu:// links"));
+        .hint("is Delupad installed? Its installer registers delu:// links"));
     }
     Ok(())
 }

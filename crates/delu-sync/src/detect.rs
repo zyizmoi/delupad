@@ -8,7 +8,7 @@ pub enum ConflictSource {
     Syncthing,
     /// Dropbox: `name (Ann's conflicted copy 2026-12-04).md`.
     Dropbox,
-    /// Delu Pad itself: `name (conflict 2026-12-04 laptop).md` (see
+    /// Delupad itself: `name (conflict 2026-12-04 laptop).md` (see
     /// [`conflict_copy_name`](crate::conflict_copy_name)).
     Delu,
 }
@@ -118,7 +118,7 @@ fn parenthesised(dir: &str, name: &str) -> Option<ConflictCopy> {
     })
 }
 
-/// Recognises a conflict copy made by Syncthing, Dropbox or Delu Pad, and names the file it
+/// Recognises a conflict copy made by Syncthing, Dropbox or Delupad, and names the file it
 /// belongs to. Returns `None` for ordinary files.
 ///
 /// Both `/` and `\\` separate folders in the result, as in the input.

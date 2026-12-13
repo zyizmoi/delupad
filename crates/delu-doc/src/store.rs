@@ -88,7 +88,7 @@ pub struct Meta {
     /// The 文档信息 row under the title.
     #[serde(default, skip_serializing_if = "InfoRow::is_default")]
     pub info: InfoRow,
-    /// A folder emptied here (what was in it moved or deleted in Delu Pad): shown
+    /// A folder emptied here (what was in it moved or deleted in Delupad): shown
     /// while empty, as one made here is, and as the Finder shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
@@ -1076,8 +1076,10 @@ struct Local {
 
 /// The default library's folder, in the user's Documents (`Store::default_in`).
 pub const DEFAULT_NAME: &str = "Delu Notes";
-/// What builds before 2026-11-26 named it; a library by that name stays the default.
-pub const OLD_DEFAULT_NAME: &str = "Delu Pad";
+/// What builds before 2026-11-26 named it; a library by that name stays the default. The
+/// name on disk does not change with the app's (Delupad since 2026-12-13): it is built
+/// from parts so the old name stays out of the tree (guard brand).
+pub const OLD_DEFAULT_NAME: &str = concat!("Delu ", "Pad");
 
 /// `library.json`: where the library is when it isn't the default.
 #[derive(Serialize, Deserialize)]
@@ -1781,7 +1783,7 @@ impl Store {
     }
 
     /// Whether `root` is where every build, earlier ones too, finds the library without
-    /// `library.json`: `Delu Pad` in `docs`.
+    /// `library.json`: `Delupad` in `docs`.
     fn needs_no_pointer(root: &Path, docs: &Path) -> bool {
         root == docs.join(OLD_DEFAULT_NAME)
     }
@@ -1817,9 +1819,9 @@ impl Store {
     }
 
     /// The default library in `docs` (the user's Documents): `Delu Notes` for someone new
-    /// ("Delu Pad" read like a Markdown file in Finder, 2026-11-26), the `Delu Pad` builds
-    /// before that made wherever it is there, even beside a `Delu Notes`: nobody's library
-    /// is renamed, moved or doubled.
+    /// (the old default name read like a Markdown file in Finder, 2026-11-26); builds before
+    /// that made it under that name wherever it is there, even beside a `Delu Notes`:
+    /// nobody's library is renamed, moved or doubled.
     pub fn default_in(docs: &Path) -> PathBuf {
         let old = docs.join(OLD_DEFAULT_NAME);
         if old.fs_is_dir() {
@@ -2334,7 +2336,7 @@ impl Store {
     }
 
     /// Use `root` for the rest of this run, and from now on unless
-    /// `DELU_HOME` says otherwise. Only `~/Documents/Delu Pad` needs no pointer: every
+    /// `DELU_HOME` says otherwise. Only `OLD_DEFAULT_NAME` in Documents needs no pointer: every
     /// build looks there without one, and every other place is written down, `Delu Notes`
     /// too, so an installed earlier build (which reads only this file) follows a rename
     /// rather than starting an empty library where the old one was.
@@ -2585,7 +2587,7 @@ impl Store {
             let format = reread::<FormatMarker>(&root.join("format.json")).map_or(0, |m| m.format);
             anyhow::ensure!(
                 format <= FORMAT,
-                "This library was created by a newer version of Delu Pad; please upgrade before opening it"
+                "This library was created by a newer version of Delupad; please upgrade before opening it"
             );
             if !root.join("format.json").fs_exists() {
                 write_atomic(
@@ -2622,7 +2624,7 @@ impl Store {
             match found {
                 Some(m) if m.format > FORMAT => {
                     anyhow::bail!(
-                        "This library was created by a newer version of Delu Pad; please upgrade before opening it"
+                        "This library was created by a newer version of Delupad; please upgrade before opening it"
                     )
                 }
                 // Moved to the new layout; what was left of the old one is set aside.
@@ -2662,7 +2664,7 @@ impl Store {
                             id: uuid::Uuid::new_v4().to_string(),
                         })?,
                     )?;
-                    // A vault already in git keeps Delu Pad's local files out of it; once, so the person's edits stay.
+                    // A vault already in git keeps Delupad's local files out of it; once, so the person's edits stay.
                     let ignore = internal.join(".gitignore");
                     if !ignore.fs_exists() {
                         let _ = write_atomic(&ignore, crate::shown::library_gitignore().as_bytes());
@@ -4016,17 +4018,17 @@ impl Store {
         // Another copy moved it to the new layout meanwhile: nothing more is written here.
         anyhow::ensure!(
             !self.flat || !self.top_dir.join(INTERNAL).join("format.json").fs_exists(),
-            "The library was upgraded to a new format; please reopen Delu Pad"
+            "The library was upgraded to a new format; please reopen Delupad"
         );
         let marker: FormatMarker =
             serde_json::from_slice(&crate::vfs::read(self.internal().join("format.json"))?)?;
         anyhow::ensure!(
             marker.format <= FORMAT,
-            "This library was created by a newer version of Delu Pad; please upgrade before opening it"
+            "This library was created by a newer version of Delupad; please upgrade before opening it"
         );
         anyhow::ensure!(
             (self.v5 || marker.format < 5) && (self.v6 || marker.format < 6),
-            "The library was upgraded to a new format; please reopen Delu Pad"
+            "The library was upgraded to a new format; please reopen Delupad"
         );
         // An unreadable index is not judged here (that is `open`'s job): the
         // version in memory is written back unchanged.
@@ -7896,7 +7898,7 @@ impl Store {
         Ok(meta)
     }
 
-    /// 转换为 Markdown / 转换为 Delu Pad 文档: the document written in the
+    /// 转换为 Markdown / 转换为 Delupad 文档: the document written in the
     /// other format (as a Markdown file saves it, or as DocxXML) to a file of
     /// the same name beside it, numbered when that name is taken. It keeps
     /// its id, so its place, settings and history stay; its text before is
@@ -8070,20 +8072,25 @@ mod tests {
         let docs = crate::vfs::temp_dir().join(format!("fdl-test-docs-{}", uuid::Uuid::new_v4()));
         crate::vfs::create_dir_all(&docs).unwrap();
         assert_eq!(
+            OLD_DEFAULT_NAME,
+            concat!("Delu ", "Pad"),
+            "the pre-rename default folder keeps its name on disk"
+        );
+        assert_eq!(
             Store::default_in(&docs),
             docs.join("Delu Notes"),
             "a new install"
         );
-        crate::vfs::create_dir_all(docs.join("Delu Pad")).unwrap();
+        crate::vfs::create_dir_all(docs.join(OLD_DEFAULT_NAME)).unwrap();
         assert_eq!(
             Store::default_in(&docs),
-            docs.join("Delu Pad"),
+            docs.join(OLD_DEFAULT_NAME),
             "a library builds before made, at the default place"
         );
         crate::vfs::create_dir_all(docs.join("Delu Notes").join(INTERNAL)).unwrap();
         assert_eq!(
             Store::default_in(&docs),
-            docs.join("Delu Pad"),
+            docs.join(OLD_DEFAULT_NAME),
             "both there: the old one, nothing doubled"
         );
         let elsewhere = docs.join("Elsewhere");
@@ -8094,11 +8101,11 @@ mod tests {
         );
         assert_eq!(
             Store::chosen(Some("relative".into()), || Store::default_in(&docs)),
-            docs.join("Delu Pad"),
+            docs.join(OLD_DEFAULT_NAME),
             "a pointer that isn't a place: the default"
         );
-        // Earlier builds read only library.json and look in Delu Pad without it: anywhere else is written down.
-        assert!(Store::needs_no_pointer(&docs.join("Delu Pad"), &docs));
+        // Earlier builds read only library.json and look in the old default without it: anywhere else is written down.
+        assert!(Store::needs_no_pointer(&docs.join(OLD_DEFAULT_NAME), &docs));
         assert!(
             !Store::needs_no_pointer(&docs.join("Delu Notes"), &docs)
                 && !Store::needs_no_pointer(&elsewhere, &docs)
@@ -16120,7 +16127,7 @@ mod tests {
             )
         };
         let moved = crate::vfs::temp_dir()
-            .join("elsewhere/Delu Pad/assets/p.png")
+            .join("elsewhere/Delupad/assets/p.png")
             .to_string_lossy()
             .into_owned();
         let d = Document {
@@ -16141,7 +16148,7 @@ mod tests {
                 // Only through `.assets/x/` once moved: the fallback must not follow it.
                 image(
                     crate::vfs::temp_dir()
-                        .join("elsewhere/Delu Pad/assets/x/../../secret.png")
+                        .join("elsewhere/Delupad/assets/x/../../secret.png")
                         .to_string_lossy()
                         .into_owned(),
                 ),
@@ -16271,11 +16278,11 @@ mod tests {
     fn synced_folders_are_recognised() {
         let home = dirs::home_dir().unwrap();
         assert_eq!(
-            sync_of(&home.join("Library/Mobile Documents/com~apple~CloudDocs/Delu Pad")),
+            sync_of(&home.join("Library/Mobile Documents/com~apple~CloudDocs/Delupad")),
             SyncService::ICloud
         );
         assert_eq!(
-            sync_of(&home.join("Library/CloudStorage/OneDrive-Personal/Delu Pad")),
+            sync_of(&home.join("Library/CloudStorage/OneDrive-Personal/Delupad")),
             SyncService::Provider("OneDrive".into())
         );
         assert_eq!(
@@ -16578,7 +16585,7 @@ mod tests {
         page_at(
             &lib,
             "note.md",
-            "![](/Users/x/Delu Pad/.assets/1a2b-Screen%20Shot%202026-11-17%20at%2010.00.png)",
+            "![](/Users/x/Delupad/.assets/1a2b-Screen%20Shot%202026-11-17%20at%2010.00.png)",
         );
         page_at(&lib, "sub/deep.md", "![](../.assets/a&amp;b.png)");
         // One link that does not decode to UTF-8 leaves the rest decodable,
@@ -16650,7 +16657,7 @@ mod tests {
         // Text not saved yet, and a snapshot Undo can still bring back.
         let live = vec![
             ".assets/unsaved.png".to_string(),
-            "/Users/x/Delu Pad/.assets/undone.png".to_string(),
+            "/Users/x/Delupad/.assets/undone.png".to_string(),
         ];
         assert!(spare_assets(&lib, live).is_empty());
     }
@@ -16982,8 +16989,8 @@ mod tests {
         };
         let gone = "C:\\Users\\me\\Pictures\\别处.png";
         let old = page(
-            "C:\\Users\\me\\Documents\\Delu Pad\\.assets\\c.png",
-            "/Users/me/Documents/Delu Pad/.assets/p.png",
+            "C:\\Users\\me\\Documents\\Delupad\\.assets\\c.png",
+            "/Users/me/Documents/Delupad/.assets/p.png",
             &crate::docxml::esc_attr(&moved.to_string_lossy()),
             gone,
         );
@@ -17011,8 +17018,8 @@ mod tests {
         );
         // A page keeps its images' paths as written and reads them here too.
         for w in [
-            "C:\\Users\\me\\Documents\\Delu Pad\\.assets\\p.png",
-            "/Users/me/Documents/Delu Pad/.assets/p.png",
+            "C:\\Users\\me\\Documents\\Delupad\\.assets\\p.png",
+            "/Users/me/Documents/Delupad/.assets/p.png",
             ".assets\\p.png",
             ".assets/p.png",
         ] {

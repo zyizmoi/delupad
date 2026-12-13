@@ -15,11 +15,11 @@ use gpui::*;
 use std::path::{Path, PathBuf};
 
 /// §4.1: what the dialog says the app did.
-const OPENED_NOTHING: &str = "Delu Pad did not open this file and did not change it.";
+const OPENED_NOTHING: &str = "Delupad did not open this file and did not change it.";
 /// §4.1: how a file becomes one the library lists.
 const HELP: &str = "A file has to be UTF-8 text to open here. Convert it to UTF-8 in another editor and it will appear in the library. Until then it stays on disk exactly as it is.";
 /// §6: the open note that turned non-UTF-8 while it was open.
-const OPEN_NOTE: &str = "This note was changed outside Delu Pad and is no longer UTF-8. Editing is off; your unsaved text is in version history.";
+const OPEN_NOTE: &str = "This note was changed outside Delupad and is no longer UTF-8. Editing is off; your unsaved text is in version history.";
 /// The files one announcement covers, in the toast's words (§6).
 fn batch_text(names: &[String]) -> String {
     match names {

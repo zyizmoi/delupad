@@ -1,4 +1,4 @@
-//! Delu Pad switches. The fork is Markdown-only: Feishu DocxXML (.xml) documents cannot be created
+//! Delupad switches. The fork is Markdown-only: Feishu DocxXML (.xml) documents cannot be created
 //! from the UI. The code stays compiled so upstream merges stay small; flip a flag
 //! to bring a feature back.
 

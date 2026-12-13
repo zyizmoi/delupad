@@ -1,5 +1,5 @@
 //! What a folder shows, one list for the whole app (docs/architecture/FORMAT.md, "What a folder
-//! shows"). A file is listed only when Delu Pad opens it: its extension is in
+//! shows"). A file is listed only when Delupad opens it: its extension is in
 //! `LIBRARY_FILES`, and a `.xml` starts the way DocxXML does. A scan does not go into folders that hold no notes:
 //! version control, dependencies, build output and caches (`skips_dir`), and
 //! what a `.gitignore` (at any level) or `.git/info/exclude` leaves out
@@ -389,7 +389,7 @@ fn glob_step(p: &[char], s: &[char], pi: usize, si: usize, failed: &mut [bool]) 
 
 // ---------------------------------------------------------------- files by their contents
 
-/// Whether a file of `kind` at `path` is one Delu Pad opens: a `.xml` starts the way
+/// Whether a file of `kind` at `path` is one Delupad opens: a `.xml` starts the way
 /// DocxXML does (`docxml_head`, the first KB read); the rest by name. A file still only in
 /// iCloud is taken by its name (reading it would download it).
 pub fn ours(path: &Path, kind: DocKind, markdown: bool) -> bool {
@@ -570,14 +570,14 @@ const GITIGNORE: &[&str] = &[
 
 /// `.delu/library/.gitignore`, written once when a library is made: `GITIGNORE`'s
 /// rules for `.delu/library/` and for any folder, so a vault already in git (an
-/// Obsidian one) keeps Delu Pad's local files out without a rule of its own.
+/// Obsidian one) keeps Delupad's local files out without a rule of its own.
 pub fn library_gitignore() -> String {
     let rules = GITIGNORE.iter().filter_map(|r| {
         r.strip_prefix(".delu/library/")
             .or((!r.contains('/')).then_some(*r))
     });
     format!(
-        "# Delu Pad: this computer's files, kept out of git\n{}\n",
+        "# Delupad: this computer's files, kept out of git\n{}\n",
         rules.collect::<Vec<_>>().join("\n")
     )
 }

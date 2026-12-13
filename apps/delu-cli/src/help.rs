@@ -5,7 +5,7 @@
 use crate::fail::{R, fail};
 
 pub const HELP: &str = "delu — A writing app where Delu reads your drafts and asks questions, but never writes a word.
-  The Delu Pad library from the command line: read, search, edit and script it.
+  The Delupad library from the command line: read, search, edit and script it.
 
   delu ls [FOLDER] [-r] [--kind doc|md|folder] [--sort path|place|modified|created|title]
   delu find WORDS… [--in FOLDER] [--limit N]
@@ -13,7 +13,7 @@ pub const HELP: &str = "delu — A writing app where Delu reads your drafts and 
   delu read DOC[#REF] [--section] [--as md|text|xml|json] [--max-chars N]
   delu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
   delu links DOC                        mentions out of and into DOC
-  delu path DOC|FOLDER [--relative]     where it is on disk (what Copy path copies in Delu Pad)
+  delu path DOC|FOLDER [--relative]     where it is on disk (what Copy path copies in Delupad)
   delu check                            broken links, unreadable files, unused assets
 
   delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md] [--open]
@@ -31,7 +31,7 @@ pub const HELP: &str = "delu — A writing app where Delu reads your drafts and 
   delu pin|unpin ITEM…                  the sidebar's Pinned list
   delu info ITEM                        Info: where, times, word count, size
   delu props DOC [--icon E] [--width W] [--reading on|off] …
-  delu convert DOC --to md|doc [--force]   Convert to Markdown / Delu Pad document
+  delu convert DOC --to md|doc [--force]   Convert to Markdown / Delupad document
   delu export DOC --to FILE.md [--all] [--force]   Download as
 
   delu history DOC [VERSION]            saved versions, or what changed since one
@@ -43,7 +43,7 @@ pub const HELP: &str = "delu — A writing app where Delu reads your drafts and 
   delu assets [clean [NAME…]]           pictures and files no document uses
 
   delu folders [add PATH | remove NAME | rename NAME NEW | order NAME…]   the sidebar's top-level folders
-  delu open DOC[#REF] | --folder F | --trash   show it in Delu Pad, at that block
+  delu open DOC[#REF] | --folder F | --trash   show it in Delupad, at that block
 
   delu run [FILE|-] [-e CODE]           a JavaScript script, as one transaction
   delu call OP [JSON]                   any operation by name (what run's lib calls)
@@ -54,7 +54,7 @@ pub const HELP: &str = "delu — A writing app where Delu reads your drafts and 
   delu help COMMAND                     one command in detail
 
 Writes take --dry-run (show the diff, write nothing) and --expect-rev REV.
-Paths start with a top-level folder: the first part is one of the folders Delu Pad
+Paths start with a top-level folder: the first part is one of the folders Delupad
 has open on this computer (`delu ls` lists them), e.g. Delu Notes/Work/Weekly.
 DOC is such a path (extension optional), a path or title only one document
 has, or an id. REF is what outline/blocks print (#3~k7f2: position and
@@ -64,9 +64,9 @@ own, paths starting in it), --json (or --format json): output and errors as
 JSON. Exit codes: 0 done; 2 usage, bad_args; 3 not_found, ambiguous, stale_ref;
 4 stale_rev, conflict; 1 the rest (io, confirm, exists, bad_kind…).
 
-delu ships inside Delu Pad. On macOS, Settings › Agent ›
+delu ships inside Delupad. On macOS, Settings › Agent ›
 Install command line tool links it into ~/.local/bin (or link
-/Applications/Delu Pad.app/Contents/MacOS/delu there yourself); Homebrew's
+/Applications/Delupad.app/Contents/MacOS/delu there yourself); Homebrew's
 cask and the Windows installer put it on the PATH; on Linux it is bin/delu
 in the .tar.gz, and the AppImage runs it when called as delu. The agent
 skill ships in the source tree (apps/delu-pad/skills/delu-pad).";
@@ -75,7 +75,7 @@ skill ships in the source tree (apps/delu-pad/skills/delu-pad).";
 const COMMANDS: &[(&[&str], &str)] = &[
     (&["ls"], "delu ls [FOLDER] [-r] [--kind doc|md|folder] [--sort path|place|modified|created|title]
 
-Lists a folder; with none, the top-level folders: those Delu Pad has open, where each
+Lists a folder; with none, the top-level folders: those Delupad has open, where each
 is on disk and whether it opens (two of one name: use its key, which --json
 shows, as the first part of a path). -r goes into subfolders. Each line:
 path, [kind], last modified. --sort place: the sidebar's order (as dragged);
@@ -119,7 +119,7 @@ that mention DOC."),
     (&["path"], "delu path DOC|FOLDER [--relative]
 
 Where a document or folder is on disk: the file itself (.xml, .md; a folder
-with its own document: that document's file), or the folder. --relative: its path from its top-level folder. What Delu Pad's
+with its own document: that document's file), or the folder. --relative: its path from its top-level folder. What Delupad's
 Copy path and Copy relative path copy, and every command takes either back as DOC.
 
   delu path Weekly
@@ -130,8 +130,8 @@ The whole library: files that do not parse, mentions of documents that are
 gone, empty documents, pictures and files no document uses."),
     (&["new"], "delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md] [--open]
 
---open shows it in Delu Pad once written, as New there does (`delu open`).
---child-of: New subpage, a page under DOC (a Delu Pad document), which becomes a
+--open shows it in Delupad once written, as New there does (`delu open`).
+--child-of: New subpage, a page under DOC (a Delupad document), which becomes a
 folder holding it, with DOC as the folder's own document.
 
 A new document (DocxXML; --kind md or --markdown for a .md file), its body
@@ -257,12 +257,12 @@ kept and rev; for a folder how many documents and folders it holds."),
       [--info-row off|created,modified]
 
 A document's own settings, shown, or set: document icon, page width, reading mode, the pinned outline, the
-info row under the title. The icon is a Delu Pad document's.
+info row under the title. The icon is a Delupad document's.
 
   delu props Weekly --icon 📝 --width wide"),
     (&["convert"], "delu convert DOC --to md|doc [--force]
 
-Convert to Markdown / Convert to Delu Pad document: the file changes format (its text before is
+Convert to Markdown / Convert to Delupad document: the file changes format (its text before is
 kept as a version). What the other format cannot hold (colors, columns,
 icon and cover…; front matter the other way) is listed in error confirm;
 --force goes ahead."),
@@ -315,7 +315,7 @@ previews its changes unless called with apply: true. --library DIR on
     (&["folders"], "delu folders [ls] | delu folders add PATH [--force] | delu folders remove NAME|PATH|KEY
 delu folders rename NAME|PATH|KEY NEW | delu folders order NAME|KEY…
 
-The top-level folders Delu Pad's sidebar lists on this computer (Home), as
+The top-level folders Delupad's sidebar lists on this computer (Home), as
 Add folder / Remove from sidebar in the app keep them: each line is name, path on disk,
 key, and `default` for the one new things go to. `add` opens a folder where it
 is (nothing is copied; a hidden .delu/library folder is made in it); it must exist,
@@ -325,20 +325,20 @@ with a great many files asks first, as the app does: --force adds it anyway.
 `remove` takes it off the sidebar; its files stay as they are. `rename`
 renames the folder on disk (Rename); `order` puts the ones named first, in
 that order, as a drag in the sidebar. A running
-Delu Pad shows the change within a few seconds. --dry-run checks, writes nothing.
+Delupad shows the change within a few seconds. --dry-run checks, writes nothing.
 
   delu folders add ~/Documents/Notes
   delu folders remove Notes"),
     (&["open"], "delu open DOC[#REF] [--dry-run] | delu open --folder FOLDER | delu open --trash
 
-Shows the document in Delu Pad, scrolled to the block REF names and with that
+Shows the document in Delupad, scrolled to the block REF names and with that
 block selected (REF as `delu read` takes it: #3~k7f2, #2.1 or a heading's
 text), a folder's page (a top-level folder's name opens its own), or the
-trash (after `delu rm`, say). `delu new … --open` opens what it made. Delu Pad
+trash (after `delu rm`, say). `delu new … --open` opens what it made. Delupad
 is launched if it isn't running. It goes through a delu:// link, which only
 navigates: it prints the link; --dry-run prints it without opening it. The
-link goes to the installed Delu Pad (a development preview does not take them). With
---library DIR, that folder must be open in Delu Pad (`delu folders add`).
+link goes to the installed Delupad (a development preview does not take them). With
+--library DIR, that folder must be open in Delupad (`delu folders add`).
 
   delu open Work/Weekly#Risks
   delu open --folder Work/Projects"),
@@ -363,8 +363,8 @@ examples. It matches this delu; the agent skill (apps/delu-pad/skills/delu-pad) 
 
 `guide import` is Settings › About › Import the welcome notes: the short Markdown welcome
 notes that come with this version, as a new folder at the top of a top-level folder:
-\"Delu Pad Welcome\", numbered when the name is taken. Nothing there is overwritten.
---in picks the top-level folder (default: the one Delu Pad first put the notes in,
+\"Delupad Welcome\", numbered when the name is taken. Nothing there is overwritten.
+--in picks the top-level folder (default: the one Delupad first put the notes in,
 else the first).
 
   delu guide import --in \"Delu Notes\""),

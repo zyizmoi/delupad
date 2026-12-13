@@ -1,4 +1,4 @@
-//! `delu`: the Delu Pad library from the command line. Each command is one
+//! `delu`: the Delupad library from the command line. Each command is one
 //! `Session` operation and its commit; `delu run` hands the same operations
 //! to a JavaScript script, and `delu mcp` both to an MCP client. Output is
 //! compact text, `--json` for JSON; errors go to stderr with a code and a
@@ -627,7 +627,7 @@ pub(crate) fn execute_as(
     if json_out {
         *out += &format!("{v}\n");
     }
-    // `new … --open`: written, then shown in Delu Pad, as New there opens what it made.
+    // `new … --open`: written, then shown in Delupad, as New there opens what it made.
     if cmd == "new"
         && a.has("open")
         && !dry

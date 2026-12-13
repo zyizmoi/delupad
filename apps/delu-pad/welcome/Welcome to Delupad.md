@@ -1,4 +1,4 @@
-A fun place to write. Delu Pad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes are plain Markdown files in a folder you own.
+A fun place to write. Delupad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes are plain Markdown files in a folder you own.
 
 ## Start here
 
@@ -10,4 +10,4 @@ A fun place to write. Delu Pad is a writing app where Delu reads your drafts and
 - Open [[Shortcuts and tips]] when you want to go faster.
 
 > [!NOTE]
-> These notes are ordinary files. Edit them, rename them or delete them. Delu Pad never puts them back.
+> These notes are ordinary files. Edit them, rename them or delete them. Delupad never puts them back.

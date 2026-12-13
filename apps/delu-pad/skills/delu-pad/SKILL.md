@@ -1,11 +1,11 @@
 ---
 name: delu-pad
-description: Read, search, edit and organize the user's Delu Pad notes library (documents and Markdown notes) with the `delu` command line tool. Use it whenever a task touches the user's notes or knowledge base — "my notes", "my library", "Delu Pad", notes, note library, knowledge base, weekly report, meeting minutes, todos — to find or summarize something in them, write a new note, update or reorganize existing ones, collect todos. Edit the library through `delu`, not by writing its files directly.
+description: Read, search, edit and organize the user's Delupad notes library (documents and Markdown notes) with the `delu` command line tool. Use it whenever a task touches the user's notes or knowledge base — "my notes", "my library", "Delupad", notes, note library, knowledge base, weekly report, meeting minutes, todos — to find or summarize something in them, write a new note, update or reorganize existing ones, collect todos. Edit the library through `delu`, not by writing its files directly.
 ---
 
-# Delu Pad: the user's notes library
+# Delupad: the user's notes library
 
-Delu Pad keeps notes as plain files in the folders the user opened in it:
+Delupad keeps notes as plain files in the folders the user opened in it:
 `.xml` documents and `.md` notes. The
 user edits them in the app; you work on the same files with `delu`, which
 keeps them valid, rewrites links when a document moves, keeps every replaced
@@ -13,11 +13,11 @@ text as a version, and refuses to overwrite a change made since you read.
 
 ## First: is `delu` there?
 
-Run `delu version`. If it is not found, it ships inside the Delu Pad app:
+Run `delu version`. If it is not found, it ships inside the Delupad app:
 
 - **macOS**: ask the user to click Settings › Agent › Install command line tool in
-  Delu Pad (it links `delu` into `~/.local/bin`), or do it yourself:
-  `mkdir -p ~/.local/bin && ln -sf /Applications/Delu Pad.app/Contents/MacOS/delu ~/.local/bin/delu`
+  Delupad (it links `delu` into `~/.local/bin`), or do it yourself:
+  `mkdir -p ~/.local/bin && ln -sf /Applications/Delupad.app/Contents/MacOS/delu ~/.local/bin/delu`
   (the app may be in `~/Applications` instead). If `~/.local/bin` is not on
   the PATH, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` (or the
   user's shell profile) and call `~/.local/bin/delu` until a new shell.
@@ -26,8 +26,8 @@ Run `delu version`. If it is not found, it ships inside the Delu Pad app:
   `%LOCALAPPDATA%\Programs\delu.md\` by default.
 - **Linux**: `bin/delu` in the `.tar.gz` package; the AppImage runs it when
   called through a link named `delu` (`ln -sf /path/to/delu-pad-*.AppImage ~/.local/bin/delu`).
-- No Delu Pad, or an app without `delu` in it: ask the user to download
-  the latest Delu Pad from https://delu.md and open it once.
+- No Delupad, or an app without `delu` in it: ask the user to download
+  the latest Delupad from https://delu.md and open it once.
 
 Then `delu ls` lists the folders the app has open: you are set.
 
@@ -48,7 +48,7 @@ delu folders add PATH                 put a folder in the app's sidebar (where i
 delu open DOC#REF                     show the user a document in the app, at that block
 ```
 
-Paths start at a top folder's name (`Delu Pad/Work/Weekly`, extension optional);
+Paths start at a top folder's name (`Delupad/Work/Weekly`, extension optional);
 a title only one document has works too. New content is Markdown;
 `[[path or title]]` links another document. Reads print the document's
 **rev**: pass it back with `--expect-rev REV` when you write. Every write

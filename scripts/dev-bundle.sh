@@ -1,6 +1,6 @@
 #!/bin/zsh
-# The dev bundle: a minimal target/dev/"Delu Pad Dev.app" around the debug binary, so macOS shows
-# "Delu Pad Dev" (menu bar, Dock, Cmd-Tab) instead of the executable's file name. Prints the path of
+# The dev bundle: a minimal target/dev/"Delupad Dev.app" around the debug binary, so macOS shows
+# "Delupad Dev" (menu bar, Dock, Cmd-Tab) instead of the executable's file name. Prints the path of
 # the executable inside it; callers launch that path directly (not with open), so pid tracking and
 # logs work as for a bare binary.
 #   scripts/dev-bundle.sh [path of the debug binary]    default target/debug/delu-pad
@@ -10,7 +10,7 @@ set -e
 root=${0:A:h:h}
 app=$root/apps/delu-pad
 src=${1:-$root/target/debug/delu-pad}
-bundle=$root/target/dev/"Delu Pad Dev.app"
+bundle=$root/target/dev/"Delupad Dev.app"
 contents=$bundle/Contents
 exe=$contents/MacOS/delu-pad
 [ -f "$src" ] || { echo "dev-bundle: no binary at $src (build it first)" >&2; exit 1; }
@@ -34,8 +34,8 @@ plist=$(cat <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Delu Pad Dev</string>
-  <key>CFBundleDisplayName</key><string>Delu Pad Dev</string>
+  <key>CFBundleName</key><string>Delupad Dev</string>
+  <key>CFBundleDisplayName</key><string>Delupad Dev</string>
   <key>CFBundleIdentifier</key><string>app.delu.pad.dev</string>
   <key>CFBundleExecutable</key><string>delu-pad</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

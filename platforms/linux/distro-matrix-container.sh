@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs inside one pinned distro container (scripts/linux-distro-matrix.sh); never on the host.
 # Installs that distro's runtime libraries, then runs the packaged tarball and AppImage headless:
-# `delu version`, plus a private Xvfb display that must show a mapped Delu Pad window and no panic.
+# `delu version`, plus a private Xvfb display that must show a mapped Delupad window and no panic.
 set -euo pipefail
 set +x
 

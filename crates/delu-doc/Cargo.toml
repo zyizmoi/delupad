@@ -2,7 +2,7 @@
 # disk, import and export. No GPUI, so it builds and tests on its own.
 [package]
 name = "delu-doc"
-description = "The document engine behind Delu Pad: model, DocxXML, editing core, library"
+description = "The document engine behind Delupad: model, DocxXML, editing core, library"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ publish.workspace = true
 authors.workspace = true
 readme = "../../README.md"
 
-# Delu Pad's bin tests turn this on as a dev-dependency: every path this computer keeps about
+# Delupad's bin tests turn this on as a dev-dependency: every path this computer keeps about
 # an app or a library resolves under the temp dir. Release, web and library-only builds have it off.
 [features]
 test-state-root = []

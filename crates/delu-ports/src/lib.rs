@@ -1,4 +1,4 @@
-//! Ports (small traits) that keep platform code out of the Delu Pad core.
+//! Ports (small traits) that keep platform code out of the Delupad core.
 //!
 //! Native, web and Android each supply adapters for [`Vault`], [`Clock`], [`IdGen`],
 //! [`SecretStore`], [`HttpClient`] and [`RandomSource`]. This crate holds only the traits, their data types and,

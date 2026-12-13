@@ -1,10 +1,10 @@
-# Delu Pad: product and build brief
+# Delupad: product and build brief
 
 Read [CONSTITUTION.md](../../CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
 
 *Written 4 Dec 2026. Working name. Owner: Claude (planning and spec). Updated 4 Dec 2026 with the owner's decisions on the idea graph: storage, the frontmatter write on Confirm, and the reader's reason line (§2 rule 3, §3.2, §4.5, §5.7, §8, §10).*
 
-Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
+Delupad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
 
 It is a fast native app with Notion-style blocks, stores everything as plain Markdown files the way Obsidian does, and adds **Delu**, an AI that reads your draft like a sharp friend and writes in the margin. It points out counterpoints, fallacies, hidden assumptions and contradictions with your earlier notes. It never writes your text.
 
@@ -34,7 +34,7 @@ It is a fast native app with Notion-style blocks, stores everything as plain Mar
 | Obsidian | ✗ Electron | ✓ | ✗ | ✗ plugins only |
 | Quiet.md (GPUI, Nov 2026, 3.4k★) | ✓ | partly (`.md`, but rich notes are `.xml`) | ✓ | ✗ AI agents edit notes |
 | Parallax, Antinomia (Obsidian plugins) | ✗ | ✓ | ✗ | partly, on request only |
-| **Delu Pad** | ✓ | ✓ | ✓ | ✓ |
+| **Delupad** | ✓ | ✓ | ✓ | ✓ |
 
 *Electron apps run inside a bundled web browser. GPUI is the native, GPU-drawn UI framework from the Zed code editor.*
 

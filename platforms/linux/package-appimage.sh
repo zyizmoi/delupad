@@ -47,7 +47,7 @@ curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
   "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$linuxdeploy_arch.AppImage" -o "$tool"
 echo "$linuxdeploy_sha  $tool" | sha256sum -c -
 chmod +x "$tool"
-appdir="$stage/Delu Pad.AppDir"
+appdir="$stage/Delupad.AppDir"
 mkdir -p "$appdir/usr/share/doc/delu-pad"
 cp LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY.md "$appdir/usr/share/doc/delu-pad/"
 mkdir -p "$appdir/usr/share/X11"

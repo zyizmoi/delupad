@@ -450,7 +450,7 @@ pub(crate) struct DeluReader {
     pub(crate) errors: HashMap<String, String>,
     /// The last failure that took a note's line (the worried mark while it is still the line), by id.
     pub(crate) failures: HashMap<String, String>,
-    /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
+    /// A newer Delupad changed this vault's data format: the reader reads, and writes nothing.
     pub(crate) read_only: bool,
     /// Measured card heights, by id.
     pub(crate) heights: Rc<RefCell<HashMap<String, f32>>>,

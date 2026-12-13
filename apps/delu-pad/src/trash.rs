@@ -1124,14 +1124,14 @@ impl Workspace {
                 (
                     crate::settings::tr("把文档库改为真实文件夹？", "Move the library to real folders?").to_string(),
                     why + if cfg!(target_os = "macos") { crate::settings::tr(
-                        "改完后，在访达里看到的文件夹和文件就是侧栏里的样子，文件以标题命名。别的电脑上的旧版 Delu Pad 打不开改过的文档库，请先把它们更新到最新版本。原来的文件会在文档库的 .delu/library 文件夹里保留 30 天。",
-                        "Afterwards, Finder shows the same folders and files as the sidebar, each file named by its title. Older versions of Delu Pad on other computers can't open the moved library, so update them first. The old files are kept in the library's .delu/library folder for 30 days.") }
+                        "改完后，在访达里看到的文件夹和文件就是侧栏里的样子，文件以标题命名。别的电脑上的旧版 Delupad 打不开改过的文档库，请先把它们更新到最新版本。原来的文件会在文档库的 .delu/library 文件夹里保留 30 天。",
+                        "Afterwards, Finder shows the same folders and files as the sidebar, each file named by its title. Older versions of Delupad on other computers can't open the moved library, so update them first. The old files are kept in the library's .delu/library folder for 30 days.") }
                     else if cfg!(target_os = "windows") { crate::settings::tr(
-                        "改完后，在文件资源管理器里看到的文件夹和文件就是侧栏里的样子，文件以标题命名。别的电脑上的旧版 Delu Pad 打不开改过的文档库，请先把它们更新到最新版本。原来的文件会在文档库的 .delu/library 文件夹里保留 30 天。",
-                        "Afterwards, File Explorer shows the same folders and files as the sidebar, each file named by its title. Older versions of Delu Pad on other computers can't open the moved library, so update them first. The old files are kept in the library's .delu/library folder for 30 days.") }
+                        "改完后，在文件资源管理器里看到的文件夹和文件就是侧栏里的样子，文件以标题命名。别的电脑上的旧版 Delupad 打不开改过的文档库，请先把它们更新到最新版本。原来的文件会在文档库的 .delu/library 文件夹里保留 30 天。",
+                        "Afterwards, File Explorer shows the same folders and files as the sidebar, each file named by its title. Older versions of Delupad on other computers can't open the moved library, so update them first. The old files are kept in the library's .delu/library folder for 30 days.") }
                     else { crate::settings::tr(
-                        "改完后，在文件管理器里看到的文件夹和文件就是侧栏里的样子，文件以标题命名。别的电脑上的旧版 Delu Pad 打不开改过的文档库，请先把它们更新到最新版本。原来的文件会在文档库的 .delu/library 文件夹里保留 30 天。",
-                        "Afterwards, your file manager shows the same folders and files as the sidebar, each file named by its title. Older versions of Delu Pad on other computers can't open the moved library, so update them first. The old files are kept in the library's .delu/library folder for 30 days.") },
+                        "改完后，在文件管理器里看到的文件夹和文件就是侧栏里的样子，文件以标题命名。别的电脑上的旧版 Delupad 打不开改过的文档库，请先把它们更新到最新版本。原来的文件会在文档库的 .delu/library 文件夹里保留 30 天。",
+                        "Afterwards, your file manager shows the same folders and files as the sidebar, each file named by its title. Older versions of Delupad on other computers can't open the moved library, so update them first. The old files are kept in the library's .delu/library folder for 30 days.") },
                     crate::settings::tr("改用文件夹", "Move"),
                     false,
                 )
@@ -1143,7 +1143,7 @@ impl Workspace {
                 false,
             ),
             Confirm::Convert { markdown, losses, .. } => (
-                if *markdown { crate::settings::tr("转换为 Markdown？", "Convert to Markdown?") } else { crate::settings::tr("转换为 Delu Pad 文档？", "Convert to a Delu Pad note?") }.to_string(),
+                if *markdown { crate::settings::tr("转换为 Markdown？", "Convert to Markdown?") } else { crate::settings::tr("转换为 Delupad 文档？", "Convert to a Delupad note?") }.to_string(),
                 crate::localized_format!("转换后会丢失：{}。原文件会移到回收站，可以从那里恢复。", "Converting drops {}. The original file goes to the Trash, where you can restore it.",
                     losses.iter().map(|l| crate::docmenu::loss_label(*l)).collect::<Vec<_>>().join(crate::settings::tr("、", ", "))),
                 crate::settings::tr("转换", "Convert"),
@@ -1157,8 +1157,8 @@ impl Workspace {
                 };
                 (
                     crate::localized_format!("添加「{}」？", "Add “{}”?", name),
-                    why + crate::settings::tr("Delu Pad 只显示其中的 Markdown 文件和 Delu Pad 文档，不进入依赖、构建产物和 .gitignore 忽略的文件夹；添加后，文件夹里会多一个隐藏的 .delu/library 文件夹。",
-                        "Delu Pad shows only its Markdown files and Delu Pad notes, and skips dependencies, build output and what .gitignore leaves out. Adding it puts a hidden .delu/library folder inside."),
+                    why + crate::settings::tr("Delupad 只显示其中的 Markdown 文件和 Delupad 文档，不进入依赖、构建产物和 .gitignore 忽略的文件夹；添加后，文件夹里会多一个隐藏的 .delu/library 文件夹。",
+                        "Delupad shows only its Markdown files and Delupad notes, and skips dependencies, build output and what .gitignore leaves out. Adding it puts a hidden .delu/library folder inside."),
                     crate::settings::tr("添加", "Add"),
                     false,
                 )

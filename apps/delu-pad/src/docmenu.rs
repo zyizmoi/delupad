@@ -297,7 +297,7 @@ impl Workspace {
         );
     }
 
-    /// 转换为 Markdown / 转换为 Delu Pad 文档 (#312): asks first, listing it,
+    /// 转换为 Markdown / 转换为 Delupad 文档 (#312): asks first, listing it,
     /// when the other format cannot keep something.
     pub fn ask_convert(
         &mut self,
@@ -396,7 +396,7 @@ impl Workspace {
                 if markdown {
                     crate::settings::tr("已转换为 Markdown", "Converted to Markdown")
                 } else {
-                    crate::settings::tr("已转换为 Delu Pad 文档", "Converted to a Delu Pad note")
+                    crate::settings::tr("已转换为 Delupad 文档", "Converted to a Delupad note")
                 },
                 cx,
             );
@@ -1294,7 +1294,7 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
         SubPages => tr("子页面列表", "subpage lists"),
         Unknown => tr(
             "无法识别的内容（如书签、电子表格）",
-            "content Delu Pad doesn't recognize (bookmarks, sheets …)",
+            "content Delupad doesn't recognize (bookmarks, sheets …)",
         ),
         FrontMatter => tr(
             "文件开头的 YAML 信息（front matter）",

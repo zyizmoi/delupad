@@ -35,12 +35,12 @@ struct FolderList {
 
 /// What a folder's error says when its bookmark no longer works (`TopFolder::needs_access`).
 pub const NEEDS_ACCESS: &str =
-    "Delu Pad is not allowed to open this folder any more: choose it again";
+    "Delupad is not allowed to open this folder any more: choose it again";
 
 /// What the error says for a folder the sandboxed app was never given (`Restored::FirstGrant`): the
 /// list came across from before the sandbox, so each folder is chosen once.
 pub const NEEDS_FIRST_GRANT: &str =
-    "Delu Pad now runs in a macOS sandbox: choose this folder once to let it in";
+    "Delupad now runs in a macOS sandbox: choose this folder once to let it in";
 
 /// An open top-level folder: its library, or why it could not be opened (an unplugged
 /// disk, a folder renamed in the Finder, a newer format).
@@ -1237,7 +1237,7 @@ mod tests {
     #[test]
     fn renaming_the_default_folder_moves_the_default() {
         let d = dir("follows-default");
-        let lib = d.join("Delu Pad");
+        let lib = d.join("Delupad");
         crate::vfs::create_dir_all(&lib).unwrap();
         assert!(
             follows_default(&lib, &lib) && follows_default(&lib.join("."), &lib),

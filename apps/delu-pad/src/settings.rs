@@ -103,8 +103,8 @@ pub fn paragraph_focus() -> bool {
 pub fn title_travel_on() -> bool {
     prefs().title_travel != "off"
 }
-/// A UI string: Delu Pad is English-only, so this is `en`. The first argument is the upstream
-/// (Delu Pad) Chinese key, kept so call sites stay mergeable.
+/// A UI string: Delupad is English-only, so this is `en`. The first argument is the upstream
+/// (Delupad) Chinese key, kept so call sites stay mergeable.
 pub fn tr(_zh: &'static str, en: &'static str) -> &'static str {
     en
 }
@@ -1101,7 +1101,7 @@ pub enum Page {
 }
 
 impl Page {
-    /// The name in the settings list and the bar's crumb (Delu Pad's settings are English-only).
+    /// The name in the settings list and the bar's crumb (Delupad's settings are English-only).
     pub(crate) fn title_en(self) -> &'static str {
         match self {
             Page::General => "General",
@@ -1864,7 +1864,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
             .child(s)
     };
     let para = p(div().flex().flex_wrap().items_center())
-        .child(tr("Delu Pad 是一款", "Delu Pad is a "))
+        .child(tr("Delupad 是一款", "Delupad is a "))
         .child(
             div()
                 .font_weight(FontWeight(st.num("strong.weight")))
@@ -2009,8 +2009,8 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                 .text_color(st.color("quote.color").unwrap_or(text))
                 .when(st.flag("quote.italic"), |d| d.italic())
                 .child(tr(
-                    "每一篇指南都是用 Delu Pad 写成的，放心修改。",
-                    "Every guide is written in Delu Pad. Edit them freely.",
+                    "每一篇指南都是用 Delupad 写成的，放心修改。",
+                    "Every guide is written in Delupad. Edit them freely.",
                 )),
         );
     let callout = div()
@@ -4008,7 +4008,7 @@ impl Workspace {
         let built = crate::buildinfo::built_at();
         div().w_full().flex().flex_col().gap(px(SECTION_GAP)).child(div().w_full().pt(px(24.)).flex().flex_col().items_center().gap(px(10.))
             .child(img(about_icon()).size(px(88.)))
-            .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delu Pad"))
+            .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delupad"))
             .child(div().flex().items_center().gap(px(8.))
                 .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
                 .child(button("copy-version", tr("复制", "Copy")).on_click(cx.listener(|w, _, _, cx| {
@@ -4016,7 +4016,7 @@ impl Workspace {
                     w.show_toast(tr("版本号已复制", "Version copied"), cx);
                 }))))
             .children(built.map(|time| div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("构建于", "Built"), time))))
-            .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delu Pad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
+            .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delupad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
             // The welcome notes of this version beside the ones there are (an older library's, maybe).
             .child(group("group-guide", None, vec![row(tr("开始指南", "Welcome notes"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s welcome notes in a new folder; your existing notes stay as they are.")),
                 button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
@@ -4332,7 +4332,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "文档保存失败" => "Could not save note",
         "重试" => "Retry",
         "放弃修改" => "Discard changes",
-        "Delu Pad · 快速笔记" => "Delu Pad · Quick note",
+        "Delupad · 快速笔记" => "Delupad · Quick note",
         "没有匹配结果，换个关键词试试吧" => "No results. Try another search term.",
         "此文档已被删除" => "This note was deleted",
         "表情符号" => "Emoji",
@@ -4765,14 +4765,14 @@ pub(crate) fn localize(text: &str) -> &str {
         "关注文档更新" => "Follow note updates",
         "刚刚" => "just now",
         "文档不存在" => "Note not found",
-        "这个文档库由更新版本的 Delu Pad 创建，部分内容可能无法正确显示，请升级后再编辑" => {
-            "These notes were created by a newer version of Delu Pad. Update the app before editing them."
+        "这个文档库由更新版本的 Delupad 创建，部分内容可能无法正确显示，请升级后再编辑" => {
+            "These notes were created by a newer version of Delupad. Update the app before editing them."
         }
         _ => text,
     }
 }
 
-/// A formatted UI string. Delu Pad is English-only: the Chinese template (the upstream key) is
+/// A formatted UI string. Delupad is English-only: the Chinese template (the upstream key) is
 /// not used, the English one is formatted.
 #[macro_export]
 macro_rules! localized_format {

@@ -16,4 +16,4 @@ Use `Cmd` on a Mac and `Ctrl` on Windows and Linux.
 - Pin a margin note you want to come back to; dismiss the rest.
 - Focus mode hides everything except pinned notes.
 
-More on the reader in [[Delu in the margin]]. Back to [[Welcome to Delu Pad]].
+More on the reader in [[Delu in the margin]]. Back to [[Welcome to Delupad]].

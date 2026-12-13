@@ -603,7 +603,7 @@ impl Workspace {
 
     /// The 移动到 dialog: where the pages are from on the left, the top-level folders' trees
     /// on the right (no 我的文档 above them: each top-level folder is a place of its own).
-    /// Delu Pad selection fills, a 30pt search field, the modal buttons.
+    /// Delupad selection fills, a 30pt search field, the modal buttons.
     /// Builds the dialog's cache for the current entries generation and
     /// expanded set (A13-05): one tree build per change, not per frame.
     fn build_move_cache(&self, dlg: &MoveDialog, generation: u64) -> MoveCache {

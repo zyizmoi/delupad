@@ -530,7 +530,7 @@ impl Workspace {
         ]
         .into_iter()
         .filter(|(_, _, _, make)| match make {
-            // Delu Pad is Markdown-only: see crate::delu.
+            // Delupad is Markdown-only: see crate::delu.
             Make::Doc => crate::delu::XML_DOCS,
             _ => true,
         })

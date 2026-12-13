@@ -2207,7 +2207,7 @@ fn md_inline_at(s: &str, depth: usize) -> RichText {
             && !inner.contains(['[', ']', '\n'])
         {
             let end = inner.len() + 5;
-            // A note embed reads as a link to the note (and heading), drawn as a wikilink: Delu Pad does not
+            // A note embed reads as a link to the note (and heading), drawn as a wikilink: Delupad does not
             // expand embeds. Pictures, PDFs and other files stay words (a found picture becomes an image block).
             let (target, label) = inner.split_once('|').unwrap_or((inner, inner));
             if is_note_embed(target) && !label.is_empty() {

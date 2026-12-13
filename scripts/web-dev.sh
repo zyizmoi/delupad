@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Quick web build of the Delu Pad app (release profile, no wasm-opt), served on 127.0.0.1:${PORT:-8791}.
+# Quick web build of the Delupad app (release profile, no wasm-opt), served on 127.0.0.1:${PORT:-8791}.
 # Ctrl-C stops the server. SKIP_BUILD=1 only serves what is already built.
 # The page opens the demo library by default (libraries/delu-demo.qmdb, packed by platforms/web/build.sh); ?lib=<name>
 # picks another bundle the build carries (delu, delu-phone, delu-tablet, delu-graph).

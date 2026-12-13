@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// The `delu` tool next to the running executable (`Delu Pad.app/Contents/MacOS/delu`), if this
+/// The `delu` tool next to the running executable (`Delupad.app/Contents/MacOS/delu`), if this
 /// run is from a package that has one.
 pub(crate) fn bundled_cli() -> Option<PathBuf> {
     // Only the macOS package ships one (the browser has no executable to ask for).
@@ -61,10 +61,10 @@ mod tests {
 
     #[test]
     fn the_command_quotes_the_path_for_the_shell() {
-        let c = install_command(Path::new("/Applications/Delu Pad.app/Contents/MacOS/delu"));
+        let c = install_command(Path::new("/Applications/Delupad.app/Contents/MacOS/delu"));
         assert_eq!(
             c,
-            "sudo mkdir -p /usr/local/bin && sudo ln -sf '/Applications/Delu Pad.app/Contents/MacOS/delu' /usr/local/bin/delu"
+            "sudo mkdir -p /usr/local/bin && sudo ln -sf '/Applications/Delupad.app/Contents/MacOS/delu' /usr/local/bin/delu"
         );
         assert!(install_command(Path::new("/a/it's/delu")).contains("'/a/it'\\''s/delu'"));
     }
