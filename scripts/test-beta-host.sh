@@ -139,6 +139,20 @@ wait "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=""
 pass "refuses to overwrite while Delupad is running"
 
+# --- truncated download does nothing -----------------------------------------
+DEST="$WORK/dest-truncated"
+mkdir -p "$DEST"
+sed -e '$d' platforms/beta-host/install.sh >"$WORK/install-no-call.sh"
+if ! OUT=$(env DELU_BETA_URL="$BASE" DELU_BETA_DEST="$DEST" sh <"$WORK/install-no-call.sh" 2>&1); then
+  fail "truncated installer (no main call) failed loudly instead of doing nothing: $OUT"
+fi
+[ ! -e "$DEST/Delupad.app" ] || fail "truncated installer (no main call) installed something"
+printf '%s' "$OUT" | grep -q "Downloading" && fail "truncated installer (no main call) started downloading: $OUT" || true
+head -c 2000 platforms/beta-host/install.sh >"$WORK/install-cut.sh"
+OUT=$(env DELU_BETA_URL="$BASE" DELU_BETA_DEST="$DEST" sh <"$WORK/install-cut.sh" 2>&1) || true
+[ ! -e "$DEST/Delupad.app" ] || fail "mid-truncated installer installed something: $OUT"
+pass "a truncated installer download runs nothing and installs nothing"
+
 # --- beta-mac.sh keeps a numbered prerelease --------------------------------
 # Stub repo: version.sh prints the version under test, release.sh records the
 # DELU_PRERELEASE beta-mac.sh hands it. A phase-2 build from the 0.2.0-beta.1

@@ -9,12 +9,15 @@
 # to run while Delupad is open, and installs nothing if any check fails.
 # Downloading with curl means the files carry no quarantine flag, so
 # macOS does not block the first launch of this unsigned tester build.
+# All logic lives in main(), called on the last line: if this download
+# is truncated, sh never reaches the call and nothing runs or installs.
 #
 # Overrides (used by scripts/test-beta-host.sh):
 #   DELU_BETA_URL    download base (default: https://beta.example.com)
 #   DELU_BETA_DEST   install folder (default: /Applications)
 #   DELU_BETA_ARCH   arm64 or x86_64 (default: this Mac's chip)
 set -eu
+main() {
 
 BASE_URL=${DELU_BETA_URL:-https://beta.example.com}
 BASE_URL=${BASE_URL%/}
@@ -121,3 +124,6 @@ xattr -dr com.apple.quarantine "$DEST/Delupad.app" >/dev/null 2>&1 || true
 step ""
 step "Delupad is installed in $DEST."
 step "Open Delupad from your Applications folder. The build file was $IMAGE_NAME."
+}
+
+main "$@"
