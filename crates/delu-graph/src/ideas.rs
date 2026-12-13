@@ -739,11 +739,27 @@ pub fn match_idea_ids(
             report.merged += olds.len();
         }
     }
-    // Everything still unassigned mints its id from its own text.
+    // Everything still unassigned mints its id from its own text. A minted id must never
+    // collide with an id a kept draft holds in this note: after an edit kept an id by
+    // anchor, a pasted-back original text would derive exactly that id at occurrence 0
+    // (review H1), so bump the occurrence until the id is free.
+    let mut assigned: std::collections::HashSet<crate::IdeaId> =
+        ids.iter().flatten().cloned().collect();
     let out = drafts
         .iter()
         .zip(ids)
-        .map(|(d, id)| id.unwrap_or_else(|| crate::IdeaId::derive(note, d.hash, d.occurrence)))
+        .map(|(d, id)| {
+            id.unwrap_or_else(|| {
+                let mut occurrence = d.occurrence;
+                loop {
+                    let minted = crate::IdeaId::derive(note, d.hash, occurrence);
+                    if assigned.insert(minted.clone()) {
+                        return minted;
+                    }
+                    occurrence += 1;
+                }
+            })
+        })
         .collect();
     (out, report)
 }
@@ -1117,5 +1133,31 @@ mod tests {
         assert_eq!(ids[0], old[0].id);
         assert_eq!(ids[1], old[1].id);
         assert_ne!(ids[2], old[0].id);
+    }
+
+    /// Review H1 probe: paragraph P edited (id kept by anchor, hash changes), then the
+    /// original P pasted back. The pasted draft would derive the kept id at occurrence
+    /// 0; minting must bump instead of colliding, or `add_idea` drops a node.
+    #[test]
+    fn minted_id_never_collides_with_a_kept_id() {
+        let original =
+            "The bill arrives monthly and it arrives whether the car moved or not at all.\n";
+        let old = refs_of(original);
+        let edited =
+            "The bill arrives monthly and it arrives whether the car travelled or not at all.\n";
+        // First match: the edit keeps the id by anchor (hash now the edited text's).
+        let drafts1 = ideas(edited);
+        let (ids1, _) = match_idea_ids(&key(), &old, edited, &drafts1);
+        assert_eq!(ids1[0], old[0].id);
+        let refs1 = vec![idea_ref(&key(), ids1[0].clone(), &drafts1[0], edited, "")];
+        // Then the original is pasted back below the edited paragraph.
+        let new_text = format!("{edited}\n{original}");
+        let drafts = ideas(&new_text);
+        assert_eq!(drafts.len(), 2);
+        let (ids, _report) = match_idea_ids(&key(), &refs1, &new_text, &drafts);
+        assert_eq!(ids[0], old[0].id, "edited draft keeps the id");
+        assert_ne!(ids[1], ids[0], "pasted draft must not steal the kept id");
+        let distinct: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(distinct.len(), 2);
     }
 }
