@@ -16,6 +16,17 @@ every bug report.
   folder backed up until you trust the build.
 - Install only the build file you were sent, from the person running the beta.
 
+## Getting a newer build
+
+There is no in-app updater in this beta, and no download page yet: until the
+beta channel feed exists, new builds arrive the same way this one did —
+sent by the person running the beta, by the same message or shared folder.
+Beta builds carry a `beta` marker in their build stamp (for example
+`0.1.0-beta+20261213T0602Z.c688364`; numbered beta releases look like
+`0.2.0-beta.1`, `0.2.0-beta.2`, and so on). To update: check the stamp in
+**Settings → About**, then replace the app in Applications with the new one
+(Mac), or replace the AppImage file and make it executable again (Linux).
+
 ## Install on macOS (unsigned .dmg)
 
 1. Open the `.dmg` and drag the app into **Applications**. (In this build the
