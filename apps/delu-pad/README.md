@@ -6,7 +6,7 @@ The GPUI app for desktop, web and Android. The product, platforms, build and run
 
 - Run a native build against a scratch library, never your own notes: `DELU_HOME=/path/to/scratch cargo run -p delu-pad`. Scoped checks: `cargo check -p delu-pad`, `cargo test -p delu-pad <filter>`.
 - Markdown only. New `.xml` documents are switched off (`XML_DOCS` in `src/delu.rs`). Existing `.xml` files still open. Databases (`.sqlite` tables) are removed.
-- Delu reads along on ⌘↩ (Ctrl+Enter elsewhere) or **Check me**. Notes are sidecar files under `.delu/annotations/`; Delu is a mock by default and never writes into your note.
+- Delu reads along on ⌘↩ (Ctrl+Enter elsewhere) or **Check me**. Notes are sidecar files under `.delu/annotations/`; with no provider connected Delu makes no reads (connect one in Settings › Delu AI), and it never writes into your note.
 - No account, no telemetry, no update checks (`NETWORK_ENABLED = false`).
 - The web build runs the same code. Its notes live in the browser's storage (OPFS), and it opens a sample library from [platforms/web/delu-library/](../../platforms/web/delu-library/). Web setup needs `wasm32-unknown-unknown`, `wasm-bindgen-cli` matching `Cargo.lock` and `wasm-opt`; `scripts/web-dev.sh` and `scripts/web-build.sh` do the rest. Sizes: [CONSTITUTION.md](../../CONSTITUTION.md) Article 1.
 
