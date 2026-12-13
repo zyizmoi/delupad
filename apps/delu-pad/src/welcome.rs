@@ -10,7 +10,8 @@ use delu_doc::vfs::PathExt as _;
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 
-/// The demo seed, packed with its margin notes, proposed relations, pins and pictures
+/// The demo seed, packed with its notes, pins and pictures — no annotation sidecars and no
+/// relations log, so a fresh install shows no made-up Delu reads
 /// (docs/development/demo-seed.md). Regenerate with `platforms/web/demo_bundle.py`; CI checks
 /// that it still matches the notes in `platforms/web/delu-demo`.
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
@@ -295,8 +296,8 @@ mod tests {
     }
 
     /// A first launch seeds the Demo library: all 152 notes, every wikilink reaching one, the
-    /// folders, the two pictures, the margin notes, the proposals and the pins, and the
-    /// seed's relative times made real.
+    /// folders, the two pictures and the pins, and the seed's relative times made real. The
+    /// shipped seed carries no Delu annotations and no relations log: no made-up reads.
     #[test]
     fn first_launch_seeds_the_demo_library() {
         let root = temp("seed");
@@ -320,15 +321,14 @@ mod tests {
                 "{picture} is missing"
             );
         }
-        let relations = delu_doc::vfs::read_to_string(root.join(".delu/graph/relations.jsonl"))
-            .unwrap()
-            .lines()
-            .count();
-        assert_eq!(relations, 5);
-        let annotations = delu_doc::vfs::read_dir(root.join(".delu/annotations"))
-            .unwrap()
-            .count();
-        assert_eq!(annotations, 18);
+        assert!(
+            !root.join(".delu/graph/relations.jsonl").fs_exists(),
+            "the shipped seed has no relations log"
+        );
+        assert!(
+            !root.join(".delu/annotations").fs_exists(),
+            "the shipped seed has no annotation sidecars"
+        );
         assert!(root.join(".delu/library/meta/demoseed.json").fs_is_file());
         assert!(!root.join(super::PENDING).fs_exists());
         assert!(!root.join(".web").fs_exists());
@@ -366,24 +366,10 @@ mod tests {
         // that adds them.
         assert!(links >= 588, "only {links} wikilinks resolved");
 
-        // The sidecars carry real times, not the seed's markers.
-        let mut sidecars: Vec<std::path::PathBuf> = vec![
-            ".delu/graph/relations.jsonl".into(),
-            ".delu/library/meta/demoseed.json".into(),
-        ];
-        sidecars.extend(
-            delu_doc::vfs::read_dir(root.join(".delu/annotations"))
-                .unwrap()
-                .map(|e| e.unwrap().path().strip_prefix(&root).unwrap().to_path_buf()),
-        );
-        for rel in sidecars {
-            let text = delu_doc::vfs::read_to_string(root.join(&rel)).unwrap();
-            assert!(
-                !text.contains("@NOW-"),
-                "{} kept its seed markers",
-                rel.display()
-            );
-        }
+        // The pins file carries real times, not the seed's markers.
+        let pins =
+            delu_doc::vfs::read_to_string(root.join(".delu/library/meta/demoseed.json")).unwrap();
+        assert!(!pins.contains("@NOW-"), "the pins kept their seed markers");
         // The app opens it as it is: the store lists every note, with no warning.
         let mut store = crate::store::Store::open_at(root.clone()).unwrap();
         let list = store.list();
