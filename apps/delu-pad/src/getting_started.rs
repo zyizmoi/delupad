@@ -887,23 +887,31 @@ impl Workspace {
             _ => 0.,
         };
         let screen_id = format!("gs-screen-{step}-{}", self.getting_started.seq);
-        let screened = if dir_dx != 0. {
-            crate::design::motion::arrive(screen_id, body_inner)
-                .from(dir_dx, 0.)
-                .over(crate::design::motion::SHORT)
-                .leave_if(leaving)
-                .into_any_element()
-        } else {
-            crate::design::motion::arrive(screen_id, body_inner)
-                .from(0., crate::design::motion::SHIFT_M)
-                .over(if self.getting_started.first_run {
-                    crate::design::motion::LONG
-                } else {
-                    crate::design::motion::MEDIUM
-                })
-                .leave_if(leaving)
-                .into_any_element()
+        // The screen change's arrival, shared by the body and the pinned footer: the
+        // outgoing content fades inert under it. The footer lives outside the scroll
+        // area, so the action row is reachable at phone heights without scrolling.
+        let screen_arrive = |id: String, el: AnyElement| -> AnyElement {
+            if dir_dx != 0. {
+                crate::design::motion::arrive(id, el)
+                    .from(dir_dx, 0.)
+                    .over(crate::design::motion::SHORT)
+                    .leave_if(leaving)
+                    .into_any_element()
+            } else {
+                crate::design::motion::arrive(id, el)
+                    .from(0., crate::design::motion::SHIFT_M)
+                    .over(if self.getting_started.first_run {
+                        crate::design::motion::LONG
+                    } else {
+                        crate::design::motion::MEDIUM
+                    })
+                    .leave_if(leaving)
+                    .into_any_element()
+            }
         };
+        let screened = screen_arrive(screen_id, body_inner.into_any_element());
+        let footer_id = format!("gs-screen-footer-{step}-{}", self.getting_started.seq);
+        let footer = screen_arrive(footer_id, self.gs_footer(step, btn_h, true, cx));
         let pad = if compact {
             14.
         } else if medium {
@@ -928,6 +936,8 @@ impl Workspace {
             .debug_selector(|| "gs-card".into())
             .w(px(card_w))
             .max_h(px(card_max_h))
+            .flex()
+            .flex_col()
             .bg(c(Token::Raised))
             .border_1()
             .border_color(c(Token::Rule2))
@@ -946,11 +956,15 @@ impl Workspace {
             .child(
                 div()
                     .id("gs-scroll")
-                    .max_h(px(card_max_h))
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(0.))
                     .overflow_y_scroll()
-                    .p(px(pad))
+                    .px(px(pad))
+                    .pt(px(pad))
                     .child(screened),
-            );
+            )
+            .child(div().flex_none().px(px(pad)).pb(px(pad)).child(footer));
         let card = if compact {
             // The sheet rises from the bottom edge, like the consent sheet on a phone.
             crate::design::motion::arrive("gs-arrive", card)
@@ -1044,13 +1058,14 @@ impl Workspace {
         vec![deferred(body).with_priority(11).into_any_element()]
     }
 
-    /// One screen's content: eyebrow, title, line, preview and the footer controls.
+    /// One screen's body: eyebrow, title, line and preview. The footer is pinned by
+    /// the layer outside the scroll area, so it is not part of a screen.
     fn gs_screen(
         &self,
         step: usize,
         compact: bool,
         medium: bool,
-        btn_h: f32,
+        _btn_h: f32,
         live: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1099,8 +1114,7 @@ impl Workspace {
             2 => col.child(self.gs_screen3(compact, live, window, cx)),
             _ => col.child(self.gs_screen4(compact, medium, live, window, cx)),
         };
-        col.child(self.gs_footer(step, btn_h, live, cx))
-            .into_any_element()
+        col.into_any_element()
     }
 
     /// The footer: progress dots (the active one pops at Playful), Skip (advances;
