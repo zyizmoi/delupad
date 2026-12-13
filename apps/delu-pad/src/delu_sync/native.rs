@@ -714,6 +714,8 @@ impl Workspace {
                 self.sync.native.debounce.edited(crate::time::now_ms());
             }
         }
+        // A round may have pulled a new format.json: re-check the gate once.
+        self.epoch_gate_invalidate();
         self.sync_poke();
         cx.notify();
     }
@@ -967,6 +969,7 @@ impl Workspace {
                 p.root = root;
             }
         });
+        self.epoch_gate_invalidate();
         self.sync.status = Status::Off;
         self.sync.native.started_for = None;
         self.sync_poke();

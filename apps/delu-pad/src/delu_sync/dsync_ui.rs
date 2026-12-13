@@ -1129,25 +1129,58 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Drops the cached epoch-gate verdict: the next render re-reads
+    /// `.delu/format.json` once. Called when a sync round ends and when a
+    /// sync toggle flips (either may have changed what the gate decides).
+    pub(crate) fn epoch_gate_invalidate(&mut self) {
+        self.epoch_gate = None;
+    }
+
+    /// The watcher hook: a reported change to the open library's
+    /// `.delu/format.json` (or an ancestor of it, or a rescan) drops the
+    /// cached verdict, so the next render re-reads it once.
+    pub(crate) fn epoch_gate_note_paths(&mut self, paths: &[PathBuf], rescan: bool) {
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
+        let format = root.join(".delu").join("format.json");
+        if rescan || paths.iter().any(|p| p == &format || format.starts_with(p)) {
+            self.epoch_gate = None;
+        }
+    }
+
     /// The prompt state behind the gate, or `None`: a raise is due (stable
     /// build writing higher than the vault), the vault syncs somewhere, and
-    /// it was not put off this launch.
-    fn pending_epoch_prompt(&self) -> Option<(PathBuf, delu_annot::Epoch, delu_annot::Epoch, u64)> {
+    /// it was not put off this launch. The verdict (due or not) is cached
+    /// per root in `epoch_gate` — render may call this every frame, but
+    /// `format.json` is read only on a cache miss (M1).
+    fn pending_epoch_prompt(
+        &mut self,
+    ) -> Option<(PathBuf, delu_annot::Epoch, delu_annot::Epoch, u64)> {
         let root = self.sync_library_root()?;
         if self.epoch_prompt_off.contains(&root) {
             return None;
         }
-        let p = prefs::get();
-        if !enabled_for_root(&p, &root) && !git_on_for(&p, &root) {
-            return None;
+        if let Some((cached_root, due)) = &self.epoch_gate
+            && cached_root == &root
+        {
+            return due.map(|(from, to, asked)| (root.clone(), from, to, asked));
         }
-        let to = crate::delu_reader::vault::pending_epoch_raise(
-            &root,
-            crate::delu_reader::vault::support(),
-            crate::buildinfo::format_channel(),
-        )?;
-        let from = crate::delu_reader::vault::vault_epoch(&root).ok()?;
-        Some((root, from, to, crate::time::now_ms()))
+        // TODO(beta-gate, M3): also require `!gate::sync_off()` here once the
+        // beta-build gate lands. Beta/web keep saved sync-on prefs by design
+        // while syncing nothing, so they must not offer a format raise.
+        let due =
+            (|p: &super::prefs::SyncPrefs| -> Option<(delu_annot::Epoch, delu_annot::Epoch, u64)> {
+                if !enabled_for_root(p, &root) && !git_on_for(p, &root) {
+                    return None;
+                }
+                let from = crate::delu_reader::vault::vault_epoch(&root).ok()?;
+                let to = crate::delu_reader::vault::support()
+                    .raise_to(from, crate::buildinfo::format_channel())?;
+                Some((from, to, crate::time::now_ms()))
+            })(&prefs::get());
+        self.epoch_gate = Some((root.clone(), due));
+        due.map(|(from, to, asked)| (root, from, to, asked))
     }
 
     fn epoch_prompt_not_now(&mut self, cx: &mut Context<Self>) {
@@ -1172,6 +1205,7 @@ impl Workspace {
             Ok(Some(_)) => {
                 self.epoch_prompt = None;
                 self.epoch_prompt_off.insert(root);
+                self.epoch_gate_invalidate();
                 self.show_toast(
                     &format!(
                         "Folder format updated to version {to}. Backup kept on this device for 30 days. Your notes did not change."
@@ -1179,7 +1213,10 @@ impl Workspace {
                     cx,
                 );
             }
-            Ok(None) => self.epoch_prompt = None,
+            Ok(None) => {
+                self.epoch_prompt = None;
+                self.epoch_gate_invalidate();
+            }
             Err(_) => {
                 self.show_toast_kind(
                     crate::ui::ToastKind::Error,
@@ -1507,6 +1544,7 @@ impl Workspace {
         } else {
             self.dsync_turn_on_begin(cx);
         }
+        self.epoch_gate_invalidate();
     }
 
     fn dsync_turn_off(&mut self, cx: &mut Context<Self>) {
@@ -2172,6 +2210,8 @@ impl Workspace {
             }
         }
         self.dsync_arm_retry(cx);
+        // A round may have pulled a new format.json: re-check the gate once.
+        self.epoch_gate_invalidate();
         self.sync_poke();
         cx.notify();
     }
