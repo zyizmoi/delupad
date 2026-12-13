@@ -139,7 +139,7 @@ pub(crate) struct Flow {
     pub prev_step: Option<usize>,
     prev_at: Option<Instant>,
     /// The screen-to-screen flight in the air (spec §12), while one runs.
-    flight: Option<Flight>,
+    pub(crate) flight: Option<Flight>,
     /// Screen 4's settle stamp: set on the Graph screen's first entry in this opening and
     /// never restamped, so a Back return lands on the settled canvas.
     pub(crate) graph_at: Option<Instant>,
@@ -279,12 +279,31 @@ impl Flow {
 /// screen's painted (opacity, dx) at the press — `(1, 0)` normally, the incoming values
 /// of the flight it cut short when a press retargets mid-flight.
 #[derive(Clone, Copy)]
-struct Flight {
+pub(crate) struct Flight {
     at: Instant,
-    dir: i32,
-    from_step: usize,
+    pub(crate) dir: i32,
+    pub(crate) from_step: usize,
     from_h: Option<f32>,
     to_h: Option<f32>,
+    pub(crate) out_from: (f32, f32),
+    /// The incoming screen's painted (opacity, dx) when it is a *returning* screen (a
+    /// reversal onto the cut-short flight's outgoing screen): it continues from there
+    /// with no entrance wait, so it never blinks. Virgin `(0, ±shift)` normally.
+    pub(crate) in_from: (f32, f32),
+    /// The layer under `from_step` kept painted for the rest of its own exit when a press
+    /// retargeted mid-flight (a fast double Continue would otherwise drop the screen the
+    /// user is still looking at). One layer deep: a third rapid press drops the oldest,
+    /// whose exit is by then spent or nearly.
+    pub(crate) under: Option<Under>,
+}
+
+/// A kept outgoing layer under a retargeted flight (see [`Flight::under`]): its screen,
+/// its own flight's start and direction, and its painted (opacity, dx) at that start.
+#[derive(Clone, Copy)]
+pub(crate) struct Under {
+    pub(crate) step: usize,
+    at: Instant,
+    dir: i32,
     out_from: (f32, f32),
 }
 
@@ -308,7 +327,9 @@ pub(crate) struct StepFrame {
 /// rest of `--dur-medium` on `--ease-out` from `--shift-m` along it, while the height
 /// morphs on `--ease-move`. Gentle: the same sequence on `--dur-short`, opacity only.
 /// Off (and the opening arrival, `dir` 0) is the end state at once. `out_from` is the
-/// outgoing screen's painted (opacity, dx) when the flight began.
+/// outgoing screen's painted (opacity, dx) when the flight began; `in_from` likewise for
+/// a returning screen (a reversal), which then has no entrance wait — a virgin start is
+/// `(0, ±shift)`.
 pub(crate) fn step_frame(
     elapsed: std::time::Duration,
     dir: i32,
@@ -316,6 +337,7 @@ pub(crate) fn step_frame(
     from_h: f32,
     to_h: f32,
     out_from: (f32, f32),
+    in_from: (f32, f32),
 ) -> StepFrame {
     use crate::design::motion::{
         EXIT, Level, MEDIUM, SHIFT_M, SHORT, ease_in, ease_move, ease_out,
@@ -354,15 +376,27 @@ pub(crate) fn step_frame(
     } else {
         (out_from.0 * (1. - e_out), out_from.1 * (1. - e_out))
     };
-    let enter = total - std::time::Duration::from_millis(40);
-    let (in_opacity, in_dx) = match elapsed.checked_sub(std::time::Duration::from_millis(40)) {
-        None => (0., if level == Level::Playful { wild } else { 0. }),
+    let delay = if in_from.0 > 0.001 {
+        std::time::Duration::ZERO
+    } else {
+        std::time::Duration::from_millis(40)
+    };
+    let enter = total - delay;
+    let (in_opacity, in_dx) = match elapsed.checked_sub(delay) {
+        None => (
+            in_from.0,
+            if level == Level::Playful {
+                in_from.1
+            } else {
+                0.
+            },
+        ),
         Some(local) => {
             let e = ease_out((secs(local) / secs(enter)).clamp(0., 1.));
             (
-                e,
+                in_from.0 + (1. - in_from.0) * e,
                 if level == Level::Playful {
-                    wild * (1. - e)
+                    in_from.1 * (1. - e)
                 } else {
                     0.
                 },
@@ -391,6 +425,21 @@ fn frame_of(flight: &Flight, level: crate::design::motion::Level) -> StepFrame {
         from_h,
         to_h,
         flight.out_from,
+        flight.in_from,
+    )
+}
+
+/// The frame a kept [`Under`] layer paints now (only its outgoing values are read): its
+/// own exit continues from its own start, so a retarget never drops it mid-fade.
+fn under_frame(u: &Under, level: crate::design::motion::Level) -> StepFrame {
+    step_frame(
+        crate::design::motion::since(u.at),
+        u.dir,
+        level,
+        0.,
+        0.,
+        u.out_from,
+        (0., u.dir as f32 * crate::design::motion::SHIFT_M),
     )
 }
 
@@ -575,22 +624,43 @@ impl Workspace {
             f.graph_seen = true;
             f.graph_at = Some(now);
         }
+        let wild = f.dir as f32 * crate::design::motion::SHIFT_M;
         f.flight = match (f.prev_step, f.dir) {
             (Some(from_step), dir) if dir != 0 && level != crate::design::motion::Level::Off => {
-                let (from_h, out_from) = match f.flight {
+                let (from_h, out_from, in_from, under) = match f.flight {
                     Some(old) => {
                         let painted = frame_of(&old, level);
                         if painted.moving {
                             let known = old.from_h.is_some() || old.to_h.is_some();
+                            // A reversal lands back on the cut-short flight's outgoing
+                            // screen: it continues from its painted values, no blink, and
+                            // is not also kept under. Any other retarget keeps that
+                            // outgoing layer under for the rest of its exit.
+                            let reversal = f.step == old.from_step;
                             (
                                 known.then_some(painted.height),
                                 (painted.in_opacity, painted.in_dx),
+                                if reversal {
+                                    (painted.out_opacity, painted.out_dx)
+                                } else {
+                                    (0., wild)
+                                },
+                                if reversal {
+                                    None
+                                } else {
+                                    Some(Under {
+                                        step: old.from_step,
+                                        at: old.at,
+                                        dir: old.dir,
+                                        out_from: old.out_from,
+                                    })
+                                },
                             )
                         } else {
-                            (f.nat_card_h, (1., 0.))
+                            (f.nat_card_h, (1., 0.), (0., wild), None)
                         }
                     }
-                    None => (f.nat_card_h, (1., 0.)),
+                    None => (f.nat_card_h, (1., 0.), (0., wild), None),
                 };
                 Some(Flight {
                     at: now,
@@ -599,6 +669,8 @@ impl Workspace {
                     from_h,
                     to_h: None,
                     out_from,
+                    in_from,
+                    under,
                 })
             }
             _ => None,
@@ -1729,6 +1801,25 @@ impl Workspace {
             }
             _ => None,
         };
+        // A retargeted flight's kept layer, under the outgoing screen: its own exit
+        // continues from its own start, so the screen the user was reading never vanishes
+        // in the retarget frame (spec §12.2, review H1).
+        let under_screen = match (flight.and_then(|fl| fl.under), leaving) {
+            (Some(u), None) => {
+                let fr = under_frame(&u, level);
+                (fr.out_opacity > 0.001).then(|| {
+                    crate::design::motion::paint_shift(
+                        fr.out_dx,
+                        0.,
+                        fr.out_opacity,
+                        self.gs_screen(u.step, compact, medium, btn_h, false, window, cx),
+                    )
+                    .muted()
+                    .into_any_element()
+                })
+            }
+            _ => None,
+        };
         let live_screen = self.gs_screen(step, compact, medium, btn_h, true, window, cx);
         // The incoming screen (spec §12.2): over a flight it settles in on the painted
         // values (stateless, so a retarget continues it); the opening arrival keeps its
@@ -1774,6 +1865,7 @@ impl Workspace {
             .into_any_element();
         let body_inner = div()
             .relative()
+            .children(under_screen.map(|p| div().absolute().inset_0().child(p)))
             .children(prev_screen.map(|p| div().absolute().inset_0().child(p)))
             .child(live_wrapped);
         let screened = body_inner.into_any_element();
@@ -3369,7 +3461,7 @@ mod gs_step_tests {
     #[test]
     fn step_transition_maths() {
         let f = |at: u64, dir: i32, level: Level, out: (f32, f32)| {
-            step_frame(ms(at), dir, level, 400., 520., out)
+            step_frame(ms(at), dir, level, 400., 520., out, (0., dir as f32 * 8.))
         };
         // Playful, forward.
         let at0 = f(0, 1, Level::Playful, (1., 0.));
@@ -3470,5 +3562,43 @@ mod gs_step_tests {
                 assert!(!r.moving);
             }
         }
+        // Reversal (review H1): at 60 ms into a forward flight the outgoing screen is
+        // still nearly opaque; a Back press then continues it from its painted values
+        // with no entrance wait — it never drops to 0.
+        let fwd60 = f(60, 1, Level::Playful, (1., 0.));
+        assert!(
+            fwd60.out_opacity > 0.9,
+            "outgoing still dominant at 60 ms: {}",
+            fwd60.out_opacity
+        );
+        let rev = |at: u64| {
+            step_frame(
+                ms(at),
+                -1,
+                Level::Playful,
+                520.,
+                400.,
+                (fwd60.in_opacity, fwd60.in_dx),
+                (fwd60.out_opacity, fwd60.out_dx),
+            )
+        };
+        let rev0 = rev(0);
+        assert_eq!(
+            (rev0.in_opacity, rev0.in_dx),
+            (fwd60.out_opacity, fwd60.out_dx),
+            "the returning screen starts exactly where it was painted"
+        );
+        let rev10 = rev(10);
+        assert!(
+            rev10.in_opacity > rev0.in_opacity && rev10.in_opacity > 0.9,
+            "no 40 ms wait and no blink on the reversal: {}",
+            rev10.in_opacity
+        );
+        let rev_end = rev(240);
+        assert_eq!(
+            (rev_end.in_opacity, rev_end.in_dx, rev_end.height),
+            (1., 0., 400.)
+        );
+        assert!(!rev_end.moving);
     }
 }
