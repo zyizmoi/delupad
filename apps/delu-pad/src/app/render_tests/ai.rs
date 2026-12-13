@@ -2200,3 +2200,74 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
         "a check that landed nothing left no phrase behind"
     );
 }
+
+/// The spec's fresh-install case: no provider connected makes no Delu read and shows the
+/// connect state. The opener installs a test bridge, so drop it by syncing the real built
+/// choice for the default no-provider prefs, then Check me.
+#[gpui::test]
+fn a_fresh_workspace_with_no_provider_makes_no_read(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always loves this idea and nobody disagrees.\n",
+    );
+    ws.update(cx, |w, cx| {
+        w.reader.window_active = true;
+        w.reader.choice = None;
+        w.reader_sync_client(cx);
+    });
+    draw(cx, &ws, (1280., 900.));
+    let refusal = ws.read_with(cx, |w, _| w.reader.refusal.clone());
+    assert_eq!(refusal.as_deref(), Some("Connect AI in Settings › Delu AI"));
+    assert!(!ws.read_with(cx, |w, _| w.reader.test_double));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.cards.is_empty()),
+        "no provider connected, no Delu cards"
+    );
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles
+            .iter()
+            .any(|t| t == "Connect AI in Settings › Delu AI"),
+        "Check me shows the connect state: {titles:?}"
+    );
+}
+
+/// Argue back with no provider connected: the refusal toast shows at once (as Check me
+/// does), the send never starts, and no author reply is stored against it.
+#[gpui::test]
+fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always loves this idea and nobody disagrees with it at all.\n",
+    );
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (1360., 900.));
+    let id = super::a_card(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.reader.choice = None;
+        w.reader_sync_client(cx);
+    });
+    let sent = ws.update(cx, |w, cx| w.reader_reply(&id, "Seats come first", cx));
+    assert!(!sent, "the reply cannot start without a provider");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles
+            .iter()
+            .any(|t| t == "Connect AI in Settings › Delu AI"),
+        "Argue back shows the refusal: {titles:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w
+            .reader
+            .cards
+            .first()
+            .is_some_and(|c| c.thread.is_empty())),
+        "nothing was stored against the unsent reply"
+    );
+}

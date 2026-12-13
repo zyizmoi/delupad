@@ -2792,9 +2792,7 @@ impl Workspace {
             }
         } else if p == Provider::NotConnected {
             div()
-                .child(
-                    "Nothing leaves this device. Delu makes no reads until you connect a provider.",
-                )
+                .child("Nothing leaves this device.")
                 .into_any_element()
         } else {
             div()
@@ -3519,7 +3517,7 @@ impl Workspace {
         }
         if caps.auth == Auth::None {
             let note: String = if p == Provider::NotConnected {
-                "No provider connected yet. Pick one above, then add its key or sign in. Delu makes no reads until then.".into()
+                "No provider connected yet. Pick one, then add its key or sign in. Delu makes no reads until then.".into()
             } else {
                 proxy_note()
             };
@@ -3827,6 +3825,10 @@ impl Workspace {
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::design::{MenuItem, Popover};
         let provider = prefs.provider;
+        // No provider, no model to pick: the field (and its "No models yet" face) stays hidden.
+        if provider == Provider::NotConnected {
+            return div().hidden().into_any_element();
+        }
         let secrets = cx.global::<ReaderUi>().secrets.clone();
         let signed_in = signin_account(&secrets).is_some();
         let free = signed_in && chatgpt_plan_is_free(&secrets);
@@ -4038,12 +4040,7 @@ impl Workspace {
                 )
                 .into_any_element()
         } else if p == Provider::NotConnected {
-            div()
-                .text_size(px(12.))
-                .line_height(px(16.8))
-                .text_color(ink(Token::Ink3))
-                .child("Not connected \u{b7} nothing sent")
-                .into_any_element()
+            div().into_any_element()
         } else if !p.is_remote() {
             div()
                 .text_size(px(12.))

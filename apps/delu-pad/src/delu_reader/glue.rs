@@ -1481,6 +1481,30 @@ impl Workspace {
         }
     }
 
+    /// The chosen provider cannot run (no provider connected, no key, not signed in): Delu was
+    /// asked and could not. The status words can be folded away on a narrow bar, so the refusal
+    /// also comes as a toast whose button opens Settings at the key field (the key is typed
+    /// there, never read here). Check me and Argue back both say it this way.
+    fn reader_refusal(&mut self, why: &str, cx: &mut Context<Self>) {
+        let wants_key = why.contains("key");
+        let ws = cx.entity().downgrade();
+        let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why.to_owned())
+            .worried()
+            .action(
+                if wants_key {
+                    "Add key"
+                } else {
+                    "Open Settings"
+                },
+                move |window, cx| {
+                    let _ = ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
+                },
+            );
+        self.reader_trouble(why.to_owned(), cx);
+        self.show_toast_with(toast, cx);
+        cx.notify();
+    }
+
     /// The same, with how many times this intent has already been resumed: a person's own press
     /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
     fn reader_check_from(&mut self, resumes: u8, kind: CheckKind, cx: &mut Context<Self>) {
@@ -1520,27 +1544,7 @@ impl Workspace {
             return;
         }
         if let Some(why) = self.reader.refusal.clone() {
-            // the chosen model cannot run (no key, not signed in): Delu was asked and could not
-            // The status words can be folded away on a narrow bar, so the refusal also comes as a toast
-            // whose button opens Settings at the key field (the key is typed there, never read here).
-            let wants_key = why.contains("key");
-            let ws = cx.entity().downgrade();
-            let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why.clone())
-                .worried()
-                .action(
-                    if wants_key {
-                        "Add key"
-                    } else {
-                        "Open Settings"
-                    },
-                    move |window, cx| {
-                        let _ =
-                            ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
-                    },
-                );
-            self.reader_trouble(why, cx);
-            self.show_toast_with(toast, cx);
-            cx.notify();
+            self.reader_refusal(&why, cx);
             return;
         }
         let (_, windows) = self.reader_scope_windows(cx, kind);
@@ -2277,7 +2281,7 @@ impl Workspace {
             return;
         }
         let sent = self.reader_reply(&id, &body, cx);
-        // Held for the consent sheet, or turned away by a full reader: keep the author's words.
+        // Held for the consent sheet, refused for lack of a provider, or turned away by a full reader: keep the author's words.
         if sent && !self.reader.consent_held {
             self.reader
                 .reply_field
@@ -2287,8 +2291,8 @@ impl Workspace {
 
     /// Argue back: the author's words and the model's answer join the thread. These are the
     /// author's own words, so the send starts even while the note is being read and while three
-    /// notes are; false only when it cannot start (no note open, no bridge, or the bridge refused
-    /// the words).
+    /// notes are; false only when it cannot start (no note open, no bridge, no provider can
+    /// answer, or the bridge refused the words).
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.reader.path.clone() else {
             return false;
@@ -2307,6 +2311,13 @@ impl Workspace {
         ) {
             cx.notify();
             return true;
+        }
+        if let Some(why) = self.reader.refusal.clone() {
+            // No provider can answer: say so now, as Check me does, and keep the author's
+            // words in the reply field (reader_reply returning false) instead of storing
+            // them against a send that can only fail later and silently.
+            self.reader_refusal(&why, cx);
+            return false;
         }
         let Some(b) = self.reader.bridge.as_mut() else {
             return false;
