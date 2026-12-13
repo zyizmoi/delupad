@@ -165,6 +165,8 @@ struct Key {
     zoom_card: Option<String>,
     /// The selected idea (slice 6): its ring restyles, so the frame differs.
     selected_idea: Option<delu_graph::IdeaId>,
+    /// The zoom focus (slice 7): the card's idea target depends on it.
+    zoom_focus: [u32; 2],
 }
 
 impl Key {
@@ -495,20 +497,21 @@ impl GraphCanvas {
             } else {
                 (20., 38., 24.)
             };
-            // Slice 7: a card landed on an idea starts at its block, so the idea
-            // range is on the first screen (when the head read reaches it).
+            // Slice 7/S7-1: a card landed on an idea starts AT the idea (the title is
+            // folded away as the mockup shows), so its passage is the first screen
+            // and the selection quad below sits on it, not on the title lines.
             let md_slice: &str = match &dc.idea {
-                Some((_, range)) => {
-                    let doc = delu_md::parse(md);
-                    doc.block_at(range.start as usize)
-                        .and_then(|ord| doc.blocks().get(ord))
-                        .and_then(|b| md.get(b.range.start..))
-                        .unwrap_or(md)
-                }
+                Some((_, range)) => md.get(range.start as usize..).unwrap_or(md),
                 None => md,
             };
             let shaped = super::card::CardText::shape(
-                window, md_slice, &n.title, col_w, body, title_px, h2_px,
+                window,
+                md_slice,
+                if dc.idea.is_some() { "" } else { &n.title },
+                col_w,
+                body,
+                title_px,
+                h2_px,
             );
             self.card_shaped = Some((shape_key, Rc::new(shaped)));
         }
@@ -535,6 +538,8 @@ impl GraphCanvas {
             let w = (col_w * dc.text_scale).min(f32::from(bounds.size.width));
             let q = Bounds::new(origin, gpui::size(px(w), px(h)));
             window.paint_quad(fill(q, c(Token::Sel)).corner_radii(px(3.)));
+            let caret = Bounds::new(origin, gpui::size(px(2.), px(h)));
+            window.paint_quad(fill(caret, c(Token::Ink)));
         }
         super::card::paint_card_text(&text, origin, dc.text_scale, bounds, window, cx);
         if dc.text_fade > 0. {
@@ -592,6 +597,19 @@ impl GraphCanvas {
     /// Asks once for each wanted note not yet held: live text first when the note is
     /// open in the editor (its unsaved text, as `Workspace::reader_note` reads it),
     /// else the head of its file. The read and the excerpt run off the UI thread; the
+
+    /// Test accessor (slice 7): the zoom card's first shaped line.
+    #[cfg(test)]
+    pub(crate) fn painted_card_first_line(&self) -> Option<String> {
+        let ((_, _), text) = self.card_shaped.as_ref()?;
+        text.first_line_text(1.0)
+    }
+
+    /// Test setter (slice 7): aim the zoom focus at a drawn idea disc.
+    #[cfg(test)]
+    pub(crate) fn set_zoom_focus_for_test(&mut self, p: [f32; 2]) {
+        self.zoom_focus = Some(p);
+    }
     /// result lands on this entity and notifies once, and its fade is the only frame
     /// drawn without input.
     fn ask_excerpts(
@@ -1145,6 +1163,9 @@ impl GraphCanvas {
                 .then(|| self.card_key.clone())
                 .flatten(),
             selected_idea: inp.selected_idea.clone(),
+            zoom_focus: self
+                .zoom_focus
+                .map_or([0, 0], |p| [p[0].to_bits(), p[1].to_bits()]),
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
