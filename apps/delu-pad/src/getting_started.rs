@@ -924,7 +924,7 @@ const GS_PHONE_NODES: &[GsNode] = &[
         delay: 1,
         label: Some(GsLabel {
             key: 2,
-            at: [105., 33.],
+            at: [105., 30.],
             centre: true,
             serif: true,
             bold: true,
@@ -938,14 +938,14 @@ const GS_PHONE_NODES: &[GsNode] = &[
         label: None,
     },
     GsNode {
-        p: [152., 127.],
+        p: [152., 142.],
         r: 4.4,
         kind: 1,
         delay: 3,
         label: None,
     },
     GsNode {
-        p: [58., 127.],
+        p: [58., 142.],
         r: 4.4,
         kind: 1,
         delay: 4,
@@ -1092,6 +1092,20 @@ fn gs_serif_label(
     );
 }
 
+/// A disc's place while settling, in sample coordinates: at `t` 0 it sits
+/// 7 px from its ring place toward the parent note (within the spec's 8 px
+/// travel), springing home by `t` 1. The parent note itself does not travel.
+fn gs_settle_pos(n: &GsNode, parent: [f32; 2], t: f32) -> [f32; 2] {
+    if n.kind == 0 {
+        return n.p;
+    }
+    let dx = parent[0] - n.p[0];
+    let dy = parent[1] - n.p[1];
+    let len = (dx * dx + dy * dy).sqrt().max(0.001);
+    let k = 1. - t;
+    [n.p[0] + dx / len * 7. * k, n.p[1] + dy / len * 7. * k]
+}
+
 /// Paints the Graph sample into `bounds`: lines underneath (the Graph paint's
 /// own `line_path`/`stroke_of`), then discs, then labels (the Graph label
 /// painter for notes, the prose painter for ideas). Positions follow each
@@ -1125,18 +1139,8 @@ fn paint_gs_graph(
     for (i, n) in nodes.iter().enumerate() {
         let t = gs_node_t(age_ms, n.delay, playful);
         prog[i] = t;
-        if n.kind == 0 {
-            cur[i] = [n.p[0] * s, n.p[1] * s];
-        } else {
-            let dx = parent[0] - n.p[0];
-            let dy = parent[1] - n.p[1];
-            let len = (dx * dx + dy * dy).sqrt().max(0.001);
-            let k = 1. - t;
-            cur[i] = [
-                (n.p[0] + dx / len * 14. * k) * s,
-                (n.p[1] + dy / len * 14. * k + 4. * k) * s,
-            ];
-        }
+        let settled = gs_settle_pos(n, parent, t);
+        cur[i] = [settled[0] * s, settled[1] * s];
     }
     for &(ia, ib, style, delay) in GS_EDGES.iter() {
         let t = gs_edge_t(age_ms, delay, playful);
@@ -1171,7 +1175,12 @@ fn paint_gs_graph(
         }
         let text = gs_label_text(label.key);
         let p = [label.at[0] * s, label.at[1] * s];
-        let size = (12.5 * s).max(11.);
+        // Note labels at the Graph paint's 12 px, idea labels at the mockup's 12.5 px.
+        let size = if label.serif {
+            (12.5 * s).max(11.)
+        } else {
+            (12. * s).max(11.)
+        };
         if label.serif {
             let color = (if label.bold {
                 c(Token::Ink)
@@ -2441,34 +2450,47 @@ impl Workspace {
                 "你的笔记和其中的想法，都用你自己的话画出来。",
                 "Your notes and their ideas, drawn in your own words.",
             ));
-        let line2_text: String = if compact {
-            tr(
-                "点按资料库中的 Graph 打开。",
-                "Tap Graph in your library to open it.",
-            )
-            .to_owned()
+        let line2 = if compact {
+            div()
+                .text_size(line_size)
+                .line_height(px(22.))
+                .text_color(c(Token::Ink2))
+                .mt(px(2.))
+                .child(tr(
+                    "点按资料库中的 Graph 打开。",
+                    "Tap Graph in your library to open it.",
+                ))
         } else if crate::shortcuts::show_hints() {
-            tr(
-                "在侧边栏的 Graph 行打开，或按 {key}。",
-                "Open it from the sidebar's Graph row, or {key}.",
-            )
-            .replace(
-                "{key}",
-                crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
-            )
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .text_size(line_size)
+                .line_height(px(22.))
+                .text_color(c(Token::Ink2))
+                .mt(px(2.))
+                .child(tr(
+                    "在侧边栏的 Graph 行打开，或按",
+                    "Open it from the sidebar's Graph row, or",
+                ))
+                .child(mono_chip(
+                    crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
+                    false,
+                ))
+                .child(div().ml(px(-4.)).child(tr("。", ".")))
         } else {
-            tr(
-                "在侧边栏的 Graph 行打开。",
-                "Open it from the sidebar's Graph row.",
-            )
-            .to_owned()
+            div()
+                .text_size(line_size)
+                .line_height(px(22.))
+                .text_color(c(Token::Ink2))
+                .mt(px(2.))
+                .child(tr(
+                    "在侧边栏的 Graph 行打开。",
+                    "Open it from the sidebar's Graph row.",
+                ))
         };
-        let line2 = div()
-            .text_size(line_size)
-            .line_height(px(22.))
-            .text_color(c(Token::Ink2))
-            .mt(px(2.))
-            .child(line2_text);
         let playful = crate::design::motion::playful();
         let age_ms = self.getting_started.age().as_millis() as i64;
         if live && playful && age_ms < 520 + 5 * 45 {
@@ -2855,4 +2877,59 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
         a: a.a + (b.a - a.a) * t,
     }
     .into()
+}
+#[cfg(test)]
+mod gs_graph_tests {
+    use super::{GS_DESKTOP_NODES, GS_PHONE_NODES, gs_settle_pos};
+
+    /// Distances are in sample coordinates (scale 1): the settle's travel
+    /// from `t` 0 to its ring place stays within the spec's 8 px.
+    #[test]
+    fn getting_started_settle_travel_within_8px() {
+        for nodes in [GS_DESKTOP_NODES, GS_PHONE_NODES] {
+            let parent = nodes[0].p;
+            for n in nodes.iter() {
+                let a = gs_settle_pos(n, parent, 0.);
+                let b = gs_settle_pos(n, parent, 1.);
+                let d = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+                assert!(d <= 8., "settle travel {d} exceeds 8 px");
+                assert_eq!(b, n.p, "the settled place is the ring place");
+            }
+        }
+    }
+
+    /// The phone sample's labels, halo included, clear every disc: each
+    /// label's halo rect (a generous width at 12-12.5 px, half-height 9 px)
+    /// never covers a ring idea or its own disc. The English labelling is
+    /// the widest, so it bounds the other locales.
+    #[test]
+    fn getting_started_phone_label_halo_clears_the_ring_ideas() {
+        let half_w = |key: u8| -> f32 {
+            match key {
+                1 => 66.,
+                2 => 80.,
+                5 => 70.,
+                _ => 56.,
+            }
+        };
+        let hits =
+            |a: [f32; 4], b: [f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+        for (i, n) in GS_PHONE_NODES.iter().enumerate() {
+            let Some(label) = &n.label else { continue };
+            let hw = half_w(label.key);
+            let rect = [
+                label.at[0] - hw,
+                label.at[1] - 9.,
+                label.at[0] + hw,
+                label.at[1] + 9.,
+            ];
+            for (j, m) in GS_PHONE_NODES.iter().enumerate() {
+                let disc = [m.p[0] - m.r, m.p[1] - m.r, m.p[0] + m.r, m.p[1] + m.r];
+                assert!(
+                    !hits(rect, disc),
+                    "label of node {i} (halo {rect:?}) covers disc {j} ({disc:?})"
+                );
+            }
+        }
+    }
 }
