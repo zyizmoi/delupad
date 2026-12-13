@@ -134,7 +134,7 @@ pub enum Author {
 }
 
 /// Lifecycle state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum State {
@@ -154,6 +154,30 @@ pub enum State {
     Uncertain,
     /// Anchor text not found. Kept in a list, never deleted.
     Detached,
+}
+
+// Manual, not derived: an unknown state name (written by a newer build, or read by one
+// that predates a variant) must not make the whole event line malformed — in a shared
+// log that would silently drop annotations when the log is rewritten. Unknown reads as
+// Stale, the grey "needs attention" state every build already knows. (The reverse
+// direction — an older build reading "uncertain" — still skips that line; nothing in
+// this build can change that, so the log is never compacted by a build that cannot
+// read every line it holds.)
+impl<'de> Deserialize<'de> for State {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "open" => State::Open,
+            "accepted" => State::Accepted,
+            "dismissed" => State::Dismissed,
+            "pinned" => State::Pinned,
+            "uncertain" => State::Uncertain,
+            "detached" => State::Detached,
+            _ => State::Stale,
+        })
+    }
 }
 
 /// AI confidence.
@@ -369,6 +393,23 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&State::Detached).unwrap(),
             "\"detached\""
+        );
+    }
+
+    #[test]
+    fn unknown_state_reads_as_stale_not_an_error() {
+        // A newer build's state (or a typo) must not make the whole event malformed.
+        assert_eq!(
+            serde_json::from_str::<State>("\"some_future_state\"").unwrap(),
+            State::Stale
+        );
+        assert_eq!(
+            serde_json::from_str::<State>("\"uncertain\"").unwrap(),
+            State::Uncertain
+        );
+        assert_eq!(
+            serde_json::to_string(&State::Uncertain).unwrap(),
+            "\"uncertain\""
         );
     }
 
