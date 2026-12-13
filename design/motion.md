@@ -430,17 +430,17 @@ Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md), moments M1
 
 ### Getting started
 
-The first-run pop-up (`getting_started.rs`, spec `docs/spec/specs/getting-started.md` §6). No new durations, curves or springs: every move is one the app already plays elsewhere. State changes first; buttons work mid-animation.
+The first-run pop-up (`getting_started.rs`, spec `docs/spec/specs/getting-started.md` §6 and §12). No new durations, curves or springs: every move is one the app already plays elsewhere. State changes first; buttons work mid-animation.
 
 | Moment | What moves | Tokens | Reduced (Gentle / Off) |
 |---|---|---|---|
 | Arrive, desktop | The card fades and rises over a flat scrim fade; first run may use the long token | `--dur-long` (first run) or `--dur-medium`, `--shift-m`, `--ease-out` | Gentle: short ease-out. Off: there at once, no frame |
 | Arrive, phone | The sheet rises from the bottom edge by its own height, as other sheets | `--dur-medium`, `--ease-out` | Gentle: short ease-out. Off: there at once |
-| Between screens | The outgoing content fades on the exit token; the incoming slides `--shift-s` along the direction of travel (forward from the right, Back from the left) and fades in. The card frame and height settle once per screen, never per-frame text reflow | `--dur-exit` out, `--dur-short` in, `--shift-s` | Gentle: the slide shrinks. Off: the new screen at once, no frame |
-| Progress dots | The active dot pops to its new place | `--spring-pop` | Gentle/Off: the fill jumps |
+| Between screens | One flight (spec §12): the outgoing screen leaves under the incoming one on the exit token, travelling `--shift-m` against the direction of travel; the incoming starts 40 ms later and settles in over `--dur-medium` in total from `--shift-m` along it (forward in from the right, Back in from the left); the card or sheet height morphs between the two screens' measured heights; the footer does not move | `--dur-exit` out (`--ease-in`), `--dur-medium` in (`--ease-out`), `--shift-m`, height `--ease-move` | Gentle: opacity only, `--dur-short` in total, height on `--ease-out`. Off: the new screen at once, no frame |
+| Progress dots | The active dot's colour crossfades to ink, the previous dot's back (no pop, no travel) | `--dur-short`, `--ease-out` | Off: the fill swaps at once |
 | Screen 2 chips | `#` re-draws the sample with the heading appearing as in the editor; `/` opens the block menu with rows staggered as the slash menu does | `--dur-short`, `--stagger` | Gentle: no stagger. Off: at once |
 | Screen 3 question | The card opens out of the margin; its dashed underline is drawn along the words. "Fair point" ticks with the pop spring and the card closes as a margin card does. Delu nods | `--dur-medium` draw, `--spring-pop` tick | Gentle: fades, Delu still. Off: at once |
-| Screen 4 appearance | Look, page theme, text size and the fog switch use the app's own moves: the theme blink, the switch pop, the fog crossfade | theme `--dur-medium`, fog `--dur-medium` | Gentle: fog jumps. Off: no veil, no frame |
+| Screen 6 appearance | Look, page theme, text size and the fog switch use the app's own moves: the theme blink, the switch pop, the fog crossfade | theme `--dur-medium`, fog `--dur-medium` | Gentle: fog jumps. Off: no veil, no frame |
 | Delu on screen 1 | Delu peeks once, rate-limited as always | `--dur-peek` | Gentle/Off: still |
 | Leave (close, Skip or Start writing on the last screen, Esc, Back) | Card and scrim fade; the sheet slides down | `--dur-exit`, `--ease-in` | Off: gone at once |
 

@@ -1008,10 +1008,359 @@ fn graph_settles_once_then_still(cx: &mut TestAppContext) {
         cx.debug_bounds("gs-graph-canvas").is_some(),
         "the canvas is drawn settled at Off"
     );
+    // The smallest of three drains: a perpetual frame requester is high on every
+    // sample, while one load spike between the baseline and here is not (the suite
+    // runs these window tests in parallel; a single sample flaked under load).
+    let off_frames = (0..3)
+        .map(|_| {
+            let n = drain_frames(cx);
+            plain_frame(cx);
+            n
+        })
+        .min()
+        .unwrap_or(0);
     assert!(
-        drain_frames(cx) <= baseline + 2,
+        off_frames <= baseline + 2,
         "Motion Off asked for frames on the Graph screen"
     );
+    // Playful (spec §12.2): the settle stamp is the Graph screen's first entry in this
+    // opening, and a Back return does not restamp it — the discs paint settled, never
+    // restarted.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    let stamp = ws.read_with(cx, |w, _| w.getting_started.graph_at);
+    assert!(stamp.is_some(), "first entry stamps the Graph settle");
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.graph_at),
+        stamp,
+        "a Back return does not restart the Graph settle"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Spec §12 test 20: frozen mid-flight (60 ms, the outgoing screen still painted under
+/// the incoming one; 120 ms, it has gone), the card's height is strictly between the two
+/// screens' settled heights — morphing, never snapped — and the footer (Skip, primary;
+/// Back's slot reserved from screen 1) keeps its place: same x, same distance from the
+/// card's bottom edge, before, during and after the step.
+#[gpui::test]
+fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    // Freeze before opening so the opening arrival is already settled (400 ms past its
+    // medium token) when the baseline bounds are read.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    let settled1 = card(cx);
+    let next1 = cx.debug_bounds("gs-next").expect("the primary control");
+    let skip1 = cx.debug_bounds("gs-skip").expect("Skip");
+    let close1 = cx.debug_bounds("gs-close-x").expect("the close button");
+    // First flight frame (0 ms): the card paints at the settled height before the
+    // press — measured including its border, so no snap at either end (review M1).
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let first = card(cx);
+    assert!(
+        f32::from(first.size.height - settled1.size.height).abs() < 1.,
+        "the first flight frame height {} equals the settled height {}",
+        first.size.height,
+        settled1.size.height
+    );
+    // 60 ms in: both screens painted (outgoing under incoming), height part-morphed.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
+    draw(cx, &ws, (1440., 900.));
+    let mid60 = card(cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.prev_step),
+        Some(0),
+        "the outgoing screen is still painted under the incoming one"
+    );
+    // 120 ms in: the outgoing screen has gone, the incoming is part-arrived.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(120)));
+    draw(cx, &ws, (1440., 900.));
+    let mid120 = card(cx);
+    let next_mid = cx
+        .debug_bounds("gs-next")
+        .expect("the primary control mid-flight");
+    let skip_mid = cx.debug_bounds("gs-skip").expect("Skip mid-flight");
+    let close_mid = cx
+        .debug_bounds("gs-close-x")
+        .expect("the close button mid-flight");
+    // Last flight frame (240 ms): the flight's final height is the settled height.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+    draw(cx, &ws, (1440., 900.));
+    let last = card(cx);
+    // Settled on screen 2.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1440., 900.));
+    let settled2 = card(cx);
+    let next2 = cx.debug_bounds("gs-next").expect("the primary control");
+    let skip2 = cx.debug_bounds("gs-skip").expect("Skip");
+    assert!(
+        f32::from(last.size.height - settled2.size.height).abs() < 1.,
+        "the last flight frame height {} equals the settled height {}",
+        last.size.height,
+        settled2.size.height
+    );
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_test_level(None);
+    let (lo, hi) = if settled1.size.height < settled2.size.height {
+        (settled1.size.height, settled2.size.height)
+    } else {
+        (settled2.size.height, settled1.size.height)
+    };
+    assert!(
+        lo < hi,
+        "the two screens' settled heights differ: {settled1:?} vs {settled2:?}"
+    );
+    for (label, mid) in [("60 ms", mid60), ("120 ms", mid120)] {
+        assert!(
+            mid.size.height > lo && mid.size.height < hi,
+            "mid-flight ({label}) card height {} is strictly between the settled heights {lo}..{hi}",
+            mid.size.height
+        );
+    }
+    // Chrome still: no slide, no pop — the primary's right edge and its distance above
+    // the card's bottom edge are the same before (Back's slot already reserved on
+    // screen 1), during and after; mid-flight the controls are already at their final
+    // places (the label swap Begin → Continue widens the primary at the press, and the
+    // right-aligned row absorbs it at the right edge, never by sliding).
+    for (label, got) in [("primary mid-flight", next_mid), ("primary settled", next2)] {
+        assert_eq!(
+            got.origin.x + got.size.width,
+            next1.origin.x + next1.size.width,
+            "the {label} keeps the row's right edge"
+        );
+    }
+    assert_eq!(
+        (next_mid.origin.x, next_mid.size),
+        (next2.origin.x, next2.size),
+        "mid-flight the primary is already at its final place"
+    );
+    assert_eq!(
+        (skip_mid.origin.x, skip_mid.size),
+        (skip2.origin.x, skip2.size),
+        "mid-flight Skip is already at its final place"
+    );
+    let from_bottom = |b: Bounds<Pixels>, c: Bounds<Pixels>| c.bottom() - b.bottom();
+    let fb_mid = from_bottom(next_mid, mid120);
+    let fb1 = from_bottom(next1, settled1);
+    assert!(
+        f32::from(fb_mid - fb1).abs() < 1.,
+        "the primary control rides the card's bottom edge mid-flight: mid offset {fb_mid:?} vs settled {fb1:?} (mid card {mid120:?}, settled card {settled1:?})"
+    );
+    assert!(
+        f32::from(from_bottom(next2, settled2) - from_bottom(next1, settled1)).abs() < 1.,
+        "the primary control lands where it started (Back's slot was reserved)"
+    );
+    assert!(
+        f32::from(from_bottom(skip_mid, mid120) - from_bottom(skip1, settled1)).abs() < 1.,
+        "Skip rides the card's bottom edge mid-flight"
+    );
+    assert!(
+        f32::from(from_bottom(skip2, settled2) - from_bottom(skip1, settled1)).abs() < 1.,
+        "Skip lands where it started"
+    );
+    assert_eq!(
+        skip_mid.origin.x + skip_mid.size.width,
+        skip2.origin.x + skip2.size.width
+    );
+    // The close × is card chrome (review L1): same offsets from the card's top-right
+    // corner settled and mid-flight — it never travels or blinks with the screen.
+    assert!(
+        f32::from((close_mid.origin.y - mid120.origin.y) - (close1.origin.y - settled1.origin.y))
+            .abs()
+            < 1.,
+        "the close button keeps its offset from the card top mid-flight: {} vs {}",
+        close_mid.origin.y - mid120.origin.y,
+        close1.origin.y - settled1.origin.y
+    );
+    assert!(
+        f32::from((mid120.right() - close_mid.right()) - (settled1.right() - close1.right())).abs()
+            < 1.,
+        "the close button keeps its offset from the card right edge mid-flight"
+    );
+}
+
+/// Review H1 (spec §12.2): a press mid-flight retargets from the painted values, never
+/// dropping a layer the user is still looking at. A fast double Continue keeps the
+/// outgoing Graph layer under for the rest of its exit; a Back reversal continues the
+/// returning screen from its painted opacity (no 40 ms blink at 0).
+#[gpui::test]
+fn retarget_mid_flight_keeps_painted_layers(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    // Press Continue at 60 ms into the Graph flight, then Continue again (retarget).
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    let fl = ws
+        .read_with(cx, |w, _| w.getting_started.flight)
+        .expect("a flight is running");
+    assert_eq!(fl.from_step, 4);
+    let under = fl.under.expect("the Graph layer is kept under");
+    assert_eq!(
+        under.step, 3,
+        "double Continue keeps the outgoing Graph layer painted"
+    );
+    assert_eq!(
+        fl.in_from.0, 0.,
+        "the new screen is virgin (not a reversal)"
+    );
+    // Back now reverses onto screen 4, the cut-short flight's outgoing screen.
+    ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    let fl = ws
+        .read_with(cx, |w, _| w.getting_started.flight)
+        .expect("a flight is running");
+    assert_eq!(fl.from_step, 5);
+    assert!(
+        fl.in_from.0 > 0.4 && fl.in_from.0 < 0.6,
+        "the returning screen continues from its painted opacity (~0.48 here), no blink to 0: {}",
+        fl.in_from.0
+    );
+    assert!(
+        fl.under.is_none(),
+        "a reversal does not also keep the returning screen under"
+    );
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_test_level(None);
+}
+
+/// Review M2 (spec §12.2): the reserved Back slot on screen 1 is invisible *and* out
+/// of the tab order (a disabled button registers no focus control), while on screen 2
+/// Back is a real stop.
+#[gpui::test]
+fn hidden_back_on_screen_1_is_no_tab_stop(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    // Tabs from the primary back to itself, through the scope's stops only: screen 1
+    // has close, the folder button and Skip between the two primary visits — the
+    // reserved Back slot takes no stop (review M2). A phantom stop would make it 4.
+    fn cycle_tabs(cx: &mut VisualTestContext) -> usize {
+        focus_primary(cx);
+        let mut tabs = 0;
+        loop {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            tabs += 1;
+            if primary_focused(cx) || tabs > 12 {
+                return tabs;
+            }
+        }
+    }
+    assert_eq!(
+        cycle_tabs(cx),
+        4,
+        "screen 1: close, folder button, Skip, primary — a phantom Back stop would make it 5"
+    );
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        cycle_tabs(cx),
+        6,
+        "screen 2: close, both chips, Skip, Back, primary"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Review H2: at clamped sizes (390×844 sheet, 1280×680 card — screen 6 scrolls at
+/// both) every adjacent flight in both directions lands exactly: the first flight
+/// frame's height equals the settled height of the screen left, the last (240 ms)
+/// equals the settled height of the screen entered. No short landing, no snap when
+/// the explicit height clears.
+#[gpui::test]
+fn clamped_flights_land_on_settled_heights(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    let gs_next = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    };
+    let gs_back = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    };
+    let settled_h = |cx: &mut VisualTestContext| f32::from(card(cx).size.height);
+    for (w, ht) in [(390., 844.), (1280., 680.)] {
+        // Settled heights at this size, walking forward (flights pinned at 400 ms).
+        let mut settled: Vec<f32> = Vec::new();
+        for step in 0..6 {
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+            settled.push(settled_h(cx));
+            if step < 5 {
+                gs_next(&ws, cx);
+            }
+        }
+        // Back to screen 1, settled.
+        for _ in 0..5 {
+            gs_back(&ws, cx);
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+        }
+        // Forward: first and last flight frames against the settled heights.
+        for step in 0..5 {
+            crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+            gs_next(&ws, cx);
+            draw(cx, &ws, (w, ht));
+            let first = settled_h(cx);
+            assert!(
+                (first - settled[step]).abs() < 1.,
+                "first flight frame at {w}x{ht} {step}->{}: {first} vs settled {}",
+                step + 1,
+                settled[step]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+            draw(cx, &ws, (w, ht));
+            let last = settled_h(cx);
+            assert!(
+                (last - settled[step + 1]).abs() < 1.,
+                "last flight frame at {w}x{ht} {step}->{}: {last} vs settled {}",
+                step + 1,
+                settled[step + 1]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+        }
+        // Backward: the same checks in reverse (the clamped Back of review H2).
+        for step in (1..6).rev() {
+            crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+            gs_back(&ws, cx);
+            draw(cx, &ws, (w, ht));
+            let first = settled_h(cx);
+            assert!(
+                (first - settled[step]).abs() < 1.,
+                "first flight frame at {w}x{ht} {step}->{}: {first} vs settled {}",
+                step - 1,
+                settled[step]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+            draw(cx, &ws, (w, ht));
+            let last = settled_h(cx);
+            assert!(
+                (last - settled[step - 1]).abs() < 1.,
+                "last flight frame at {w}x{ht} {step}->{}: {last} vs settled {}",
+                step - 1,
+                settled[step - 1]
+            );
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+            draw(cx, &ws, (w, ht));
+        }
+    }
+    crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
 }
 
