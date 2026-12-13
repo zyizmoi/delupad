@@ -44,6 +44,7 @@ mod gate;
 mod ids;
 mod jev;
 mod mock;
+mod opencode;
 mod postprocess;
 mod prompt;
 mod provider;

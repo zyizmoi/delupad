@@ -108,6 +108,7 @@ impl PriceTable {
             crate::ProviderKind::Google,
             crate::ProviderKind::OpenRouter,
             crate::ProviderKind::OpenCodeGo,
+            crate::ProviderKind::OpenCode,
             crate::ProviderKind::VercelAiGateway,
             crate::ProviderKind::LmStudio,
         ] {
@@ -148,6 +149,8 @@ impl PriceTable {
             // Only the `-free` id is priced: the bare canonical id on another provider must
             // never be estimated at $0 (the daily cap would never trip for it).
             ("muse-ember-1-1-free", price(0, 0, 0, 0, 0)),
+            // DeepSeek V4.1 Flash Free on OpenCode (Console models page, 13 Dec 2026), at $0.
+            ("deepseek-v4-1-flash-free", price(0, 0, 0, 0, 0)),
         ];
         for (key, p) in curated {
             entries.retain(|(k, _)| *k != key);

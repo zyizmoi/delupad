@@ -16,7 +16,7 @@ use rig::providers::anthropic::AnthropicConfig;
 use rig::providers::ollama::OllamaConfig;
 use rig::providers::openai::extension::OpenAiOptions;
 use rig::providers::openai::wire::{
-    Auth as RigAuth, Dialect, OPENCODE_GO, OPENROUTER, OpenAIConfig, Route,
+    Auth as RigAuth, Dialect, OPENCODE, OPENCODE_GO, OPENROUTER, OpenAIConfig, Route,
 };
 use rig_core as rig;
 
@@ -110,6 +110,30 @@ fn opencode_go_model(
     })
 }
 
+/// OpenCode Console's model (one `oc_sk_…` key): the Zen dialect at
+/// `https://opencode.ai/inference`, per-model routes as the Go path decides them
+/// (Responses-only models over Responses, the rest over Chat Completions). No session
+/// key is required off the Go subscription.
+fn opencode_model(
+    key: String,
+    base: Option<&String>,
+    http: Transport,
+    model_id: String,
+) -> DynModel<Completion> {
+    let mut cfg = OpenAIConfig::with_key(&OPENCODE, key);
+    if let Some(b) = base {
+        cfg = cfg.with_base_url(b);
+    }
+    if responses_only(&model_id) {
+        cfg.with_route(Route::Responses)
+            .connect(http)
+            .responses(model_id)
+            .into()
+    } else {
+        cfg.connect(http).chat(model_id).into()
+    }
+}
+
 /// Builds the rig model and request. Never panics; bad input is an [`LlmError`].
 ///
 /// # Errors
@@ -171,6 +195,7 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             cfg.connect(http).chat(model_id).into()
         }
         ProviderKind::OpenCodeGo => opencode_go_model(req, key, base.as_ref(), http, model_id)?,
+        ProviderKind::OpenCode => opencode_model(key, base.as_ref(), http, model_id),
         ProviderKind::VercelAiGateway => {
             let mut d = OPENROUTER;
             d.base_url = VERCEL_GATEWAY_URL;
@@ -313,6 +338,10 @@ fn ollama_num_ctx(req: &Ours) -> u32 {
     u32::try_from(estimate.div_ceil(1024).saturating_mul(1024).min(16384)).unwrap_or(16384)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one request plan in wire order: history, cache marks, thinking, schema"
+)]
 fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
     let mut breakpoints = Vec::new();
     let mut points = Vec::new();
@@ -350,7 +379,10 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
     // OpenCode Go caches prefixes by itself (its models list a cache-read price and no write
     // price), and rig has no cache option mapping for it ("`cache` is not supported ... send it
     // through additional_params"): send no breakpoints, and keep the session key for affinity.
-    if matches!(req.model.provider, ProviderKind::OpenCodeGo) {
+    if matches!(
+        req.model.provider,
+        ProviderKind::OpenCodeGo | ProviderKind::OpenCode
+    ) {
         points.clear();
         breakpoints.clear();
     }
@@ -391,11 +423,16 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
                 r = r.additional_params(serde_json::json!({ "reasoning": { "effort": e } }));
             }
         }
+        (ProviderKind::OpenCode, t) if responses_only(&req.model.model) => {
+            if let Some(e) = delu_ai::wire_effort(&req.model.model, t) {
+                r = r.additional_params(serde_json::json!({ "reasoning": { "effort": e } }));
+            }
+        }
         // Gateways: rig refuses the portable option ("no option mapping is known"), so an
         // asked-for effort goes in as the OpenAI-compatible field; Off sends nothing.
         (_, Thinking::Off) => {}
         // OpenCode Go: the effort names each model lists (see `delu_ai::wire_effort`).
-        (ProviderKind::OpenCodeGo, t) => {
+        (ProviderKind::OpenCodeGo | ProviderKind::OpenCode, t) => {
             if let Some(e) = delu_ai::wire_effort(&req.model.model, t) {
                 r = r.additional_params(serde_json::json!({ "reasoning_effort": e }));
             }
@@ -564,6 +601,21 @@ mod tests {
     }
 
     #[test]
+    fn opencode_needs_no_session_key_and_sends_no_breakpoints() {
+        // One Console key: no Go session requirement; the Zen gateway caches prefixes
+        // itself, so no cache breakpoints are sent (as on Go).
+        let a = Auth::api_key("oc_sk_test");
+        let b = build(&req(ProviderKind::OpenCode), &a).unwrap();
+        assert_eq!(b.request.cache_points.len(), 0);
+        assert_eq!(b.usage.breakpoints.len(), 0);
+        // Without a key it is refused before any call.
+        assert!(matches!(
+            build(&req(ProviderKind::OpenCode), &Auth::default()),
+            Err(LlmError::Auth)
+        ));
+    }
+
+    #[test]
     fn breakpoints_are_recorded_with_their_own_ttl() {
         let mut r = req(ProviderKind::Anthropic);
         r.messages[0].content[0].cache = Some(CacheTtl::FiveMinutes);
@@ -594,6 +646,7 @@ mod tests {
             (ProviderKind::OpenAi, false),
             (ProviderKind::Ollama, true),
             (ProviderKind::OpenCodeGo, false),
+            (ProviderKind::OpenCode, false),
         ] {
             let planned = request(&req(p.clone()), false).unwrap();
             assert_eq!(!planned.rewrite.is_noop(), expect, "{p}");

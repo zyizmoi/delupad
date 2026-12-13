@@ -26,6 +26,8 @@ pub enum ProviderKind {
     Google,
     /// `OpenRouter`.
     OpenRouter,
+    /// `OpenCode` Console pay-as-you-go (own `oc_sk_…` key; one option in Settings).
+    OpenCode,
     /// `OpenCode` Go subscription (opt-in; native only).
     OpenCodeGo,
     /// Vercel AI Gateway (one key, `creator/model` ids; `OpenAI`- and Anthropic-compatible).
@@ -399,6 +401,7 @@ impl std::fmt::Display for ProviderKind {
             Self::Anthropic => f.write_str("anthropic"),
             Self::OpenAi => f.write_str("openai"),
             Self::OpenAiChatGpt => f.write_str("chatgpt"),
+            Self::OpenCode => f.write_str("opencode"),
             Self::OpenCodeGo => f.write_str("opencode-go"),
             Self::VercelAiGateway => f.write_str("vercel-ai-gateway"),
             Self::Google => f.write_str("google"),
