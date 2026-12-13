@@ -795,9 +795,13 @@ impl GraphModel {
             self.layout_pending = true;
             return;
         }
-        // A build in flight lays out nothing yet: the install that follows re-asks
-        // (`after_install`), so deferring only waits for the complete graph.
-        if !tidy && self.building {
+        // A build in flight, a links-only engine awaiting its full build, or the
+        // embedder still to land (its build adds the similar ties) lays out nothing
+        // yet: a layout made for a partial graph, then warmed into the full one,
+        // lands somewhere a fresh load never goes. The install that follows
+        // re-asks (`after_install`), so deferring only waits for the complete graph.
+        let embedder_pending = self.embedder.is_none() && self.prefs.similar;
+        if !tidy && (self.building || self.links_only_engine || embedder_pending) {
             self.layout_pending = true;
             return;
         }
@@ -840,12 +844,6 @@ impl GraphModel {
         ) {
             // Places saved for other areas (the graph was built with other ties since) are not started from: the
             // same library gives the same layout whatever came before.
-            layout_data.saved = vec![None; n];
-            self.layout_shape = None;
-        } else if !tidy && self.layout_shape.is_some() && self.layout_shape != Some(shape) {
-            // The graph changed since the last layout (ties found, notes added): places
-            // warmed from the old graph land somewhere a fresh load never goes, so this
-            // load starts cold — the same graph gives the same layout whatever came before.
             layout_data.saved = vec![None; n];
             self.layout_shape = None;
         }
