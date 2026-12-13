@@ -38,10 +38,6 @@ pub(crate) struct Shell {
     listed_for: usize,
     /// The open folders as last restored or written to the preferences (`sidebar_model::open_key`).
     pub(crate) open_seen: Option<(usize, u64)>,
-    /// Today/Inbox section state (session only, never persisted): folded shut, or showing every
-    /// note past the cap. Indexed by `Quick::index` (Pinned's slot is unused).
-    pub(crate) quick_closed: [bool; 3],
-    pub(crate) quick_expanded: [bool; 3],
     /// The library switcher's menu is open, and where its button is (the sidebar's name, the drawer's, the phone's).
     pub(crate) lib_open: bool,
     lib_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -49,9 +45,10 @@ pub(crate) struct Shell {
     pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,
 }
 
-/// The sidebar's three lists. Today and Inbox are capped sections in place (ux-simplify
-/// slice 9): a header, a few note rows, "Show all". Pinned keeps its page. `Quick` stays
-/// as the model index into `SidebarModel::quick` (0/1/2).
+/// The sidebar's three quick lists. Each is a fixed row (the mockup's sidebar: Today
+/// with its sun, Inbox with its tray and count, Pinned) opening its page in the main
+/// pane (navigation spec §7.1, §8.2). `Quick` is the index into `SidebarModel::quick`
+/// (0/1/2) and the page's kind in `View::Quick` / `Place::Quick`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Quick {
     Today,
@@ -88,40 +85,30 @@ impl Quick {
         }
     }
 
-    /// The element key of one of this section's note rows, distinct per section (a note can
-    /// be in both) and from the tree's `doc` rows.
+    /// Its route slug: `#/today`, `#/inbox`, `#/pinned` (navigation spec §8.2), and the
+    /// test selectors' middle (`today-heading`, `pinned-row`).
     #[must_use]
-    pub fn note_key(self) -> &'static str {
+    pub fn slug(self) -> &'static str {
         match self {
-            Quick::Today => "today-note",
-            Quick::Inbox => "inbox-note",
-            Quick::Pinned => "pinned-note",
+            Quick::Today => "today",
+            Quick::Inbox => "inbox",
+            Quick::Pinned => "pinned",
         }
     }
 
-    /// Whether this section is drawn at all for `n` notes: Today always; Inbox only when it
-    /// holds notes (it teaches filing by vanishing). Pinned is a page, never a section.
+    /// Its two-letter code in the web history mirror (`nav_history`): the codes the
+    /// Today/Inbox places carried before they became sidebar sections, kept so an old
+    /// mirror still decodes to the same page. Only the mirror (web build and tests)
+    /// reads it.
+    #[cfg(any(target_family = "wasm", test))]
     #[must_use]
-    pub fn present(self, n: usize) -> bool {
+    pub fn code(self) -> &'static str {
         match self {
-            Quick::Today => true,
-            Quick::Inbox => n > 0,
-            Quick::Pinned => false,
+            Quick::Today => "td",
+            Quick::Inbox => "ti",
+            Quick::Pinned => "tp",
         }
     }
-}
-
-/// Notes a Today/Inbox section shows before its "Show all" row.
-pub(crate) const QUICK_CAP: usize = 5;
-
-/// A section's shape for `n` notes: (notes shown, "Show all" row shown). One definition for
-/// the sidebars that draw rows and the touch lists that lay out by index.
-fn section_rows(n: usize, open: bool, expanded: bool) -> (usize, bool) {
-    if !open {
-        return (0, false);
-    }
-    let shown = if expanded { n } else { n.min(QUICK_CAP) };
-    (shown, !expanded && n > QUICK_CAP)
 }
 
 impl Shell {
@@ -470,33 +457,6 @@ fn glyph(name: &'static str, color: Hsla) -> Svg {
 }
 
 impl Workspace {
-    /// Whether a Today/Inbox section shows its notes (its header always shows).
-    pub(crate) fn quick_section_open(&self, kind: Quick) -> bool {
-        !self.shell.quick_closed[kind.index()]
-    }
-
-    /// Folds or unfolds a Today/Inbox section in place (session state, never persisted).
-    pub(crate) fn toggle_quick_section(&mut self, kind: Quick, cx: &mut Context<Self>) {
-        let ix = kind.index();
-        self.shell.quick_closed[ix] = !self.shell.quick_closed[ix];
-        cx.notify();
-    }
-
-    /// Expands a Today/Inbox section past [`QUICK_CAP`], in place.
-    pub(crate) fn expand_quick_section(&mut self, kind: Quick, cx: &mut Context<Self>) {
-        self.shell.quick_expanded[kind.index()] = true;
-        cx.notify();
-    }
-
-    /// (notes shown, "Show all" row) of a section holding `n` notes, from its session state.
-    pub(crate) fn quick_section_rows(&self, kind: Quick, n: usize) -> (usize, bool) {
-        section_rows(
-            n,
-            self.quick_section_open(kind),
-            self.shell.quick_expanded[kind.index()],
-        )
-    }
-
     /// Notes edited today (local day), newest first; the "Today" list.
     pub(crate) fn shell_today(&self) -> Vec<&Entry> {
         let now = delu_doc::time::now();
@@ -1284,47 +1244,19 @@ impl Workspace {
             )));
         let search = crate::design::focus::control(search, 6., true, false, window, cx);
 
-        // Today and Inbox: capped sections in place (ux-simplify slice 9); Inbox is absent
-        // at 0. Pinned keeps its page under them.
-        let mut quick_rows = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for kind in [Quick::Today, Quick::Inbox] {
-            let n = self.sidebar_model.quick[kind.index()].len();
-            if !kind.present(n) {
-                continue;
-            }
-            quick_rows = quick_rows.child(self.quick_section_header(kind, n, cx));
-            let (shown, show_all) = self.quick_section_rows(kind, n);
-            for ix in 0..shown {
-                let Some(e) = self.sidebar_model.quick[kind.index()]
-                    .get(ix)
-                    .and_then(|eix| self.entries.get(*eix))
-                else {
-                    continue;
-                };
-                quick_rows = quick_rows.child(self.quick_section_note_row(kind, ix, e, cx));
-            }
-            if show_all {
-                quick_rows = quick_rows.child(self.quick_section_show_all(kind, n, cx));
-            }
-        }
-        let pinned = self
-            .shell_row(
-                "quick",
-                Quick::Pinned.title(),
-                Quick::Pinned.title().into(),
-                8.,
-                Some(glyph(Quick::Pinned.icon(), ink3).into_any_element()),
-                None,
-                self.view == View::Pinned,
-                false,
-                None,
-                cx,
-            )
-            .debug_selector(|| "dl-quick-Pinned".into())
-            .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
-                w.show_view(View::Pinned, cx);
-            }));
-        quick_rows = quick_rows.child(pinned);
+        // Today, Inbox and Pinned: fixed rows, as in the mockup's sidebar (sun, tray
+        // with its count when it holds notes, pin). Each opens its list page in the
+        // main pane; nothing expands in the sidebar, so Pinned and Graph below never move.
+        let inbox_n = self.sidebar_model.quick[Quick::Inbox.index()].len();
+        let mut quick_rows = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .px(px(8.))
+            .child(self.quick_row(Quick::Today, None, cx))
+            .child(self.quick_row(Quick::Inbox, (inbox_n > 0).then_some(inbox_n), cx))
+            .child(self.quick_row(Quick::Pinned, None, cx));
 
         // Unfiled voice notes: a row under Pinned, hidden at 0 (spec §7.6)
         if self.voice.unfiled_count > 0 {
@@ -1638,134 +1570,57 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One Today/Inbox section's header: title and count; its chevron folds the section, and
-    /// the whole row is the fold (there is no page for it to open any more).
-    fn quick_section_header(&self, kind: Quick, n: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// One fixed quick row: the mockup's icon for its kind (the same 16 px set and
+    /// stroke as Pinned and Graph), its title, and for Inbox its count. The row opens
+    /// the kind's page in the main pane; it never expands in place.
+    fn quick_row(
+        &self,
+        kind: Quick,
+        count: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let ink3 = c(Token::Ink3);
-        let chev = if self.quick_section_open(kind) {
-            "dl-chev-d"
-        } else {
-            "dl-chev-r"
-        };
         self.shell_row(
             "quick",
             kind.title(),
             kind.title().into(),
             8.,
-            Some(glyph(chev, ink3).into_any_element()),
-            Some(n),
-            false,
+            Some(glyph(kind.icon(), ink3).into_any_element()),
+            count,
+            self.view == View::Quick(kind),
             false,
             None,
             cx,
         )
-        .debug_selector(move || {
-            match kind {
-                Quick::Today => "dl-quick-Today",
-                Quick::Inbox => "dl-quick-Inbox",
-                Quick::Pinned => "dl-quick-Pinned",
-            }
-            .into()
-        })
+        .debug_selector(move || format!("dl-quick-{}", kind.title()))
         .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
-            w.toggle_quick_section(kind, cx);
+            w.show_view(View::Quick(kind), cx);
         }))
     }
 
-    /// One note row of a Today/Inbox section: a compact `shell_row`, its title and when it
-    /// was last written.
-    fn quick_section_note_row(
-        &self,
-        kind: Quick,
-        ix: usize,
-        e: &Entry,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let ink3 = c(Token::Ink3);
-        let active = self.view == View::Doc && self.current.as_deref() == Some(e.id.as_str());
-        self.shell_row(
-            kind.note_key(),
-            &e.id,
-            crate::settings::display_title(&e.title).into(),
-            30.,
-            None,
-            None,
-            active,
-            false,
-            None,
-            cx,
-        )
-        .debug_selector(move || {
-            format!(
-                "dl-quick-{}-note-{ix}",
-                match kind {
-                    Quick::Today => "today",
-                    Quick::Inbox => "inbox",
-                    Quick::Pinned => "pinned",
-                }
-            )
-        })
-        .child(
-            div()
-                .flex_none()
-                .font_family(crate::theme::MONO_FONT)
-                .text_size(px(11.))
-                .text_color(ink3)
-                .whitespace_nowrap()
-                .child(crate::ui::when(e.meta.modified)),
-        )
-        .into_any_element()
-    }
-
-    /// A section's "Show all N" row: expands the section in place, past the cap.
-    fn quick_section_show_all(&self, kind: Quick, n: usize, cx: &mut Context<Self>) -> AnyElement {
-        let ink3 = c(Token::Ink3);
-        let title = kind.title();
-        div()
-            .id(SharedString::from(format!("quick-show-all-{title}")))
-            .debug_selector(move || format!("dl-quick-show-all-{title}"))
-            .h(px(28.))
-            .w_full()
-            .flex()
-            .items_center()
-            .pl(px(30.))
-            .pr(px(8.))
-            .rounded(px(6.))
-            .cursor_pointer()
-            .text_size(px(UI))
-            .line_height(px(18.))
-            .text_color(ink3)
-            .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
-            .child(format!("Show all {n}"))
-            .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
-                w.expand_quick_section(kind, cx);
-            }))
-            .into_any_element()
-    }
-
-    /// Pinned: a page of its notes (navigation spec 5.1, mockup-navigation `.nv-page`): the
-    /// page header with the arrows and the sidebar toggle, a 28 px title, how many notes, then
-    /// one row a note — its page glyph, title, folder and when it was last written. The sidebar
-    /// stays (this is not a full-page surface), so Back is the way out. Today and Inbox used to
-    /// share this page; they are sidebar sections now (ux-simplify slice 9).
-    pub(crate) fn render_pinned_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// A quick list page — Today, Inbox or Pinned — of its notes (navigation spec 5.1,
+    /// mockup-navigation `.nv-page`): the page header with the arrows and the sidebar
+    /// toggle, a 28 px title, how many notes, then one row a note — its page glyph,
+    /// title, folder and when it was last written. The sidebar stays (this is not a
+    /// full-page surface), so Back is the way out.
+    pub(crate) fn render_quick_page(&mut self, kind: Quick, cx: &mut Context<Self>) -> AnyElement {
         // the list is the model's, built when the library changed; build it now if nothing has
         let single = self.store.shown_tops().len() <= 1;
         self.sync_sidebar_model(single);
         let ink2 = c(Token::Ink2);
         let ink3 = c(Token::Ink3);
-        let ids = self.sidebar_model.quick[Quick::Pinned.index()].clone();
+        let ids = self.sidebar_model.quick[kind.index()].clone();
         let n = ids.len();
-        let title = crate::shell::chrome::title(Quick::Pinned.title())
-            .debug_selector(|| "page-title".into());
-        let header = crate::trash::page_header_with(self, title, cx);
+        let title =
+            crate::shell::chrome::title(kind.title()).debug_selector(|| "page-title".into());
+        let header = crate::trash::quick_page_header_with(self, title, cx);
         let intro = if n == 1 {
             "1 note".to_string()
         } else {
             format!("{n} notes")
         };
         let heading = div()
-            .debug_selector(|| "pinned-heading".into())
+            .debug_selector(move || format!("{}-heading", kind.slug()))
             .flex_none()
             .px(px(40.))
             .pt(px(26.))
@@ -1774,7 +1629,7 @@ impl Workspace {
                     .text_size(px(28.))
                     .line_height(px(31.))
                     .font_weight(FontWeight(750.))
-                    .child(Quick::Pinned.title()),
+                    .child(kind.title()),
             )
             .child(
                 div()
@@ -1787,7 +1642,7 @@ impl Workspace {
         // a phone has no room for the folder column beside the title: Note and Edited only
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let cols = div()
-            .debug_selector(|| "pinned-cols".into())
+            .debug_selector(move || format!("{}-cols", kind.slug()))
             .flex_none()
             .px(px(40.))
             .pt(px(24.))
@@ -1807,7 +1662,7 @@ impl Workspace {
                     .children((!compact).then(|| div().w(px(190.)).child("Folder")))
                     .child(div().w(px(110.)).child("Edited")),
             );
-        let scroll = self.pinned_scroll.clone();
+        let scroll = self.quick_scroll.clone();
         let list: AnyElement = if n == 0 {
             div()
                 .px(px(40.))
@@ -1825,7 +1680,11 @@ impl Workspace {
                 .child(
                     div().max_w(px(880.)).h_full().w_full().child(
                         uniform_list(
-                            "pinned-rows",
+                            match kind {
+                                Quick::Today => "today-rows",
+                                Quick::Inbox => "inbox-rows",
+                                Quick::Pinned => "pinned-rows",
+                            },
                             n,
                             cx.processor(move |w, range: std::ops::Range<usize>, _, cx| {
                                 let ids = &ids;
@@ -1835,7 +1694,7 @@ impl Workspace {
                                         else {
                                             return div().into_any_element();
                                         };
-                                        w.pinned_note_row(e, compact, cx)
+                                        w.quick_note_row(kind, e, compact, cx)
                                     })
                                     .collect::<Vec<_>>()
                             }),
@@ -1860,9 +1719,15 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One row of the Pinned page: 40 px, a hairline above, the page glyph and the title, the
-    /// folder it is in, and when it was last written.
-    fn pinned_note_row(&self, e: &Entry, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// One row of a quick page: 40 px, a hairline above, the page glyph and the title,
+    /// the folder it is in, and when it was last written.
+    fn quick_note_row(
+        &self,
+        kind: Quick,
+        e: &Entry,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ink3 = c(Token::Ink3);
         let id = e.id.clone();
         let folder = e
@@ -1873,8 +1738,12 @@ impl Workspace {
             .map(|x| crate::settings::display_title(&x.title))
             .unwrap_or_else(|| "Notes".to_string());
         div()
-            .id(SharedString::from(format!("pinned-row-{}", e.id)))
-            .debug_selector(|| "pinned-row".into())
+            .id(SharedString::from(format!("{}-row-{}", kind.slug(), e.id)))
+            .debug_selector({
+                let slug = kind.slug();
+                let probe_id = e.id.clone();
+                move || format!("{slug}-row-{probe_id}")
+            })
             .w_full()
             .h(px(40.))
             .flex()

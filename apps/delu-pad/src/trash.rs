@@ -90,6 +90,26 @@ pub(crate) fn page_header_with(
     title: impl IntoElement,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
+    page_header_impl(ws, title, false, cx)
+}
+
+/// `page_header_with` for a quick page (Today/Inbox/Pinned): on the phone its bar
+/// also carries the Back chevron, the way out to the place behind the page. Other
+/// list pages (Trash, folders) keep their close controls where they are.
+pub(crate) fn quick_page_header_with(
+    ws: &Workspace,
+    title: impl IntoElement,
+    cx: &mut Context<Workspace>,
+) -> Stateful<Div> {
+    page_header_impl(ws, title, true, cx)
+}
+
+fn page_header_impl(
+    ws: &Workspace,
+    title: impl IntoElement,
+    back: bool,
+    cx: &mut Context<Workspace>,
+) -> Stateful<Div> {
     use crate::shell::chrome::{self, Toggle};
     let phone = crate::delu_mobile::metrics::current().phone();
     // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
@@ -116,6 +136,13 @@ pub(crate) fn page_header_with(
             group_dx,
             chrome::leading(ws, toggle, !phone, true, group_dx, cx),
         ))
+        // On the phone the bar has no arrow pair: the Back chevron after the toggle
+        // is the way out (the note bar's `phone_back`), shown only when a place
+        // sits behind this page.
+        .when_some(
+            (back && phone).then(|| ws.back_entry_label()).flatten(),
+            |d, label| d.child(chrome::by(group_dx, chrome::phone_back(label, cx))),
+        )
         .child(chrome::by(group_dx, title))
         .child(div().flex_1())
 }

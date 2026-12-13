@@ -1150,7 +1150,9 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.gx.note_connections),
         "off again, from the note"
     );
-    ws.update(cx, |w, cx| w.show_view(View::Pinned, cx));
+    ws.update(cx, |w, cx| {
+        w.show_view(View::Quick(crate::delu_shell::Quick::Pinned), cx)
+    });
     draw(cx, &ws, (1440., 900.));
     ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
@@ -1159,7 +1161,7 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
     );
     assert_eq!(
         ws.read_with(cx, |w, _| w.view),
-        View::Pinned,
+        View::Quick(crate::delu_shell::Quick::Pinned),
         "the Pinned page did not become the Graph"
     );
     ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
