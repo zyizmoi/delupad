@@ -140,6 +140,9 @@ pub fn pick_directory() -> oneshot::Receiver<PickResult> {
     if let Err(error) =
         with_activity(&app, |env, activity| launch_open_document_tree(env, activity, code))
     {
+        // The app reads a picker error as "no folder picked", so without
+        // this line a launch failure is invisible (delu).
+        log::warn!("directory picker launch failed: {error:#}");
         complete(code, Err(error));
     }
     rx
@@ -207,6 +210,23 @@ fn launch_open_document_tree<'local>(
         &[JValue::Int(0x1 | 0x2 | 0x40 | 0x80)],
     )
     .context("Intent.addFlags")?;
+    // delu: start at the primary volume (picker_initial.rs), the intent
+    // StorageVolume.createOpenDocumentTreeIntent builds. Without an
+    // initial URI the picker falls back to the device root, which on
+    // Android 16 lists no folders and refuses the root itself, so no
+    // folder can be picked.
+    put_extra_uri(
+        env,
+        &intent,
+        super::picker_initial::EXTRA_INITIAL_URI,
+        super::picker_initial::tree_picker_initial_uri(),
+    )?;
+    put_extra_bool(
+        env,
+        &intent,
+        super::picker_initial::EXTRA_SHOW_ADVANCED,
+        true,
+    )?;
     start_activity_for_result(env, activity, &intent, request_code)
 }
 
@@ -310,6 +330,45 @@ fn put_extra_int<'local>(
         &[JValue::Object(&name_jstr), JValue::Int(value)],
     )
     .context("Intent.putExtra(int)")?;
+    Ok(())
+}
+
+/// `intent.putExtra(name, Uri.parse(value))` for extras like
+/// `DocumentsContract.EXTRA_INITIAL_URI`, which DocumentsUI reads back as a
+/// `Uri` parcelable. There is no `(String, Uri)` overload on Intent: the
+/// call goes through `(String, Parcelable)`, and the bundle still holds the
+/// `Uri` itself.
+fn put_extra_uri<'local>(
+    env: &mut Env<'local>,
+    intent: &JObject<'local>,
+    name: &str,
+    value: &str,
+) -> Result<()> {
+    let name_jstr = env.new_string(name).context("alloc extra name")?;
+    let value_jstr = env.new_string(value).context("alloc extra value")?;
+    let uri_class = env
+        .find_class(jni_str!("android/net/Uri"))
+        .context("FindClass android.net.Uri")?;
+    let uri = env
+        .call_static_method(
+            &uri_class,
+            jni_str!("parse"),
+            jni_sig!((s: "java.lang.String") -> "android.net.Uri"),
+            &[JValue::Object(&value_jstr)],
+        )
+        .context("Uri.parse")?
+        .l()
+        .context("Uri.parse returned non-object")?;
+    env.call_method(
+        intent,
+        jni_str!("putExtra"),
+        jni_sig!(
+            (name: "java.lang.String", value: "android.os.Parcelable")
+                -> "android.content.Intent"
+        ),
+        &[JValue::Object(&name_jstr), JValue::Object(&uri)],
+    )
+    .context("Intent.putExtra(Uri)")?;
     Ok(())
 }
 

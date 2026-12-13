@@ -22,6 +22,7 @@ mod jni_glue;
 mod keyboard;
 mod keystore;
 mod pickers;
+mod picker_initial;
 mod platform;
 mod sched;
 mod text_system;
