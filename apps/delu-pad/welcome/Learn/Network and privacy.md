@@ -9,6 +9,7 @@ Delupad has no account, no telemetry and no server of its own. Your notes are pl
 - Sync sends this folder to the git host you name, including `.delu/`.
 - Earlier-note search downloads its model once from huggingface.co, then runs on the device.
 - Web images are off by default.
+- The download site counts downloads (file, version, country, curl or browser); the app sends nothing. That is the one-line beta installer, run outside the app.
 - Voice runs on the device where the browser can do it. Cloud speech is named in its sheet and off until you agree.
 - Your key lives in the OS keychain, never in your notes folder. On the web it is kept in the tab's memory.
 

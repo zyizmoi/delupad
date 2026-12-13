@@ -56,6 +56,8 @@ Delupad has no account, no telemetry, no crash reporting, no update check and no
 
 The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch.
 
+The download site counts downloads (file, version, country, curl or browser); the app sends nothing.
+
 ## Platforms
 
 - macOS, Windows and Linux desktop apps
