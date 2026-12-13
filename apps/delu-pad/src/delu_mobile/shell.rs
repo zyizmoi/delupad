@@ -1450,7 +1450,7 @@ impl Workspace {
             .text_color(ink3)
             .cursor_text()
             .child(icon("dl-search", 18., ink3))
-            .child("Search or jump to\u{2026}")
+            .child("Search or do anything\u{2026}")
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
@@ -1596,7 +1596,7 @@ impl Workspace {
             .text_color(ink3)
             .cursor_text()
             .child(icon("dl-search", 16., ink3))
-            .child("Search or jump to\u{2026}")
+            .child("Search or do anything\u{2026}")
             .children(crate::shortcuts::show_hints().then(|| {
                 crate::design::badge::key_hint_style(
                     div()
