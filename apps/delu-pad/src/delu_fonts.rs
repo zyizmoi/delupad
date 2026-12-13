@@ -83,6 +83,14 @@ mod tests {
             id("Newsreader", 600.),
             "the semibold face is chosen for 600"
         );
+        // Delu Symbols has no Latin letters, so cosmic-text's primary-font check (a face
+        // must draw 'm') refused it and every key hint fell back to the UI face on the web
+        // (QA console warning). It resolves as its own face now, at the hint's weight too.
+        assert_ne!(
+            id("Delu Symbols", 500.),
+            id("Bricolage Grotesque", 500.),
+            "the symbol face is a face of its own, not the UI fallback"
+        );
     }
 
     #[test]
