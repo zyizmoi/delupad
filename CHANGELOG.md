@@ -26,6 +26,8 @@ time. Please include it in every bug report.*
   system language where translations exist.
 - **Safer saves.** Fixes that protect your edits, your note History, and sync
   backups, so a closed tab or a hiccup is less likely to lose words.
+- **New open-source icons.** The interface icons are now an open-source set
+  (Lucide), replacing the previous licensed set.
 - **One-line install on the Mac.** Testers can install or update with a single
   command (below) that checks the download before installing it.
 
