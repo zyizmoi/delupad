@@ -3,7 +3,7 @@
 Status: spec for owner approval, 13 Dec 2026. Replaces the joyride tour
 (`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) once approved; the
 joyride stays in the tree until the dev step. Mockup:
-[`design/mockup-getting-started.html`](../../design/mockup-getting-started.html).
+[`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
 
 Owner, 13 Dec 2026: scrap the joyride; a full pop-up "getting started" flow
 like other apps; a brief tutorial plus selected appearance settings
