@@ -139,4 +139,32 @@ wait "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=""
 pass "refuses to overwrite while Delupad is running"
 
+# --- beta-mac.sh keeps a numbered prerelease --------------------------------
+# Stub repo: version.sh prints the version under test, release.sh records the
+# DELU_PRERELEASE beta-mac.sh hands it. A phase-2 build from the 0.2.0-beta.1
+# tag must not be renumbered to a bare 0.2.0-beta stamp.
+STUB="$WORK/stub-repo"
+mkdir -p "$STUB/scripts"
+cp scripts/beta-mac.sh "$STUB/scripts/beta-mac.sh"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nif [ "${1:-}" = print ]; then printf "%%s\\n" "${STUB_VERSION:-0.1.0}"; fi\n' >"$STUB/scripts/version.sh"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nprintf "DELU_PRERELEASE=%%s\\n" "${DELU_PRERELEASE-<unset>}"\n' >"$STUB/scripts/release.sh"
+chmod +x "$STUB/scripts/version.sh" "$STUB/scripts/release.sh"
+stub_case() {
+  # $1 = stub version, $2 = DELU_PRERELEASE to set ("<unset>" for none), $3 = expected
+  local got
+  if [ "$2" = "<unset>" ]; then
+    got=$(env -u DELU_PRERELEASE STUB_VERSION="$1" bash "$STUB/scripts/beta-mac.sh")
+  else
+    got=$(DELU_PRERELEASE="$2" STUB_VERSION="$1" bash "$STUB/scripts/beta-mac.sh")
+  fi
+  [ "$got" = "DELU_PRERELEASE=$3" ] || fail "beta-mac version=$1 DELU_PRERELEASE=$2: got '$got', want DELU_PRERELEASE=$3"
+}
+stub_case 0.2.0-beta.1 "<unset>" "<unset>"
+stub_case 0.2.0-beta.1 beta.1 beta.1
+stub_case 0.1.0 "<unset>" beta
+stub_case 0.1.0 beta.1 beta.1
+pass "beta-mac keeps a numbered prerelease and still marks plain versions as beta"
+
 echo "test-beta-host: all cases passed"
