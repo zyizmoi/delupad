@@ -51,3 +51,5 @@ __pycache__/
 /evals-report.json
 /evals-graph-report.json
 docs/audits/shots/
+
+tmp/
