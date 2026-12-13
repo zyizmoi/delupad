@@ -1613,7 +1613,7 @@ impl Workspace {
         let n = ids.len();
         let title =
             crate::shell::chrome::title(kind.title()).debug_selector(|| "page-title".into());
-        let header = crate::trash::page_header_with(self, title, cx);
+        let header = crate::trash::quick_page_header_with(self, title, cx);
         let intro = if n == 1 {
             "1 note".to_string()
         } else {
