@@ -1217,7 +1217,7 @@ impl Workspace {
                     .text_size(px(14.))
                     .text_color(c(Token::Ink))
                     .child(if lib_name.is_empty() {
-                        "Notes".to_string()
+                        "notes".to_string()
                     } else {
                         lib_name.clone()
                     }),
@@ -1554,7 +1554,7 @@ impl Workspace {
         let path = {
             let _ = &lib_path;
             if lib_name.is_empty() {
-                "Notes".to_string()
+                "notes".to_string()
             } else {
                 lib_name.clone()
             }
@@ -1865,7 +1865,7 @@ impl Workspace {
             .as_ref()
             .and_then(|p| self.entries.iter().find(|x| &x.id == p))
             .map(|x| crate::settings::display_title(&x.title))
-            .unwrap_or_else(|| "Notes".to_string());
+            .unwrap_or_else(|| "notes".to_string());
         div()
             .id(SharedString::from(format!("pinned-row-{}", e.id)))
             .debug_selector(|| "pinned-row".into())
@@ -2014,7 +2014,7 @@ impl Workspace {
             let front = self.store.active_top();
             for (key, name, _, _) in self.store.shown_tops() {
                 let label = if name.is_empty() {
-                    "Notes".to_owned()
+                    "notes".to_owned()
                 } else {
                     name
                 };

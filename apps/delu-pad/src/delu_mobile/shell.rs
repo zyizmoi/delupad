@@ -1475,7 +1475,7 @@ impl Workspace {
                             .text_ellipsis()
                             .debug_selector(|| "lib-foot-name".into())
                             .child(if lib_name.is_empty() {
-                                "Notes".to_string()
+                                "notes".to_string()
                             } else {
                                 lib_name.to_owned()
                             }),
@@ -1554,7 +1554,7 @@ impl Workspace {
             .or(tops.first())
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Notes".into());
+            .unwrap_or_else(|| "notes".into());
         // The state first: it may unfold the current note's folders and load the folder order,
         // which the rows are built from.
         self.sync_sidebar_state(cx);
@@ -1664,7 +1664,7 @@ impl Workspace {
             .or(tops.first())
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Notes".into());
+            .unwrap_or_else(|| "notes".into());
         // the counts and the rows are the model's, rebuilt when their inputs move, not per frame
         self.sync_sidebar_model(tops.len() <= 1);
         let files = self.sidebar_model.files;
@@ -2360,7 +2360,7 @@ impl Workspace {
             })
             .child(crate::shell::chrome::slid(
                 crate::shell::chrome::title(if folder.is_empty() {
-                    "Notes".to_string()
+                    "notes".to_string()
                 } else {
                     folder
                 })
