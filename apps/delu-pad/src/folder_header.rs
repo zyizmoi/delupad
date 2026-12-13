@@ -13,6 +13,79 @@ use gpui::{prelude::FluentBuilder, *};
 /// The `RowMenu::from` of a folder page's header "…".
 pub(crate) const TB_MORE: &str = "tb-more";
 
+/// The palette's visible front door (docs/spec/specs/empty-states.md §6): a button styled
+/// like the sidebar's search field — "Search or do anything…" with the ⌘K chip on pointer
+/// layouts (on touch only with a hardware keyboard, the sidebar's existing gate). Clicking
+/// opens the palette, as ⌘K does; it is never a text input. Headers show it only when the
+/// sidebar is not beside the page: one labelled entry per layout, never two.
+pub(crate) fn palette_trigger(cx: &mut Context<Workspace>) -> AnyElement {
+    let touch = crate::delu_mobile::touch_targets();
+    let c = crate::delu_theme::color;
+    use crate::delu_theme::Token;
+    let chip = !touch || crate::shortcuts::show_hints();
+    let field = div()
+        .id("palette-trigger")
+        .debug_selector(|| "palette-trigger".into())
+        .flex_none()
+        .h(px(if touch { 44. } else { 30. }))
+        .w(px(if touch { 200. } else { 216. }))
+        .pl(px(8.))
+        .pr(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(c(Token::Rule3))
+        .bg(c(Token::Paper))
+        .cursor_text()
+        .text_size(px(if touch { 14.5 } else { 13. }))
+        .text_color(c(Token::Ink3))
+        .child(crate::ui::icon(
+            "dl-search",
+            if touch { 18. } else { 16. },
+            c(Token::Ink3),
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(tr("搜索或跳转…", "Search or do anything…")),
+        )
+        .when(chip, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .px(px(5.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Paper))
+                    .font_family(crate::theme::MONO_FONT)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(10.5))
+                    .line_height(px(10.5))
+                    .text_color(c(Token::Ink3))
+                    .child(crate::shortcuts::keys("\u{2318}K").to_string()),
+            )
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|w, _, window, cx| {
+                cx.stop_propagation();
+                w.open_search(window, cx);
+            }),
+        )
+        .on_click(crate::design::focus::keyboard_click(
+            cx.listener(|w, _, window, cx| w.open_search(window, cx)),
+        ));
+    crate::design::focus::focusable(field, 6.).into_any_element()
+}
+
 impl Workspace {
     fn main_w(&self, window: &Window) -> f32 {
         crate::delu_mobile::pane_width(
@@ -53,13 +126,26 @@ impl Workspace {
         let icon_btn = crate::ui::header_icon;
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.
         let view_open = self.folder_page.view_menu;
-        let search = icon_btn("tb-search", "search")
-            .has_popup()
-            .tip(
-                tr("搜索文档", "Search notes"),
-                Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘ + K")),
-            )
-            .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)));
+        // The palette's header entry exists only when the sidebar is not beside the page
+        // (specs/empty-states.md §6): beside it, the sidebar field is the one labelled
+        // entry and this header carries no second trigger. Field form at 1000 px pane and
+        // up, today's search icon below that (the phone folder header keeps its icon).
+        let search = (!crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open))
+            .then(|| {
+                if main >= 1000. {
+                    palette_trigger(cx)
+                } else {
+                    icon_btn("tb-search", "search")
+                        .has_popup()
+                        .debug_name("palette-trigger-icon")
+                        .tip(
+                            tr("搜索或跳转…", "Search or do anything…"),
+                            Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘ + K")),
+                        )
+                        .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
+                        .into_any_element()
+                }
+            });
         let display = icon_btn(
             "page-view",
             if self.folder_page.grid {
@@ -172,7 +258,7 @@ impl Workspace {
             .gap(px(crate::app::HEADER_ACTIONS_GAP))
             .child(primary)
             .child(display)
-            .child(search)
+            .children(search)
             .child(more)
             .child(self.folder_page.track("tb-right"));
         crate::trash::page_header_with(self, left, cx)
