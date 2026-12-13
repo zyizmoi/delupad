@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sync backups — Settings mockup</title>
+<style>
+  :root{
+    --paper:#f9f6f1; --paper-2:#f1eee7; --paper-3:#e7e3da; --well:#f1eee7;
+    --raised:#fdfcf8; --rule:#dedad2; --rule-2:#c2bdb4; --rule-3:#8c877e;
+    --ink:#1c1712; --ink-2:#443f39; --ink-3:#66615a; --ink-4:#9c9890;
+    --hl:#ede94e; --hl-ink:#292807;
+  }
+  [data-theme="dark"]{
+    --paper:#15120f; --paper-2:#0e0c08; --paper-3:#221f1a; --well:#1e1b17;
+    --raised:#1e1b17; --rule:#282520; --rule-2:#403d36; --rule-3:#6d6861;
+    --ink:#eae7e2; --ink-2:#c0bdb8; --ink-3:#95928b; --ink-4:#605d57;
+    --hl:#e2df50; --hl-ink:#222101;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper-2);color:var(--ink);
+    font-family:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;padding:32px}
+  h1{font-size:24px;letter-spacing:-.02em;margin:0 0 4px;font-weight:650}
+  .sub{color:var(--ink-3);font-size:13px;margin:0 0 24px}
+  .frames{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+  .frame-label{font-family:ui-monospace,monospace;font-size:11px;color:var(--ink-3);margin:0 0 8px}
+  .window{width:640px;max-width:100%;background:var(--paper);border:1px solid var(--rule-2);
+    border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.10);overflow:hidden}
+  .topbar{height:44px;display:flex;align-items:center;gap:10px;padding:0 16px;
+    border-bottom:1px solid var(--rule);background:var(--paper-2);font-size:13px}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--rule-2)}
+  .pane{display:flex}
+  .sections{width:180px;flex:none;border-right:1px solid var(--rule);padding:12px 8px;background:var(--paper-2)}
+  .sections div{padding:7px 10px;border-radius:6px;font-size:13px;color:var(--ink-2)}
+  .sections .on{background:var(--paper-3);color:var(--ink)}
+  .body{flex:1;padding:20px 24px 24px;min-width:0}
+  h2{font-size:19px;letter-spacing:-.02em;margin:14px 0 10px;font-weight:650}
+  h2:first-child{margin-top:0}
+  .card{background:var(--raised);border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+  .row{display:flex;align-items:center;gap:16px;padding:12px 16px;border-top:1px solid var(--rule)}
+  .row:first-child{border-top:none}
+  .row .t{flex:1;min-width:0}
+  .row .name{font-size:13.5px;font-weight:600}
+  .row .desc{font-size:12.5px;color:var(--ink-2);line-height:1.45;margin-top:2px}
+  .row .desc .dim{color:var(--ink-3)}
+  .switch{width:44px;height:26px;border-radius:13px;background:var(--ink);flex:none;position:relative}
+  .switch::after{content:"";position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:50%;background:var(--paper)}
+  .switch.off{background:var(--rule-2)} .switch.off::after{right:auto;left:3px;background:var(--raised)}
+  .btn{font:inherit;font-size:12.5px;font-weight:600;border-radius:6px;padding:7px 12px;cursor:pointer;
+    border:1px solid var(--rule-3);background:var(--raised);color:var(--ink);white-space:nowrap}
+  .btn.primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+  .btn:disabled{opacity:.45;cursor:default}
+  .actions{display:flex;gap:8px;flex:none;flex-wrap:wrap}
+  .note{font-size:12px;color:var(--ink-3);padding:10px 4px 0;line-height:1.5}
+  .meta{font-family:ui-monospace,monospace;font-size:11px;color:var(--ink-3)}
+  .picker{width:560px;max-width:100%;background:var(--raised);border:1px solid var(--rule-2);
+    border-radius:14px;box-shadow:0 12px 36px rgba(0,0,0,.14);overflow:hidden}
+  .picker .head{padding:18px 20px 6px}
+  .picker .head .name{font-size:16px;font-weight:650;letter-spacing:-.01em}
+  .picker .head .desc{font-size:12.5px;color:var(--ink-2);line-height:1.5;margin-top:4px}
+  .opt{display:flex;gap:12px;align-items:flex-start;padding:12px 20px;border-top:1px solid var(--rule);cursor:pointer}
+  .opt .radio{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--rule-3);flex:none;margin-top:2px;position:relative}
+  .opt.sel .radio{border-color:var(--ink)}
+  .opt.sel .radio::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--ink)}
+  .opt .name{font-size:13.5px;font-weight:600}
+  .opt .desc{font-size:12.5px;color:var(--ink-3);margin-top:2px;line-height:1.45}
+  .opt .keep{margin-left:auto;font-size:11px;color:var(--ink-3);white-space:nowrap;padding-top:3px}
+  .picker .foot{padding:14px 20px 18px;border-top:1px solid var(--rule);display:flex;gap:8px;align-items:center}
+  .picker .foot .grow{flex:1;font-size:12px;color:var(--ink-3);line-height:1.45}
+  .phone{width:390px;background:var(--paper);border:1px solid var(--rule-2);border-radius:22px;overflow:hidden}
+  .phone .topbar{height:52px;font-weight:600}
+  .phone .body{padding:16px}
+  .phone .row{flex-wrap:wrap}
+  .phone .actions{width:100%}
+  .phone .btn{flex:1}
+  button.toggle{position:fixed;top:16px;right:16px;font:inherit;font-size:12.5px;font-weight:600;
+    border:1px solid var(--rule-3);background:var(--raised);color:var(--ink);border-radius:6px;padding:7px 12px;cursor:pointer}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="var h=document.documentElement;h.dataset.theme=h.dataset.theme==='dark'?'':'dark'">Dark / light</button>
+<h1>Sync backups</h1>
+<p class="sub">Settings › Vault and files. One Backups row under each sync. The first sync on a device copies the library to app data (outside the folder, so the copy never syncs itself); every later round saves the on-device version of each changed file to History before it changes.</p>
+
+<div class="frames">
+  <!-- Frame 1: desktop settings, both groups -->
+  <div>
+    <p class="frame-label">1 · DESKTOP — SETTINGS, BACKUPS ROW IN EACH GROUP</p>
+    <div class="window">
+      <div class="topbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span>Notes</span></div>
+      <div class="pane">
+        <div class="sections">
+          <div>General</div><div>Appearance</div><div>Delu</div><div>Graph</div>
+          <div>Voice</div><div class="on">Vault and files</div><div>Shortcuts</div><div>About</div>
+        </div>
+        <div class="body">
+          <h2>Sync</h2>
+          <div class="card">
+            <div class="row"><div class="t"><div class="name">Sync with a remote</div>
+              <div class="desc">Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.</div></div>
+              <div class="switch"></div></div>
+            <div class="row"><div class="t"><div class="name">Sync now</div>
+              <div class="desc">Last synced 4 minutes ago to git.example.com.</div></div>
+              <div class="actions"><button class="btn">Sync now</button></div></div>
+            <div class="row"><div class="t"><div class="name">Backups</div>
+              <div class="desc">Last backup 13 Dec, 09:41 · before first sync · 212 files, 4.1 MB. <span class="dim">The last 3 are kept.</span></div></div>
+              <div class="actions"><button class="btn">Open backups folder</button><button class="btn">Restore from backup…</button></div></div>
+          </div>
+          <p class="note">Backups live in this device's app data, outside the library. A restore saves the current library to History first.</p>
+
+          <h2>Delu Sync</h2>
+          <div class="card">
+            <div class="row"><div class="t"><div class="name">Delu Sync</div>
+              <div class="desc">On this device. Last synced 2 minutes ago.</div></div>
+              <div class="switch"></div></div>
+            <div class="row"><div class="t"><div class="name">Backups</div>
+              <div class="desc">No backup yet. <span class="dim">The first sync on this device saves one before anything changes.</span></div></div>
+              <div class="actions"><button class="btn" disabled>Restore from backup…</button></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Frame 2: restore picker -->
+  <div>
+    <p class="frame-label">2 · RESTORE — CHOOSE A BACKUP</p>
+    <div class="picker">
+      <div class="head"><div class="name">Restore from backup</div>
+        <div class="desc">Pick a backup to copy back over this library. Your current files are saved to History first, so a restore can itself be undone from History.</div></div>
+      <label class="opt sel"><span class="radio"></span><span><span class="name">Before first sync · 13 Dec, 09:41</span>
+        <div class="desc">212 files · 4.1 MB · taken before this device's first git sync</div></span><span class="keep">newest</span></label>
+      <label class="opt"><span class="radio"></span><span><span class="name">Before first sync · 2 Dec, 18:03</span>
+        <div class="desc">207 files · 3.9 MB · taken before this device's first git sync</div></span><span class="keep"></span></label>
+      <label class="opt"><span class="radio"></span><span><span class="name">Before first sync · 21 Nov, 08:12</span>
+        <div class="desc">198 files · 3.7 MB · taken before this device's first Delu Sync</div></span><span class="keep">oldest kept</span></label>
+      <div class="foot"><span class="grow">Files added since this backup stay where they are. Only files in the backup are copied back.</span>
+        <button class="btn">Cancel</button><button class="btn primary">Restore</button></div>
+    </div>
+  </div>
+
+  <!-- Frame 3: phone / web -->
+  <div>
+    <p class="frame-label">3 · PHONE (WEB) — DOWNLOAD INSTEAD OF OPEN FOLDER</p>
+    <div class="phone">
+      <div class="topbar"><span>‹</span><span>Vault and files</span></div>
+      <div class="body">
+        <h2>Delu Sync</h2>
+        <div class="card">
+          <div class="row"><div class="t"><div class="name">Backups</div>
+            <div class="desc">Last backup 13 Dec, 09:41 · before first sync. <span class="dim">Kept in this browser's storage, outside the library. Download a copy to keep it elsewhere.</span></div></div>
+            <div class="actions"><button class="btn">Download backup (.zip)</button><button class="btn">Restore from backup…</button></div></div>
+        </div>
+        <p class="note">“Download backup (.zip)” saves the newest backup as a zip file. Restore still works in the browser: the current library goes to History first.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  if (location.search.includes('dark')) document.documentElement.dataset.theme = 'dark';
+</script>
+</body>
+</html>
