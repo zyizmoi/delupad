@@ -6490,7 +6490,11 @@ impl Store {
             } else {
                 "Another instance changed this note; the version on disk was not overwritten. Save a copy or reload the version on disk"
             };
-            if disk != previous.as_str() && disk != xml {
+            // F3 (H1 review): text this library's own gated writers put on
+            // disk (a background save `adopt_saved` has not landed as the
+            // baseline yet) is our own change, not an outside one. The gate
+            // holds it verbatim, so this accepts only byte-identical text.
+            if disk != previous.as_str() && disk != xml && !self.gates.last_written_is(id, disk) {
                 return Err(ChangedOnDisk::new(message).into());
             }
         }
@@ -6533,6 +6537,10 @@ impl Store {
                 }
             }
             self.write_file(&self.path(id), xml.as_bytes())?;
+            // F3: the gate remembers this verbatim text, so a sibling save
+            // that reads it from disk before `adopt_saved` lands it as this
+            // library's baseline does not read it as an outside change.
+            self.gates.note_written(id, xml.clone());
             if self.is_markdown(id) {
                 // what this save put in the `title:` key is Delu's until the rename has followed
                 let key = |t: &str| match delu_md::frontmatter_key(t, "title") {
