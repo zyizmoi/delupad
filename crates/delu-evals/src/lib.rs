@@ -29,7 +29,7 @@
 //! let paragraphs = r#"{"id":"p1","category":"planted","split":"dev","text":"Everyone always loves this idea."}"#;
 //! let labels = r#"{"id":"p1","expected":[{"kind":"fallacy","fallacy_name":"hasty_generalisation","quote":"Everyone always loves this idea."}]}"#;
 //! let data = Dataset::from_jsonl(paragraphs, labels)?;
-//! let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
+//! let model = ModelRef { provider: ProviderKind::Anthropic, model: "mock".into() };
 //! let report = futures::executor::block_on(run(&MockLlm::new(), &data, &RunConfig::new(model)));
 //! assert_eq!(report.headline.recall, Some(1.0));
 //! # Ok::<(), delu_evals::DatasetError>(())

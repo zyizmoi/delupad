@@ -55,6 +55,8 @@ pub(crate) struct BottomBarActions {
     pub(crate) speak_up: Rc<dyn Fn(&mut Window, &mut App)>,
     /// Check me.
     pub(crate) check: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// The check button's words ("Check me" / "Check selection" / "Check from here").
+    pub(crate) check_label: &'static str,
     /// A voice note is being recorded: the mic is filled and shows the stop square.
     pub(crate) listening: bool,
     /// The reader's status is a failure: the pill's Delu mark is the worried one.
@@ -76,8 +78,15 @@ pub(crate) fn phone_bottom_bar(
     check_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
-    let (s, n, c, sp, sp_up, listening) =
-        (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
+    let (s, n, c, sp, sp_up, listening, ck_label) = (
+        a.search,
+        a.notes,
+        a.check,
+        a.speak,
+        a.speak_up,
+        a.listening,
+        a.check_label,
+    );
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
     let label = pill_text(count, reading);
@@ -233,7 +242,7 @@ pub(crate) fn phone_bottom_bar(
                         .child(crate::design::icon("check", 20., delu::color(Token::HlInk)))
                         .into_any_element()
                 } else {
-                    "Check me".into_any_element()
+                    ck_label.into_any_element()
                 })
                 // where the pill paints, for the touch layer's press (it claims the touch, so the
                 // tap is never synthesized and the layer runs the check on release)

@@ -300,6 +300,7 @@ async fn decide(
         min_severity_auto: policy.min_severity,
         started_at_ms: 0,
         local_limit: config.model.provider.is_local(),
+        allowed: Vec::new(),
     };
     plan.request_contradiction(&config.enabled_kinds, !p.earlier.is_empty());
     Verdict {

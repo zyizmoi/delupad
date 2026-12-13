@@ -335,7 +335,11 @@ pub(crate) fn toolbar(
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .on_click(move |_, window, cx| p(ToolKey::CheckMe, window, cx))
-                .child("Check me")
+                .child(if check.ui.label.is_empty() {
+                    "Check me"
+                } else {
+                    check.ui.label
+                })
                 .into_any_element()
         }
         ToolKey::Done => {

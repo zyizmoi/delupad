@@ -581,6 +581,34 @@ impl<L: LlmClient> ReaderSession<L> {
         blocks: &[BlockRef],
         now: u64,
     ) -> Result<PendingRun, ReaderError> {
+        self.check_blocks(ws, path, blocks, now, &[])
+    }
+
+    /// "Check selection" / "Check from here": reads only the given blocks now, and keeps
+    /// only margin notes whose quote overlaps each block's `inside` text (the whole block
+    /// when `inside` is `None`, or when the inside text is no longer found in it).
+    ///
+    /// # Errors
+    /// As [`ReaderSession::check_me`].
+    pub fn check_scoped<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        windows: &[ScopeWindow],
+        now: u64,
+    ) -> Result<PendingRun, ReaderError> {
+        let refs: Vec<BlockRef> = windows.iter().map(|w| w.block.clone()).collect();
+        self.check_blocks(ws, path, &refs, now, windows)
+    }
+
+    fn check_blocks<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        blocks: &[BlockRef],
+        now: u64,
+        windows: &[ScopeWindow],
+    ) -> Result<PendingRun, ReaderError> {
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
         let doc = delu_md::parse(ws.text(path).unwrap_or_default());
@@ -589,6 +617,7 @@ impl<L: LlmClient> ReaderSession<L> {
             .get_mut(path)
             .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
         let mut ids = Vec::new();
+        let mut windows_by_id = Vec::new();
         for r in blocks {
             let Some((i, id)) = st.tracker.resolve(r) else {
                 // A block that exists but carries no text (an empty paragraph the editor
@@ -602,10 +631,42 @@ impl<L: LlmClient> ReaderSession<L> {
             if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
                 st.engine.on_block_edited(id, &b.text, now);
                 ids.push(id.clone());
+                windows_by_id.push((
+                    id.clone(),
+                    windows
+                        .iter()
+                        .find(|w| &w.block == r)
+                        .and_then(|w| w.inside.clone()),
+                ));
             }
         }
         let plan = st.engine.manual_request(&ids, now)?;
-        Ok(self.prepare(ws, path, plan))
+        let mut run = self.prepare(ws, path, plan);
+        if !windows.is_empty() {
+            let allowed: Vec<(delu_ai::BlockId, std::ops::Range<usize>)> = run
+                .plan
+                .blocks
+                .iter()
+                .map(|b| {
+                    let text = run
+                        .snapshot
+                        .iter()
+                        .find(|s| s.block_id == b.block_id)
+                        .map_or("", |s| s.text.as_str());
+                    let inside = windows_by_id
+                        .iter()
+                        .find(|(id, _)| id == &b.block_id)
+                        .and_then(|(_, s)| s.as_deref());
+                    let range = inside
+                        .and_then(|s| byte_range_of(text, s))
+                        .unwrap_or(0..text.len());
+                    (b.block_id.clone(), range)
+                })
+                .collect();
+            run.plan.allowed.clone_from(&allowed);
+            run.allowed = allowed;
+        }
+        Ok(run)
     }
 
     /// A voice note was filed: reads the inserted blocks as an automatic run (voice-capture spec §9).
@@ -821,6 +882,7 @@ impl<L: LlmClient> ReaderSession<L> {
             request,
             snapshot,
             earlier,
+            allowed: Vec::new(),
         }
     }
 
@@ -893,7 +955,10 @@ impl<L: LlmClient> ReaderSession<L> {
             )
             .map_err(ReaderError::from)
         }) {
-            Ok(v) => v,
+            Ok(v) => v
+                .into_iter()
+                .filter(|a| run.within_scope(a))
+                .collect::<Vec<delu_ai::ValidatedAnnotation>>(),
             Err(e) => {
                 st.engine.run_failed(run_id);
                 st.streaming = None;
@@ -967,6 +1032,7 @@ impl<L: LlmClient> ReaderSession<L> {
         let validated: Vec<_> = validated
             .into_iter()
             .filter(|v| per_block.get(&v.block_id).copied().unwrap_or(0) < plan.max_per_block)
+            .filter(|v| run.within_scope(v))
             .collect();
         if validated.is_empty() {
             return Ok(Vec::new());
@@ -1382,6 +1448,25 @@ impl<L: LlmClient> ReaderSession<L> {
             }),
         }
     }
+}
+
+/// One block of a scoped check, and the part of it the check is for: `inside` is the
+/// selected text (or the text from the caret on), `None` for the whole block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopeWindow {
+    /// The block to review.
+    pub block: BlockRef,
+    /// Only quotes overlapping this text are kept; `None` keeps the whole block.
+    pub inside: Option<String>,
+}
+
+/// The byte range `inside` occupies in `text` (found the way quotes are found), if it is
+/// still there.
+fn byte_range_of(text: &str, inside: &str) -> Option<std::ops::Range<usize>> {
+    let (s, e) = delu_annot::quote_in_text(text, inside)?;
+    let start = text.char_indices().nth(s).map_or(text.len(), |(b, _)| b);
+    let end = text.char_indices().nth(e).map_or(text.len(), |(b, _)| b);
+    Some(start..end)
 }
 
 /// An "Argue back" whose author's reply is stored and whose model call is still to be made.

@@ -113,6 +113,44 @@ fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
     });
 }
 
+/// F11: the Check me button names its scope: from the caret with a collapsed caret in
+/// the note, the selection while text is selected.
+#[gpui::test]
+fn check_me_button_names_its_scope(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let block_text = |w: &Workspace, cx: &gpui::App| {
+        let ed = w.editor.as_ref().expect("the note is open");
+        let b = ed.read(cx).core.doc.blocks[0].clone();
+        (b.id, b.text.text.len())
+    };
+    ws.update(cx, |w, cx| {
+        let (block, len) = block_text(w, cx);
+        let ed = w.editor.as_ref().expect("the note is open");
+        ed.update(cx, |e, _| {
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(block, len / 2),
+            );
+        });
+        assert_eq!(
+            w.reader_check_label(cx),
+            "Check from here",
+            "a collapsed caret checks from the caret"
+        );
+        ed.update(cx, |e, _| {
+            e.core.sel = delu_doc::editor::core::Selection {
+                anchor: delu_doc::editor::core::Pos::new(block, 0),
+                head: delu_doc::editor::core::Pos::new(block, len / 2),
+            };
+        });
+        assert_eq!(
+            w.reader_check_label(cx),
+            "Check selection",
+            "a selection checks the selection"
+        );
+    });
+}
+
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
 #[gpui::test]
 fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {

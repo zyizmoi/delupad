@@ -81,6 +81,9 @@ impl CheckSpot {
 pub(crate) struct CheckUi {
     pub(crate) reading: bool,
     pub(crate) troubled: bool,
+    /// The check button's words: "Check me", "Check selection" or "Check from here"
+    /// (F11). Empty means the plain "Check me".
+    pub(crate) label: &'static str,
 }
 
 /// Below this much of the window taken by something at the bottom, the on-screen keyboard is up.
