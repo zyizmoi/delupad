@@ -59,6 +59,32 @@ fn dim(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
+/// A muted paragraph with bold lead-ins (mockup-epoch-raise `.lede2 b` and
+/// `.backupbox b`): each segment is (text, bold); bold takes ink at weight
+/// 650, plain stays ink-3. Used only by the epoch prompt, which is rare.
+fn rich_dim(segments: &[(&str, bool)], size: f32, line: f32, window: &Window) -> AnyElement {
+    let mut base = window.text_style();
+    base.font_family = crate::theme::ui_family().into();
+    base.font_size = px(size).into();
+    base.line_height = px(line).into();
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for (seg, bold) in segments {
+        let mut style = base.clone();
+        if *bold {
+            style.font_weight = FontWeight(650.);
+            style.color = delu::color(Token::Ink);
+        } else {
+            style.color = delu::color(Token::Ink3);
+        }
+        runs.push(style.to_run(seg.len()));
+        text.push_str(seg);
+    }
+    div()
+        .child(StyledText::new(text).with_runs(runs))
+        .into_any_element()
+}
+
 /// The mockup's tinted display box (code, fingerprint, recovery key): a muted
 /// rounded panel with centred mono text.
 fn tinted_box(child: AnyElement) -> AnyElement {
@@ -249,6 +275,40 @@ impl Workspace {
         Some(root)
     }
 
+    /// Another sync tool may also write this library (the Settings warning
+    /// row reads this): empty while Delu Sync is off here, paused here, or
+    /// kept both on at the warning.
+    pub(crate) fn delu_external_signals(&self) -> Vec<super::dsync::ExternalSync> {
+        let Some(root) = self.sync_library_root() else {
+            return Vec::new();
+        };
+        let p = prefs::get();
+        if !enabled_for_root(&p, &root) || p.delu_paused || p.delu_keep_external {
+            return Vec::new();
+        }
+        let copies: Vec<String> = self
+            .sync_items()
+            .into_iter()
+            .filter_map(|i| match i.kind {
+                ItemKind::Copy { copy } => Some(copy),
+                _ => None,
+            })
+            .collect();
+        let home = dirs::home_dir();
+        let marker = delu_doc::vfs::metadata(root.join(".dropbox")).is_ok()
+            || home.as_ref().is_some_and(|h| {
+                delu_doc::vfs::metadata(h.join("Dropbox").join(".dropbox")).is_ok()
+            });
+        super::dsync::external_sync_signals(
+            &root,
+            home.as_deref(),
+            git_on_for(&p, &root),
+            delu_doc::vfs::metadata(root.join(".git")).is_ok(),
+            marker,
+            &copies,
+        )
+    }
+
     fn dsync_ports(&mut self) -> Ports {
         self.sync
             .native
@@ -352,6 +412,11 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         let saved_secret = self.sync.native.delu_creation_saved.contains(&host);
         let git_also_on = root.as_deref().is_some_and(|r| git_on_for(&p, r));
+        let external = if on_here {
+            self.delu_external_signals()
+        } else {
+            Vec::new()
+        };
 
         let mut rows: Vec<AnyElement> = Vec::new();
         let switch_desc = if on_here {
@@ -471,6 +536,25 @@ impl Workspace {
                             w.sync.native.delu_debounce.edited(crate::time::now_ms());
                             w.dsync_arm_retry(cx);
                             w.sync_poke();
+                            cx.notify();
+                        })))
+                        .child(crate::settings::button("delu-pause-here", "Pause Delu Sync here").on_click(cx.listener(|_w, _, _, cx| {
+                            let _ = prefs::update(|q| q.delu_paused = true);
+                            cx.notify();
+                        }))),
+                ));
+            } else if !external.is_empty() {
+                let words = external
+                    .iter()
+                    .map(|s| s.words())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                rows.push(super::ui::row_pub(
+                    "Another sync tool uses this folder",
+                    format!("{words}. Delu Sync would also write to this library. Two syncs writing one folder can hurt notes, so one should pause here."),
+                    div().flex().flex_col().gap(px(6.)).items_end()
+                        .child(crate::settings::button("delu-keep-external", "Keep both on").on_click(cx.listener(|_w, _, _, cx| {
+                            let _ = prefs::update(|q| q.delu_keep_external = true);
                             cx.notify();
                         })))
                         .child(crate::settings::button("delu-pause-here", "Pause Delu Sync here").on_click(cx.listener(|_w, _, _, cx| {
@@ -863,6 +947,347 @@ impl Workspace {
         )
     }
 
+    /// The format-version raise prompt (mockup-epoch-raise, approved): once
+    /// per launch per synced vault, only behind the real gate — this stable
+    /// build writes a higher data format epoch than the vault holds
+    /// (VERSIONING.md 6.3.4). "Not now" (or Escape, or the scrim) puts it off
+    /// until the next launch; nothing is remembered past that.
+    pub(crate) fn epoch_prompt_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.epoch_prompt.is_none() {
+            self.epoch_prompt = self.pending_epoch_prompt();
+        }
+        let (_root, from, to, asked_ms) = self.epoch_prompt.clone()?;
+        let body = format!(
+            "This folder uses format version {from}. Delupad {} writes version {to}, \
+             and this folder syncs to your other devices \u{2014} they will need Delupad {} \
+             or later to edit its margin notes. Older versions will open it read-only.",
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_VERSION")
+        );
+        let backup_path = format!("format-backups/before-format-{from}-{asked_ms}");
+        let compact =
+            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        if compact {
+            return Some(self.epoch_prompt_sheet(from, env!("CARGO_PKG_VERSION"), window, cx));
+        }
+        let ws = cx.entity().downgrade();
+        let dialog = crate::design::Dialog::new("epoch-raise-dialog")
+            .keys(
+                &self.dialog_focus,
+                move |_, cx| {
+                    let _ = ws.update(cx, |w, cx| w.epoch_prompt_not_now(cx));
+                },
+                None::<fn(&mut Window, &mut App)>,
+            )
+            .w(px(440.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .title("Update this folder\u{2019}s format?")
+            .description(body)
+            .child(
+                div()
+                    .bg(delu::color(Token::Well))
+                    .border_1()
+                    .border_color(delu::color(Token::Rule))
+                    .rounded(px(10.))
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(rich_dim(
+                        &[
+                            ("First, a backup on this device.", true),
+                            (
+                                " Delu copies the folder\u{2019}s sidecars (annotations and \
+                                 graph notes) into this device\u{2019}s app data, kept for 30 \
+                                 days. Your notes do not change.",
+                                false,
+                            ),
+                        ],
+                        12.5,
+                        17.,
+                        window,
+                    ))
+                    .child(mono_small(backup_path)),
+            )
+            .footer(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        Button::outline("epoch-raise-not-now")
+                            .sized(ButtonSize::Sm)
+                            .label("Not now")
+                            .debug_name("epoch-raise-not-now")
+                            .on_click(cx.listener(|w, _, _, cx| w.epoch_prompt_not_now(cx))),
+                    )
+                    .child(
+                        Button::primary("epoch-raise-update")
+                            .sized(ButtonSize::Sm)
+                            .label("Update format")
+                            .debug_name("epoch-raise-update")
+                            .on_click(cx.listener(|w, _, _, cx| w.epoch_prompt_raise(cx))),
+                    ),
+            );
+        Some(
+            deferred(
+                crate::design::scrim()
+                    .id("epoch-raise-scrim")
+                    .debug_selector(|| "epoch-raise-dialog".into())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|w, _, _, cx| w.epoch_prompt_not_now(cx)),
+                    )
+                    .child(dialog),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
+    }
+
+    /// The phone placement (mockup-epoch-raise frame 2): frame 2's shorter
+    /// words as a bottom sheet, grab handle and title at the mockup's sizes,
+    /// stacked full-width 48px buttons, primary first.
+    fn epoch_prompt_sheet(
+        &self,
+        from: delu_annot::Epoch,
+        ver: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let vh = f32::from(window.viewport_size().height);
+        let vw = f32::from(window.viewport_size().width);
+        let safe_b = crate::delu_mobile::env(cx).safe.bottom;
+        // Frame 2's shorter words: no path, no sidecar list (the desktop box
+        // keeps both). Key phrases bold, as the mockup's `.lede2 b`.
+        let from_words = format!("format version {from}");
+        let ver_words = format!("Delupad {ver} or later");
+        let inner = div()
+            .id("epoch-raise-sheet")
+            .debug_selector(|| "epoch-raise-dialog".into())
+            .relative()
+            .pt(px(10.))
+            .w(px(vw))
+            .flex()
+            .flex_col()
+            .bg(crate::design::color::popover())
+            .border_t_1()
+            .border_color(crate::design::color::border())
+            .rounded_t(px(crate::delu_mobile::sheet::RADIUS))
+            .shadow(crate::design::shadow::popover())
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .w(px(36.))
+                    .h(px(4.))
+                    .rounded(px(2.))
+                    .bg(delu::color(Token::Rule2))
+                    .mx_auto()
+                    .mt(px(4.))
+                    .mb(px(14.)),
+            )
+            .child(
+                div()
+                    .px(px(20.))
+                    .text_size(px(19.))
+                    .line_height(px(23.))
+                    .font_weight(FontWeight(700.))
+                    .child("Update this folder\u{2019}s format?"),
+            )
+            .child(
+                div()
+                    .px(px(20.))
+                    .pt(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(rich_dim(
+                        &[
+                            ("This folder uses ", false),
+                            (&from_words, true),
+                            (". It syncs to your other devices, which will need ", false),
+                            (&ver_words, true),
+                            (" to edit its margin notes.", false),
+                        ],
+                        14.,
+                        21.7,
+                        window,
+                    ))
+                    .child(
+                        div()
+                            .bg(delu::color(Token::Well))
+                            .border_1()
+                            .border_color(delu::color(Token::Rule))
+                            .rounded(px(10.))
+                            .px(px(14.))
+                            .py(px(12.))
+                            .child(rich_dim(
+                                &[
+                                    ("First, a backup on this device", true),
+                                    (", kept for 30 days. Your notes do not change.", false),
+                                ],
+                                13.,
+                                20.,
+                                window,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .px(px(20.))
+                    .pt(px(18.))
+                    .pb(px(safe_b + 20.))
+                    .child(
+                        Button::primary("epoch-raise-update")
+                            .sized(ButtonSize::Touch)
+                            .label("Update format")
+                            .w_full()
+                            .debug_name("epoch-raise-update")
+                            .on_click(cx.listener(|w, _, _, cx| w.epoch_prompt_raise(cx))),
+                    )
+                    .child(
+                        Button::outline("epoch-raise-not-now")
+                            .sized(ButtonSize::Touch)
+                            .label("Not now")
+                            .w_full()
+                            .debug_name("epoch-raise-not-now")
+                            .on_click(cx.listener(|w, _, _, cx| w.epoch_prompt_not_now(cx))),
+                    ),
+            );
+        let scrim = div()
+            .id("epoch-raise-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(crate::design::color::overlay())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, _, cx| w.epoch_prompt_not_now(cx)),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .child(scrim)
+            .child(
+                deferred(
+                    anchored()
+                        .position(point(px(0.), px(vh)))
+                        .anchor(Anchor::BottomLeft)
+                        .child(inner),
+                )
+                .with_priority(3),
+            )
+            .into_any_element()
+    }
+
+    /// Drops the cached epoch-gate verdict: the next render re-reads
+    /// `.delu/format.json` once. Called when a sync round ends and when a
+    /// sync toggle flips (either may have changed what the gate decides).
+    pub(crate) fn epoch_gate_invalidate(&mut self) {
+        self.epoch_gate = None;
+    }
+
+    /// The watcher hook: a reported change to the open library's
+    /// `.delu/format.json` (or an ancestor of it, or a rescan) drops the
+    /// cached verdict, so the next render re-reads it once.
+    pub(crate) fn epoch_gate_note_paths(&mut self, paths: &[PathBuf], rescan: bool) {
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
+        let format = root.join(".delu").join("format.json");
+        if rescan || paths.iter().any(|p| p == &format || format.starts_with(p)) {
+            self.epoch_gate = None;
+        }
+    }
+
+    /// The prompt state behind the gate, or `None`: a raise is due (stable
+    /// build writing higher than the vault), the vault syncs somewhere, and
+    /// it was not put off this launch. The verdict (due or not) is cached
+    /// per root in `epoch_gate` — render may call this every frame, but
+    /// `format.json` is read only on a cache miss (M1).
+    fn pending_epoch_prompt(
+        &mut self,
+    ) -> Option<(PathBuf, delu_annot::Epoch, delu_annot::Epoch, u64)> {
+        let root = self.sync_library_root()?;
+        if self.epoch_prompt_off.contains(&root) {
+            return None;
+        }
+        if let Some((cached_root, due)) = &self.epoch_gate
+            && cached_root == &root
+        {
+            return due.map(|(from, to, asked)| (root.clone(), from, to, asked));
+        }
+        // TODO(beta-gate, M3): also require `!gate::sync_off()` here once the
+        // beta-build gate lands. Beta/web keep saved sync-on prefs by design
+        // while syncing nothing, so they must not offer a format raise.
+        let due =
+            (|p: &super::prefs::SyncPrefs| -> Option<(delu_annot::Epoch, delu_annot::Epoch, u64)> {
+                if !enabled_for_root(p, &root) && !git_on_for(p, &root) {
+                    return None;
+                }
+                let from = crate::delu_reader::vault::vault_epoch(&root).ok()?;
+                let to = crate::delu_reader::vault::support()
+                    .raise_to(from, crate::buildinfo::format_channel())?;
+                Some((from, to, crate::time::now_ms()))
+            })(&prefs::get());
+        self.epoch_gate = Some((root.clone(), due));
+        due.map(|(from, to, asked)| (root, from, to, asked))
+    }
+
+    fn epoch_prompt_not_now(&mut self, cx: &mut Context<Self>) {
+        if let Some((root, ..)) = self.epoch_prompt.take() {
+            self.epoch_prompt_off.insert(root);
+        }
+        cx.notify();
+    }
+
+    fn epoch_prompt_raise(&mut self, cx: &mut Context<Self>) {
+        let Some((root, _, to, asked_ms)) = self.epoch_prompt.clone() else {
+            return;
+        };
+        let backups = delu_doc::app_dirs::data_dir().join("format-backups");
+        match crate::delu_reader::vault::raise_epoch(
+            &root,
+            &backups,
+            crate::delu_reader::vault::support(),
+            crate::buildinfo::format_channel(),
+            asked_ms,
+        ) {
+            Ok(Some(_)) => {
+                self.epoch_prompt = None;
+                self.epoch_prompt_off.insert(root);
+                self.epoch_gate_invalidate();
+                self.show_toast(
+                    &format!(
+                        "Folder format updated to version {to}. Backup kept on this device for 30 days. Your notes did not change."
+                    ),
+                    cx,
+                );
+            }
+            Ok(None) => {
+                self.epoch_prompt = None;
+                self.epoch_gate_invalidate();
+            }
+            Err(_) => {
+                self.show_toast_kind(
+                    crate::ui::ToastKind::Error,
+                    "Could not update the format. The folder stays as it was.",
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
     /// The Compact placement: the same title, body and footer as a sheet rising
     /// from the bottom edge (the note sheet's pattern).
     fn dsync_compact_sheet(
@@ -1179,6 +1604,7 @@ impl Workspace {
         } else {
             self.dsync_turn_on_begin(cx);
         }
+        self.epoch_gate_invalidate();
     }
 
     fn dsync_turn_off(&mut self, cx: &mut Context<Self>) {
@@ -1844,6 +2270,8 @@ impl Workspace {
             }
         }
         self.dsync_arm_retry(cx);
+        // A round may have pulled a new format.json: re-check the gate once.
+        self.epoch_gate_invalidate();
         self.sync_poke();
         cx.notify();
     }

@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
 };
 
 use super::{EmbedPhase, embed};
@@ -353,9 +353,6 @@ impl Workspace {
         }
     }
     pub(crate) fn sync_on_quit(&mut self) {}
-    pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        None
-    }
     /// `__delu.dsyncOpen(name)`: shows one Delu Sync screen in the web build
     /// for pixel checks (quick builds only, never release), through the same
     /// shared sheets the desktop draws.
@@ -382,48 +379,6 @@ impl Workspace {
         };
         self.dsync_show_for_test(cx, which);
         true
-    }
-    pub(crate) fn sync_review_merge(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.show_toast(
-            "A clash is marked in this note. History keeps both versions; resolve it by editing here, or delete the conflict copy.",
-            cx,
-        );
-    }
-    fn web_open_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(root) = self.sync_library_root() else {
-            return false;
-        };
-        let Some(id) = self
-            .entries
-            .iter()
-            .find(|e| {
-                self.store
-                    .file_path(&e.id)
-                    .and_then(|p| {
-                        p.strip_prefix(&root)
-                            .ok()
-                            .map(|r| r.to_string_lossy() == path)
-                    })
-                    .unwrap_or(false)
-            })
-            .map(|e| e.id.clone())
-        else {
-            return false;
-        };
-        self.open(&id, window, cx);
-        true
-    }
-    pub(crate) fn sync_review_first_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.flush(cx) {
-            return;
-        }
-        if let Some(path) = self.sync.last_clash_paths.first().cloned()
-            && self.web_open_path(&path, window, cx)
-        {
-            self.sync_review_merge(window, cx);
-            return;
-        }
-        self.dsync_run(cx);
     }
     /// The reader bridge stays word-based in the browser (its index syncs all at
     /// once, with no slicing); the graph gets the model through

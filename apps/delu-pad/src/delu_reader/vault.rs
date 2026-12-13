@@ -5,11 +5,34 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use delu_annot::{Access, FORMAT_PATH, Support};
+use delu_annot::{Access, Channel, Epoch, FORMAT_PATH, Support, format_json, parse_format};
 use delu_ports::{MemoryVault, Meta, PortError, PortFuture, Vault, VaultPath};
 
 /// Sidecar folder inside the library (never inside a note).
 const SIDECARS: &str = ".delu";
+
+// The support table override below is thread-local, like the sync prefs:
+// tests set it so a raise can be exercised before any release ships an
+// epoch above 1.
+#[cfg(test)]
+thread_local! {
+    static SUPPORT_OVERRIDE: std::cell::Cell<Option<Support>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_support_for_test(support: Option<Support>) {
+    SUPPORT_OVERRIDE.with(|c| c.set(support));
+}
+
+pub(crate) fn support() -> Support {
+    #[cfg(test)]
+    {
+        if let Some(s) = SUPPORT_OVERRIDE.with(std::cell::Cell::get) {
+            return s;
+        }
+    }
+    Support::CURRENT
+}
 
 /// A [`MemoryVault`] whose `.delu/` files are also kept in `root/.delu/` when `root` is set.
 /// The notes themselves are never written to disk from here.
@@ -28,10 +51,10 @@ impl SidecarVault {
     pub(crate) fn new(root: Option<PathBuf>) -> Self {
         let access = root.as_ref().map_or(Access::ReadWrite, |r| {
             match read_format(r) {
-                Ok(text) => Support::CURRENT.access(text.as_deref()),
+                Ok(text) => support().access(text.as_deref()),
                 // Present but unreadable is not missing (C08-04): read like a garbled file, so
                 // nothing is written into a vault whose epoch this build could not check.
-                Err(_) => Support::CURRENT.access(Some("")),
+                Err(_) => support().access(Some("")),
             }
         });
         let v = Self {
@@ -67,8 +90,7 @@ impl SidecarVault {
         }
         let file = root.join(FORMAT_PATH);
         let existing = read_format(root).map_err(|e| PortError::Io(e.to_string()))?;
-        let Some(text) =
-            Support::CURRENT.stamp(existing.as_deref(), crate::buildinfo::format_channel())
+        let Some(text) = support().stamp(existing.as_deref(), crate::buildinfo::format_channel())
         else {
             return Ok(());
         };
@@ -188,6 +210,102 @@ fn write_atomic(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     delu_doc::vfs::rename(&tmp, file).inspect_err(|_| {
         let _ = delu_doc::vfs::remove_file(&tmp);
     })
+}
+
+/// How long an epoch backup is kept (VERSIONING.md 6.3.1: 30 days).
+const EPOCH_BACKUP_DAYS_MS: u64 = 30 * 86_400_000;
+
+/// The epoch `root`'s vault stands at: a missing `format.json` is epoch 1.
+pub(crate) fn vault_epoch(root: &std::path::Path) -> Result<Epoch, String> {
+    match read_format(root).map_err(|e| e.to_string())? {
+        None => Ok(Epoch::FIRST),
+        Some(text) => parse_format(&text).map_err(|e| e.to_string()),
+    }
+}
+
+/// Raises `root`'s vault epoch: first copies the synced sidecars it would
+/// change into `backup_root` (local app data, never the vault — sync would
+/// spread the copy; kept 30 days), then writes the new `format.json`.
+/// A backup failure raises nothing. Returns the new epoch, or `None` when
+/// no raise was due. No sidecar is rewritten by the raise itself: nothing
+/// above epoch 1 exists yet, so the format migration a real epoch 2 needs
+/// hooks in between the backup and the write when it ships.
+pub(crate) fn raise_epoch(
+    root: &std::path::Path,
+    backup_root: &std::path::Path,
+    support: Support,
+    channel: Channel,
+    now_ms: u64,
+) -> Result<Option<Epoch>, String> {
+    let epoch = vault_epoch(root)?;
+    let Some(target) = support.raise_to(epoch, channel) else {
+        return Ok(None);
+    };
+    backup_sidecars(root, backup_root, epoch, now_ms)?;
+    write_atomic(&root.join(FORMAT_PATH), format_json(target).as_bytes())
+        .map_err(|e| e.to_string())?;
+    prune_epoch_backups(backup_root, now_ms);
+    Ok(Some(target))
+}
+
+/// Copies `format.json` and every `.delu/annotations` + `.delu/graph` log
+/// into `before-format-<from>-<now_ms>/` under `backup_root`, mirroring the
+/// vault-relative paths.
+fn backup_sidecars(
+    root: &std::path::Path,
+    backup_root: &std::path::Path,
+    from: Epoch,
+    now_ms: u64,
+) -> Result<(), String> {
+    let dst = backup_root.join(format!("before-format-{from}-{now_ms}"));
+    let copy = |rel: &std::path::Path| -> Result<(), String> {
+        match delu_doc::vfs::read(root.join(rel)) {
+            Ok(bytes) => {
+                let to = dst.join(rel);
+                if let Some(parent) = to.parent() {
+                    delu_doc::vfs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                delu_doc::vfs::write(&to, bytes).map_err(|e| e.to_string())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    };
+    copy(std::path::Path::new(FORMAT_PATH))?;
+    for dir in ["annotations", "graph"] {
+        let Ok(entries) = delu_doc::vfs::read_dir(root.join(SIDECARS).join(dir)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".jsonl") || name.starts_with('.') {
+                continue;
+            }
+            copy(&std::path::Path::new(SIDECARS).join(dir).join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Drops epoch backups older than the retention window (best-effort: a
+/// leftover folder costs disk, never data).
+fn prune_epoch_backups(backup_root: &std::path::Path, now_ms: u64) {
+    let Ok(entries) = delu_doc::vfs::read_dir(backup_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(ms) = name
+            .strip_prefix("before-format-")
+            .and_then(|rest| rest.rsplit('-').next())
+            .and_then(|s| s.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if now_ms.saturating_sub(ms) > EPOCH_BACKUP_DAYS_MS {
+            let _ = delu_doc::vfs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 impl Vault for SidecarVault {
@@ -394,5 +512,95 @@ mod tests {
         std::fs::write(dir.join(FORMAT_PATH), "{ half").unwrap();
         assert!(SidecarVault::new(Some(dir.clone())).access().is_read_only());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn support2() -> Support {
+        Support::new(Epoch::new(2).unwrap(), Epoch::new(2).unwrap(), Epoch::FIRST)
+            .expect("epoch-2 table")
+    }
+
+    #[test]
+    fn a_raise_backs_up_sidecars_outside_the_vault_then_writes() {
+        let dir = temp();
+        let backups = temp();
+        std::fs::create_dir_all(dir.join(".delu/annotations")).unwrap();
+        std::fs::create_dir_all(dir.join(".delu/graph")).unwrap();
+        std::fs::write(dir.join(FORMAT_PATH), "{\"epoch\":1}\n").unwrap();
+        std::fs::write(dir.join(".delu/annotations/n1.jsonl"), "{}\n").unwrap();
+        std::fs::write(dir.join(".delu/graph/relations.jsonl"), "{}\n").unwrap();
+        std::fs::write(dir.join(".delu/annotations/.hidden.jsonl"), "x").unwrap();
+        let now = 1_800_000_000_000u64;
+        assert_eq!(
+            support2().raise_to(vault_epoch(&dir).unwrap(), Channel::Stable),
+            Epoch::new(2)
+        );
+        assert_eq!(
+            raise_epoch(&dir, &backups, support2(), Channel::Stable, now).unwrap(),
+            Epoch::new(2)
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(),
+            "{\"epoch\":2}\n"
+        );
+        let kept = backups.join(format!("before-format-1-{now}"));
+        assert_eq!(
+            std::fs::read_to_string(kept.join(FORMAT_PATH)).unwrap(),
+            "{\"epoch\":1}\n"
+        );
+        assert!(kept.join(".delu/annotations/n1.jsonl").exists());
+        assert!(kept.join(".delu/graph/relations.jsonl").exists());
+        assert!(
+            !kept.join(".delu/annotations/.hidden.jsonl").exists(),
+            "dotfiles are not sidecars"
+        );
+        // Raising again is a no-op.
+        assert_eq!(
+            raise_epoch(&dir, &backups, support2(), Channel::Stable, now + 1).unwrap(),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&backups);
+    }
+
+    #[test]
+    fn a_prerelease_never_raises_and_a_failed_backup_blocks_the_raise() {
+        let dir = temp();
+        let backups = temp();
+        std::fs::create_dir_all(dir.join(".delu")).unwrap();
+        std::fs::write(dir.join(FORMAT_PATH), "{\"epoch\":1}\n").unwrap();
+        assert_eq!(
+            raise_epoch(&dir, &backups, support2(), Channel::Prerelease, 7).unwrap(),
+            None
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(),
+            "{\"epoch\":1}\n"
+        );
+        // The backup root is a file: copying fails, nothing is raised.
+        std::fs::write(&backups, "not a dir").unwrap();
+        assert!(
+            raise_epoch(&dir, &backups, support2(), Channel::Stable, 7).is_err(),
+            "no backup, no raise"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FORMAT_PATH)).unwrap(),
+            "{\"epoch\":1}\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&backups);
+    }
+
+    #[test]
+    fn old_epoch_backups_are_pruned() {
+        let backups = temp();
+        // Names carry their creation ms; 31 days past the window is dropped.
+        let old = backups.join("before-format-1-1000");
+        let fresh = backups.join("before-format-1-2900000000");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&fresh).unwrap();
+        prune_epoch_backups(&backups, 3_000_000_000);
+        assert!(!old.exists(), "31 days past is dropped");
+        assert!(fresh.exists(), "inside the window is kept");
+        let _ = std::fs::remove_dir_all(&backups);
     }
 }

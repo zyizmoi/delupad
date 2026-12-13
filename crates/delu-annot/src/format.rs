@@ -274,6 +274,18 @@ impl Support {
             .is_none()
             .then(|| format_json(self.writes_for(channel)))
     }
+
+    /// The epoch a raise would move a vault at `vault_epoch` to, or `None`
+    /// when no raise is due: a pre-release never advances an epoch
+    /// (VERSIONING.md 6.3.5), nor does a vault already at (or past) what
+    /// this build writes, nor one this build may only read.
+    pub fn raise_to(&self, vault_epoch: Epoch, channel: Channel) -> Option<Epoch> {
+        if channel == Channel::Prerelease {
+            return None;
+        }
+        let target = self.writes_for(channel);
+        (vault_epoch < target && vault_epoch <= self.reads_up_to).then_some(target)
+    }
 }
 
 #[cfg(test)]
@@ -401,5 +413,22 @@ mod tests {
     fn json_round_trips_and_ignores_other_keys() {
         assert_eq!(parse_format(&format_json(e(7))), Ok(e(7)));
         assert_eq!(parse_format(r#"{"epoch":4,"min_app":"0.4.0"}"#), Ok(e(4)));
+    }
+
+    #[test]
+    fn raise_to_only_on_stable_behind_reads_up_to() {
+        let s = Support::new(e(2), e(2), e(1)).expect("table");
+        assert_eq!(s.raise_to(e(1), Channel::Stable), Some(e(2)));
+        // A pre-release never advances an epoch (6.3.5).
+        assert_eq!(s.raise_to(e(1), Channel::Prerelease), None);
+        // Already there, or past what this build writes: nothing to do.
+        assert_eq!(s.raise_to(e(2), Channel::Stable), None);
+        assert_eq!(s.raise_to(e(3), Channel::Stable), None);
+        // A vault this build cannot fully read is never raised under it.
+        let behind = Support::new(e(1), e(1), e(1)).expect("table");
+        assert_eq!(behind.raise_to(e(2), Channel::Stable), None);
+        // Expand-then-contract: writes lag reads_up_to, still raisable.
+        let lagging = Support::new(e(3), e(2), e(1)).expect("table");
+        assert_eq!(lagging.raise_to(e(1), Channel::Stable), Some(e(2)));
     }
 }

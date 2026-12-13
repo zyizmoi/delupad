@@ -41,6 +41,8 @@ pub enum ButtonSize {
     Xs,
     /// 34: the height of an input, for a button beside one.
     Lg,
+    /// 48 at 15pt text: a phone sheet's full-width action (mockup-epoch-raise frame 2).
+    Touch,
 }
 
 impl ButtonSize {
@@ -52,6 +54,7 @@ impl ButtonSize {
             ButtonSize::Tool => g.tool_h,
             ButtonSize::Xs => 24.,
             ButtonSize::Lg => 34.,
+            ButtonSize::Touch => 48.,
         }
     }
     /// `[&_svg]:size-4`, `size-3` at xs beside a label. An icon-only xs button keeps the 16pt glyph
@@ -65,7 +68,9 @@ impl ButtonSize {
     /// px-2.5, px-2 at xs.
     fn px(self) -> f32 {
         match self {
-            ButtonSize::Default | ButtonSize::Sm | ButtonSize::Lg => geo().button_px,
+            ButtonSize::Default | ButtonSize::Sm | ButtonSize::Lg | ButtonSize::Touch => {
+                geo().button_px
+            }
             ButtonSize::Tool | ButtonSize::Xs => 8.,
         }
     }
@@ -269,6 +274,8 @@ impl RenderOnce for Button {
                 .rounded(px(r))
                 .text_size(px(if sz == ButtonSize::Xs {
                     g.text_xs
+                } else if sz == ButtonSize::Touch {
+                    15.
                 } else {
                     g.text
                 }))

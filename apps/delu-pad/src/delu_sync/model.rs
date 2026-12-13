@@ -28,49 +28,6 @@ pub(crate) fn ago_secs(now: u64, then: u64) -> String {
     crate::ui::when_at(now, then)
 }
 
-impl Status {
-    /// The status bar's words, after "Sync".
-    #[cfg_attr(
-        not(any(test, target_family = "wasm")),
-        expect(
-            dead_code,
-            reason = "web-only: the browser's sync top bar renders this line"
-        )
-    )]
-    pub(crate) fn line(
-        &self,
-        now: u64,
-        last_sync: u64,
-        needs_look: usize,
-        not_utf8: usize,
-    ) -> String {
-        let base = match self {
-            Self::Off => return String::new(),
-            Self::NeedsRemote => "needs an address".to_owned(),
-            Self::Waiting => "changes waiting".to_owned(),
-            Self::Syncing => "syncing\u{2026}".to_owned(),
-            Self::Synced(at) => format!("synced {}", ago_secs(now, *at)),
-            Self::Failed(why) => return why.clone(),
-        };
-        let last = (last_sync > 0 && !matches!(self, Self::Synced(_) | Self::Syncing))
-            .then(|| format!(" \u{b7} last synced {}", ago_secs(now, last_sync)));
-        let look = (needs_look > 0).then(|| {
-            format!(
-                " \u{b7} {needs_look} {} to look at",
-                if needs_look == 1 { "note" } else { "notes" }
-            )
-        });
-        // Files the library could not read: a fact about the library, not the sync's failure.
-        let refused = (not_utf8 > 0).then(|| format!(" \u{b7} {not_utf8} not UTF-8"));
-        format!(
-            "{base}{}{}{}",
-            last.unwrap_or_default(),
-            look.unwrap_or_default(),
-            refused.unwrap_or_default()
-        )
-    }
-}
-
 /// `YYYY-MM-DD` for a Unix time in seconds (UTC), without a calendar crate.
 pub(crate) fn civil_date(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
@@ -188,52 +145,6 @@ mod tests {
         assert_eq!(civil_date(1_796_342_400), "2026-12-04");
         assert_eq!(civil_date(1_709_164_800), "2024-02-29");
         assert_eq!(civil_date(-1), "1969-12-31");
-    }
-
-    #[test]
-    fn the_status_line_reads_plainly() {
-        assert_eq!(Status::Off.line(100, 0, 0, 0), "");
-        assert_eq!(Status::Syncing.line(100, 0, 0, 0), "syncing\u{2026}");
-        assert_eq!(Status::Synced(40).line(220, 40, 0, 0), "synced 3 min ago");
-        assert_eq!(
-            Status::Waiting.line(1000, 700, 0, 0),
-            "changes waiting \u{b7} last synced 5 min ago"
-        );
-        assert_eq!(
-            Status::Synced(100).line(100, 100, 2, 0),
-            "synced just now \u{b7} 2 notes to look at"
-        );
-        assert_eq!(
-            Status::Failed("Could not reach the sync server.".into()).line(1, 1, 3, 2),
-            "Could not reach the sync server."
-        );
-        assert_eq!(
-            Status::NeedsRemote.line(1, 0, 1, 0),
-            "needs an address \u{b7} 1 note to look at"
-        );
-    }
-
-    /// Files the library could not read are counted after the sync's own facts, as a fact
-    /// about the library: one uses the singular noun unchanged, and a failed sync has
-    /// nothing to report (§5).
-    #[test]
-    fn the_status_line_counts_refused_files() {
-        assert_eq!(
-            Status::Synced(40).line(220, 40, 0, 2),
-            "synced 3 min ago \u{b7} 2 not UTF-8"
-        );
-        assert_eq!(
-            Status::Synced(40).line(220, 40, 1, 2),
-            "synced 3 min ago \u{b7} 1 note to look at \u{b7} 2 not UTF-8"
-        );
-        assert_eq!(
-            Status::Synced(40).line(220, 40, 0, 1),
-            "synced 3 min ago \u{b7} 1 not UTF-8"
-        );
-        assert_eq!(
-            Status::Failed("Offline.".into()).line(1, 1, 1, 2),
-            "Offline."
-        );
     }
 
     #[test]

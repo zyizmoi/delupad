@@ -94,6 +94,21 @@ pub trait HistoryHook {
     /// # Errors
     /// Returning `Err` skips the path dirty, untouched.
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
+    /// Called before a clash merge is written to `path`, with both whole
+    /// sides: the local bytes about to be replaced and the other device's
+    /// whole text, plus that device's name. The app snapshots both (the
+    /// pair the History pick view composes from, §7) — best-effort: the
+    /// merge itself already keeps both versions in the note, so a failed
+    /// snapshot never fails the round. `local_bytes` is empty when the
+    /// file is new. The default does nothing.
+    fn on_clash(
+        &mut self,
+        _path: &str,
+        _local_bytes: &[u8],
+        _remote_bytes: &[u8],
+        _other_device: &str,
+    ) {
+    }
 }
 
 /// A history hook that does nothing (tests and headless runs).
@@ -1496,6 +1511,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut texts: BTreeMap<String, String> = BTreeMap::new();
         let mut conflicts: Vec<ConflictRecord> = Vec::new();
         let mut clashes: Vec<ClashRecord> = Vec::new();
+        let mut their_sides: BTreeMap<String, (String, String)> = BTreeMap::new();
         if folded.heads.len() <= 1 {
             return Ok(ResolvedRemote {
                 files: folded.files.clone(),
@@ -1503,6 +1519,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 texts,
                 conflicts,
                 clashes,
+                their_sides,
             });
         }
         let ancestor = crate::graph::common_ancestor(graph, &folded.heads);
@@ -1552,6 +1569,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     &mut texts,
                     &mut conflicts,
                     &mut clashes,
+                    &mut their_sides,
                 )
                 .await?;
             }
@@ -1562,6 +1580,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             texts,
             conflicts,
             clashes,
+            their_sides,
         })
     }
 
@@ -1579,6 +1598,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         texts: &mut BTreeMap<String, String>,
         conflicts: &mut Vec<ConflictRecord>,
         clashes: &mut Vec<ClashRecord>,
+        their_sides: &mut BTreeMap<String, (String, String)>,
     ) -> Result<(), EngineError> {
         let base_entry = base_files.get(path).cloned();
         let ours_entry = acc.get(path).cloned();
@@ -1647,6 +1667,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 },
                 PlannedAction::Merged(text) => {
                     record_spans(clashes, path, &plan.clash_spans);
+                    if !plan.clash_spans.is_empty()
+                        && let Some(theirs) = loader.texts.get(&(Side::Theirs, path.to_string()))
+                    {
+                        their_sides
+                            .insert(path.to_string(), (their_device.to_string(), theirs.clone()));
+                    }
                     acc.insert(path.to_string(), placeholder_entry(&text));
                     texts.insert(path.to_string(), text);
                 }
@@ -1682,6 +1708,9 @@ struct ResolvedRemote {
     texts: BTreeMap<String, String>,
     conflicts: Vec<ConflictRecord>,
     clashes: Vec<ClashRecord>,
+    /// Per clashed path: the other device's name and whole text, for the
+    /// history hook's pair snapshot at apply time.
+    their_sides: BTreeMap<String, (String, String)>,
 }
 
 impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
@@ -1829,6 +1858,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         stopped_unknown_version: &mut bool,
         skip_copy_write: bool,
         clashes: &mut Vec<ClashRecord>,
+        their_sides: &BTreeMap<String, (String, String)>,
     ) -> Result<(), EngineError> {
         let path = plan.path.as_str();
         let old_file = local.get(path);
@@ -1870,6 +1900,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Ok(())
             }
             PlannedAction::Merged(text) => {
+                // Both whole sides to the history hook before the write
+                // (the pair the pick view composes from): local bytes as
+                // they stand, the other device's whole text from merge
+                // time. Best-effort inside the hook; the clash pair in
+                // the note already keeps both versions.
+                if !plan.clash_spans.is_empty()
+                    && let Some((other_device, remote_text)) = their_sides.get(path)
+                {
+                    let local_bytes = match VaultPath::new(path) {
+                        Ok(p) => self.vault.read(&p).await.unwrap_or_default(),
+                        Err(_) => Vec::new(),
+                    };
+                    self.history
+                        .on_clash(path, &local_bytes, remote_text.as_bytes(), other_device);
+                }
                 match self
                     .write_path(path, text.as_bytes(), &expected, had_old)
                     .await?
@@ -2334,6 +2379,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             texts: remote.texts.clone(),
             conflicts: Vec::new(),
             clashes: Vec::new(),
+            their_sides: remote.their_sides.clone(),
         };
         let (local, new_index, scan1_ms) = self
             .scan_local(&state.local_index, state.last_scan_ms)
@@ -2464,6 +2510,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             date: &today,
         };
         let plans = plan_paths(&base_states, &ours_states, &theirs_states, &names, &loader)?;
+        // The other side of every clash this round, whole: head-merge
+        // resolutions recorded theirs in `remote`; the pull loader's
+        // theirs wins where it loaded (it is the final remote text).
+        let mut their_sides = remote.their_sides.clone();
+        for plan in &plans {
+            if !plan.clash_spans.is_empty()
+                && let Some(text) = loader.texts.get(&(Side::Theirs, plan.path.clone()))
+            {
+                their_sides.insert(plan.path.clone(), (their_device.clone(), text.clone()));
+            }
+        }
         // No header precheck (RC7): an unknown data version is met when
         // the path is fetched at apply time — the path is skipped whole
         // (previous base kept), the push stops, the rest commits.
@@ -2703,6 +2760,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     &mut report.stopped_unknown_version,
                     copy_reused,
                     &mut report.clashes,
+                    &their_sides,
                 )
                 .await?;
                 if report.skipped_dirty.len() > skipped_before {

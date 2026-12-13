@@ -61,6 +61,10 @@ pub struct HistoryView {
     pub drawer_open: bool,
     /// The live note holds a clash pair or a legacy callout (set when the drawer opens).
     pub clash_here: bool,
+    /// Snapshot name → sidecar caption ("This device · laptop" /
+    /// "Other device · phone") for clash-pair snapshots (slice 5 polish).
+    /// Caption only: no named-version semantics, pruning unchanged.
+    pub clash_captions: HashMap<String, String>,
     /// Snapshots that failed to parse: dimmed ticks, never chosen.
     pub unreadable: HashSet<String>,
 }
@@ -494,8 +498,9 @@ pub(crate) fn clash_pair_names(
     internal: &std::path::Path,
     id: &str,
 ) -> Option<(String, String, String)> {
-    let text = std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
-        .ok()?;
+    let text =
+        delu_doc::vfs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
+            .ok()?;
     let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
     let v: serde_json::Value = serde_json::from_str(last).ok()?;
     Some((
@@ -511,6 +516,7 @@ pub(crate) fn clash_pair_names(
 pub(crate) struct ClashEntry {
     pub local: String,
     pub local_device: String,
+    pub other: String,
     pub other_device: String,
     pub ts: u64,
 }
@@ -518,7 +524,7 @@ pub(crate) struct ClashEntry {
 /// Every recorded clash-pair sidecar entry for `id`, in file order.
 pub(crate) fn clash_pair_entries(internal: &std::path::Path, id: &str) -> Vec<ClashEntry> {
     let Ok(text) =
-        std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
+        delu_doc::vfs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
     else {
         return Vec::new();
     };
@@ -528,11 +534,30 @@ pub(crate) fn clash_pair_entries(internal: &std::path::Path, id: &str) -> Vec<Cl
             Some(ClashEntry {
                 local: v.get("local")?.as_str()?.to_string(),
                 local_device: v.get("local_device")?.as_str()?.to_string(),
+                other: v.get("other")?.as_str()?.to_string(),
                 other_device: v.get("other_device")?.as_str()?.to_string(),
                 ts: v.get("ts")?.as_u64()?,
             })
         })
         .collect()
+}
+
+/// Drawer captions for clash-pair snapshots, from the sidecar entries:
+/// each pair's local snapshot reads "This device · {local device}", its
+/// other snapshot "Other device · {other device}". Later entries win.
+pub(crate) fn clash_captions(entries: &[ClashEntry]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for e in entries {
+        out.insert(
+            e.local.clone(),
+            format!("This device \u{b7} {}", e.local_device),
+        );
+        out.insert(
+            e.other.clone(),
+            format!("Other device \u{b7} {}", e.other_device),
+        );
+    }
+    out
 }
 
 /// The frontmatter head entry line for `key` in `text` (with its byte range,
@@ -583,7 +608,6 @@ fn spoken_rel(rel: &str) -> String {
 
 /// The other side's snapshot name from the newest clash-pair sidecar entry
 /// for `id` under `internal` (the versions root), if one was recorded.
-#[cfg(any(not(target_family = "wasm"), test))]
 pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Option<String> {
     clash_pair_names(internal, id).map(|(_, other, _)| other)
 }
@@ -602,9 +626,17 @@ impl Workspace {
         let first = versions.first().map(|v| v.name.clone());
         let clash_here = self
             .store
-            .file_path(id)
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .is_some_and(|t| note_has_clash(&t));
+            .current_text(id)
+            .is_ok_and(|t| note_has_clash(&t));
+        let clash_captions = self
+            .sync_library_root()
+            .map(|root| {
+                clash_captions(&clash_pair_entries(
+                    &root.join(delu_doc::store::INTERNAL),
+                    id,
+                ))
+            })
+            .unwrap_or_default();
         self.history = Some(HistoryView {
             id: id.to_string(),
             versions,
@@ -622,6 +654,7 @@ impl Workspace {
             clash_here,
             scrub_dragging: false,
             unreadable,
+            clash_captions,
         });
         self.doc_menu = false;
         self.doc_sub = None;
@@ -1335,6 +1368,137 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether the open note currently holds a clash pair or a legacy callout.
+    /// One code path on desktop, Android and web (the sidecar reads go
+    /// through `delu_doc::vfs`, so the browser's OPFS store works too).
+    pub(crate) fn current_has_clash(&self) -> bool {
+        let Some(id) = self.current.as_ref() else {
+            return false;
+        };
+        self.store
+            .current_text(id)
+            .is_ok_and(|t| note_has_clash(&t))
+    }
+
+    /// The conflicts to show: from the last scan and the last report, minus
+    /// what was set aside. Shared: both builds keep the same fields.
+    pub(crate) fn sync_items(&self) -> Vec<crate::delu_sync::model::Item> {
+        crate::delu_sync::model::visible_items(
+            &self.sync.items,
+            &self.sync.notices,
+            &self.sync.ignored,
+        )
+    }
+
+    /// The other side's clash snapshot of `id` from the newest sidecar pair entry.
+    fn clash_other_snapshot_for(&self, id: &str) -> Option<String> {
+        let root = self.sync_library_root()?;
+        clash_other_snapshot(&root.join(delu_doc::store::INTERNAL), id)
+    }
+
+    /// Review entry (§7): open the clash pick view over the two snapshots
+    /// taken at sync time; without snapshots (a clash from another path),
+    /// fall back to History previewing the other side's snapshot.
+    pub(crate) fn sync_review_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        if !self.flush(cx) {
+            return;
+        }
+        if !self.current_has_clash() {
+            self.show_toast("No clash to review in this note.", cx);
+            return;
+        }
+        if self.clash_other_snapshot_for(&id).is_some()
+            && let Ok(live) = self.store.current_text(&id)
+            && let Some(pair) = delu_sync::find_clashes(&live).into_iter().next()
+        {
+            self.open_clash_pick(pair, window, cx);
+            return;
+        }
+        self.open_history(&id, window, cx);
+        if let Some(name) = self.clash_other_snapshot_for(&id) {
+            self.preview_version(&name, window, cx);
+        }
+    }
+
+    /// Top-bar / Settings entry: review the open note's clash, else open the
+    /// first clashed note from the last round, else the first item's note,
+    /// else sync now. Never runs a sync while a reviewable item exists.
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(
+            dead_code,
+            reason = "its Settings/top-bar callers are native-only; the web reaches clash review via the palette, History banner and label menu"
+        )
+    )]
+    pub(crate) fn sync_review_first_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.flush(cx) {
+            return;
+        }
+        if self.current_has_clash() {
+            self.sync_review_merge(window, cx);
+            return;
+        }
+        if let Some(path) = self.sync.last_clash_paths.first().cloned()
+            && self.open_sync_path(&path, window, cx)
+        {
+            self.sync_review_merge(window, cx);
+            return;
+        }
+        if let Some(item) = self.sync_items().into_iter().next() {
+            let is_copy = matches!(item.kind, crate::delu_sync::model::ItemKind::Copy { .. });
+            if self.open_sync_path(&item.path, window, cx) {
+                if is_copy {
+                    self.show_toast(
+                        "A copy from another device sits beside this note. Compare them here, or dismiss it from Settings sync.",
+                        cx,
+                    );
+                }
+                return;
+            }
+        }
+        // Git sync exists only natively; the browser's sync-now is Delu Sync.
+        #[cfg(not(target_family = "wasm"))]
+        self.sync_run(cx);
+        #[cfg(target_family = "wasm")]
+        self.dsync_run(cx);
+    }
+
+    /// Opens the note at library-relative `path` by store id; false if unknown.
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(
+            dead_code,
+            reason = "only sync_review_first_item calls this, and it is native-only in practice (see there)"
+        )
+    )]
+    fn open_sync_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(root) = self.sync_library_root() else {
+            return false;
+        };
+        let Some(id) = self
+            .entries
+            .iter()
+            .find(|e| {
+                self.store
+                    .file_path(&e.id)
+                    .and_then(|p| {
+                        p.strip_prefix(&root)
+                            .ok()
+                            .map(|r| r.to_string_lossy() == path)
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|e| e.id.clone())
+        else {
+            return false;
+        };
+        self.open(&id, window, cx);
+        true
+    }
+
     /// Hands the editor its clash label data (mockup-sync-clash frames 1/7),
     /// per pair (round-1 review B1/M6): orientation and device/time come
     /// from the sidecar entry whose local snapshot holds this pair's local
@@ -1351,12 +1515,12 @@ impl Workspace {
             .map(|root| root.join(delu_doc::store::INTERNAL));
         let sidecar_stat = internal.as_ref().map_or((0u64, 0u64), |root| {
             let p = root.join("history").join(&id).join("clash-pairs.jsonl");
-            std::fs::metadata(&p).map_or((0, 0), |m| {
+            delu_doc::vfs::metadata(&p).map_or((0, 0), |m| {
                 (
                     m.len(),
                     m.modified()
                         .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
                         .map_or(0, |d| d.as_nanos() as u64),
                 )
             })
@@ -2425,6 +2589,9 @@ impl Workspace {
             let on = selected.as_deref() == Some(name.as_str());
             let group = format!("hrow-{i}");
             let delta = delta_text(&name, &h.delta);
+            // A clash-pair snapshot's caption names its device (slice 5);
+            // otherwise the line-delta stands.
+            let delta = h.clash_captions.get(&name).cloned().unwrap_or(delta);
             let label = v.label.clone();
             let editing = renaming.as_ref().is_some_and(|(n, _)| n == &name);
             let field = renaming
@@ -2769,6 +2936,31 @@ mod clash_sidecar_tests {
             Some("d.md")
         );
         assert_eq!(clash_other_snapshot(&internal, "missing"), None);
+        let _ = std::fs::remove_dir_all(&internal);
+    }
+
+    #[test]
+    fn clash_captions_name_both_devices() {
+        let internal =
+            std::env::temp_dir().join(format!("delu-clash-captions-{}", uuid::Uuid::new_v4()));
+        let dir = internal.join("history").join("note1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("clash-pairs.jsonl"),
+            "{\"ts\":1,\"local_device\":\"phone\",\"local\":\"a.md\",\"other_device\":\"laptop\",\"other\":\"b.md\"}\n",
+        )
+        .unwrap();
+        let entries = super::clash_pair_entries(&internal, "note1");
+        let captions = super::clash_captions(&entries);
+        assert_eq!(
+            captions.get("a.md").map(String::as_str),
+            Some("This device \u{b7} phone")
+        );
+        assert_eq!(
+            captions.get("b.md").map(String::as_str),
+            Some("Other device \u{b7} laptop")
+        );
+        assert!(!captions.contains_key("c.md"));
         let _ = std::fs::remove_dir_all(&internal);
     }
 }
