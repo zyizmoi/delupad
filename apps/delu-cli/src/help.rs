@@ -55,7 +55,7 @@ pub const HELP: &str = "delu — A writing app where Delu reads your drafts and 
 
 Writes take --dry-run (show the diff, write nothing) and --expect-rev REV.
 Paths start with a top-level folder: the first part is one of the folders Delupad
-has open on this computer (`delu ls` lists them), e.g. Delu Notes/Work/Weekly.
+has open on this computer (`delu ls` lists them), e.g. Notes/Work/Weekly.
 DOC is such a path (extension optional), a path or title only one document
 has, or an id. REF is what outline/blocks print (#3~k7f2: position and
 fingerprint), a position (#2.1) or a heading's text. New things go to the
@@ -123,7 +123,7 @@ with its own document: that document's file), or the folder. --relative: its pat
 Copy path and Copy relative path copy, and every command takes either back as DOC.
 
   delu path Weekly
-  delu read '/Users/me/Documents/Delu Notes/Work/Weekly.xml'"),
+  delu read '/Users/me/Documents/Notes/Work/Weekly.xml'"),
     (&["check"], "delu check
 
 The whole library: files that do not parse, mentions of documents that are
@@ -367,7 +367,7 @@ notes that come with this version, as a new folder at the top of a top-level fol
 --in picks the top-level folder (default: the one Delupad first put the notes in,
 else the first).
 
-  delu guide import --in \"Delu Notes\""),
+  delu guide import --in \"Notes\""),
 ];
 
 pub fn of(cmd: Option<&str>) -> R<String> {

@@ -1217,7 +1217,7 @@ impl Workspace {
                     .text_size(px(14.))
                     .text_color(c(Token::Ink))
                     .child(if lib_name.is_empty() {
-                        "Delu Notes".to_string()
+                        "Notes".to_string()
                     } else {
                         lib_name.clone()
                     }),
@@ -1554,7 +1554,7 @@ impl Workspace {
         let path = {
             let _ = &lib_path;
             if lib_name.is_empty() {
-                "Delu Notes".to_string()
+                "Notes".to_string()
             } else {
                 lib_name.clone()
             }
@@ -2014,7 +2014,7 @@ impl Workspace {
             let front = self.store.active_top();
             for (key, name, _, _) in self.store.shown_tops() {
                 let label = if name.is_empty() {
-                    "Delu Notes".to_owned()
+                    "Notes".to_owned()
                 } else {
                     name
                 };

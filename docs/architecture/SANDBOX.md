@@ -23,7 +23,7 @@ The logic and its tests are in `crates/delu-doc/src/folder_access.rs` with the O
 
 ## Paths in the container
 
-A sandboxed app's `$HOME` is `~/Library/Containers/app.delu.pad/Data`. `dirs` follows `$HOME`, so these move there with no code change: `folders.json` and the app's settings (`Library/Application Support/delu-pad`), the logs (`Library/Logs/delu-pad`, `logging.rs`) and the default library `Documents/Delu Notes`. The `.delu/` folder inside a library is in the library itself and moves with it. `DELU_HOME`, `DELU_FOLDERS` and `DELU_LOG_DIR` still work for a build run unsandboxed (tests, perf probes, `cargo run`): the sandbox applies only to a package signed with the entitlements. `platforms/macos/self-test-macos.sh` therefore re-signs its copy without them.
+A sandboxed app's `$HOME` is `~/Library/Containers/app.delu.pad/Data`. `dirs` follows `$HOME`, so these move there with no code change: `folders.json` and the app's settings (`Library/Application Support/delu-pad`), the logs (`Library/Logs/delu-pad`, `logging.rs`) and the default library `Documents/Notes`. The `.delu/` folder inside a library is in the library itself and moves with it. `DELU_HOME`, `DELU_FOLDERS` and `DELU_LOG_DIR` still work for a build run unsandboxed (tests, perf probes, `cargo run`): the sandbox applies only to a package signed with the entitlements. `platforms/macos/self-test-macos.sh` therefore re-signs its copy without them.
 
 The keychain (`keyring-core`, the file keychain) is per app and works in the sandbox; keys saved by an unsandboxed build are not shared with it.
 
@@ -31,7 +31,7 @@ The keychain (`keyring-core`, the file keychain) is per app and works in the san
 
 The sandboxed app cannot see the old `~/Library/Application Support/delu-pad` or the folders listed in it. Two parts:
 
-1. **The app's own data comes across.** `platforms/macos/container-migration.plist` (copied by `release.sh` to `Contents/Resources/container-migration.plist`; Apple's name and format, an array of paths with `${ApplicationSupport}` variables) lists `${ApplicationSupport}/delu-pad`. On the first sandboxed launch the system **moves** that folder (`folders.json`, settings, downloaded models) into the container. Facts about Apple's mechanism: it moves, there is no copy option; it runs only when the container is first created, so a Mac that already ran a sandboxed build is not migrated; and it can fail when the home folders live in iCloud Drive. The user's notes are deliberately not on the list: `~/Documents/Delu Notes` and every folder they added stay where they are, untouched.
+1. **The app's own data comes across.** `platforms/macos/container-migration.plist` (copied by `release.sh` to `Contents/Resources/container-migration.plist`; Apple's name and format, an array of paths with `${ApplicationSupport}` variables) lists `${ApplicationSupport}/delu-pad`. On the first sandboxed launch the system **moves** that folder (`folders.json`, settings, downloaded models) into the container. Facts about Apple's mechanism: it moves, there is no copy option; it runs only when the container is first created, so a Mac that already ran a sandboxed build is not migrated; and it can fail when the home folders live in iCloud Drive. The user's notes are deliberately not on the list: `~/Documents/Notes` and every folder they added stay where they are, untouched.
 2. **Each listed folder is chosen once.** The migrated `folders.json` has paths and no bookmarks, and the sandbox cannot read them. `folder_access::restore` sees a sandboxed process, an entry with no bookmark and a path outside the container, and returns `FirstGrant`: the folder is listed in the sidebar with the line "Delupad now runs in a macOS sandbox: choose this folder once to let it in", not opened, and one toast names them all and says nothing was moved or changed. Add Folder on the same folder makes its bookmark and opens it (`TopFolders::regrant`, as for a lost bookmark). `TopFolder.first_grant` tells the copy apart. The sandbox is detected from `APP_SANDBOX_CONTAINER_ID`, which the system sets in every sandboxed process (`macos_access.rs`); other builds and tests never ask. The tests use temporary folders and fake access only (`folder_access.rs`, `top_folders.rs`).
 
 ## Features and the sandbox
@@ -49,7 +49,7 @@ The sandboxed app cannot see the old `~/Library/Application Support/delu-pad` or
 ## Owner steps (a signed sandboxed build is needed; the app was not launched here)
 
 1. `SIGNING_IDENTITY=- scripts/release.sh` (or with the Developer ID), then `codesign -d --entitlements - "dist-release.*/Delupad.app"`: the list above shows.
-2. Run the .app from Finder. First launch: the default library appears under `~/Library/Containers/app.delu.pad/Data/Documents/Delu Notes`; logs under `.../Data/Library/Logs/delu-pad`.
+2. Run the .app from Finder. First launch: the default library appears under `~/Library/Containers/app.delu.pad/Data/Documents/Notes`; logs under `.../Data/Library/Logs/delu-pad`.
 3. Add Folder on a folder in Documents, quit (⌘Q), start again: it is listed and opens with no panel. `folders.json` in the container has its `bookmark`.
 4. Rename the folder in Finder, start again: it follows (the path in `folders.json` changes).
 5. Delete and recreate the folder, start again: a toast asks for it; Add Folder on it opens it.
