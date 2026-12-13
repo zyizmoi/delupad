@@ -396,15 +396,9 @@ impl Workspace {
 
     pub(crate) fn dsync_group(&self, cx: &mut Context<Self>) -> AnyElement {
         if super::gate::sync_off() {
-            return crate::settings::group(
-                "group-delu-sync",
-                Some("Delu Sync"),
-                vec![super::ui::coming_soon_row(
-                    "Delu Sync",
-                    "Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.",
-                )],
-            )
-            .into_any_element();
+            // Gated callers draw this row inside the one Sync group; returning the bare
+            // row here keeps any other caller from ever building a live control.
+            return super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_OFF_DESC);
         }
         let p = prefs::get();
         let root = self.sync_library_root();
