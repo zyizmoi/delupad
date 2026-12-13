@@ -210,15 +210,22 @@ fn launch_open_document_tree<'local>(
         &[JValue::Int(0x1 | 0x2 | 0x40 | 0x80)],
     )
     .context("Intent.addFlags")?;
-    // delu: start at the primary volume's root directory, in document form
-    // (picker_initial.rs). Without an initial URI the picker falls back to
-    // the device root, which on Android 16 lists no folders and refuses the
-    // root itself, so no folder can be picked.
+    // delu: start at the primary volume (picker_initial.rs), the intent
+    // StorageVolume.createOpenDocumentTreeIntent builds. Without an
+    // initial URI the picker falls back to the device root, which on
+    // Android 16 lists no folders and refuses the root itself, so no
+    // folder can be picked.
     put_extra_uri(
         env,
         &intent,
         super::picker_initial::EXTRA_INITIAL_URI,
         super::picker_initial::tree_picker_initial_uri(),
+    )?;
+    put_extra_bool(
+        env,
+        &intent,
+        super::picker_initial::EXTRA_SHOW_ADVANCED,
+        true,
     )?;
     start_activity_for_result(env, activity, &intent, request_code)
 }
