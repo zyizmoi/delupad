@@ -194,7 +194,7 @@ same minor line:
 | Channel | Who | Key inside | Distribution | Example |
 | --- | --- | --- | --- | --- |
 | `alpha` (default) | the owner, on their own devices (Mac, Pixel, Surface) | embedded | **Local only**: built here, delivered over the tailnet, never uploaded or hosted anywhere, never in a feed | `0.2.0-alpha.1`, `0.2.0-alpha.2`, ... |
-| `beta` | closed-beta testers | none, ever | the only hosted channel, through the release feed once it exists | `0.2.0-beta.1`, `0.2.0-beta.2`, ... |
+| `beta` | closed-beta testers | none, ever | the only hosted channel: macOS builds at beta.example.com with the one-line installer in [docs/beta/hosting.md](../beta/hosting.md), Linux builds sent by the beta runner | `0.2.0-beta.1`, `0.2.0-beta.2`, ... |
 
 The counters do not reset each other: after `v0.2.0-alpha.1` the next alpha is `alpha.2` and
 the next beta is still `beta.1`, on the same `0.2.0` line. [Semantic Versioning
@@ -241,9 +241,9 @@ commits since the last tag. It then, in order:
 
 It never pushes, publishes, uploads or deploys. That is the whole distribution rule for
 alpha: local tag, local build, tailnet delivery, nothing hosted. A beta is likewise only
-tagged locally here; hosting it in the release feed is the feed's own separate step
-([release-feed.md](../spec/specs/release-feed.md)), and an alpha artefact must never be
-attached to a feed, a release or a host. If the script fails partway the changes stay
+tagged locally here. Uploading a beta to the host is a separate step through
+`scripts/beta-upload.sh` (see [docs/beta/hosting.md](../beta/hosting.md)), and an alpha
+artefact must never be attached to a feed, a release or a host. If the script fails partway the changes stay
 uncommitted for inspection (`git status`); the preflight refuses to run again until the tree
 is clean.
 
