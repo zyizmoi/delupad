@@ -154,7 +154,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Quality and cost together: `cargo run -p delu-evals` (mock, deterministic, diffs are real changes) and `--client live --provider <id> --model <name>` with `--max-usd`. Cost is priced by `delu-ai`'s `cost.rs`; a model with no price is refused. `--compare evals/results/baseline-mock.json` exits 1 on regression and runs in CI. Live runs are manual.
+- Quality and cost together: `cargo run -p delu-evals -- --client mock` (deterministic, diffs are real changes) and `--client live --provider <id> --model <name>` with `--max-usd`. Cost is priced by `delu-ai`'s `cost.rs`; a model with no price is refused. `--compare evals/results/baseline-mock.json` exits 1 on regression and runs in CI. Live runs are manual.
 - Per-run usage: input, output, cache read, cache write, reasoning tokens, TTL, ms and cost, stored locally, never sent anywhere (`research-tokens-evals.md` A3.12). The hit-rate figure comes from this record. The app does not write the record yet; until it does, `delu-evals --usage-out runs.jsonl` writes one line per call with the same fields (add `--replay DIR` to read cassettes, `--price-as MODEL` to price the mock), and `scripts/token-report.py` reports cache hit rate, tokens per run and cost per run with median and p95. Recorded cassettes are committed in `evals/cassettes` (`jev-gate-v2`, `opencode-go-deepseek-v4.1-flash-low`, `opencode-go-hy4-flash-high`; `crates/delu-evals/tests/cassettes.rs` checks they hold no key or header). Record more with `--client live --record DIR` when the owner runs a live eval, then commit them and refresh the baseline with `--write-baseline`.
 - Debug call: `__delu.ai(provider, baseUrl, key)` in the web build makes one call and returns the reply and usage.
 
@@ -242,7 +242,7 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 3. The AI's own words (a margin note, a question, the one-line reason on a proposed relation) are shown in the app and kept in `.delu/`. Nothing inserts them into a note.
 4. The one write that follows an AI prompt is a user action: confirming a relation writes a frontmatter key made of the relation type and a wikilink (BRIEF §4.5). The writing function takes no string from the model, and the user can undo it.
    A second such write: taking a title that Delu proposed for a new note made from a voice note (voice-capture §7.5). The title is checked to be made of the user's own words, becomes only the new file's name, is written only by the user's tap, and can be undone. No model string reaches the text of any note.
-5. Providers are bring-your-own-key. No Delu account is needed for any feature. Keys live in the OS keychain, never in files or environment variables in this repo. Until live AI ships, replies come from `MockLlm`.
+5. Providers are bring-your-own-key. No Delu account is needed for any feature. Keys live in the OS keychain, never in files or environment variables in this repo. With no provider connected, Delu makes no reads; the offline stand-in client exists only in tests and CI.
 6. This article is not on the efficiency trade-off table. Saving tokens or latency never justifies a path from model output to note text.
 
 ---

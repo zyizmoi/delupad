@@ -1116,6 +1116,14 @@ fn key_up_enter(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn static_model_line_is_full_height(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    // A one-model provider: its model line is the static face this test measures (the default
+    // no-provider state has no model line at all).
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Google,
+            cx,
+        );
+    });
     for (w, h, min_h) in [(1440., 1500., 34.), (390., 2100., 48.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
@@ -1190,6 +1198,14 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
 #[gpui::test]
 fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    // A one-model provider, so the static model line the bounds check names exists (the default
+    // no-provider state has no model line at all).
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Google,
+            cx,
+        );
+    });
     for (w, h) in [(1280., 1500.), (390., 2100.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
@@ -1235,7 +1251,7 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
     let reset = |w: &mut Workspace, cx: &mut gpui::Context<Workspace>| {
         w.set_pref(
             |p| {
-                p.reader.provider = Provider::Mock;
+                p.reader.provider = Provider::NotConnected;
                 p.reader.model.clear();
                 p.reader.cadence = Cadence::Paragraph;
             },
@@ -1249,7 +1265,7 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 1200.));
     let picked = || crate::settings::prefs().reader.provider;
-    assert_eq!(picked(), Provider::Mock, "no row chosen yet");
+    assert_eq!(picked(), Provider::NotConnected, "no row chosen yet");
     // Tab through the stops; whenever focus is on the Connect list, Down + Enter
     // picks the row below the stop. Other stops (cadence) ignore the provider, so
     // the loop walks on until OpenAI is picked. No click is used.

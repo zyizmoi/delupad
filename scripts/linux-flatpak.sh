@@ -7,7 +7,7 @@
 # (which carries the key by design, like every personal artefact) reaches
 # the packaging container on this host. Never run the personal bundle in a
 # VM guest: the guest would hold the key. VM behaviour tests use --test-arm64
-# (a non-personal aarch64 test bundle, mock provider) instead.
+# (a non-personal aarch64 test bundle, no provider connected) instead.
 #
 #   scripts/linux-flatpak.sh                 personal x86_64 bundle to target/dist/linux
 #   scripts/linux-flatpak.sh --release [--arch x86_64|aarch64]

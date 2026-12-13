@@ -53,13 +53,13 @@ fn reader_path(e: &crate::store::Entry) -> String {
 /// as Markdown and matches every block again, which on a long note costs far more than a frame; the
 /// reader itself only acts after a pause (its idle timers), so nothing waits on this.
 const SYNC_PAUSE: Duration = Duration::from_millis(350);
-/// A pretend model latency, so "reading\u{2026}" is visible with the mock.
-const MOCK_LATENCY: Duration = Duration::from_millis(900);
-/// A pretend pace between the mock's streamed pieces.
-const MOCK_STEP: Duration = Duration::from_millis(250);
-/// All the pretend pacing of one mock run. A long note streams dozens of pieces, and a flat step per
-/// piece once held "Reading the whole note…" for 50 s; the mock answers within this, whatever the size.
-const MOCK_PACE_BUDGET: Duration = Duration::from_millis(1_500);
+/// A pretend model latency, so "reading\u{2026}" is visible with a test double.
+const TEST_LATENCY: Duration = Duration::from_millis(900);
+/// A pretend pace between a test double's streamed pieces.
+const TEST_STEP: Duration = Duration::from_millis(250);
+/// All the pretend pacing of one test-double run. A long note streams dozens of pieces, and a flat step per
+/// piece once held "Reading the whole note…" for 50 s; the double answers within this, whatever the size.
+const TEST_PACE_BUDGET: Duration = Duration::from_millis(1_500);
 
 /// Which check a resume marker is for: its library folder and the note's own id. A path will not
 /// do: the same name exists in two folders, a rename changes it, and another note can take it.
@@ -209,9 +209,9 @@ fn resume_on_open() -> bool {
     cfg!(any(target_os = "android", test))
 }
 
-/// The pause before the mock's next piece, given what was already spent on this run.
-fn mock_pause(spent: Duration) -> Duration {
-    MOCK_STEP.min(MOCK_PACE_BUDGET.saturating_sub(spent))
+/// The pause before a test double's next piece, given what was already spent on this run.
+fn test_pause(spent: Duration) -> Duration {
+    TEST_STEP.min(TEST_PACE_BUDGET.saturating_sub(spent))
 }
 
 /// Elapsed milliseconds on the executor clock, truncated the same way for both logged durations.
@@ -881,7 +881,7 @@ impl Workspace {
             crate::delu_graph::LlmHandle {
                 client: built.client.clone(),
                 model: built.model.clone(),
-                mock: built.mock,
+                test_double: built.test_double,
                 refusal: built.refusal.clone(),
                 disclosure_held: self.reader.consent_held,
                 builtin_key: choice.builtin_key,
@@ -890,7 +890,7 @@ impl Workspace {
         );
         self.reader.llm = Some((built.client.clone(), built.model.clone()));
         self.reader.refusal = built.refusal;
-        self.reader.mock = built.mock;
+        self.reader.test_double = built.test_double;
         self.reader.choice = Some(choice);
     }
 
@@ -1481,6 +1481,30 @@ impl Workspace {
         }
     }
 
+    /// The chosen provider cannot run (no provider connected, no key, not signed in): Delu was
+    /// asked and could not. The status words can be folded away on a narrow bar, so the refusal
+    /// also comes as a toast whose button opens Settings at the key field (the key is typed
+    /// there, never read here). Check me and Argue back both say it this way.
+    fn reader_refusal(&mut self, why: &str, cx: &mut Context<Self>) {
+        let wants_key = why.contains("key");
+        let ws = cx.entity().downgrade();
+        let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why.to_owned())
+            .worried()
+            .action(
+                if wants_key {
+                    "Add key"
+                } else {
+                    "Open Settings"
+                },
+                move |window, cx| {
+                    let _ = ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
+                },
+            );
+        self.reader_trouble(why.to_owned(), cx);
+        self.show_toast_with(toast, cx);
+        cx.notify();
+    }
+
     /// The same, with how many times this intent has already been resumed: a person's own press
     /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
     fn reader_check_from(&mut self, resumes: u8, kind: CheckKind, cx: &mut Context<Self>) {
@@ -1520,27 +1544,7 @@ impl Workspace {
             return;
         }
         if let Some(why) = self.reader.refusal.clone() {
-            // the chosen model cannot run (no key, not signed in): Delu was asked and could not
-            // The status words can be folded away on a narrow bar, so the refusal also comes as a toast
-            // whose button opens Settings at the key field (the key is typed there, never read here).
-            let wants_key = why.contains("key");
-            let ws = cx.entity().downgrade();
-            let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why.clone())
-                .worried()
-                .action(
-                    if wants_key {
-                        "Add key"
-                    } else {
-                        "Open Settings"
-                    },
-                    move |window, cx| {
-                        let _ =
-                            ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
-                    },
-                );
-            self.reader_trouble(why, cx);
-            self.show_toast_with(toast, cx);
-            cx.notify();
+            self.reader_refusal(&why, cx);
             return;
         }
         let (_, windows) = self.reader_scope_windows(cx, kind);
@@ -1653,7 +1657,7 @@ impl Workspace {
         };
         // The tier's model, not the session's: the spend table and the log price the model that ran.
         let model = run.request().model.model.clone();
-        let mock = self.reader.mock;
+        let test_double = self.reader.test_double;
         let open = self.note_is_open(&key);
         self.reader.runs.insert(
             key.clone(),
@@ -1678,9 +1682,9 @@ impl Workspace {
             };
             #[cfg(target_family = "wasm")]
             let result = run.call(&*client).await;
-            // A pretend latency, so "reading\u{2026}" is visible with the mock.
-            if mock {
-                cx.background_executor().timer(MOCK_LATENCY).await;
+            // A pretend latency, so "reading\u{2026}" is visible with a test double.
+            if test_double {
+                cx.background_executor().timer(TEST_LATENCY).await;
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
             let _ = this.update(cx, |w, cx| {
@@ -1710,7 +1714,7 @@ impl Workspace {
             return;
         };
         let model = run.request().model.model.clone();
-        let mock = self.reader.mock;
+        let test_double = self.reader.test_double;
         let key = self.reader_key_for(run.path().as_str());
         let started = cx.background_executor().now();
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
@@ -1759,9 +1763,9 @@ impl Workspace {
                     let (mut thought, mut wrote) = (false, false);
                     let mut spent = Duration::ZERO;
                     while let Some(ev) = rx.next().await {
-                        // A pretend pace, so the phases and cards are visible with the mock.
-                        if mock {
-                            let pause = mock_pause(spent);
+                        // A pretend pace, so the phases and cards are visible with a test double.
+                        if test_double {
+                            let pause = test_pause(spent);
                             if !pause.is_zero() {
                                 cx.background_executor().timer(pause).await;
                                 spent += pause;
@@ -1954,7 +1958,7 @@ impl Workspace {
         }
         // What the provider generated before the stop is billed, but the stream never said how
         // much: the cap is charged an estimate (A09-08).
-        if !self.reader.mock {
+        if !self.reader.test_double {
             let now = super::clock::now_ms();
             self.reader.spend.borrow_mut().record_stopped(now);
             let (day, micro, runs) = self.reader.spend.borrow().snapshot(now);
@@ -2014,7 +2018,7 @@ impl Workspace {
         let notes_before = self.reader.cards.len();
         self.reader_log_call(task, model, ms, first_card_ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
-        let spent = match (&result, self.reader.mock) {
+        let spent = match (&result, self.reader.test_double) {
             (Ok(r), false) => {
                 let now = super::clock::now_ms();
                 self.reader.spend.borrow_mut().record(now, model, &r.usage);
@@ -2277,7 +2281,7 @@ impl Workspace {
             return;
         }
         let sent = self.reader_reply(&id, &body, cx);
-        // Held for the consent sheet, or turned away by a full reader: keep the author's words.
+        // Held for the consent sheet, refused for lack of a provider, or turned away by a full reader: keep the author's words.
         if sent && !self.reader.consent_held {
             self.reader
                 .reply_field
@@ -2287,8 +2291,8 @@ impl Workspace {
 
     /// Argue back: the author's words and the model's answer join the thread. These are the
     /// author's own words, so the send starts even while the note is being read and while three
-    /// notes are; false only when it cannot start (no note open, no bridge, or the bridge refused
-    /// the words).
+    /// notes are; false only when it cannot start (no note open, no bridge, no provider can
+    /// answer, or the bridge refused the words).
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.reader.path.clone() else {
             return false;
@@ -2308,6 +2312,13 @@ impl Workspace {
             cx.notify();
             return true;
         }
+        if let Some(why) = self.reader.refusal.clone() {
+            // No provider can answer: say so now, as Check me does, and keep the author's
+            // words in the reply field (reader_reply returning false) instead of storing
+            // them against a send that can only fail later and silently.
+            self.reader_refusal(&why, cx);
+            return false;
+        }
         let Some(b) = self.reader.bridge.as_mut() else {
             return false;
         };
@@ -2321,7 +2332,7 @@ impl Workspace {
             }
         };
         let client = b.client();
-        let mock = self.reader.mock;
+        let test_double = self.reader.test_double;
         self.reader.begin_reply(&key, self.reader.top.clone());
         self.reader.set_line_at(&key, None);
         self.reader_refresh(cx);
@@ -2336,8 +2347,8 @@ impl Workspace {
             };
             #[cfg(target_family = "wasm")]
             let result = pending.call(&*client).await;
-            if mock {
-                cx.background_executor().timer(MOCK_LATENCY).await;
+            if test_double {
+                cx.background_executor().timer(TEST_LATENCY).await;
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
             let _ = this.update(cx, |w, cx| {
@@ -2362,7 +2373,7 @@ impl Workspace {
         let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = pending.request().model.model.clone();
         self.reader_log_call("argue_back", &model, ms, None, &result);
-        if let (Ok(r), false) = (&result, self.reader.mock) {
+        if let (Ok(r), false) = (&result, self.reader.test_double) {
             self.reader_spend(&model, &r.usage, cx);
         }
         let reply = self
@@ -2539,7 +2550,7 @@ impl Workspace {
                 }
                 _ => None,
             };
-            if !self.reader.mock && usage.input > 0 {
+            if !self.reader.test_double && usage.input > 0 {
                 self.reader_spend(model, &usage, cx);
             }
             super::decide::log_call(super::decide::Call {
@@ -3370,7 +3381,7 @@ impl Workspace {
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
             "detached": self.reader.detached.iter().map(|d| serde_json::json!({"id": d.id, "kind": format!("{:?}", d.kind), "quote": d.quote, "body": d.body})).collect::<Vec<_>>(),
             "editing": self.reader.editing,
-            "held": self.reader.held, "mock": self.reader.mock, "refusal": self.reader.refusal,
+            "held": self.reader.held, "test_double": self.reader.test_double, "refusal": self.reader.refusal,
             "provider": self.reader.choice.as_ref().map(|c| format!("{:?}", c.provider)),
             "spend": self.reader.spend.borrow().summary(super::clock::now_ms()),
         })
@@ -3493,18 +3504,18 @@ fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
 mod pace_tests {
     use super::*;
 
-    /// A mock run's pretend pacing is bounded, however many pieces the reply streams in.
+    /// A test-double run's pretend pacing is bounded, however many pieces the reply streams in.
     #[test]
-    fn the_mock_pace_is_bounded_whatever_the_reply_size() {
+    fn the_test_double_pace_is_bounded_whatever_the_reply_size() {
         for pieces in [1usize, 6, 70, 5_000] {
             let mut spent = Duration::ZERO;
             for _ in 0..pieces {
-                spent += mock_pause(spent);
+                spent += test_pause(spent);
             }
-            assert!(spent <= MOCK_PACE_BUDGET, "{pieces} pieces took {spent:?}");
+            assert!(spent <= TEST_PACE_BUDGET, "{pieces} pieces took {spent:?}");
         }
-        assert_eq!(mock_pause(Duration::ZERO), MOCK_STEP);
-        assert_eq!(mock_pause(MOCK_PACE_BUDGET), Duration::ZERO);
+        assert_eq!(test_pause(Duration::ZERO), TEST_STEP);
+        assert_eq!(test_pause(TEST_PACE_BUDGET), Duration::ZERO);
     }
 }
 

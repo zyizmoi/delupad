@@ -59,7 +59,7 @@ impl Workspace {
                 .price_for(model)
                 .map_or(0, |p| p.cost(&usage).0)
         });
-        if !self.reader.mock && usage.input > 0 {
+        if !self.reader.test_double && usage.input > 0 {
             self.reader_spend(model, &usage, cx);
         }
         crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call {
@@ -100,7 +100,7 @@ impl Workspace {
         };
         let how = if let Some(d) = self.reader.decider.as_ref() {
             How::Jev(egress, d.gate.url.clone(), d.key.clone())
-        } else if !self.reader.mock && self.reader.refusal.is_none() {
+        } else if !self.reader.test_double && self.reader.refusal.is_none() {
             How::Model(egress, session_model)
         } else {
             return;
@@ -245,7 +245,7 @@ impl Workspace {
                         id,
                         checked.map_err(TitleMiss::Rejected),
                         Usage::default(),
-                        "mock".to_owned(),
+                        "fixture".to_owned(),
                         0,
                         cx,
                     )
@@ -261,7 +261,7 @@ impl Workspace {
         if crate::delu_consent::live_held(cx) {
             return;
         }
-        if self.reader.mock || self.reader.refusal.is_some() {
+        if self.reader.test_double || self.reader.refusal.is_some() {
             return;
         }
         let (Some((client, base)), Some(id)) = (self.reader.llm.clone(), self.voice.record.clone())

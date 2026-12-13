@@ -362,7 +362,7 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
     );
     let (ws, cx) = open_with_text(cx, text);
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| w.reader_check_me(cx));

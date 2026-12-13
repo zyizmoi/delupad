@@ -208,6 +208,9 @@ objc = "0.2"
 [dev-dependencies]
 gpui = { path = "../../vendor/gpui/crates/gpui", features = ["test-support", "debug-selectors"] }
 delu-doc = { workspace = true, features = ["test-state-root"] }
+# Tests only: the offline stand-in client behind the test bridges. A dev-dependency, so no app
+# build (default, beta, release web, Android) enables it; `cargo xtask guard no-mock` proves it.
+delu-ai = { workspace = true, features = ["mock"] }
 
 # editor::text::tests drives the macOS text system directly.
 # A bare repository stands in for the remote in the sync tests.

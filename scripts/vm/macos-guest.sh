@@ -175,7 +175,7 @@ run_all() {
       || log "usage extract failed"
     [[ -f "$OUT/usage-totals.txt" ]] && cat "$OUT/usage-totals.txt"
     kill $fwd 2>/dev/null || true
-    seed_prefs "$WORK/home" mock
+    seed_prefs "$WORK/home" not_connected
   fi
 
   if [[ "$shots" == 1 ]]; then

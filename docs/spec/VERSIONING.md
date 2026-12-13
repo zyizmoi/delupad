@@ -314,7 +314,7 @@ Rules:
 
 **0.1.0: "Foundation".** The first tagged build. Not public. The writing app, annotations and sync exist and are measured, and the reader runs on the mock.
 
-In: the desktop app (macOS compiled) and the web build; opening a folder of Markdown with byte-faithful saves; wikilinks and backlinks; highlights and margin notes in sidecar logs that survive edits and re-anchor; folder sync with the three-way merge and conflict callouts; built-in git sync on desktop; Delu on `MockLlm` with its gates, budgets and caps; the evals harness and baseline in CI; the CONSTITUTION baseline in the notes.
+In: the desktop app (macOS compiled) and the web build; opening a folder of Markdown with byte-faithful saves; wikilinks and backlinks; highlights and margin notes in sidecar logs that survive edits and re-anchor; folder sync with the three-way merge and conflict callouts; built-in git sync on desktop; Delu on the connected provider with its gates, budgets and caps (with none connected it makes no reads); the evals harness and baseline in CI; the CONSTITUTION baseline in the notes.
 
 Out, and said so in the notes: live AI (deferred by the owner), the Android UI, the idea graph, the command palette and status bar still open in [spec-checklist.md](spec-checklist.md) (73 of 273 rows verified on 4 Dec 2026), Windows and Linux runs (deferred).
 

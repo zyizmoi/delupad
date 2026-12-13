@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs INSIDE the Fedora Tart guest (never on the host), driven by
 # scripts/vm-flatpak-test.sh over tart exec. Shares: /mnt/delu/dist holds
-# bundle.flatpak (the aarch64 test bundle, mock provider, no key) and this
+# bundle.flatpak (the aarch64 test bundle, no provider connected, no key) and this
 # script; /mnt/delu/out collects screenshots, logs and results.txt.
 #
 # Session: sway --headless only (the portal frontend and grim both work

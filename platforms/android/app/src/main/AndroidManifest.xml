@@ -3,7 +3,7 @@
 
     <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
 
-    <!-- The notes are local; the network is only for Delu once it leaves the mock. -->
+    <!-- The notes are local; the network is only for Delu once you connect a provider in it. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

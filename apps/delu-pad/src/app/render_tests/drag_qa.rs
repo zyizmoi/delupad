@@ -923,7 +923,7 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         "../../../../../platforms/web/delu-demo/Essays/A street is a room without a ceiling.md"
     );
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     motion::set_test_level(Some(motion::Level::Off));
     let cases = [

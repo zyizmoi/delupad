@@ -222,7 +222,9 @@ The **web** default (no `?lib=`) is this Demo library too: `platforms/web/build.
 ### Rust tests
 
 `apps/delu-pad/src/welcome.rs` covers the seed end to end in a temporary folder: 152 notes with every wikilink
-resolving, the six folders, both pictures, 18 margin-note sidecars (27 margin notes), 5 proposals and the pins; an
+resolving, the six folders, both pictures and the pins (the shipped bundle carries no annotation
+sidecars and no relations log: `demo_bundle.py` stages with `--no-delu`, so a fresh install shows
+no made-up Delu reads; the annotated staging above is what the dev demo commands serve); an
 existing library left byte-identical; a seeded Demo never seeded again; four launches at once leaving one library;
 and the Graph's density (it prints the numbers).
 

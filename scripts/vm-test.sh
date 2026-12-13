@@ -12,7 +12,7 @@
 # --live exercises live OpenCode Go through the host dev proxy (bound to the
 # NAT address only, key stays in the host keychain; guest forwarder in the
 # golden). Spend guard: 40 calls or ~$0.50 per run, then the guest stops
-# the app; the host audits the totals. Mocked AI is the default.
+# the app; the host audits the totals. With no provider seeded the app makes no AI calls; --live seeds the dev-proxy provider.
 #
 # Linux is Wayland-first: Hyprland headless (direct, then seatd, then nested
 # under headless sway), else sway --headless; Xvfb is explicit-only. Guest

@@ -9,7 +9,7 @@
 )]
 
 /// The library a web page opens with no `?lib=`: the show-off Demo, the same seed the
-/// desktop and Android first launches unpack. `?lib=delu` still opens the mockup library.
+/// desktop and Android first launches unpack. `?lib=delu` opens the mockup parity library in FAST (dev) builds only; shipped builds pack no parity library.
 pub(crate) const DEFAULT_WEB_LIBRARY: &str = "delu-demo";
 
 fn is_library_name(n: &str) -> bool {

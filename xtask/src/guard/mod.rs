@@ -5,6 +5,7 @@ mod dev_keys;
 mod english;
 mod hotpatch;
 mod network;
+mod no_mock;
 mod patches;
 mod perf_hud;
 mod screenshots;
@@ -23,6 +24,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("no-dev-keys") => dev_keys::run(rest),
         Some("no-hotpatch") => hotpatch::run(),
         Some("no-perf-hud") => perf_hud::run(),
+        Some("no-mock") => no_mock::run(),
         Some("patches") => patches::run(),
         Some("secrets") => secrets::run(rest),
         Some("version") => version::run(),
@@ -30,7 +32,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("screenshots") => screenshots::run(),
         Some("english") => english::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-hotpatch|no-perf-hud|patches|secrets [--staged] [files]|version|size|screenshots|english>"
+            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-hotpatch|no-perf-hud|no-mock|patches|secrets [--staged] [files]|version|size|screenshots|english>"
         ),
     }
 }

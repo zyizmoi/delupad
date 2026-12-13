@@ -1,11 +1,18 @@
 [package]
 name = "delu-ai"
-description = "Second reader: LLM client trait, mock provider, critique engine, prompts"
+description = "Second reader: LLM client trait, critique engine, prompts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[features]
+default = []
+# The offline stand-in client (`MockLlm`): tests and CI only. No app build enables it; crates
+# turn it on through a dev-dependency, and `cargo xtask guard no-mock` proves the shipped app
+# feature graphs (default, beta, release web) stay free of it.
+mock = []
 
 [dependencies]
 delu-ports = { path = "../delu-ports" }
@@ -16,6 +23,7 @@ futures.workspace = true
 similar.workspace = true
 
 [dev-dependencies]
+delu-ai = { path = ".", features = ["mock"] }
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }
 

@@ -1487,7 +1487,7 @@ fn ai_step_skip_advances_without_connecting(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 5);
     assert_eq!(
         crate::settings::prefs().reader.provider,
-        crate::delu_settings::Provider::Mock,
+        crate::delu_settings::Provider::NotConnected,
         "Skip connects nothing"
     );
     assert!(!seen(), "seen is still false until a finish control");

@@ -20,6 +20,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 delu-ports = { path = "../delu-ports", features = ["testing"] }
+delu-ai = { path = "../delu-ai", features = ["mock"] }
 futures = { workspace = true, features = ["executor"] }
 
 [lints]

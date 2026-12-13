@@ -76,7 +76,7 @@ steps:
     depends: merge-budgets
     run: |
       out="$PWD/perf-results/$DAG_RUN_ID"; mkdir -p "$out"
-      cargo run -q -p delu-evals -- --usage-out "$out/token-runs.jsonl" --price-as claude-haiku-5-5 --out "$out/evals.json"
+      cargo run -q -p delu-evals -- --client mock --usage-out "$out/token-runs.jsonl" --price-as claude-haiku-5-5 --out "$out/evals.json"
       python3 scripts/token-report.py "$out/token-runs.jsonl" --baseline evals/results/token-baseline.json --out "$out/tokens.json"
 
   - name: web-typing

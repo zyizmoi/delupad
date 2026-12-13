@@ -128,7 +128,7 @@ These apply to every crate under `crates/`.
 
 - No API keys, tokens, passwords or other secrets in code, tests, fixtures or commits. Add no environment variables for keys. BYOK keys live in the OS keychain at runtime.
 - Do not commit `.env` files, credential files or `.claude/settings.local.json`.
-- Tests use the mock AI (`MockLlm` in `delu-ai`), never a live provider.
+- Tests use the mock AI (`MockLlm` in `delu-ai`, behind its test-only `mock` feature), never a live provider. The app itself has no mock: with no provider connected it makes no reads and shows the connect state.
 
 ## Parity
 

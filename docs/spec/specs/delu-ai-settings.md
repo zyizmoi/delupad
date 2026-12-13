@@ -57,11 +57,11 @@ and the one a first-time user expects).
 | OpenAI | The user's own API key, pasted or typed | OpenAI (`api.openai.com`), API terms: no training, abuse logs up to 30 days by default | Everywhere |
 | OpenCode | The user's own Console API key (`oc_sk_…`), pasted or typed; Delupad reads the key's model list. In internal alpha builds it arrives connected with the build's own key instead (§4.3) | OpenCode (`opencode.ai`), then the model maker's terms per model | Everywhere the web build can call it (CORS checked in the dev slice, §4.3); the built-in form only in internal alpha builds |
 
-Nothing is connected by default. With no row chosen, the reader runs
-the mock on this device and sends nothing, exactly as today
-(`Provider::Mock` stays the stored default; it simply stops being a
-row in the list — "no row selected" is its screen shape). Picking a
-row or connecting never sends a draft: the consent sheet still gates
+Nothing is connected by default. With no row chosen, Delu makes no
+reads and sends nothing (`Provider::NotConnected` is the stored
+default; it simply stops being a row in the list — "no row
+selected" is its screen shape).
+Picking a row or connecting never sends a draft: the consent sheet still gates
 the first send, once ever, as today (§6). The Getting started AI
 step reuses these same three choices and the same controls.
 
@@ -81,7 +81,7 @@ tier 1 to what connecting needs and renames the disclosure.
 |---|---|---|
 | Section name "Delu" (sidebar row, crumb, phone list, page heading) | "Delu AI" in all four places (§7) | Owner decision 1; "Delu" alone does not say it is the AI connection |
 | Lead line "Reads your draft, writes only in the margin, never in your text." | "Delupad asks questions about your writing. It never writes for you." (67 chars; the owner stretched the `DESIGN.md` §7 64-character intro limit for this line, 13 Dec 2026) | Says the one promise a first-time user needs before any provider name |
-| Provider list: 11 rows (Sample notes, Anthropic, OpenAI, ChatGPT subscription, Google, OpenRouter, OpenCode Go, Vercel AI Gateway, Ollama, LM Studio, Local fake server) plus five "via dev proxy" rows in dev-proxy builds | Connect list: ChatGPT, OpenAI, OpenCode (one row; in alpha builds it shows connected with the built-in key). Sample notes row deleted (no selection = Sample notes). Dev rows unchanged, still dev-gated (§5) | Owner decision 2; a first-time user chooses between three things they may already pay for |
+| Provider list: 11 rows (Anthropic, OpenAI, ChatGPT subscription, Google, OpenRouter, OpenCode Go, OpenCode, Vercel AI Gateway, Ollama, LM Studio) plus five "via dev proxy" rows in dev-proxy builds | Connect list: ChatGPT, OpenAI, OpenCode (one row; in alpha builds it shows connected with the built-in key). No selection means no provider connected (Delu makes no reads). Dev rows unchanged, still dev-gated (§5) | Owner decision 2; a first-time user chooses between three things they may already pay for |
 | Row state copy (`provider_tile_copy`: "No key yet", "Saved, not tested", model name, "Sign in") | New per-state copy per provider (§4 tables); the fixed-vocabulary rules survive (facts, never moods; a sign-in never reads "No key yet") | ChatGPT rows must read as sign-in and plan states, not key states |
 | Key field for API-key providers: masked saved key, Paste button, Test key, Remove with confirm, built-in label instead of a field | Stays for OpenAI and OpenCode, same shape (OpenCode's placeholder shows the `oc_sk_` shape). In alpha builds OpenCode keeps the built-in label and never shows a field (§4.3) | Connecting is the screen's one job; OpenAI and OpenCode differ in label, host, model list and privacy note |
 | OpenCode Go terms box ("I have read the terms" gate before pasting) | Split by form (§4.3): user-key OpenCode carries a "Decision calls only" tag on Go-plan models instead of a gate; the alpha built-in form keeps the terms box before first use | Go chat for note critique is still unclear-permitted for reads; the built-in alpha key is the owner's own |
@@ -372,12 +372,12 @@ sheet and the reader keep working for a saved hidden provider.
 | Vercel AI Gateway (reseller class) | `Provider::VercelAiGateway` | Same; web support is still Unknown, so it stays off web either way |
 | Ollama | `Provider::Ollama`, local-server rows, address copy | Same; its row needs the server-running state copy it has today |
 | LM Studio | `Provider::LmStudio` | Same |
-| Sample notes | `Provider::Mock` remains the stored default and the no-selection state | No row to restore; no-selection is its shape |
+| No provider | `Provider::NotConnected` is the stored default and the no-selection state | No row to restore; no-selection is its shape |
 | OpenAI-compatible custom endpoints | No app row exists today (`ProviderKind::OpenAiCompatible` is kind-only in `delu-ai`) | A future row would be new work, like OpenCode (§4.3), not an unhide |
 
-Not in this table: the dev-only rows (Local fake server and the
-five "via dev proxy" entries). They are already gated by
-`dev_options` and the `dev-proxy` feature; this spec does not
+Not in this table: the dev-only rows (the five "via dev proxy"
+entries). They are already gated by `dev_options` and the
+`dev-proxy` feature; this spec does not
 change their gates, and bringing a user-facing row back must not
 mention them.
 
