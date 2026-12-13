@@ -111,9 +111,9 @@ pub use question::{QuestionConfig, add_same_question_edges, question_pair};
 #[cfg(feature = "relate")]
 pub use relate_engine::{MAX_CYPHER_HOPS, RelateEngine, check_hops};
 pub use similar::{
-    Centring, EmbeddedBlock, EmbeddedNote, HubStats, PassagePair, Progress, RankMode,
+    Centring, EmbeddedBlock, EmbeddedIdea, EmbeddedNote, HubStats, PassagePair, Progress, RankMode,
     SimilarConfig, SimilarPair, SimilarPassage, SimilarUpdate, SimilarityBuilder, SimilarityIndex,
-    embed_notes, passage_evidence,
+    add_idea_similar_edges, embed_notes, passage_evidence,
 };
 pub use store::{
     Actor, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,

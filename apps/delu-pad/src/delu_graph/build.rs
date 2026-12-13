@@ -18,8 +18,8 @@ use delu_graph::{
     AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, IdeaRef,
     NodeId, NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
     Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status, StemResolver, TextIndex,
-    add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, idea_ref,
-    ingest_with_previous, u32_range,
+    add_idea_similar_edges, add_same_question_edges, add_tensions, content_hash, detect_areas,
+    embed_notes, idea_ref, ingest_with_previous, u32_range,
 };
 
 use super::library::read_note;
@@ -591,6 +591,15 @@ impl BuildJob {
                     by_node.get(&b).copied().unwrap_or(0),
                 )
             });
+            let root = self.spec.root.clone();
+            add_idea_similar_edges(
+                &mut self.data,
+                &self.embedded,
+                &index,
+                &self.spec.cfg.similar,
+                &|k| read_note(&root, k.as_str()),
+                now,
+            );
             self.index = Some(index);
         }
         self.decisions.apply(&mut self.data);
@@ -927,6 +936,19 @@ impl UpdateJob {
                 || (replace_similar && e.ty == EdgeType::SimilarTo && e.origin == Origin::Computed))
         });
         let mut again = sources;
+        // Authored idea edges of edited notes go too: their idea ids may have changed
+        // with the edit, and the re-ingest below remakes them (a full build has no stale
+        // copies). Surplus tombstone slots are included, so nothing points at them.
+        let edited_ideas: HashSet<NodeId> = edited
+            .iter()
+            .flat_map(|n| parts.data.ideas_of(*n).map(|(id, _)| id))
+            .collect();
+        if !edited_ideas.is_empty() {
+            parts.data.retain_edges(|e| {
+                !(e.origin == Origin::Authored
+                    && (edited_ideas.contains(&e.from) || edited_ideas.contains(&e.to)))
+            });
+        }
         again.extend(counterparts.iter().filter_map(|k| {
             read_note(&spec.root, k.as_str()).map(|t| NoteSource::new(k.clone(), t))
         }));
@@ -970,6 +992,40 @@ impl UpdateJob {
                     by_node.get(&b).copied().unwrap_or(0),
                 )
             });
+            // Refresh idea-level similar edges for the edited notes: drop the stale
+            // ones touching their (replaced) ideas, then recompute gated pairs.
+            let stale: HashSet<NodeId> = edited
+                .iter()
+                .flat_map(|n| parts.data.ideas_of(*n).map(|(id, _)| id))
+                .collect();
+            parts.data.retain_edges(|e| {
+                !(e.ty == EdgeType::SimilarTo
+                    && e.origin == Origin::Computed
+                    && (stale.contains(&e.from) || stale.contains(&e.to)))
+            });
+            let mut emb_slice: Vec<EmbeddedNote> = Vec::new();
+            for v in &vectors {
+                emb_slice.push(v.clone());
+            }
+            for n in &edited {
+                for (nb, _) in index.neighbours(*n) {
+                    if let Some(note) = parts.data.note(nb)
+                        && let Some(e) = embedded.get(&note.key)
+                        && !emb_slice.iter().any(|x| x.key == e.key)
+                    {
+                        emb_slice.push(e.clone());
+                    }
+                }
+            }
+            let root = spec.root.clone();
+            add_idea_similar_edges(
+                &mut parts.data,
+                &emb_slice,
+                index,
+                &spec.cfg.similar,
+                &|k| read_note(&root, k.as_str()),
+                spec.now,
+            );
             for (id, at) in old_at {
                 if let Some(e) = parts.data.edge_mut(&id) {
                     e.at = at;
@@ -1142,14 +1198,19 @@ pub(crate) mod tests {
         assert_eq!(done.embedded.len(), 40);
         assert!(done.vectors_changed);
         let sim = done.engine.similarity().map(|s| s.pairs().len());
-        let sim_edges = done
-            .engine
-            .data()
+        let d = done.engine.data();
+        let sim_edges = d
             .edges()
             .iter()
-            .filter(|e| e.ty == EdgeType::SimilarTo)
+            .filter(|e| {
+                e.ty == EdgeType::SimilarTo && d.note(e.from).is_some() && d.note(e.to).is_some()
+            })
             .count();
-        assert_eq!(sim, Some(sim_edges), "the similar edges are the index's");
+        assert_eq!(
+            sim,
+            Some(sim_edges),
+            "the note similar edges are the index's"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

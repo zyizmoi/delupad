@@ -6,11 +6,10 @@
 //! close to everything), and an edge is kept only when the two notes are in each other's nearest
 //! neighbours, the corrected score is positive, the raw cosine is high enough, and neither note
 //! already has its maximum number of similar edges.
-
 use crate::vectors::{Int8Matrix, as_cached, dot_f32, quantise, quantise_into, unit};
 use crate::{
-    Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, ParsedNote, Similarity,
-    Weight,
+    Edge, EdgeId, EdgeType, Evidence, GraphData, IdeaId, NodeId, NoteKey, Origin, ParsedNote,
+    Similarity, Weight,
 };
 use delu_annot::Anchor;
 use delu_embed::Embedder;
@@ -76,6 +75,19 @@ pub struct EmbeddedBlock {
     pub scale: f32,
 }
 
+/// One idea of a note as a vector: the idea-level row beside the block rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbeddedIdea {
+    /// Hash of the idea's normalised plain text.
+    pub hash: u64,
+    /// Byte range of the idea in the note text.
+    pub bytes: Range<usize>,
+    /// Quantised unit vector.
+    pub row: Vec<i8>,
+    /// Scale of the quantised vector.
+    pub scale: f32,
+}
+
 /// A note's vectors.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddedNote {
@@ -87,6 +99,8 @@ pub struct EmbeddedNote {
     pub vector: Vec<f32>,
     /// The blocks.
     pub blocks: Vec<EmbeddedBlock>,
+    /// The ideas.
+    pub ideas: Vec<EmbeddedIdea>,
 }
 
 /// Embeds the prose blocks of every note. A note whose text hash matches one in `reuse` is not
@@ -137,9 +151,37 @@ pub fn embed_notes(
                     scale,
                 });
             }
-            // As the cache will give it back (int8 and a scale), so a first read and a read from the cache agree.
-            let vector = if unit(&mut sum) {
-                as_cached(&sum)
+            let mut idea_sum = vec![0.0_f32; dim];
+            let mut ideas = Vec::new();
+            for draft in &p.ideas {
+                if draft.text.trim().is_empty() {
+                    continue;
+                }
+                let mut v = embedder.embed(&draft.text);
+                if v.len() != dim || !unit(&mut v) {
+                    continue;
+                }
+                for (s, x) in idea_sum.iter_mut().zip(&v) {
+                    *s += x;
+                }
+                let (row, scale) = quantise(&v);
+                ideas.push(EmbeddedIdea {
+                    hash: draft.hash,
+                    bytes: draft.bytes.clone(),
+                    row,
+                    scale,
+                });
+            }
+            // The note vector is the mean of its idea vectors when it has ideas (spec 4.5),
+            // else of its block vectors. As the cache will give it back (int8 and a scale),
+            // so a first read and a read from the cache agree.
+            let picked = if ideas.is_empty() {
+                &mut sum
+            } else {
+                &mut idea_sum
+            };
+            let vector = if unit(picked) {
+                as_cached(picked)
             } else {
                 Vec::new()
             };
@@ -148,9 +190,261 @@ pub fn embed_notes(
                 hash: p.hash,
                 vector,
                 blocks,
+                ideas,
             }
         })
         .collect()
+}
+
+/// One idea row prepared for pairwise comparison.
+struct IdeaRow {
+    note: usize,
+    inode: NodeId,
+    id: IdeaId,
+    hash: u64,
+    vec: Vec<f32>,
+    evidence: Evidence,
+}
+
+/// Adds idea-level `SimilarTo` edges (graph-idea-nodes 4.5), gated by the note-level
+/// neighbour lists in `index`: cross-note pairs are only compared between neighbour
+/// notes, within-note pairs among a note's own ideas. A pair needs mutual nearest
+/// neighbours by corrected score, a positive corrected score, raw cosine at least
+/// `cfg.min_cosine`, and a place in each idea's top three; comparisons per note pair
+/// are capped at 4,096 sampled evenly, as block pairs are. The best pair of each note
+/// pair is also stored as the evidence of the note-level edge when it has none (the
+/// rollup). Returns how many idea edges were added.
+pub fn add_idea_similar_edges(
+    data: &mut GraphData,
+    embedded: &[EmbeddedNote],
+    index: &SimilarityIndex,
+    cfg: &SimilarConfig,
+    text_of: &dyn Fn(&NoteKey) -> Option<String>,
+    now: i64,
+) -> usize {
+    use std::collections::{BTreeMap, BTreeSet};
+    let ignored = |key: &NoteKey| cfg.ignore_folders.iter().any(|f| key.path().is_within(f));
+    let mut rows: Vec<IdeaRow> = Vec::new();
+    let mut by_note: Vec<Vec<usize>> = Vec::with_capacity(embedded.len());
+    for (ni, emb) in embedded.iter().enumerate() {
+        let mut mine = Vec::new();
+        if !ignored(&emb.key)
+            && let Some(note_node) = data.note_id(&emb.key)
+            && let Some(owned) = text_of(&emb.key)
+        {
+            let text = owned.as_str();
+            let doc = delu_md::parse(text);
+            for idea in &emb.ideas {
+                let Ok(bs) = u32::try_from(idea.bytes.start) else {
+                    continue;
+                };
+                let Ok(be) = u32::try_from(idea.bytes.end) else {
+                    continue;
+                };
+                let Some((inode, node)) = data
+                    .ideas_of(note_node)
+                    .find(|(_, i)| i.bytes == (bs..be) && i.hash == idea.hash)
+                else {
+                    continue;
+                };
+                let cs = text
+                    .get(..idea.bytes.start)
+                    .map_or(0, |t| t.chars().count());
+                let ce = cs
+                    + text
+                        .get(idea.bytes.clone())
+                        .map_or(0, |t| t.chars().count());
+                let block = doc
+                    .block_at(idea.bytes.start)
+                    .and_then(|b| u32::try_from(b).ok())
+                    .unwrap_or(0);
+                mine.push(rows.len());
+                rows.push(IdeaRow {
+                    note: ni,
+                    inode,
+                    id: node.id.clone(),
+                    hash: idea.hash,
+                    vec: idea
+                        .row
+                        .iter()
+                        .map(|x| f32::from(*x) * idea.scale)
+                        .collect(),
+                    evidence: Evidence {
+                        note: emb.key.clone(),
+                        block,
+                        anchor: Anchor::from_range(text, cs, ce),
+                        cut: false,
+                    },
+                });
+            }
+        }
+        by_note.push(mine);
+    }
+    if rows.is_empty() {
+        return 0;
+    }
+    let sample = |idxs: &[usize], cap: usize| -> Vec<usize> {
+        if idxs.len() <= cap {
+            return idxs.to_vec();
+        }
+        let stride = idxs.len() as f64 / cap as f64;
+        (0..cap)
+            .map(|k| idxs[((k as f64 * stride) as usize).min(idxs.len() - 1)])
+            .collect()
+    };
+    let mut scores: BTreeMap<(usize, usize), f32> = BTreeMap::new();
+    let compare = |a: usize, b: usize, scores: &mut BTreeMap<(usize, usize), f32>| {
+        if a == b {
+            return;
+        }
+        let (x, y) = (a.min(b), a.max(b));
+        scores
+            .entry((x, y))
+            .or_insert_with(|| dot_f32(&rows[x].vec, &rows[y].vec));
+    };
+    for mine in &by_note {
+        let picked = sample(mine, 64);
+        for (x, &a) in picked.iter().enumerate() {
+            for &b in &picked[x + 1..] {
+                compare(a, b, &mut scores);
+            }
+        }
+    }
+    let key_to_idx: HashMap<&NoteKey, usize> = embedded
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (&e.key, i))
+        .collect();
+    let mut pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for (ni, emb) in embedded.iter().enumerate() {
+        let Some(note_node) = data.note_id(&emb.key) else {
+            continue;
+        };
+        for (other, _) in index.neighbours(note_node) {
+            let Some(onode) = data.note(other) else {
+                continue;
+            };
+            if let Some(&oi) = key_to_idx.get(&onode.key) {
+                pairs.insert((ni.min(oi), ni.max(oi)));
+            }
+        }
+    }
+    for (a, b) in pairs {
+        let (Some(ra), Some(rb)) = (by_note.get(a), by_note.get(b)) else {
+            continue;
+        };
+        let (sa, sb) = (sample(ra, 64), sample(rb, 64));
+        for &x in &sa {
+            for &y in &sb {
+                compare(x, y, &mut scores);
+            }
+        }
+    }
+    let mut cand: Vec<Vec<(usize, f32)>> = vec![Vec::new(); rows.len()];
+    for (&(a, b), &c) in &scores {
+        cand[a].push((b, c));
+        cand[b].push((a, c));
+    }
+    let r: Vec<f32> = cand
+        .iter()
+        .map(|l| {
+            let mut top: Vec<f32> = l.iter().map(|(_, c)| *c).collect();
+            top.sort_by(|x, y| y.total_cmp(x));
+            let take = top.len().min(10);
+            if take == 0 {
+                0.0
+            } else {
+                top[..take].iter().sum::<f32>() / take as f32
+            }
+        })
+        .collect();
+    let corrected = |a: usize, b: usize, c: f32| 2.0 * c - r[a] - r[b];
+    let mut best: Vec<Option<usize>> = vec![None; rows.len()];
+    let mut top3: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); rows.len()];
+    for (i, l) in cand.iter().enumerate() {
+        let mut ranked: Vec<(usize, f32, f32)> = l
+            .iter()
+            .map(|&(j, c)| (j, c, corrected(i, j, c)))
+            .filter(|&(_, c, corr)| c >= cfg.min_cosine && corr > 0.0)
+            .collect();
+        ranked.sort_by(|x, y| {
+            y.2.total_cmp(&x.2)
+                .then_with(|| rows[x.0].id.cmp(&rows[y.0].id))
+        });
+        if let Some(&(j, _, _)) = ranked.first() {
+            best[i] = Some(j);
+        }
+        top3[i] = ranked.iter().take(3).map(|&(j, _, _)| j).collect();
+    }
+    let mut added = 0usize;
+    let mut rollup: BTreeMap<(NoteKey, NoteKey), (f32, Evidence, Evidence)> = BTreeMap::new();
+    let mut edges_to_add: Vec<(usize, usize, f32, f32)> = Vec::new();
+    for (&(a, b), &c) in &scores {
+        if best[a] != Some(b) || best[b] != Some(a) {
+            continue;
+        }
+        if !top3[a].contains(&b) || !top3[b].contains(&a) {
+            continue;
+        }
+        let corr = corrected(a, b, c);
+        if c < cfg.min_cosine || corr <= 0.0 {
+            continue;
+        }
+        edges_to_add.push((a, b, c, corr));
+        if rows[a].note != rows[b].note {
+            let (ka, kb) = (
+                embedded[rows[a].note].key.clone(),
+                embedded[rows[b].note].key.clone(),
+            );
+            let key = (ka.clone().min(kb.clone()), kb.max(ka));
+            let entry = rollup
+                .entry(key)
+                .or_insert_with(|| (c, rows[a].evidence.clone(), rows[b].evidence.clone()));
+            if c > entry.0 {
+                *entry = (c, rows[a].evidence.clone(), rows[b].evidence.clone());
+            }
+        }
+    }
+    edges_to_add.sort_by_key(|&(a, b, _, _)| (a, b));
+    for (a, b, c, corr) in edges_to_add {
+        let (ka, kb) = (
+            embedded[rows[a].note].key.as_str().to_owned(),
+            embedded[rows[b].note].key.as_str().to_owned(),
+        );
+        let mut e = Edge::new(
+            EdgeType::SimilarTo,
+            rows[a].inode,
+            rows[b].inode,
+            Origin::Computed,
+            EdgeId::derive(EdgeType::SimilarTo, &ka, &kb, &{
+                let (ia, ib) = (rows[a].id.as_str(), rows[b].id.as_str());
+                if ia <= ib {
+                    format!("{ia}:{ib}")
+                } else {
+                    format!("{ib}:{ia}")
+                }
+            }),
+        );
+        e.weight = Weight::new(c.clamp(0.0, 1.0));
+        e.similarity = Some(Similarity {
+            cosine: c,
+            csls: corr,
+            mutual: true,
+        });
+        e.evidence = vec![rows[a].evidence.clone(), rows[b].evidence.clone()];
+        e.basis = format!("{:016x}{:016x}", rows[a].hash, rows[b].hash);
+        e.at = now;
+        added += usize::from(data.add_edge(e));
+    }
+    for ((ka, kb), (_, ea, eb)) in rollup {
+        let id = EdgeId::derive(EdgeType::SimilarTo, ka.as_str(), kb.as_str(), "");
+        if let Some(e) = data.edge_mut(&id)
+            && e.evidence.is_empty()
+        {
+            e.evidence = vec![ea, eb];
+        }
+    }
+    added
 }
 
 /// The centring that removes the shared direction of a vault's note vectors.

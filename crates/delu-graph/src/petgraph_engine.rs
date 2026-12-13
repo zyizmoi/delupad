@@ -214,6 +214,18 @@ impl PetGraphEngine {
                 key: s.key.clone(),
                 source_kind: s.kind,
             },
+            Some(NodeData::Idea(idea)) => match self.data.note(idea.note) {
+                Some(parent) => Endpoint::Idea {
+                    path: parent.key.clone(),
+                    title: parent.title.clone(),
+                    id: idea.id.clone(),
+                    label: String::new(),
+                    bytes: idea.bytes.clone(),
+                },
+                None => Endpoint::Tag {
+                    name: String::new(),
+                },
+            },
             _ => Endpoint::Tag {
                 name: String::new(),
             },
@@ -320,6 +332,7 @@ impl GraphEngine for PetGraphEngine {
             .count();
         GraphStats {
             notes: self.data.note_count(),
+            ideas: self.data.idea_count(),
             tags,
             sources,
             edges,
@@ -341,6 +354,11 @@ impl GraphEngine for PetGraphEngine {
             degree,
             loose: degree == 0,
             is_source: n.is_source,
+            ideas: self
+                .data
+                .ideas_of(id)
+                .filter(|(_, i)| !i.bytes.is_empty())
+                .count(),
         })
     }
 
