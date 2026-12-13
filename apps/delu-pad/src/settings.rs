@@ -103,10 +103,279 @@ pub fn paragraph_focus() -> bool {
 pub fn title_travel_on() -> bool {
     prefs().title_travel != "off"
 }
-/// A UI string: Delupad is English-only, so this is `en`. The first argument is the upstream
-/// (Delupad) Chinese key, kept so call sites stay mergeable.
-pub fn tr(_zh: &'static str, en: &'static str) -> &'static str {
-    en
+/// Whether the interface language is Chinese. English is the default and the fallback;
+/// `apply` sets this from the system locale (there is no language picker).
+static ZH_LOCALE: std::sync::RwLock<bool> = std::sync::RwLock::new(false);
+
+/// Whether the interface language is Chinese (see `ZH_LOCALE`).
+pub fn locale_zh() -> bool {
+    *ZH_LOCALE.read().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(target_os = "android")]
+use android_languages as gather_languages;
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_family = "wasm"
+)))]
+use env_languages as gather_languages;
+/// The user's preferred languages, in order, as language tags (`zh-Hans-CN`, `en-SG`):
+/// the platform's own list, most preferred first.
+#[cfg(target_os = "macos")]
+use macos_languages as gather_languages;
+#[cfg(target_family = "wasm")]
+use web_languages as gather_languages;
+#[cfg(target_os = "windows")]
+use windows_languages as gather_languages;
+
+fn preferred_languages() -> Vec<String> {
+    gather_languages()
+}
+
+/// The first preferred language Delupad supports (English or Chinese) decides: walk the
+/// list in order and take the first supported one, as `Bundle.preferredLocalizations`
+/// does on Apple platforms (Apple Developer Documentation: it returns the user's
+/// preferred localizations that the app supports, most preferred first). So `en-SG`
+/// then `zh-Hans` is English. Tags compare by primary subtag, case aside, ignoring any
+/// encoding or modifier (`zh_CN.UTF-8` is `zh`). No supported language: English.
+fn pick_zh(languages: &[String]) -> bool {
+    for lang in languages {
+        let tag = lang.trim().to_lowercase();
+        let primary = tag.split(['-', '_', '.', '@']).next().unwrap_or_default();
+        match primary {
+            "zh" => return true,
+            "en" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The language read once at startup (see `pick_zh`); `apply` re-reads only this cache,
+/// so the platform is never asked again.
+static SYSTEM_ZH: std::sync::LazyLock<bool> = std::sync::LazyLock::new(detect_zh);
+
+#[cfg(test)]
+static GATHER_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn detect_zh() -> bool {
+    #[cfg(test)]
+    GATHER_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pick_zh(&preferred_languages())
+}
+
+/// Whether the system locale is Chinese, by the first supported preferred language.
+/// Read once (see `SYSTEM_ZH`); every `apply` reuses it.
+fn system_zh() -> bool {
+    *SYSTEM_ZH
+}
+
+/// Linux and other POSIX: `LANGUAGE` is the user's ordered preference list; without it
+/// the effective locale (`LC_ALL`, else `LC_MESSAGES`, else `LANG`) is the one entry.
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "android",
+    target_os = "windows",
+    target_family = "wasm"
+)))]
+fn env_languages() -> Vec<String> {
+    if let Ok(v) = std::env::var("LANGUAGE")
+        && !v.trim().is_empty()
+    {
+        return v.split(':').map(|s| s.trim().to_string()).collect();
+    }
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(v) = std::env::var(var)
+            && !v.trim().is_empty()
+        {
+            return vec![v];
+        }
+    }
+    vec![]
+}
+
+/// macOS: `NSLocale.preferredLanguages`, the user's preferred languages in order (the
+/// list `Bundle.preferredLocalizations` matches against the app's localizations).
+#[cfg(target_os = "macos")]
+#[allow(
+    unsafe_code,
+    reason = "NSLocale.preferredLanguages through Objective-C messages"
+)]
+fn macos_languages() -> Vec<String> {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    // SAFETY: Foundation messages read inside `pooled`'s autorelease pool; every pointer
+    // is checked for null before use and the strings are copied out before it drains.
+    crate::macos_access::pooled(|| unsafe {
+        let list: *mut Object = msg_send![class!(NSLocale), preferredLanguages];
+        if list.is_null() {
+            return vec![];
+        }
+        let count: usize = msg_send![list, count];
+        (0..count)
+            .filter_map(|i| {
+                let item: *mut Object = msg_send![list, objectAtIndex: i];
+                if item.is_null() {
+                    return None;
+                }
+                let p: *const std::os::raw::c_char = msg_send![item, UTF8String];
+                (!p.is_null()).then(|| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
+            })
+            .collect()
+    })
+}
+
+/// Web: `navigator.languages`, the user's preferred languages in order.
+#[cfg(target_family = "wasm")]
+fn web_languages() -> Vec<String> {
+    let Some(win) = web_sys::window() else {
+        return vec![];
+    };
+    let arr = js_sys::Array::from(&win.navigator().languages());
+    (0..arr.length())
+        .filter_map(|i| arr.get(i).as_string())
+        .collect()
+}
+
+/// Android: `LocaleList.getDefault()`, the system's ordered locale list, read over JNI
+/// with the same gather-everything-then-fall-back shape as the battery state.
+#[cfg(target_os = "android")]
+fn android_languages() -> Vec<String> {
+    use anyhow::Context as _;
+    use gpui_platform_android::{android_app, with_activity};
+    use jni::{
+        jni_sig, jni_str,
+        objects::{JString, JValue},
+    };
+    let Some(app) = android_app() else {
+        return vec![];
+    };
+    let read = with_activity(&app, |env, _activity| -> anyhow::Result<Vec<String>> {
+        let cls = env
+            .find_class(jni_str!("java/util/LocaleList"))
+            .context("LocaleList class")?;
+        let list = env
+            .call_static_method(
+                &cls,
+                jni_str!("getDefault"),
+                jni_sig!(() -> "java.util.LocaleList"),
+                &[],
+            )
+            .context("LocaleList.getDefault")?
+            .l()
+            .context("locale list is not an object")?;
+        let size = env
+            .call_method(&list, jni_str!("size"), jni_sig!(() -> i32), &[])?
+            .i()
+            .context("locale list size is not an int")?;
+        let mut out = vec![];
+        for i in 0..size.min(16) {
+            let loc = env
+                .call_method(
+                    &list,
+                    jni_str!("get"),
+                    jni_sig!((arg: i32) -> "java.util.Locale"),
+                    &[JValue::Int(i)],
+                )?
+                .l()
+                .context("locale is not an object")?;
+            let tag_obj = env
+                .call_method(
+                    &loc,
+                    jni_str!("toLanguageTag"),
+                    jni_sig!(() -> "java.lang.String"),
+                    &[],
+                )?
+                .l()
+                .context("language tag is not an object")?;
+            let tag: JString = env.cast_local(tag_obj).context("tag is not a string")?;
+            out.push(
+                tag.mutf8_chars(env)
+                    .context("language tag decode")?
+                    .to_str()
+                    .into_owned(),
+            );
+        }
+        Ok(out)
+    });
+    read.unwrap_or_default()
+}
+
+/// Windows: `GetUserPreferredUILanguages`, the user's UI languages in order.
+#[cfg(target_os = "windows")]
+#[allow(
+    unsafe_code,
+    reason = "GetUserPreferredUILanguages through the windows crate"
+)]
+fn windows_languages() -> Vec<String> {
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_ID};
+    let mut size: u32 = 0;
+    let mut count: u32 = 0;
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_ID, &mut count, None, &mut size) }.is_err()
+        || size == 0
+    {
+        return vec![];
+    }
+    let mut buf = vec![0u16; size as usize];
+    if unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_ID,
+            &mut count,
+            Some(windows::core::PWSTR(buf.as_mut_ptr())),
+            &mut size,
+        )
+    }
+    .is_err()
+    {
+        return vec![];
+    }
+    buf.split(|&c| c == 0)
+        .filter(|s| !s.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// A UI string in the interface's language: the Chinese original, or its English
+/// translation. English is the default and the fallback when a translation is missing;
+/// new strings need English only and may pass it as both arguments.
+pub fn tr(zh: &'static str, en: &'static str) -> &'static str {
+    if locale_zh() { zh } else { en }
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::{GATHER_CALLS, pick_zh, system_zh};
+
+    fn pick(tags: &[&str]) -> bool {
+        pick_zh(&tags.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn first_supported_preferred_language_wins() {
+        assert!(!pick(&["en-SG", "zh-Hans"]));
+        assert!(pick(&["zh-Hans", "en"]));
+        assert!(pick(&["fr", "zh"]));
+        assert!(!pick(&["fr"]));
+        assert!(!pick(&[]));
+        assert!(pick(&["ZH_cn.UTF-8"]));
+        assert!(!pick(&["fr-FR", "de-DE", "en-US"]));
+    }
+
+    #[test]
+    fn the_system_language_is_gathered_once() {
+        let before = GATHER_CALLS.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = system_zh();
+        let _ = system_zh();
+        let after = GATHER_CALLS.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            after - before <= 1,
+            "preferred languages gathered {delta} times across two reads",
+            delta = after - before
+        );
+        assert_eq!(system_zh(), system_zh());
+    }
 }
 
 /// Browsers 打开链接 can offer, by the name `open -a` takes. Only the ones
