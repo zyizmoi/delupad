@@ -347,6 +347,15 @@ pub enum LlmError {
     /// The provider or request shape is not supported.
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// The provider refused the named model for this key or endpoint (an HTTP
+    /// 403/404 naming the model, decided from the status and body in `delu-llm`,
+    /// never from user-facing text). Distinct from [`LlmError::Auth`]: the key may
+    /// be fine while this model is not offered to it.
+    #[error("model refused: {model}")]
+    ModelRefused {
+        /// The model id the provider refused.
+        model: String,
+    },
 }
 
 /// Progress of a streamed completion, as it arrives.

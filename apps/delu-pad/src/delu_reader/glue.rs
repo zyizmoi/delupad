@@ -1839,19 +1839,7 @@ impl Workspace {
     /// The same, kept on the note the failure belongs to: it is there when that note is opened.
     /// The worried face and the phone's mark change only while that note is on screen.
     fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
-        self.reader.set_trouble_at(key, why.clone());
-        // OpenCode Not available state (spec §4.3): a picked free model refused for
-        // this key is remembered so Settings tags its picker row and shows its card.
-        {
-            let choice = crate::delu_settings::reader_choice(cx);
-            if crate::delu_settings::opencode_refused_free_model(
-                choice.provider,
-                &choice.model,
-                &why,
-            ) {
-                crate::delu_settings::note_opencode_unavailable(cx, choice.model.clone());
-            }
-        }
+        self.reader.set_trouble_at(key, why);
         if self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
             self.mobile_check_sync(cx);
@@ -2021,6 +2009,9 @@ impl Workspace {
         // A note deleted while its check was out has no line left and no result to store: the run
         // is settled as failed (nothing is written, no note file is made again).
         let live = self.entries.iter().any(|e| e.id == key);
+        if let Err(e) = &result {
+            self.reader_note_model_refused(e, cx);
+        }
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         let mut trouble = None;
         let mut empty_validated: Option<usize> = None;
@@ -2365,6 +2356,7 @@ impl Workspace {
         match reply {
             Some(Ok(o)) => match o.ai_error {
                 Some(e) => {
+                    self.reader_note_model_refused(&e, cx);
                     self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
                 }
                 None => self.reader.set_line_at(key, None),

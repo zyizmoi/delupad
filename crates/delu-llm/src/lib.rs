@@ -137,7 +137,7 @@ impl RigClient {
             Err(_) => return Err((LlmError::Network("request timed out".into()), false)),
             Ok(Err(e)) => {
                 return Err((
-                    errors::map(&e),
+                    errors::map_model(&e, &req.model.provider, &req.model.model),
                     errors::model_unavailable(&e, &req.model.model),
                 ));
             }
@@ -147,7 +147,7 @@ impl RigClient {
         let reply = match fut.await {
             Err(e) => {
                 return Err((
-                    errors::map(&e),
+                    errors::map_model(&e, &req.model.provider, &req.model.model),
                     errors::model_unavailable(&e, &req.model.model),
                 ));
             }
@@ -198,6 +198,7 @@ impl RigClient {
         sink: &mut delu_ai::StreamSink<'_>,
     ) -> Result<CompletionResponse, (LlmError, bool, usize)> {
         let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0))?;
+        let provider = req.model.provider.clone();
         let model = req.model.model.clone();
         #[cfg(not(target_family = "wasm"))]
         {
@@ -209,7 +210,7 @@ impl RigClient {
             let counter = std::sync::Arc::clone(&emitted);
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
             let task = offload(async move {
-                drive(built, model, move |e| {
+                drive(built, provider, model, move |e| {
                     counter.fetch_add(1, Ordering::SeqCst);
                     let _ = tx.unbounded_send(e);
                 })
@@ -231,7 +232,7 @@ impl RigClient {
         #[cfg(target_family = "wasm")]
         {
             let emitted = std::cell::Cell::new(0usize);
-            let result = drive(built, model, |e| {
+            let result = drive(built, provider, model, |e| {
                 emitted.set(emitted.get() + 1);
                 sink(e);
             })
@@ -262,6 +263,7 @@ fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
 /// event for [`TIMEOUT`]) is an error; reasoning arrives as events too, so a long think is not a stall.
 async fn drive(
     built: plan::Built,
+    provider: delu_ai::ProviderKind,
     model: String,
     mut emit: impl FnMut(delu_ai::StreamEvent),
 ) -> Result<CompletionResponse, (LlmError, bool)> {
