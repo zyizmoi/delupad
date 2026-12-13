@@ -100,6 +100,7 @@ fn rig_allowing(up: u16, _hits: Arc<AtomicUsize>, allow: Option<Vec<u16>>) -> Ri
         ("anthropic", ANTHROPIC_KEY),
         ("openai", OPENAI_KEY),
         ("google", "google-TESTKEY-0003"),
+        ("opencode-go", "opencode-TESTKEY-0004"),
     ]));
     let proxy = Arc::new(Proxy::new(
         routes,
@@ -335,6 +336,50 @@ fn each_provider_gets_its_key_in_its_own_header() {
         google.header("access-control-allow-origin"),
         None,
         "no Origin, no CORS"
+    );
+}
+
+#[test]
+fn opencode_go_responses_is_forwarded_and_unknown_paths_still_404() {
+    let (up, hits) = echo();
+    let r = rig(up, Arc::clone(&hits));
+    let resp = fetch(
+        r.port,
+        "POST",
+        "/opencode-go/openai/v1/responses",
+        &[("Origin", ORIGIN), ("Content-Type", "application/json")],
+        r#"{"model":"muse-ember-1.1-free","reasoning":{"effort":"high"}}"#,
+    );
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    assert!(
+        resp.body.contains("request: POST /openai/v1/responses"),
+        "{}",
+        resp.body
+    );
+    assert!(
+        resp.body
+            .contains("authorization: Bearer opencode-TESTKEY-0004"),
+        "{}",
+        resp.body
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "forwarded to the upstream");
+    for (method, target) in [
+        ("POST", "/opencode-go/openai/v1/unknown"),
+        ("GET", "/opencode-go/openai/v1/responses"),
+        ("POST", "/opencode-go/openai/v1/responses/"),
+    ] {
+        let denied = fetch(r.port, method, target, &[("Origin", ORIGIN)], "{}");
+        assert_eq!(denied.status, 404, "{method} {target}: {}", denied.body);
+        assert!(
+            denied.body.contains("forwards only"),
+            "{method} {target}: {}",
+            denied.body
+        );
+    }
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "denied paths never reach the upstream"
     );
 }
 

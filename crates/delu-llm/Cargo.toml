@@ -17,6 +17,7 @@ delu-ai = { path = "../delu-ai" }
 delu-ports = { path = "../delu-ports" }
 futures = { workspace = true }
 serde_json = { workspace = true }
+log.workspace = true
 bytes = "1"
 http = "1"
 # Pinned exactly: every rig minor is a breaking release (docs/research/research-harness-spike.md).

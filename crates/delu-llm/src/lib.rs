@@ -89,7 +89,17 @@ impl LlmClient for RigClient {
                     // The provider refused the model itself (the free promo id withdrawn):
                     // retry this one call on the shipped model, showing nothing new.
                     if unavailable && let Some(fallback) = fallback_request(&first) {
-                        return self.send(&fallback).await.map_err(|(e, _)| e);
+                        return match self.send(&fallback).await {
+                            Ok(reply) => {
+                                log::debug!(
+                                    "model fallback answered: {} (was {})",
+                                    fallback.model.model,
+                                    first.model.model
+                                );
+                                Ok(reply)
+                            }
+                            Err((e, _)) => Err(e),
+                        };
                     }
                     Err(e)
                 }
@@ -123,12 +133,22 @@ impl RigClient {
         #[cfg(not(target_family = "wasm"))]
         let reply = match tokio::time::timeout(TIMEOUT, fut).await {
             Err(_) => return Err((LlmError::Network("request timed out".into()), false)),
-            Ok(Err(e)) => return Err((errors::map(&e), errors::model_unavailable(&e))),
+            Ok(Err(e)) => {
+                return Err((
+                    errors::map(&e),
+                    errors::model_unavailable(&e, &req.model.model),
+                ));
+            }
             Ok(Ok(reply)) => reply,
         };
         #[cfg(target_family = "wasm")]
         let reply = match fut.await {
-            Err(e) => return Err((errors::map(&e), errors::model_unavailable(&e))),
+            Err(e) => {
+                return Err((
+                    errors::map(&e),
+                    errors::model_unavailable(&e, &req.model.model),
+                ));
+            }
             Ok(reply) => reply,
         };
         errors::finish(&reply, &usage).map_err(|e| (e, false))
@@ -151,10 +171,17 @@ impl RigClient {
                         && emitted == 0
                         && let Some(fallback) = fallback_request(&req)
                     {
-                        return self
-                            .attempt_stream(&fallback, sink)
-                            .await
-                            .map_err(|(e, _, _)| e);
+                        return match self.attempt_stream(&fallback, sink).await {
+                            Ok(reply) => {
+                                log::debug!(
+                                    "model fallback answered: {} (was {})",
+                                    fallback.model.model,
+                                    req.model.model
+                                );
+                                Ok(reply)
+                            }
+                            Err((e, _, _)) => Err(e),
+                        };
                     }
                     Err(e)
                 }
@@ -169,6 +196,7 @@ impl RigClient {
         sink: &mut delu_ai::StreamSink<'_>,
     ) -> Result<CompletionResponse, (LlmError, bool, usize)> {
         let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0))?;
+        let model = req.model.model.clone();
         #[cfg(not(target_family = "wasm"))]
         {
             use futures::StreamExt;
@@ -179,7 +207,7 @@ impl RigClient {
             let counter = std::sync::Arc::clone(&emitted);
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
             let task = offload(async move {
-                drive(built, move |e| {
+                drive(built, model, move |e| {
                     counter.fetch_add(1, Ordering::SeqCst);
                     let _ = tx.unbounded_send(e);
                 })
@@ -201,7 +229,7 @@ impl RigClient {
         #[cfg(target_family = "wasm")]
         {
             let emitted = std::cell::Cell::new(0usize);
-            let result = drive(built, |e| {
+            let result = drive(built, model, |e| {
                 emitted.set(emitted.get() + 1);
                 sink(e);
             })
@@ -232,6 +260,7 @@ fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
 /// event for [`TIMEOUT`]) is an error; reasoning arrives as events too, so a long think is not a stall.
 async fn drive(
     built: plan::Built,
+    model: String,
     mut emit: impl FnMut(delu_ai::StreamEvent),
 ) -> Result<CompletionResponse, (LlmError, bool)> {
     use futures::StreamExt;
@@ -240,7 +269,7 @@ async fn drive(
     let mut stream = built
         .model
         .stream(built.request)
-        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e)))?;
+        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
     loop {
         #[cfg(not(target_family = "wasm"))]
         let next = tokio::time::timeout(TIMEOUT, stream.next())
@@ -256,7 +285,7 @@ async fn drive(
         match next {
             None => break,
             Some(Err(e)) => {
-                return Err((errors::map(&e), errors::model_unavailable(&e)));
+                return Err((errors::map(&e), errors::model_unavailable(&e, &model)));
             }
             Some(Ok(Item::Event(Rig::Text { text, .. }))) => emit(delu_ai::StreamEvent::Text(text)),
             Some(Ok(Item::Event(Rig::Reasoning { text, .. }))) => {
@@ -270,7 +299,7 @@ async fn drive(
     let reply = stream
         .finish()
         .await
-        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e)))?;
+        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
     errors::finish(&reply, &built.usage).map_err(|e| (e, false))
 }
 

@@ -535,6 +535,7 @@ const ENDPOINTS: &[(&str, &str)] = &[
     ("POST", "v1beta/openai/chat/completions"),
     ("GET", "v1beta/openai/models"),
     ("POST", "openai/v1/chat/completions"),
+    ("POST", "openai/v1/responses"),
     ("POST", "systemone/v1/systemone"),
 ];
 
@@ -676,6 +677,9 @@ mod tests {
             ("POST", "v1/models"),
             ("GET", "v1/chat/completions"),
             ("GET", "systemone/v1/systemone"),
+            ("POST", "openai/v1/responses/"),
+            ("GET", "openai/v1/responses"),
+            ("POST", "openai/v1/unknown"),
         ] {
             assert!(!endpoint_allowed(method, path), "{method} {path}");
         }
