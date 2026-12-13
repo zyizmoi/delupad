@@ -251,7 +251,7 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_touch_selection_bar_stays_inside_the_viewport(cx: &mut TestAppContext) {
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let (ws, cx) = open_with_text(
         cx,
@@ -531,7 +531,7 @@ fn block_range_of(
 fn the_highlight_button_and_key_both_highlight_the_selection(cx: &mut TestAppContext) {
     use delu_annot::Kind;
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let (ws, cx) = open_with_text(
         cx,
@@ -607,7 +607,7 @@ fn the_highlight_button_and_key_both_highlight_the_selection(cx: &mut TestAppCon
 fn highlighting_a_selection_that_overlaps_a_highlight_adds_the_gaps(cx: &mut TestAppContext) {
     use delu_annot::Kind;
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let (ws, cx) = open_with_text(
         cx,
@@ -642,7 +642,7 @@ fn highlighting_a_selection_that_overlaps_a_highlight_adds_the_gaps(cx: &mut Tes
 fn a_selection_that_reads_plain_gets_a_plain_anchor(cx: &mut TestAppContext) {
     use delu_annot::Kind;
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let (ws, cx) = open_with_text(
         cx,
@@ -667,7 +667,7 @@ fn a_selection_that_reads_plain_gets_a_plain_anchor(cx: &mut TestAppContext) {
 fn a_reader_highlight_anchors_on_the_words_selected(cx: &mut TestAppContext) {
     use delu_annot::Kind;
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let (ws, cx) = open_with_text(cx, QA71_TALENT);
     draw(cx, &ws, (1440., 900.));
@@ -712,7 +712,7 @@ fn a_reader_highlight_anchors_on_the_words_selected(cx: &mut TestAppContext) {
 fn the_note_button_and_key_both_add_a_margin_note(cx: &mut TestAppContext) {
     use delu_annot::Kind;
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let (ws, cx) = open_with_text(
         cx,
@@ -762,7 +762,7 @@ fn the_note_button_and_key_both_add_a_margin_note(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_margin_note_on_a_multi_paragraph_selection_refuses_with_a_reason(cx: &mut TestAppContext) {
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     let (ws, cx) = open_with_text(
         cx,

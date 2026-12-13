@@ -1,10 +1,12 @@
 //! Builds the [`LlmClient`] the reader runs on from what the settings page holds.
 //!
-//! * Mock (the default): `MockLlm`, no network.
+//! * No provider connected (the default): no client can read; Delu makes no calls and the app
+//!   shows the connect state (Settings › Delu AI, the Getting started AI step).
 //! * Real providers: `delu-llm` (rig-core), the same code natively and in the browser (over fetch).
 //! * ChatGPT: rig's plain OpenAI provider with the signed-in account's bearer token, kept fresh by
 //!   `chatgpt::Bearer` (native only).
-//! * Local fake server (dev only): the same path, pointed at `scripts/fake-llm-server.py`.
+//! * Dev proxy entries (dev builds only): the same real client, pointed at `scripts/dev-proxy`,
+//!   which adds the developer's keychain key.
 //!
 //! The client is always held behind the `delu_ai::LlmClient` trait.
 
@@ -16,10 +18,6 @@ use delu_ports::SecretValue;
 
 use crate::delu_settings::Provider;
 
-/// Where the dev-only fake server listens (scripts/fake-llm-server.py).
-pub(crate) const FAKE_ORIGIN: &str = "http://127.0.0.1:8819";
-/// The key sent to the fake server. Not a secret.
-const FAKE_KEY: &str = "sk-fake-local";
 /// The port `scripts/dev-proxy` listens on. `scripts/web-ai.sh` passes it at build time; the release build has no proxy.
 #[cfg(feature = "dev-proxy")]
 pub(crate) const PROXY_PORT: &str = match option_env!("DELU_PROXY_PORT") {
@@ -65,7 +63,7 @@ impl fmt::Debug for Choice {
     }
 }
 
-/// The backend, its endpoint override and the credential for `c`. `None` for the mock.
+/// The backend, its endpoint override and the credential for `c`. `None` when no provider is connected.
 pub(crate) struct Target {
     pub(crate) kind: ProviderKind,
     pub(crate) auth: ProviderAuth,
@@ -74,29 +72,7 @@ pub(crate) struct Target {
 /// The harness target of a choice, or why it cannot run.
 pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
     let kind = match c.provider {
-        Provider::Mock => return Ok(None),
-        // A saved LocalFake reaches here only with the dev options on: reader_choice maps it to the
-        // mock otherwise (delu_settings::effective_provider, X05-03).
-        Provider::LocalFake => {
-            // The model names the dialect the fake server speaks.
-            return Ok(Some(if c.model.contains("openai") {
-                let mut auth = ProviderAuth::api_key(FAKE_KEY);
-                auth.base_url = Some(format!("{FAKE_ORIGIN}/v1"));
-                Target {
-                    kind: ProviderKind::OpenAiCompatible {
-                        base_url: format!("{FAKE_ORIGIN}/v1"),
-                    },
-                    auth,
-                }
-            } else {
-                let mut auth = ProviderAuth::api_key(FAKE_KEY);
-                auth.base_url = Some(format!("{FAKE_ORIGIN}/anthropic/v1"));
-                Target {
-                    kind: ProviderKind::Anthropic,
-                    auth,
-                }
-            }));
-        }
+        Provider::NotConnected => return Ok(None),
         #[cfg(feature = "dev-proxy")]
         p if p.is_dev_proxy() => {
             // The same client as the real provider, pointed at the proxy's route for it.
@@ -135,7 +111,7 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         },
         (delu_ai::AuthMethod::ApiKey, None) => {
             return Err(format!(
-                "Add your {} key in Settings, or pick Sample notes",
+                "Add your {} key in Settings › Delu AI to use a model",
                 c.provider.name()
             ));
         }
@@ -146,7 +122,7 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
             );
         }
         (delu_ai::AuthMethod::ChatGptOAuth, _) if !c.chatgpt => {
-            return Err("Continue with ChatGPT in Settings, or pick Sample notes".to_owned());
+            return Err("Continue with ChatGPT in Settings › Delu AI to use a model".to_owned());
         }
         // The token itself is asked for on every call (`chatgpt::Bearer`).
         (delu_ai::AuthMethod::ChatGptOAuth, _) => ProviderAuth::default(),
@@ -209,15 +185,23 @@ mod tests {
             go.auth.base_url.as_deref(),
             Some(format!("{origin}/opencode-go").as_str())
         );
-        assert!(!build(&choice(Provider::ProxyOpenAi, None), None, HoldFlag::new()).mock);
+        assert!(!build(&choice(Provider::ProxyOpenAi, None), None, HoldFlag::new()).test_double);
     }
 
     #[test]
-    fn mock_is_the_default_and_needs_nothing() {
+    fn no_provider_is_the_default_and_refuses_every_read() {
         let c = choice(Provider::default(), None);
-        assert_eq!(c.provider, Provider::Mock);
+        assert_eq!(c.provider, Provider::NotConnected);
+        assert!(target(&c).unwrap().is_none());
         let b = build(&c, None, HoldFlag::new());
-        assert!(b.mock && b.refusal.is_none());
+        assert!(
+            b.refusal
+                .as_deref()
+                .is_some_and(|m| m.contains("Connect AI")),
+            "the connect state must say what to do: {:?}",
+            b.refusal
+        );
+        assert!(!b.test_double);
     }
 
     #[test]
@@ -228,7 +212,7 @@ mod tests {
                 .as_deref()
                 .is_some_and(|m| m.contains("Anthropic key"))
         );
-        assert!(b.mock, "nothing real is ever called without a key");
+        assert!(!b.test_double, "nothing real is ever called without a key");
     }
 
     #[test]
@@ -242,37 +226,6 @@ mod tests {
             "Debug hides the key"
         );
         assert!(!format!("{:?}", t.auth).contains("sk-test"));
-    }
-
-    #[test]
-    fn the_fake_server_speaks_both_dialects_on_loopback() {
-        let a = target(&Choice {
-            provider: Provider::LocalFake,
-            model: "fake-anthropic".into(),
-            key: None,
-            chatgpt: false,
-            chatgpt_free: false,
-            builtin_key: false,
-        })
-        .unwrap()
-        .unwrap();
-        assert_eq!(a.kind, ProviderKind::Anthropic);
-        assert_eq!(
-            a.auth.base_url.as_deref(),
-            Some("http://127.0.0.1:8819/anthropic/v1")
-        );
-        let o = target(&Choice {
-            provider: Provider::LocalFake,
-            model: "fake-openai-compatible".into(),
-            key: None,
-            chatgpt: false,
-            chatgpt_free: false,
-            builtin_key: false,
-        })
-        .unwrap()
-        .unwrap();
-        assert!(matches!(o.kind, ProviderKind::OpenAiCompatible { .. }));
-        assert_eq!(o.auth.base_url.as_deref(), Some("http://127.0.0.1:8819/v1"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! The UI-free half of Delu: a [`Workspace`] over a mirror of the library's
-//! Markdown and a [`ReaderSession`] with the mock model.
+//! Markdown and a [`ReaderSession`] over the built egress client.
 //!
 //! The editor's document is exported to Markdown and pushed in with [`Bridge::sync_note`];
 //! the reader never writes into the real note. Everything the mirror's vault does completes
@@ -263,11 +263,12 @@ impl Bridge {
         }
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds))
             .ok_or(BridgeError::NotReady)??;
-        // The mock until the app picks the provider the settings name (`set_client`).
-        let mock = crate::delu_egress::build(
+        // No provider until the app picks the provider the settings name (`set_client`): the
+        // initial client refuses every completion, so nothing can read before that.
+        let unbuilt = crate::delu_egress::build(
             &Choice {
-                provider: Provider::Mock,
-                model: "mock".into(),
+                provider: Provider::NotConnected,
+                model: String::new(),
                 key: None,
                 chatgpt: false,
                 chatgpt_free: false,
@@ -276,7 +277,7 @@ impl Bridge {
             None,
             HoldFlag::new(),
         );
-        let session = ReaderSession::new(mock.client, mock.model, settings);
+        let session = ReaderSession::new(unbuilt.client, unbuilt.model, settings);
         Ok(Self {
             ws,
             session,
@@ -1025,12 +1026,38 @@ mod tests {
     const ESSAY: &str = "# Cars\n\nEveryone hates parking and nobody has ever shown otherwise in any town, so the matter is settled for good and the argument is over now.\n";
 
     fn bridge() -> Bridge {
-        Bridge::open(
-            &[("Cars.md".into(), ESSAY.into())],
-            None,
-            ReaderSettings::default(),
+        with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
         )
-        .unwrap()
+    }
+
+    /// The heuristic stand-in behind the bridge's egress: `Bridge::open` builds the refusing
+    /// no-provider client (app builds have no stand-in), so tests put the mock behind it.
+    fn with_mock(mut b: Bridge) -> Bridge {
+        let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = Arc::new(delu_ai::MockLlm::new());
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let built = crate::delu_egress::Built {
+            client: SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Anthropic,
+                model: "mock".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: HoldFlag::new(),
+            builtin_key: false,
+        };
+        b.set_client(&built);
+        b
     }
 
     #[test]
@@ -1370,12 +1397,14 @@ mod tests {
         let sidecar = dir.join(".delu/annotations");
         std::fs::create_dir_all(&sidecar).unwrap();
         std::fs::write(sidecar.join(format!("{id}.jsonl")), format!("{event}\n")).unwrap();
-        let mut b = Bridge::open(
-            &[("Cars.md".into(), ESSAY.into())],
-            Some(dir.clone()),
-            ReaderSettings::default(),
-        )
-        .unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
         assert_eq!(b.annotations("Cars.md").len(), 1);
         let merged = ESSAY.replacen("# Cars\n\nEveryone", "# CarsEveryone", 1);
         b.sync_note("Cars.md", &merged).unwrap();
@@ -1498,12 +1527,14 @@ mod tests {
         std::fs::create_dir_all(&sidecar).unwrap();
         std::fs::write(sidecar.join(format!("{id}.jsonl")), lines.join("\n") + "\n").unwrap();
         let open = || {
-            Bridge::open(
-                &[("Cars.md".into(), note.into())],
-                Some(dir.clone()),
-                ReaderSettings::default(),
+            with_mock(
+                Bridge::open(
+                    &[("Cars.md".into(), note.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
             )
-            .unwrap()
         };
         let mut b = open();
         assert_eq!(b.annotations("Cars.md").len(), 8);
@@ -1583,12 +1614,14 @@ mod tests {
             "Echo echo echo five.",
         ];
         let doc = format!("# Cars\n\n{}\n", paras.join("\n\n"));
-        let mut b = Bridge::open(
-            &[("Cars.md".into(), doc.clone())],
-            None,
-            ReaderSettings::default(),
-        )
-        .unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), doc.clone())],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
         for p in paras {
             b.annotate_user("Cars.md", Kind::Highlight, p, "", "", "")
                 .unwrap();
@@ -1632,15 +1665,17 @@ mod tests {
     fn the_seed_library_has_a_contradiction_that_names_the_march_note() {
         let cars = include_str!("../../../../platforms/web/delu-library/Cities and cars.md");
         let march = include_str!("../../../../platforms/web/delu-library/Parking, March notes.md");
-        let mut b = Bridge::open(
-            &[
-                ("Cities and cars.md".into(), cars.into()),
-                ("Parking, March notes.md".into(), march.into()),
-            ],
-            None,
-            ReaderSettings::default(),
-        )
-        .unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[
+                    ("Cities and cars.md".into(), cars.into()),
+                    ("Parking, March notes.md".into(), march.into()),
+                ],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
         let run = b.check_me("Cities and cars.md").unwrap();
         assert!(
             run.earlier().count() >= 1,

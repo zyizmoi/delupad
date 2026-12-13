@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use delu_ai::{
-    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, MockLlm, ModelRef,
+    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, ModelRef,
     ProviderConfig, ProviderKind,
 };
 use delu_ports::{
@@ -24,6 +24,7 @@ use delu_ports::{
 use delu_reader::SharedLlm;
 
 use crate::delu_reader::provider::{Bearer, Choice, Target, target};
+#[cfg(test)]
 use crate::delu_settings::Provider;
 
 /// Where a ChatGPT sign-in or token refresh sends. Native only.
@@ -33,8 +34,8 @@ pub(crate) type HttpArc = Arc<dyn HttpClient + Send + Sync>;
 #[cfg(target_family = "wasm")]
 pub(crate) type HttpArc = Arc<dyn HttpClient>;
 
-/// The HTTP client of a provider egress: built on the first send, so a mock or an LLM-only
-/// session never builds reqwest (which needs a crypto provider in tests).
+/// The HTTP client of a provider egress: built on the first send, so a session with no live
+/// client never builds reqwest (which needs a crypto provider in tests).
 #[derive(Default)]
 struct LazyFetch(std::sync::OnceLock<delu_llm::FetchHttp>);
 
@@ -55,6 +56,27 @@ impl HttpClient for LazyFetch {
 
 fn lazy_http() -> HttpArc {
     Arc::new(LazyFetch::default())
+}
+
+/// Why a built client cannot read: nothing is connected yet. Named once here so the refusal
+/// line, the toast and the tests agree.
+pub(crate) const CONNECT_AI: &str = "Connect AI in Settings › Delu AI";
+
+/// The client behind a refusal: it answers nothing. With no provider connected Delu makes no
+/// reads; a call that reaches this client anyway (a race the refusal normally prevents) fails
+/// instead of inventing an answer. App builds never construct a stand-in client.
+#[derive(Debug, Default)]
+struct NoProvider;
+
+impl LlmClient for NoProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+        Box::pin(futures::future::ready(Err(LlmError::Unsupported(
+            CONNECT_AI.to_owned(),
+        ))))
+    }
 }
 
 /// The raw HTTP transport for Delu Sync (`delu_sync::dsync`): the one place
@@ -167,7 +189,7 @@ impl Egress {
     /// The HTTP-only egress used by sign-in and the model download; its LLM half is never called.
     #[cfg(not(target_family = "wasm"))]
     fn http_only(http: HttpArc) -> Self {
-        Self::no_user_content(SharedLlm::new(MockLlm::new()), http)
+        Self::no_user_content(SharedLlm::new(NoProvider), http)
     }
 
     /// A gated LLM and HTTP client over test doubles, for the Jev and title tests.
@@ -188,7 +210,7 @@ impl Egress {
         hold: HoldFlag,
         http: impl HttpClient + Send + Sync + 'static,
     ) -> Self {
-        Self::new(hold, SharedLlm::new(MockLlm::new()), Arc::new(http))
+        Self::new(hold, SharedLlm::new(NoProvider), Arc::new(http))
     }
 
     /// The gate of a test client, to flip it when the sheet is confirmed.
@@ -256,8 +278,10 @@ impl HttpClient for Egress {
 pub(crate) struct Built {
     pub(crate) client: SharedClient,
     pub(crate) model: ModelRef,
-    /// True for the mock model (no network; the UI pretends a little latency).
-    pub(crate) mock: bool,
+    /// True only for a test double injected under `cfg(test)` (the UI pretends a little latency
+    /// and counts no spend). Every app build leaves this false: the client is a real provider
+    /// or [`NoProvider`].
+    pub(crate) test_double: bool,
     /// Why this choice cannot run (no key, ...). Check me shows it; automatic runs stay calm.
     pub(crate) refusal: Option<String>,
     /// The consent gate every call of this client passes through.
@@ -268,50 +292,41 @@ pub(crate) struct Built {
 
 /// Builds the egress for `c`. `bearer` serves the ChatGPT provider.
 pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Built {
-    // The sample-notes mock is not a local model, so its label must not read as one: a local
-    // provider config binds the local-tier kind limit (BRIEF §5.6 tier 1) even through
-    // `MockLlm`, and the samples demonstrate every kind.
-    let mock_model = ModelRef {
-        provider: ProviderKind::Anthropic,
-        model: "mock".into(),
-    };
-    let mock = |refusal: Option<String>| Built {
+    // A choice with no live client never falls back to a stand-in: the client refuses every
+    // completion and `refusal` carries the connect-or-fix reason the UI shows.
+    let unavailable = |refusal: Option<String>| Built {
         client: SharedLlm::new(Egress::new(
             hold.clone(),
-            SharedLlm::new(MockLlm::new()),
+            SharedLlm::new(NoProvider),
             lazy_http(),
         )),
-        model: mock_model.clone(),
-        mock: true,
+        model: ModelRef {
+            provider: c.provider.kind().unwrap_or(ProviderKind::Anthropic),
+            model: c.model.clone(),
+        },
+        test_double: false,
         refusal,
         hold: hold.clone(),
         builtin_key: false,
     };
     match target(c) {
-        Ok(None) => mock(None),
-        Err(e) => mock(Some(e)),
+        Ok(None) => unavailable(Some(CONNECT_AI.to_owned())),
+        Err(e) => unavailable(Some(e)),
         Ok(Some(t)) => {
             let model = ModelRef {
                 provider: t.kind.clone(),
-                model: if c.provider == Provider::LocalFake {
-                    "claude-haiku-5-5".into()
-                } else {
-                    c.model.clone()
-                },
+                model: c.model.clone(),
             };
             match new_client(&t, &model.model, bearer) {
                 Ok(client) => Built {
                     client: SharedLlm::new(Egress::new(hold.clone(), client, lazy_http())),
                     model,
-                    mock: false,
+                    test_double: false,
                     refusal: None,
                     hold,
                     builtin_key: c.builtin_key,
                 },
-                Err(e) => Built {
-                    refusal: Some(e),
-                    ..mock(None)
-                },
+                Err(e) => unavailable(Some(e)),
             }
         }
     }
@@ -449,7 +464,28 @@ pub(crate) async fn probe(provider: &str, base_url: &str, key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use delu_ai::MockLlm;
 
+    #[test]
+    fn a_build_with_no_provider_refuses_every_completion() {
+        let built = build(
+            &Choice {
+                provider: Provider::NotConnected,
+                model: String::new(),
+                key: None,
+                chatgpt: false,
+                chatgpt_free: false,
+                builtin_key: false,
+            },
+            None,
+            HoldFlag::new(),
+        );
+        assert_eq!(built.refusal.as_deref(), Some(CONNECT_AI));
+        assert!(!built.test_double);
+        let req = CompletionRequest::new(built.model.clone(), "", Vec::new());
+        let err = futures::executor::block_on(built.client.complete(req)).unwrap_err();
+        assert!(err.to_string().contains("Connect AI"), "{err}");
+    }
     #[test]
     fn the_client_gate_blocks_every_completion_while_held() {
         let mock = Arc::new(MockLlm::new());

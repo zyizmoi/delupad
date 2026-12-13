@@ -453,7 +453,7 @@ fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
             provider: delu_ai::ProviderKind::Anthropic,
             model: "claude-haiku-5-5".into(),
         },
-        mock: false,
+        test_double: false,
         refusal: None,
         hold: hold.clone(),
         builtin_key: false,
@@ -461,7 +461,7 @@ fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
         bridge.set_client(&built);
-        w.reader.mock = false;
+        w.reader.test_double = false;
         w.reader.refusal = None;
         w.reader.llm = Some((built.client.clone(), built.model.clone()));
         w.reader.hold = Some(hold);
@@ -479,7 +479,7 @@ fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
-                p.reader.provider = crate::delu_settings::Provider::Mock;
+                p.reader.provider = crate::delu_settings::Provider::NotConnected;
                 p.reader.consent_once = false;
             },
             cx,

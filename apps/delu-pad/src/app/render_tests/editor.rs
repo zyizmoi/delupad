@@ -75,7 +75,7 @@ fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut 
     );
     let mut prefs = crate::settings::prefs();
     prefs.backspace_to_title = true;
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     draw(cx, &ws, (1360., 900.));
     // a highlight on some words and a margin note of the author's on others
@@ -290,7 +290,7 @@ fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut Test
     let (ws, cx) = open_with_text(cx, text);
     let mut prefs = crate::settings::prefs();
     prefs.backspace_to_title = true;
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     draw(cx, &ws, (1360., 900.));
     ws.update(cx, |w, cx| {
@@ -619,7 +619,7 @@ fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exa
     let (ws, cx) = open_with_text(cx, &text);
     let mut prefs = crate::settings::prefs();
     prefs.backspace_to_title = true;
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     draw(cx, &ws, (1360., 900.));
     let path_now = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
