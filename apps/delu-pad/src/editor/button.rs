@@ -264,8 +264,8 @@ impl BtnUi {
                 f
             })
         };
-        let text = field("请输入按钮", cx);
-        let url = field("请输入链接地址", cx);
+        let text = field(crate::settings::tr("请输入按钮", "Enter button text"), cx);
+        let url = field(crate::settings::tr("请输入链接地址", "Enter link URL"), cx);
         let subs = [(&text, true), (&url, false)]
             .into_iter()
             .map(|(f, is_text)| {

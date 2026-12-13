@@ -598,8 +598,12 @@ impl MarginView {
                     .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
             })),
         );
-        let keep =
-            btn("keep-here", "Keep here", false).on_click(act(Action::KeepHere, c.id.clone()));
+        let keep = btn(
+            "keep-here",
+            crate::settings::tr("就放这里", "Keep here"),
+            false,
+        )
+        .on_click(act(Action::KeepHere, c.id.clone()));
         if sheet {
             col = col.child(
                 div()

@@ -769,14 +769,17 @@ impl Workspace {
                 .into_any_element(),
         );
         rows.push(
-            sub_item("dm-copy-md", "复制为 Markdown")
-                .debug_selector(|| "dm-copy-md".into())
-                .on_click(cx.listener(|w, _, _, cx| w.copy_as_markdown(cx)))
-                .into_any_element(),
+            sub_item(
+                "dm-copy-md",
+                crate::settings::tr("复制为 Markdown", "Copy as Markdown"),
+            )
+            .debug_selector(|| "dm-copy-md".into())
+            .on_click(cx.listener(|w, _, _, cx| w.copy_as_markdown(cx)))
+            .into_any_element(),
         );
         if crate::printing::SUPPORTED {
             rows.push(
-                sub_item("dm-print", "打印")
+                sub_item("dm-print", crate::settings::tr("打印", "Print"))
                     .debug_selector(|| "dm-print".into())
                     .on_click(cx.listener(move |w, _, window, cx| w.print_doc(&print, window, cx)))
                     .into_any_element(),

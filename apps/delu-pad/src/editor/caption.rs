@@ -14,7 +14,9 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 /// The name a new code block gets.
-pub const CODE_CAPTION: &str = "代码块";
+pub fn code_caption() -> &'static str {
+    crate::settings::tr("代码块", "Code block")
+}
 
 /// Which block a caption field belongs to; the kinds differ only in how the
 /// field is styled and where Enter and Esc send the caret.
@@ -35,9 +37,7 @@ fn caption_text(b: &Block) -> Option<(CaptionKind, String)> {
     match &b.kind {
         BlockKind::Code { caption, .. } => Some((
             CaptionKind::Code,
-            caption
-                .clone()
-                .unwrap_or_else(|| crate::settings::text(CODE_CAPTION).into()),
+            caption.clone().unwrap_or_else(|| code_caption().into()),
         )),
         BlockKind::Image { caption, .. } => {
             Some((CaptionKind::Image, caption.clone().unwrap_or_default()))
@@ -137,8 +137,8 @@ pub(super) fn caption_rich(src: &str) -> RichText {
 
 fn caption_placeholder(kind: CaptionKind) -> &'static str {
     match kind {
-        CaptionKind::Code => "请输入代码块名称",
-        CaptionKind::Image => "输入图片描述",
+        CaptionKind::Code => crate::settings::tr("请输入代码块名称", "Enter code block name"),
+        CaptionKind::Image => crate::settings::tr("输入图片描述", "Enter image caption"),
         CaptionKind::Table => table_caption_placeholder(),
     }
 }

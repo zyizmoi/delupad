@@ -1081,11 +1081,13 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
                     .text_size(px(10.5))
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
-                    .child("Not sure where"),
+                    .child(crate::settings::tr("不确定位置", "Not sure where")),
             )
         })
         .when(c.state == State::Uncertain && !open, |d| {
-            d.child(small(Token::Ink3).child("\u{b7} not sure where"))
+            d.child(
+                small(Token::Ink3).child(crate::settings::tr("· 不确定位置", "· not sure where")),
+            )
         })
         .child(div().flex_1())
         .when(open && pos.1 > 1, |d| {
@@ -1311,7 +1313,7 @@ fn card(
                     Button::outline("note-keep-here")
                         .sized(ButtonSize::Xs)
                         .h(px(26.))
-                        .label("Keep here")
+                        .label(crate::settings::tr("就放这里", "Keep here"))
                         .on_click(act(Action::KeepHere, k)),
                 )
             })

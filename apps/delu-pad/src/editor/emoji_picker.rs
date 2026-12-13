@@ -37,16 +37,19 @@ const CELL: f32 = 36.;
 /// Rows start 24px in from the popover edge (23 inside its border).
 const INSET: f32 = 23.;
 
-const NAV: [(&str, &str); 8] = [
-    ("最近", "emoji-frequent"),
-    ("表情符号", "emoji-people"),
-    ("动物", "emoji-nature"),
-    ("食物", "emoji-foods"),
-    ("活动", "emoji-activity"),
-    ("地点", "emoji-places"),
-    ("物件", "emoji-objects"),
-    ("符号", "emoji-symbols"),
-];
+fn nav_items() -> [(&'static str, &'static str); 8] {
+    use crate::settings::tr;
+    [
+        (tr("最近", "Recent"), "emoji-frequent"),
+        (tr("表情符号", "Emoji"), "emoji-people"),
+        (tr("动物", "Animals"), "emoji-nature"),
+        (tr("食物", "Food"), "emoji-foods"),
+        (tr("活动", "Activities"), "emoji-activity"),
+        (tr("地点", "Places"), "emoji-places"),
+        (tr("物件", "Objects"), "emoji-objects"),
+        (tr("符号", "Symbols"), "emoji-symbols"),
+    ]
+}
 
 struct Section {
     title: &'static str,
@@ -82,7 +85,7 @@ fn layout(groups: Vec<(&'static str, Vec<&'static Emoji>, f32)>) -> Vec<Section>
 fn sections(query: &str) -> Vec<Section> {
     if query.is_empty() {
         let mut g = vec![(crate::settings::text("最近"), emoji::frequent(), TITLE_H)];
-        for (i, t) in emoji::CATEGORIES.iter().enumerate() {
+        for (i, t) in emoji::categories().iter().enumerate() {
             g.push((*t, emoji::category(i).iter().collect(), TITLE_H));
         }
         layout(g)
@@ -434,7 +437,7 @@ impl Editor {
                         linear_color_stop(theme::rgbaf(0, 0, 0, 0.), 1.),
                     )),
             );
-        for (i, (label, ic)) in NAV.iter().enumerate() {
+        for (i, (label, ic)) in nav_items().iter().enumerate() {
             let on = !searching && i == current;
             nav = nav.child(
                 Button::ghost(("emoji-nav", i))

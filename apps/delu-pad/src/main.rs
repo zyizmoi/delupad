@@ -567,8 +567,9 @@ fn main() {
     let opening = std::thread::spawn(move || {
         if seed && let Err(err) = welcome::initialize(&root) {
             logging::fatal(
-                &format!(
+                &crate::localized_format!(
                     "无法初始化文档库 / Could not set up the library at {}",
+                    "Could not set up the library at {}",
                     root.display()
                 ),
                 &err,

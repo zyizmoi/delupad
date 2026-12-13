@@ -64,11 +64,11 @@ pub fn tr(zh: &'static str, en: &'static str) -> &'static str {
 /// template in two languages, formatted with the same arguments.
 #[macro_export]
 macro_rules! localized_format {
-    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => {{
+    ($zh:literal, $en:literal $(, $($args:tt)+)?) => {{
         if $crate::model::locale_zh() {
-            format!($zh $(, $arg)*)
+            format!($zh $(, $($args)+)?)
         } else {
-            format!($en $(, $arg)*)
+            format!($en $(, $($args)+)?)
         }
     }};
 }
@@ -254,16 +254,19 @@ impl InlineReminder {
     /// `LL` and, unless whole-day, `sep` + `LT` ("2026年10月23日，14:00").
     pub fn label(&self, sep: &str) -> String {
         let (y, m, d, h, mi) = crate::time::civil(self.expire.max(0) as u64 / 1000);
-        if locale_zh() {
-            if self.whole_day {
-                format!("{y}年{m}月{d}日")
-            } else {
-                format!("{y}年{m}月{d}日{sep}{h:02}:{mi:02}")
-            }
-        } else if self.whole_day {
-            format!("{m}/{d}/{y}")
+        if self.whole_day {
+            crate::localized_format!("{y}年{m}月{d}日", "{m}/{d}/{y}", y = y, m = m, d = d)
         } else {
-            format!("{m}/{d}/{y}{sep}{h:02}:{mi:02}")
+            crate::localized_format!(
+                "{y}年{m}月{d}日{sep}{h:02}:{mi:02}",
+                "{m}/{d}/{y}{sep}{h:02}:{mi:02}",
+                y = y,
+                m = m,
+                d = d,
+                sep = sep,
+                h = h,
+                mi = mi
+            )
         }
     }
 }
