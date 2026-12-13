@@ -3319,7 +3319,7 @@ fn landing_on_an_idea_selects_its_range_and_back_restores_it(cx: &mut TestAppCon
     );
     assert_eq!(
         head.1,
-        delu_graph::plain_text(&para).chars().count(),
+        delu_graph::plain_text(para).chars().count(),
         "the whole idea range is selected (source needle, markup included)"
     );
     ws.update_in(cx, |w, window, cx| {
@@ -3403,7 +3403,7 @@ fn landing_on_an_idea_with_motion_off_still_selects(cx: &mut TestAppContext) {
     assert_eq!(anchor.1, 0, "selection starts at the idea");
     assert_eq!(
         head.1,
-        delu_graph::plain_text(&para).chars().count(),
+        delu_graph::plain_text(para).chars().count(),
         "the whole idea range is selected with Motion Off too"
     );
 }
