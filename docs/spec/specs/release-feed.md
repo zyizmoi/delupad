@@ -1,6 +1,6 @@
 # A release feed and an opt-in in-app updater
 
-*Written 13 Dec 2026. Status: proposal; the owner has not decided the five questions in §14. Builds on [BRIEF.md](../BRIEF.md), [CONSTITUTION.md](../../../CONSTITUTION.md) (Articles 2, 5 and 6), [VERSIONING.md](../VERSIONING.md) (§7 channels, §9 release flow, §9.3 signing order), [network.md](../../architecture/network.md), and the hosting decision in [delu-sync-deploy.md](delu-sync-deploy.md) §1 (the owner's existing Cloudflare account). The removed updater and its TODO are in [update.rs](../../../apps/delu-pad/src/update.rs).*
+*Written 13 Dec 2026. Status: owner decisions recorded in §14 (13 Dec 2026); one question remains — the name of `<web-domain>`. Builds on [BRIEF.md](../BRIEF.md), [CONSTITUTION.md](../../../CONSTITUTION.md) (Articles 2, 5 and 6), [VERSIONING.md](../VERSIONING.md) (§7 channels, §9 release flow, §9.3 signing order), [network.md](../../architecture/network.md), and the hosting decision in [delu-sync-deploy.md](delu-sync-deploy.md) §1 (the owner's existing Cloudflare account). The removed updater and its TODO are in [update.rs](../../../apps/delu-pad/src/update.rs).*
 
 The owner asked what a release feed would look like, following industry practice. This spec designs one that Delupad can ship for the closed beta (macOS and Linux), and says how it grows to Android and the web. No code is proposed beyond the shape: §12 lists the work in order.
 
@@ -10,13 +10,13 @@ The owner asked what a release feed would look like, following industry practice
 
 **One signed JSON manifest per channel, on one HTTPS host on Cloudflare, checked only when the user turns it on.**
 
-- The feed is one small file now — `beta.json` — naming the current release for that channel: version, per-platform artifacts (URL, size, SHA-256, signature), release notes, a minimum version, and an expiry. `stable.json` and `nightly.json` join it in later phases (§13). Alpha is never published (§9.1): there is no `alpha.json`, and no alpha build is ever uploaded. This is the Tauri and Velopack shape (§4.2), not a server API: any static host serves it, and uploading is just putting files in order (§11).
+- The feed is one small file now — `beta.json`, the only hosted channel — naming the current release: version, per-platform artifacts (URL, size, SHA-256, signature), release notes, and an expiry. There is no `minimum_version` and no `rollout_percent` (§9.2–9.3). Alpha is never published (§9.1): there is no `alpha.json`, and no alpha build is ever uploaded. This is the Tauri and Velopack shape (§4.2), not a server API: any static host serves it, and uploading is just putting files in order (§11).
 - The same manifest is signed as a whole with Ed25519, and every artifact is signed too. The app carries the public key pinned in the binary and trusts nothing unsigned, however the file arrived. TLS is the transport; the signature is the authority (§7).
-- macOS also gets a Sparkle 2 appcast generated from the same manifest data, so a later move to Sparkle needs no new publishing step (§5.1). Sparkle itself — a fine framework — is not adopted now: Delupad is a Rust GPUI app, and embedding an Objective-C/Swift updater framework for a beta of dozens of people buys polish we cannot yet use (§4.1).
+- macOS uses **Sparkle 2 from the first build that updates itself**: an EdDSA-signed appcast generated from the same release-manifest source, installed through Sparkle's sandbox installer XPC service (§4.1, §5.1). No custom macOS swap updater is written.
 - A Flatpak install never self-updates. Flatpak apps update through their OSTree remote (`flatpak update`); an app that replaces itself inside the sandbox breaks that contract and fights the user's package manager. The updater detects Flatpak and stands down (§5.3). The AppImage is the opposite: it carries its own update information and a zsync file, and replaces itself atomically (§5.2).
 - Everything is off by default. No check runs until the user flips a Settings switch, at most once a day, with no identifier in the request (§8, §10). That is the TODO in `update.rs` kept word for word: opt-in, one allowlisted host, signature check, row in `network.md`.
 
-Phases: **beta now** (custom Rust updater, macOS + AppImage, manual install page for testers before it lands), **after Developer ID** (notarised macOS builds, Sparkle re-evaluated), **after Android and web** (store and service-worker mechanisms, §5.4–5.5). Detail in §13.
+Phases: **beta now** (manual install page first, then the opt-in updater: Sparkle 2 on macOS + AppImage on Linux, our own Flatpak repo), **after Developer ID** (notarised macOS builds; Sparkle stays), **after Android and web** (store and service-worker mechanisms, §5.4–5.5), **Flathub at 1.0** (§5.3), **Windows later** (§13). Detail in §13.
 
 ---
 
@@ -26,7 +26,7 @@ Phases: **beta now** (custom Rust updater, macOS + AppImage, manual install page
 |---|---|---|
 | Updater | `apps/delu-pad/src/update.rs` | Deleted with the fork's host. Only `newer(a, b)` (SemVer precedence, fixed to order `-beta.2` above `-beta.1`) and the TODO remain. No Settings row, no menu item, no network call |
 | Version machinery | `scripts/version.sh`, VERSIONING §3 | One source of truth (root `Cargo.toml`), lockstep across crates and app, build stamps everywhere including the web `version.json`. The updater reuses `newer()` and the stamp; it types no version itself |
-| Channels | VERSIONING §7 | stable (default) and nightly now; beta at the first public milestone, for minors only |
+| Channels | VERSIONING §7 | alpha: owner's own devices, local only, never published. beta: active closed beta, the only hosted channel. stable/nightly are defined channels but not feed-hosted in this plan (§9.1) |
 | macOS package | `scripts/release.sh` | Already builds both deliverables an updater needs: the `.dmg` (the download) and a `.zip` of the `.app` (the updater's package). Ad-hoc signed today (`SIGNING_IDENTITY=-`); Developer ID + notarisation is VERSIONING §9.3 step 1 |
 | Linux packages | `platforms/linux/package-appimage.sh`, `platforms/linux/flatpak/app.delu.pad.yml` | AppImage (x86_64 and aarch64) and a personal Flatpak bundle exist today. Neither carries update information yet |
 | Android signing | `scripts/android-keystore.sh`, `network.md` (platform hardening) | Release key in the macOS keychain, never a repo file or env var. This is the pattern §7 follows for the feed keys |
@@ -38,8 +38,8 @@ Data-format facts the updater must respect (VERSIONING §6):
 
 | Format | Marker | Why the updater cares |
 |---|---|---|
-| Vault sidecar epoch | `.delu/format.json` `{"epoch": N}` | A release that raises the epoch must not reach a device silently (§9.3) |
-| Library layout | `store::FORMAT = 6` in `crates/delu-doc/src/store.rs` | An older build refuses a newer format. A forced update is the remedy, and only a remedy (§9.3) |
+| Vault sidecar epoch | `.delu/format.json` `{"epoch": N}` | A release that raises the epoch: an older build opens the vault read-only and writes nothing (§9.3) |
+| Library layout | `store::FORMAT = 6` in `crates/delu-doc/src/store.rs` | An older build refuses a newer format — protection that needs no forced update (§9.3) |
 
 ---
 
@@ -60,7 +60,7 @@ Data-format facts the updater must respect (VERSIONING §6):
 
 Sparkle is the standard macOS updater. The app polls an **appcast** — an RSS-style XML feed — whose `<item>` carries `sparkle:version`, an `<enclosure>` with the package URL and an **EdDSA (Ed25519) signature** over the archive, release-notes links, and optional gates (`sparkle:minimumSystemVersion`, critical-update and informational-update tags). The `generate_appcast` tool signs archives, writes each item's signature, and creates **delta updates** (per-version binary diffs) automatically; the archive is a zip/dmg/tar of the `.app` with symlinks preserved ([Sparkle publishing docs](https://sparkle-project.org/documentation/publishing), [delta updates](https://sparkle-project.org/documentation/delta-updates)). Sparkle 2 can also require the feed itself to be signed (`SURequireSignedFeed`).
 
-For Delupad: the format is proven and the package `release.sh` already produces (a zip of the `.app`) is exactly Sparkle's input. The cost is the framework: Sparkle is Objective-C/Swift, embedded in a GPUI Rust binary through FFI, with its own UI and lifecycle. That is a reasonable trade for a polished public macOS app; it is a poor first step for a closed beta whose updater may be redesigned twice. **Decision: publish the appcast shape from day one (§5.1), embed the framework only if the post-Developer-ID review (§13) says so.** The custom updater then reads JSON; the appcast is generated alongside for any Sparkle build and for third-party checkers.
+For Delupad: the format is proven and the package `release.sh` already produces (a zip of the `.app`) is exactly Sparkle's input. The cost is the framework: Sparkle is Objective-C/Swift, embedded in a GPUI Rust binary through FFI, with its own UI and lifecycle. **Decision (owner, §14): adopt Sparkle 2 from the first build that updates itself** — EdDSA-signed appcast, sandbox installer XPC service, deltas from `generate_appcast` — generated from the same release-manifest source (§6.2), so publishing stays one step. This split is the platform-specific OS-integration case AGENTS.md allows (one shared code path across platforms, split only for platform-specific OS integration, reason said in the commit); the implementing commit must say why. No custom Rust macOS swap code is written; Linux keeps the Rust client (§5.2), and Sparkle's own appcast/signature tests replace a custom mac swap drill (§15).
 
 ### 4.2 Static JSON manifests: Tauri, Velopack, Squirrel
 
@@ -82,7 +82,7 @@ For Delupad: embed update information pointing at our zsync URL when packaging (
 
 A Flatpak is an OSTree repository: the publisher runs `flatpak build-update-repo` (optionally `--generate-static-deltas`), hosts the repo directory on any static web server, and users add it with a `.flatpakrepo` file (URL + GPG key) or install from a `.flatpakref` file (app id, branch, repo URL, suggested remote name, runtime repo) ([Flatpak hosting docs](https://docs.flatpak.org/en/latest/hosting-a-repository.html)). Flathub is the same machinery behind `flat-manager`. Updates then arrive through `flatpak update` like any other remote — verified by the repo's GPG key, applied by the system, rolled back by switching commits.
 
-The ecosystem rule is absolute: **a sandboxed app does not replace itself.** Inside the sandbox the app cannot (and must not) write to `/app`; an updater that tried would need downloads outside the portal model and would corrupt the OSTree deployment. Every Flatpak app leaves updating to the remote. **Decision: the Delupad updater detects a Flatpak install and disables itself with a one-line explanation (§5.3); Linux updating for Flatpak users is the self-hosted OSTree repo now, Flathub later if the owner wants it (§14, Q5).**
+The ecosystem rule is absolute: **a sandboxed app does not replace itself.** Inside the sandbox the app cannot (and must not) write to `/app`; an updater that tried would need downloads outside the portal model and would corrupt the OSTree deployment. Every Flatpak app leaves updating to the remote. **Decision: the Delupad updater detects a Flatpak install and disables itself with a one-line explanation (§5.3); Linux updating for Flatpak users is our own self-hosted OSTree repo now, with a Flathub submission at 1.0 (§14).**
 
 ### 4.5 TUF: the threat model, borrowed not built
 
@@ -101,7 +101,7 @@ Adopting full TUF (four roles, snapshot/timestamp plumbing, a TUF client) for a 
 
 ### 4.6 What GPUI and Rust apps do
 
-- **Zed** (GPUI's parent project) has a Rust `auto_update` crate: hourly polling on stable (15 min on nightly), a status state machine (`Idle / Checking / Downloading / Installing / Updated / Errored`), per-platform installers (mounting the DMG on macOS, rsync on Linux), and an "updated, restart" notification rather than a forced restart ([auto_update.rs](https://github.com/zed-industries/zed/blob/main/crates/auto_update/src/auto_update.rs)). Zed also publishes the post-mortem of an update that broke its own updater, which is the standing warning that the update path needs its own tests (§15). Delupad takes the state machine shape and the restart-to-apply UX, and rejects the hourly poll (§8): a writing tool checks daily at most.
+- **Zed** (GPUI's parent project) has a Rust `auto_update` crate: hourly polling on stable (15 min on nightly), a status state machine (`Idle / Checking / Downloading / Installing / Updated / Errored`), per-platform installers (mounting the DMG on macOS, rsync on Linux), and an "updated, restart" notification rather than a forced restart ([auto_update.rs](https://github.com/zed-industries/zed/blob/main/crates/auto_update/src/auto_update.rs)). Zed also publishes the post-mortem of an update that broke its own updater, which is the standing warning that the update path needs its own tests (§15). Delupad takes the state-machine shape for the Linux client and Sparkle's lifecycle on macOS (§5.1), and rejects the hourly poll (§8): a writing tool checks daily at most.
 - **gpui-updater** (community, GitHub Releases hosted) shows a GPUI-native updater is feasible in Rust today, including delta downloads on some platforms ([project](https://github.com/AprilNEA/gpui-updater)). It is a useful reference and a dependency candidate only after review under CONSTITUTION Article 6 (maintainer, build script, network use); the feed design here does not depend on it.
 
 ---
@@ -112,8 +112,8 @@ One feed (§6), five mechanisms. The client picks by install type, not by prefer
 
 | Platform | Mechanism | Who applies the update | Self-update in app? |
 |---|---|---|---|
-| macOS (beta, ad-hoc) | Signed JSON manifest + zip of `.app`; Sparkle appcast generated alongside | Delupad's updater (stage, verify, swap, relaunch) | Yes — the beta's main path |
-| macOS (Developer ID) | Same, with notarised builds; Sparkle re-evaluated (§13) | Updater or Sparkle | Yes |
+| macOS | Sparkle 2 appcast (EdDSA-signed), generated from the same manifest source; zip of `.app` in R2 (§6.2) | Sparkle 2 (sandbox installer XPC service) | Yes — from the first self-updating build (§4.1, §5.1) |
+| macOS (Developer ID) | Same, with notarised builds | Sparkle 2 | Yes |
 | Linux AppImage | Embedded update info + `.zsync`; JSON manifest for notes/version | Updater or AppImageUpdate (atomic file replace) | Yes |
 | Linux Flatpak | OSTree repo (`.flatpakrepo` / `.flatpakref`), GPG-signed by Flatpak itself | `flatpak update` | **Never** — updater stands down |
 | Android (later) | Play internal/closed testing, or direct APK (APK signature = the keychain keystore) | Play in-app updates, or system package installer | No self-replacement; Play policy forbids directing Play installs elsewhere |
@@ -121,9 +121,9 @@ One feed (§6), five mechanisms. The client picks by install type, not by prefer
 
 ### 5.1 macOS
 
-`release.sh` already emits the updater's package: a zip of `Delupad.app` made with symlink-preserving archiving. The updater downloads it to a staging folder, verifies size + SHA-256 + Ed25519 signature against the manifest (§7), verifies the bundle's code signature when one exists, then — at quit or on "Restart to update" — swaps the bundles: move the running `.app` aside, move the staged one in, launch it, and keep the old bundle until the new one reports a healthy first run (About stamp + self-test), after which the aside copy is deleted. A failed first run leaves the old bundle restorable by hand; §15 tests the drill.
+`release.sh` already emits Sparkle's package: a zip of `Delupad.app` made with symlink-preserving archiving. From the first build that updates itself, macOS embeds **Sparkle 2**: the app polls the EdDSA-signed appcast generated from the same release-manifest source (§6.2; one source, artifact + appcast), Sparkle verifies the EdDSA signature over the archive, downloads (delta when available), and installs through its **sandbox installer XPC service**, then relaunches — so installation works sandboxed, with no custom Rust bundle-swap code. The publish DAG generates and signs the appcast items at publish time (§11.2); Sparkle's own appcast/signature tests cover verification in place of a custom swap drill (§15).
 
-Beta reality check: ad-hoc signed builds trigger Gatekeeper's "unidentified developer" path on first launch (right-click → Open, documented on the download page, §11.3). The updater does not make this worse — a replaced bundle keeps its ad-hoc signature — and Developer ID + notarisation removes it (§13, phase 2).
+Beta reality check: ad-hoc signed builds trigger Gatekeeper's "unidentified developer" path on first launch (right-click → Open, documented on the download page, §11.3). Sparkle does not remove that warning — a Sparkle-replaced bundle keeps its ad-hoc signature — and Developer ID + notarisation does (§13, phase 2).
 
 ### 5.2 Linux AppImage
 
@@ -131,11 +131,11 @@ The AppImage file is a single executable; replacing it is a rename. The updater 
 
 ### 5.3 Linux Flatpak
 
-Detection: the `FLATPAK_ID` environment variable / `/.flatpak-info` file. When present, the updater's Settings row reads "Updates come from your software centre (Flatpak)" and "Check now" explains instead of fetching. Publishing is §11.2: `flatpak build-update-repo` with static deltas, GPG-signed, hosted beside the feed; testers add the remote once with the `.flatpakrepo` file or install the `.flatpakref`. Flathub submission is a separate owner decision (§14, Q5), not a prerequisite.
+Detection: the `FLATPAK_ID` environment variable / `/.flatpak-info` file. When present, the updater's Settings row reads "Updates come from your software centre (Flatpak)" and "Check now" explains instead of fetching. Publishing is §11.2: `flatpak build-update-repo` with static deltas, GPG-signed, hosted beside the feed in our own OSTree repo; testers add the remote once with the `.flatpakrepo` file or install the `.flatpakref`. A Flathub submission happens at 1.0 (owner decision, §14), and is not a prerequisite now.
 
 ### 5.4 Android (later)
 
-Two doors, both already half-built: the release APK is signed from the keychain keystore (§2), and `versionCode` only ever grows (VERSIONING §3), so Android's own downgrade refusal works for us. A Play closed track gives staged rollout for free (§9.2). Direct-APK testers verify through the system installer. Either way the app shows "a new version is available" with a link; it never downloads and installs an APK itself.
+Two doors, both already half-built: the release APK is signed from the keychain keystore (§2), and `versionCode` only ever grows (VERSIONING §3), so Android's own downgrade refusal works for us. A Play closed track is the store mechanism (§5.4, later); any staged exposure there is Play's own, not a feed rollout — phase 1 has none (§9.2). Direct-APK testers verify through the system installer. Either way the app shows "a new version is available" with a link; it never downloads and installs an APK itself.
 
 ### 5.5 Web (later)
 
@@ -147,20 +147,20 @@ The web build already stamps `version.json` (VERSIONING §3). The later flow: on
 
 ### 6.1 Location
 
-One HTTPS host on the owner's Cloudflare account, serving both the web release and the feed's neighbors. Candidate: `releases.delu.pad` (domain is §14, Q1). Layout:
+One HTTPS host: a subdomain of the domain the Delupad web app lives on — `releases.<web-domain>` — on the owner's Cloudflare account, serving both the web release and the feed's neighbors. The web domain is not named yet (§14, remaining question), so `<web-domain>` is a placeholder everywhere in this spec. Layout:
 
 ```text
-https://releases.delu.pad/
-  stable.json            beta.json            nightly.json     ← mutable, signed, uploaded last
-  manifests/0.3.0.json   manifests/0.3.0-beta.1.json            ← immutable copies, for audit/rollback
-  artifacts/0.3.0/delu-pad-0.3.0+stamp-macos-arm64.zip
-  artifacts/0.3.0/delu-pad-0.3.0+stamp-linux-x86_64.AppImage
-  artifacts/0.3.0/delu-pad-0.3.0+stamp-linux-x86_64.AppImage.zsync
+https://releases.<web-domain>/
+  beta.json              ← mutable, signed, uploaded last (the only hosted channel, §9.1)
+  manifests/0.3.0-beta.1.json                                          ← immutable copies, for audit/rollback
+  artifacts/0.3.0-beta.1/delu-pad-0.3.0-beta.1+stamp-macos-arm64.zip
+  artifacts/0.3.0-beta.1/delu-pad-0.3.0-beta.1+stamp-linux-x86_64.AppImage
+  artifacts/0.3.0-beta.1/delu-pad-0.3.0-beta.1+stamp-linux-x86_64.AppImage.zsync
   index.html             ← human download page (§11.3), links + checksums + install notes
   repo/                  ← Flatpak OSTree repo (§5.3), own GPG key
 ```
 
-Host the small mutable files and the page on Cloudflare Pages (the web hosting decision, `network.md`); host the large artifacts in R2 on the same custom domain. Pages refuses files over 25 MiB per asset ([Pages limits](https://developers.cloudflare.com/pages/platform/limits/)), and our own budgets allow a 60 MB macOS installer — so artifacts on Pages would fail exactly when we succeed. R2 has no such per-file cap and egress is the same account. One domain, two backends, chosen by size (§11.1).
+Host the small mutable files and the page on Cloudflare Pages (the web hosting decision, `network.md`); host the large artifacts in R2 under the same subdomain (`releases.<web-domain>`). Pages refuses files over 25 MiB per asset ([Pages limits](https://developers.cloudflare.com/pages/platform/limits/)), and our own budgets allow a 60 MB macOS installer — so artifacts on Pages would fail exactly when we succeed. R2 has no such per-file cap and egress is the same account. One subdomain, two backends, chosen by size (§11.1).
 
 ### 6.2 The manifest
 
@@ -168,15 +168,13 @@ One schema for all channels (Tauri/Velopack shape, §4.2), signed as a whole (§
 
 ```json
 {
-  "channel": "stable",
-  "version": "0.3.0",
+  "channel": "beta",
+  "version": "0.3.0-beta.1",
   "pub_date": "2026-12-20T09:00:00Z",
   "expires": "2027-01-03T09:00:00Z",
-  "minimum_version": "0.2.0",
-  "rollout_percent": 100,
-  "notes_url": "https://releases.delu.pad/notes/0.3.0.html",
+  "notes_url": "https://releases.<web-domain>/notes/0.3.0-beta.1.html",
   "artifacts": {
-    "macos-arm64":   { "url": ".../artifacts/0.3.0/...zip", "sha256": "…", "signature": "…", "size": 41234567 },
+    "macos-arm64":   { "url": ".../artifacts/0.3.0-beta.1/...zip", "sha256": "…", "signature": "…", "size": 41234567 },
     "linux-x86_64-appimage": { "url": "…", "sha256": "…", "signature": "…", "size": 0, "zsync_url": "…" },
     "linux-x86_64-flatpak":  { "note": "Update with: flatpak update app.delu.pad" }
   },
@@ -186,23 +184,22 @@ One schema for all channels (Tauri/Velopack shape, §4.2), signed as a whole (§
 
 | Field | Meaning | Rule |
 |---|---|---|
-| `channel`, `version`, `pub_date` | What this is | `version` is the release's SemVer (VERSIONING §2); ordering by `update::newer` |
-| `expires` | Freeze defence (§4.5) | 14 days out for stable. An expired manifest is ignored; "Check now" then says it could not verify a fresh feed, in plain words |
-| `minimum_version` | Oldest version allowed to keep running normally | Drives the forced-update prompt (§9.3); never auto-installs |
-| `rollout_percent` | Staged rollout (§9.2) | 0–100; client self-selects with a local random id it never sends |
+| `channel`, `version`, `pub_date` | What this is | `version` is the release's SemVer (VERSIONING §2); ordering by `update::newer`. `channel` is `beta` — the only hosted channel (§9.1) |
+| `expires` | Freeze defence (§4.5) | 14 days out. An expired manifest is ignored; "Check now" then says it could not verify a fresh feed, in plain words |
 | `artifacts.<platform-arch>` | The downloads | URL + SHA-256 + Ed25519 signature + size, per artifact. Signature is over the file bytes (§7.2) |
 | `yanked` | Versions to refuse even if seen | The recall list (§9.4); signed like everything else |
 | `notes_url` | Release notes page | Rendered from `docs/releases/X.Y.Z.md` at publish time (§10.3); fetched only when the user opens notes |
 
-The appcast for Sparkle (§5.1) is generated from this same data at publish time — one `<item>` per macOS artifact, `sparkle:edSignature` from the same signature, `sparkle:version` the build number and `sparkle:shortVersionString` the SemVer, per Sparkle's publishing guide. Two files, one source of truth, no second signing step.
+Deliberately absent in phase 1: `minimum_version` (forced updates are none, ever, §9.3) and `rollout_percent` (no staged rollout, §9.2; a later option only).
+
+The appcast for Sparkle (§5.1) is generated from this same manifest data at publish time — one `<item>` per macOS artifact, `sparkle:edSignature` from the same signature, `sparkle:version` the build number and `sparkle:shortVersionString` the SemVer, per Sparkle's publishing guide. Two files, one source of truth, no second signing step. The macOS Sparkle client polls the appcast directly; the Linux client polls this JSON.
 
 ### 6.3 What the client checks, in order
 
 1. Feature on (or manual check), network path taken from the allowlist only.
-2. Fetch `<channel>.json` (size-capped; §4.5). Verify the manifest signature with the pinned-or-delegated key (§7). Reject expired, reject `version` not newer than running (unless the running build is itself yanked, §9.4), reject versions in `yanked`.
-3. Rollout self-select (§9.2). If not selected, stay still and silent.
-4. Show the offer (§10.2). On accept: download the one artifact for this platform/arch, verify size + SHA-256 + signature, only then stage it.
-5. Apply per §5 at restart. Any failure anywhere: keep the current version, say what failed in one sentence, offer "Check again" later. Never retry in a loop.
+2. Fetch `beta.json` (size-capped; §4.5). Verify the manifest signature with the pinned-or-delegated key (§7). Reject expired, reject `version` not newer than running (unless the running build is itself yanked, §9.4), reject versions in `yanked`. There is no rollout self-select (§9.2).
+3. Show the offer (§10.2). On accept (Linux): download the one artifact for this platform/arch, verify size + SHA-256 + signature, only then stage it. On macOS, Sparkle owns the equivalent verify-and-install from the appcast (§5.1).
+4. Apply per §5 at restart. Any failure anywhere: keep the current version, say what failed in one sentence, offer "Check again" later. Never retry in a loop.
 
 ---
 
@@ -215,12 +212,12 @@ The appcast for Sparkle (§5.1) is generated from this same data at publish time
 | **Root key** (Ed25519) | Offline: passphrase-protected, on paper/USB in the owner's keeping; never on a build machine | Delegations: today's release public key, and revocations | If the online key is lost or stolen, the root can retire it without shipping an app update |
 | **Release key** (Ed25519) | The owner's Mac keychain only (service `delu-pad-release-feed`), via the `scripts/keys.sh` pattern; signing happens in a manual publish step with the owner present (§11.4) | Each manifest (whole-file) and each artifact | Day-to-day publishing without touching the root |
 
-Ed25519 everywhere: Sparkle's EdDSA, Tauri's updater signatures and minisign ([minisign](https://jedisct1.github.io/minisign/)) all use it, the Rust ecosystem verifies it without unsafe code, and one algorithm means one audit surface. Minisign is the reference tool for artifact signatures at publish time; the app verifies with a Rust Ed25519 implementation (crate choice at build time, reviewed under Article 6). A future move to minisign 2.0's default post-quantum signatures is possible but not now: verify support in Rust and in Sparkle's tooling is the deciding factor, and Ed25519 compaction of trust matters more in beta.
+Ed25519 everywhere: Sparkle's EdDSA, Tauri's updater signatures and minisign ([minisign](https://jedisct1.github.io/minisign/)) all use it, the Rust ecosystem verifies it without unsafe code, and one algorithm means one audit surface. Minisign is the reference tool for artifact signatures at publish time; the Linux client verifies with a Rust Ed25519 implementation (crate choice at build time, reviewed under Article 6), and macOS Sparkle verifies the EdDSA appcast signature itself (§5.1). A future move to minisign 2.0's default post-quantum signatures is possible but not now: verify support in Rust and in Sparkle's tooling is the deciding factor, and Ed25519 compaction of trust matters more in beta.
 
 ### 7.2 What is signed
 
 - **Artifacts**: detached Ed25519 signature over the exact file bytes (`signature` field in §6.2). This stops a swapped or truncated download even from the right URL.
-- **Manifest**: Ed25519 over the canonical manifest bytes (the file as served, minus the signature wrapper). This stops mix-and-match and rollback-by-editing (§4.5): no field — version, URL, hash, rollout — can be altered without invalidating it.
+- **Manifest**: Ed25519 over the canonical manifest bytes (the file as served, minus the signature wrapper). This stops mix-and-match and rollback-by-editing (§4.5): no field — version, URL or hash — can be altered without invalidating it.
 - **Release notes page**: covered by serving it from the same signed manifest's hash, or by embedding the notes text in the manifest. Beta: embed a `notes` short text in the manifest; the long page is a convenience link, never trusted instructions. (Sparkle's signed-feed mode signs notes links the same way, §4.1.)
 
 ### 7.3 Pinning, rotation, revocation
@@ -239,13 +236,13 @@ VERSIONING already leans this way (hermetic builds, `SOURCE_DATE_EPOCH` for the 
 
 ## 8. Privacy
 
-The request, when it happens at all, is one `GET https://releases.delu.pad/<channel>.json` with a fixed User-Agent, `DelupadUpdater/1`. Nothing else is sent:
+The request, when it happens at all, is one `GET https://releases.<web-domain>/<channel>.json` with a fixed User-Agent, `DelupadUpdater/1`. Nothing else is sent:
 
 | Sent | Never sent |
 |---|---|
-| The channel file path (same for every stable user) | Account, install id, device id, IP-derived identity (the CDN necessarily sees the connection's IP; the app sends no identifier and stores none to send) |
+| The channel file path (same for every beta user) | Account, install id, device id, IP-derived identity (the CDN necessarily sees the connection's IP; the app sends no identifier and stores none to send) |
 | A fixed User-Agent with no version, OS or arch | Version in the URL or UA, OS/arch (artifact choice happens locally from one manifest), locale, note counts |
-| Nothing in query or body | Any telemetry of any kind; rollout bucketing is computed on-device from a random id that never leaves the laptop (§9.2) |
+| Nothing in query or body | Any telemetry of any kind; phase 1 has no rollout id at all (§9.2) |
 
 Cadence: at most one automatic check per 24 hours, and only as a consequence of an event — launch, or returning to the window after the due time has passed. No timer wakes an idle app (CONSTITUTION Article 2; the fork's six-hourly ping was deleted for exactly this, `network.md`). Manual "Check now" always fetches fresh (§10.1).
 
@@ -253,29 +250,21 @@ Squaring with the constitution, plainly: this is a new network path, so it joins
 
 ---
 
-## 9. Channels, rollout, and bad releases
+## 9. Channels, rollout, forced updates, and bad releases
 
 ### 9.1 Channels
 
-VERSIONING §7 defines stable, alpha, beta and nightly. The feed publishes **beta only for now**: `beta.json` is the one live file; `stable.json` and `nightly.json` arrive with their phases (§13). A build's channel is compiled in (the existing `BuildInfo` stamp): beta builds read `beta.json`, and later stable builds read `stable.json` and nightly reads `nightly.json`. Switching channel is a reinstall, as today — the feed never talks a stable user into a beta. **Alpha is never published**: it is the owner's own-device channel (embedded key, built here, delivered over the tailnet only), so there is no `alpha.json`, no alpha artifact is ever uploaded or hosted, and an alpha build never checks any feed. The updater must have no path that offers `alpha.N` to anyone, including the owner.
+VERSIONING §7 channels: **alpha** is the owner's own-device channel (embedded key, built here, delivered over the tailnet only, local only) and is **never published** — no `alpha.json`, no alpha artifact is ever uploaded or hosted, an alpha build never checks any feed, and the updater must have no path that offers `alpha.N` to anyone, including the owner. **Beta is the only hosted channel**: `beta.json` is the one live feed file, and a beta build (channel compiled in via the existing `BuildInfo` stamp) reads `beta.json`. No `stable.json` or `nightly.json` is published by this plan (§13); opening one later is a separate decision. Switching channel is a reinstall, as today — the feed never talks a user into another channel.
 
-### 9.2 Staged rollout
+### 9.2 Rollout: none in phase 1
 
-Industry practice is gradual exposure: a release reaches a small share first, widens after a soak, and halts if reports arrive (Play's staged rollout and every OTA service work this way; the dosage is the publisher's choice). Delupad's version needs no server state:
+No staged percentages. The beta channel itself is the gradual step: a release published to `beta.json` is offered to every opted-in beta build that checks, and halting it is yanking (§9.4, minutes — one manifest). `rollout_percent` and on-device bucketing are dropped from the phase-1 manifest and client (owner decision, §14).
 
-- The manifest's `rollout_percent` starts low (beta: the cohort itself; stable early on: 10) and rises (25 → 50 → 100) by re-uploading the manifest — no artifact moves.
-- Each install holds a random rollout id generated locally on first use, stored in app data, never transmitted. Eligible iff `hash(rollout_id + version) mod 100 < rollout_percent`, computed on-device. Same answer on every check; changing the percent changes nothing stored.
-- Halting is setting the percent to 0 (or yanking, §9.4) — effective at the next daily check, which is fast enough for a beta cohort and honest about its limit.
+Later option only: if a future stable/public cohort is large, staged percentages (industry practice, §16) may be revisited by a new owner decision. They are not built now, and any on-device rollout id would need its own privacy review (§8) before returning — phase 1 stores no such id.
 
-### 9.3 Minimum version and forced updates
+### 9.3 Forced updates: none, ever
 
-The one legitimate forced case is a data-format break: a vault at epoch N+1, or a library at a `store::FORMAT` a build refuses (VERSIONING §6.3). Then `minimum_version` in the manifest is raised to the first build that reads it, and affected clients get a stronger prompt: "Delupad 0.4 or later is needed to edit vaults updated by your other devices. Your notes stay readable." The prompt repeats per launch until updated, but:
-
-- it never auto-downloads or auto-installs;
-- it never blocks reading notes, only editing the affected vault (the existing read-only fallback, VERSIONING §6.3);
-- skipping is always possible; the cost of skipping is stated, not hidden.
-
-Epoch raises follow VERSIONING §6.3's expand-then-contract (read N+1 in release X, write N+1 at least 30 days later), so by the time a minimum binds, every device has had a window to comply. A minimum version is never used for features, pricing or nags.
+There is no `minimum_version` field, no forced-update prompt, and no build is ever required to update. Older builds are already protected: a vault whose epoch is above a build's `READS_UP_TO` opens read-only and writes no sidecar (VERSIONING §6.3), and a library whose `store::FORMAT` marker is newer than the build is refused (VERSIONING §6.1). Notes therefore stay readable — and untouched — on an old build, so safety needs no forcing. Epoch raises still follow VERSIONING §6.3's expand-then-contract (read N+1 in release X, write N+1 at least 30 days later), giving a catch-up window; updating itself stays voluntary, through the normal offer (§10.2). The absence of forcing is also the guarantee against misuse: nothing here can be used for features, pricing, nags, or a forced security update.
 
 ### 9.4 Rollback and yanking
 
@@ -289,7 +278,7 @@ Rollback *to* a previous version is not offered by the updater (downgrades break
 
 ### 9.5 Delta updates
 
-Not in beta, with one free exception. Full artifacts are 30–60 MB budgets (VERSIONING §11); the beta cohort is small and local-network downloads are cheap, while a delta system (Sparkle's binary diffs, Velopack's) is real machinery with its own corruption cases. The exception: AppImage zsync (§4.3) already gives block-level deltas for Linux at publish-time cost only. Revisit deltas when release size or cohort size makes full downloads the measured pain — the manifest schema already has room (`zsync_url` generalizes).
+No custom delta system in beta. macOS deltas come from Sparkle's `generate_appcast` at publish time once Sparkle ships in phase 1 (§4.1); full artifacts are 30–60 MB budgets (VERSIONING §11) and the beta cohort is small, so a hand-rolled delta system buys corruption cases for little. The other exception is AppImage zsync (§4.3), which already gives block-level deltas for Linux at publish-time cost only. Revisit custom deltas only when release size or cohort size makes full downloads the measured pain — the manifest schema already has room (`zsync_url` generalizes).
 
 ---
 
@@ -301,7 +290,7 @@ One section, in the existing Settings surface, off by default:
 
 | Control | Behaviour |
 |---|---|
-| **Check for updates automatically** (switch, off) | Subtitle names the host and the cadence: "Once a day, from releases.delu.pad. No identifier is sent." Turning it on is the only consent the automatic check needs (§8) |
+| **Check for updates automatically** (switch, off) | Subtitle names the host and the cadence: "Once a day, from releases.<web-domain>. No identifier is sent." Turning it on is the only consent the automatic check needs (§8) |
 | **Check now** (button) | Always available, even with the switch off: a click is consent for one fetch. Reports one of: "Delupad 0.3.0 is up to date", "Delupad 0.3.1 is available" (with the offer), or "Could not check (offline / could not verify the feed)" |
 | **Skipped version** (shown only when set) | "You skipped 0.3.1 — Check now anyway" clears it |
 
@@ -326,7 +315,7 @@ The card's "Details" shows the release's own words: the short `notes` text signe
 
 ### 10.5 Offline and errors
 
-Offline is a non-event: automatic checks fail silently and retry at the next launch; manual checks say "No connection" once. A signature or hash failure is said plainly ("Downloaded update did not verify; nothing was installed") and logs locally. There is no retry loop, no background re-download, and no state in which the app is left half-updated: staging is a folder away from the live bundle until the final rename (§5).
+Offline is a non-event: automatic checks fail silently and retry at the next launch; manual checks say "No connection" once. A signature or hash failure is said plainly ("Downloaded update did not verify; nothing was installed") and logs locally. There is no retry loop, no background re-download, and no state in which the app is left half-updated: staging stays a folder away from the live bundle until the final rename (§5; on macOS the Sparkle installer service does staging and install internally, §5.1).
 
 ---
 
@@ -334,19 +323,19 @@ Offline is a non-event: automatic checks fail silently and retry at the next lau
 
 ### 11.1 Where things live
 
-As §6.1: manifests and the human page on Cloudflare Pages; artifacts and the Flatpak repo in R2 under the same custom domain. Uploads use the owner's Cloudflare credentials from the keychain (the `scripts/keys.sh` pattern extended with a scoped API token for this bucket/project only — never in the repo, never in env vars on a shared machine, §7.1). Nothing runs on GitHub (VERSIONING §9.2).
+As §6.1: manifests and the human page on Cloudflare Pages; artifacts and the Flatpak repo in R2 under the same subdomain (`releases.<web-domain>`). Uploads use the owner's Cloudflare credentials from the keychain (the `scripts/keys.sh` pattern extended with a scoped API token for this bucket/project only — never in the repo, never in env vars on a shared machine, §7.1). Nothing runs on GitHub (VERSIONING §9.2).
 
 ### 11.2 The publish DAG
 
-One new local DAG, `cicd/release-feed.yaml`, run by the owner after `release-publish.yaml` has tagged. Inputs: channel + version — beta now (stable and nightly in their later phases, §13); an alpha version is refused outright, because alpha is never published, uploaded or hosted anywhere (§9.1). Steps, in order:
+One new local DAG, `cicd/release-feed.yaml`, run by the owner after `release-publish.yaml` has tagged. Inputs: channel + version — **beta only** (§9.1: the only hosted channel; no stable/nightly feed in this plan); an alpha version is refused outright, because alpha is local only and never published, uploaded or hosted anywhere (§9.1). Steps, in order:
 
-1. **Build** per platform with the existing scripts (`release.sh` for the macOS zip + dmg, `package-appimage.sh` + zsync generation, `linux-flatpak.sh` + `flatpak build-update-repo --generate-static-deltas`). Size gates (`release-native.yaml`) must pass first, as today.
-2. **Checksum and sign**: SHA-256 every artifact; sign artifacts and the assembled manifest with the release key from the keychain (§7). The owner is present; the DAG pauses before this step for a typed confirmation.
+1. **Build** per platform with the existing scripts (`release.sh` for the macOS zip + dmg — Sparkle's input, §5.1 — `package-appimage.sh` + zsync generation, `linux-flatpak.sh` + `flatpak build-update-repo --generate-static-deltas`). Size gates (`release-native.yaml`) must pass first, as today.
+2. **Checksum and sign**: SHA-256 every artifact; sign artifacts and the assembled manifest with the release key from the keychain (§7); generate the Sparkle appcast from the same manifest source (§6.2). The owner is present; the DAG pauses before this step for a typed confirmation.
 3. **Upload artifacts first**, each to its immutable versioned path; verify by re-fetching and hashing. Then upload the immutable manifest copy, then the channel manifest **last** — the channel file is the atomic pointer: before it moves, no client can discover the new release; after it moves, every reference in it already exists.
 4. **Rehearse**: a scripted client (the test harness of §15) fetches the live channel file from a clean network path, verifies signatures, and confirms the offer appears for a build one version behind. Only then is the release announced.
 5. **Announce**: the download page (§11.3) already reflects step 3; the announcement is a manual message to the beta cohort (the owner's chosen channel) naming the version and, for the first feed release, telling testers to turn the switch on.
 
-Later, nightly follows the same DAG with `rollout_percent: 100` on `nightly.json` and no announcement step; a nightly that fails rehearsal simply never moves the pointer. Until then the DAG's only channel is beta.
+Until the owner separately decides a stable or nightly feed, the DAG's only channel is beta (§9.1) and no rollout percent is set: every opted-in beta build that checks is offered the release, subject only to the switch being off or the version being yanked (§9.2, §9.4).
 
 ### 11.3 Testers before the updater exists
 
@@ -364,12 +353,12 @@ Release key in the keychain, root key offline, Cloudflare token scoped and in th
 
 ## 12. Work implied (in order, none of it done)
 
-1. Owner decisions (§14), then: root + release Ed25519 keys generated, root public key pinned, delegation format written (`keys` doc beside `scripts/keys.sh`).
-2. Feed host provisioned (Pages project + R2 bucket + custom domain), download page live with the current beta by hand (§11.3) — testers gain a manual path before any client code exists.
-3. Publish DAG (§11.2) rehearsed end-to-end with a test key and a fake release.
-4. Client updater in `apps/delu-pad` (native only; no core crate learns about updates): fetch, verify, rollout self-select, offer card, Settings switch + Check now, macOS/AppImage apply (§5, §10). `update::newer` is reused; the TODO in `update.rs` is replaced by the real thing.
-5. Flatpak repo publishing + updater stand-down detection (§5.3).
-6. `network.md` row + allowlist entry; idle-probe measurement of the off state (§15); Sparkle appcast generation in the DAG (§6.2).
+1. Root + release Ed25519 keys generated, root public key pinned, delegation format written (`keys` doc beside `scripts/keys.sh`). The web domain (§14 remaining question) gates step 2 only.
+2. Feed host provisioned at `releases.<web-domain>` (Pages project + R2 bucket + custom domain, once the domain is named), download page live with the current beta by hand (§11.3) — testers gain a manual path before any client code exists.
+3. Publish DAG (§11.2) rehearsed end-to-end with a test key and a fake release, including Sparkle appcast generation from the same manifest source (§6.2), checked by Sparkle's own appcast/signature tests (§15).
+4. Client updater in `apps/delu-pad` (native only; no core crate learns about updates): Linux AppImage — fetch `beta.json`, verify, offer card, Settings switch + Check now, AppImage apply (§5.2, §10); macOS — embed Sparkle 2 from the first build that updates itself, polling the generated appcast (§5.1), with no custom macOS swap code. `update::newer` is reused for manifest ordering; the TODO in `update.rs` is replaced by the real thing.
+5. Flatpak own OSTree repo publishing + updater stand-down detection (§5.3).
+6. `network.md` row + allowlist entry (once the domain is named; placeholder until then); idle-probe measurement of the off state (§15).
 
 Each step is independently shippable; step 2 alone improves the beta.
 
@@ -379,22 +368,26 @@ Each step is independently shippable; step 2 alone improves the beta.
 
 | Phase | Ships | Feed | Client |
 |---|---|---|---|
-| **0. Manual page** (beta now) | Download page + checksums on Cloudflare (§11.3); Flatpak single-file bundles for Linux testers | Versioned artifacts only; no manifest yet | None — hand install |
-| **1. Opt-in updater** (beta) | Signed manifests, release-key signing, publish DAG (§11.2), Settings switch (§10.1) | `beta.json` only (`stable.json`/`nightly.json` join in later phases), rollout + yank (§9); alpha never published | Custom Rust updater: macOS zip swap, AppImage replace; Flatpak stand-down |
-| **2. After Developer ID** | Notarised macOS builds; appcast already generated (§6.2) | Unchanged | Re-evaluate Sparkle (§4.1): adopt if its UI/lifecycle beats maintaining ours; the feed does not change either way |
-| **3. After Android/web** | Play closed track or signed-APK page (§5.4); web reload prompt (§5.5) | `minimum_version` covers Android/web pins | Store/browser mechanisms; no self-replacement anywhere (§5.4–5.5) |
+| **0. Manual page** (beta now) | Download page + checksums on Cloudflare (§11.3); own Flatpak OSTree repo for Linux testers (§5.3; Flathub at 1.0) | Versioned artifacts + Flatpak repo only; no manifest yet | None — hand install (`flatpak update` for Flatpak) |
+| **1. Opt-in updater** (beta) | Signed manifests, release-key signing, publish DAG (§11.2), Settings switch (§10.1), Sparkle 2 on macOS | `beta.json` only (the only hosted channel, §9.1); yank (§9.4); no `rollout_percent`, no `minimum_version` (§9.2–9.3); alpha never published | macOS: Sparkle 2 from the first self-updating build (EdDSA-signed appcast generated from the same manifest source, sandbox installer XPC service; platform-specific OS integration per AGENTS.md, §4.1/§5.1). Linux AppImage: embedded update info + zsync replace. Flatpak: stand-down, own repo |
+| **2. After Developer ID** | Notarised macOS builds | Unchanged (`beta.json` only) | Sparkle 2 stays; the ad-hoc Gatekeeper warning goes |
+| **3. After Android/web** | Play closed track or signed-APK page (§5.4); web reload prompt (§5.5); Flathub submission at 1.0 (§5.3) | Unchanged | Store/browser mechanisms; no self-replacement anywhere (§5.4–5.5) |
 
-Windows stays paused (tasking decision); when it resumes, Velopack's shape (§4.2) is the starting point and slots into the same manifest as new artifact entries.
+Windows is later (not phase 1; paused now). When it resumes, Velopack's shape (§4.2) is the starting point and slots into the same manifest source as new artifact entries.
 
 ---
 
-## 14. Open questions for the owner (five)
+## 14. Owner decisions (13 Dec 2026)
 
-1. **Domain.** `releases.delu.pad`, a subdomain of the web origin, or a fresh name? (§6.1 — the allowlist row and every pinned URL follow from this.)
-2. **Sparkle now or later?** This spec says later (§4.1, §13 phase 2). If macOS polish matters more than client simplicity for the beta cohort, embed Sparkle in phase 1 and keep the JSON feed as the cross-platform source it generates from.
-3. **Rollout appetite.** Is 10% → 100% over days (§9.2) wanted for stable, or is the beta cohort itself the only gradual step? (Answer decides the default `rollout_percent` worth building.)
-4. **Forced updates.** Is §9.3's line right — forced only for data-format breaks, never auto-installed, notes always readable — or should a security fix (none is imaginable in a local-first app today) also be able to raise `minimum_version`?
-5. **Flatpak distribution.** Self-hosted OSTree repo only (§5.3), or also a Flathub submission when Linux opens up? Flathub adds review latency but removes the "add our remote" step for users.
+Channels first (VERSIONING §7): **alpha** is local only and never published or hosted; **beta** is the only hosted channel. There is no `alpha.json` (§9.1).
+
+1. **Domain — a subdomain of the web app's domain.** The feed lives at `releases.<web-domain>` — a subdomain of the domain the Delupad web app lives on (§6.1). Artefacts are in Cloudflare R2; manifests and the download page are on Pages (§6.1, §11.1). The old `.pad` candidate is removed everywhere: `.pad` is not a real TLD.
+2. **macOS — Sparkle 2 from the first build that updates itself.** Sparkle 2, with an EdDSA-signed appcast and its sandbox installer XPC service, replaces any custom macOS swap code; the appcast is generated from the same release-manifest source (§4.1, §5.1, §6.2). This is a platform-specific OS-integration split, allowed by AGENTS.md's rule to share one code path except for platform-specific features such as OS integration, with the reason said in the commit; the Sparkle implementing commit must say why. Linux uses AppImage update info and the Flatpak repo (§5.2–5.3); Windows is later (§13).
+3. **Rollout — none in phase 1.** No staged percentages, and no `rollout_percent`/bucketing (§9.2); the beta channel and cohort are the gradual step. Percentages are a later option only.
+4. **Forced updates — none, ever.** No `minimum_version` forcing (§9.3). Older builds are already protected by the library format marker / vault epoch (they refuse to write a newer format, and open a newer-epoch vault read-only; VERSIONING §6), so notes stay safe without forcing anybody to update.
+5. **Flatpak — own OSTree repo now; submit to Flathub at 1.0.** The self-hosted repo is the phase-1 path (§5.3); a Flathub submission happens at 1.0.
+
+**Remaining question (one): what is `<web-domain>`?** Until the owner names the domain the Delupad web app lives on, this spec uses the placeholder `releases.<web-domain>` (§6.1) and no feed host is pinned or allowlisted (§8). Naming it unblocks §12 step 2.
 
 ---
 
@@ -404,13 +397,12 @@ Unit (in `apps/delu-pad`, beside the code, per repo rules):
 
 - Manifest parse/verify: good signature accepted; flipped byte, wrong key, expired, oversized, and downgrade (`version` ≤ running) all rejected; `yanked` version refused even with a valid signature.
 - Artifact verify: hash mismatch and signature mismatch both refuse staging; truncated download refuses.
-- Rollout bucketing: stable across checks for one rollout id; percent 0 selects nobody; 100 selects everybody.
 - `newer()` already covers SemVer ordering (existing tests); feed tests reuse it rather than re-rolling.
 - Flatpak detection: with `FLATPAK_ID` set, no fetch occurs and the Settings copy is the stand-down text.
 
 Integration (local static server, fixture feed, test keys):
 
-- Full loop: old build → offer → download → verify → staged swap → relaunch → new stamp reported. Run for macOS (on a copy of the bundle in a temp folder; never against a real library) and AppImage (in the Linux container/VM).
+- Full loop (AppImage): old build → offer → download → verify → staged replace → relaunch → new stamp reported, run in the Linux container/VM. macOS: Sparkle's own appcast/signature tests (Sparkle test suite run against the generated appcast: EdDSA verification, signature/delta fixtures, §4.1) replace the custom macOS swap drill — no custom swap code exists to drill (§5.1).
 - Tamper drill: serve a manifest signed by the wrong key, and artifacts with swapped hashes; client must refuse both and keep running the old version.
 - Yank drill: publish, yank, confirm not-yet-updated clients refuse; updated clients see the withdrawal notice.
 - Offline drill: no route to the host → automatic check silent, manual check reports once, writing unaffected throughout.
@@ -438,4 +430,4 @@ Key drill (once, with test keys, before the real root exists): rotate the releas
 - GPUI community: [gpui-updater](https://github.com/AprilNEA/gpui-updater).
 - Signing: [minisign](https://jedisct1.github.io/minisign/) (Ed25519 file signatures).
 - Cloudflare: [Pages limits](https://developers.cloudflare.com/pages/platform/limits/) (25 MiB per-file asset cap — why artifacts live in R2, §6.1); [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/) (the `_headers` behaviour `network.md` already relies on).
-- Staged rollout practice: [Amazon staged rollouts overview](https://www.developer.amazon.com/docs/app-submission/staged-rollouts-overview) (gradual percentage exposure as the industry default, §9.2).
+- Staged rollout (deferred): [Amazon staged rollouts overview](https://www.developer.amazon.com/docs/app-submission/staged-rollouts-overview) (gradual percentage exposure as the industry default; later option only, not built in phase 1, §9.2).
