@@ -1170,10 +1170,25 @@ impl Workspace {
         .into_any_element()
     }
 
+    /// How many items the drawer list shows from its head: the window height minus the
+    /// drawer's own chrome (vault and search above, footer below), at the height its
+    /// rows draw at (phone rows carry the mono sub-line; tablet rows `m.height`).
+    fn drawer_fit(window: &Window, m: Rows, compact: bool) -> usize {
+        let unit = if compact { 60. } else { m.height };
+        let room = (f32::from(window.viewport_size().height) - 176.).max(unit);
+        (room / unit).floor() as usize
+    }
+
     /// The drawer's rows, virtualised like the phone library's: a frame builds only the
     /// rows in view, so the settle's frames (and the cold first open) never rebuild and
     /// shape the whole library — the eager column cost most of a 90-127 ms worst frame.
-    fn drawer_list(&mut self, m: Rows, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn drawer_list(
+        &mut self,
+        m: Rows,
+        compact: bool,
+        fit: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let rows = self.sidebar_model.rows.clone();
         let layout = Self::touch_layout(rows.len(), self.refused.len());
         let state = self
@@ -1193,16 +1208,29 @@ impl Workspace {
         let current = (self.view == View::Doc)
             .then(|| self.current.clone())
             .flatten();
+        self.mobile.drawer_active_ix = current.as_deref().and_then(|cur| {
+            rows.iter()
+                .position(|r| r.hidden.is_none() && !r.folder && r.id == cur)
+                .map(|k| layout.head() + k)
+        });
         // The pinned scroller's offset is not this list's: `mobile_drawer`'s opening scroll
         // must not set it from a stale `active_y` left by a pinned frame.
         self.mobile.active_y = None;
         if self.mobile.opening || self.mobile.drawer_prewarm {
-            // Opening lands at the head, not on the current note: the fixed quick rows
-            // (Today, Inbox, Pinned, Graph) stay in view, as they do in the phone
-            // library. By index: on a cold open the items below the first screen are
-            // unmeasured (height 0), so a height-based target cannot be trusted yet.
+            // Opening keeps both ends reachable: when the current note already sits
+            // within the first screen (`fit` items from the head), the drawer lands
+            // at the head so the fixed quick rows stay in view with it; deeper down
+            // it reveals the current note (a few rows of context above it), and the
+            // quick rows are a scroll away, as in the phone library. By index: on a
+            // cold open the items below the first screen are unmeasured (height 0),
+            // so a height-based target cannot be trusted yet.
+            let target = match self.mobile.drawer_active_ix {
+                Some(ix) if ix < fit => 0,
+                Some(ix) => ix.saturating_sub(3),
+                None => 0,
+            };
             state.scroll_to(gpui::ListOffset {
-                item_ix: 0,
+                item_ix: target,
                 offset_in_item: px(0.),
             });
         }
@@ -1477,7 +1505,7 @@ impl Workspace {
                 .id("sb-scroll")
                 .flex_1()
                 .min_h_0()
-                .child(self.drawer_list(m, compact, cx))
+                .child(self.drawer_list(m, compact, Self::drawer_fit(window, m, compact), cx))
         } else {
             let (quick, notes) = self.touch_list(m, compact, cx);
             // One scroller under the search, as the phone's library screen has: the quick

@@ -575,24 +575,27 @@ fn the_phone_drawer_today_row_opens_the_today_page(cx: &mut TestAppContext) {
     crate::design::motion::freeze(None);
 }
 
-/// The drawer's opening scroll lands at the head: with the open note deep in the
-/// tree, the fixed quick rows are still drawn at the top of the opened drawer
-/// (they are how Today/Inbox/Pinned/Graph are reached), instead of the list
-/// opening scrolled down on the current note with the head rows off-screen.
+/// The drawer's opening scroll keeps both ends reachable: when the open note sits
+/// within the first screen, the drawer lands at the head — the fixed quick rows
+/// (Today, Inbox, Pinned, Graph) are drawn at the top and the current note's row
+/// is drawn with them. A current note below the first screen is revealed instead
+/// (QA 60 F3's `phone_rows_answer_where_they_paint_after_a_scroll_or_a_change`).
 #[gpui::test]
-fn the_phone_drawer_opens_at_its_head_with_the_quick_rows_visible(cx: &mut TestAppContext) {
+fn the_phone_drawer_opens_at_its_head_when_the_current_note_is_in_view(cx: &mut TestAppContext) {
     let files: Vec<(String, String)> = (0..12)
         .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
         .collect();
     let (ws, cx) = open_files(cx, &files);
-    let last = ws.read_with(cx, |w, _| {
-        w.entries
+    let near = ws.read_with(cx, |w, _| {
+        w.sidebar_model
+            .rows
             .iter()
-            .find(|e| e.title == "Note 11")
-            .map(|e| e.id.clone())
-            .expect("the last note")
+            .filter(|r| !r.folder && r.hidden.is_none())
+            .nth(2)
+            .map(|r| r.id.clone())
+            .expect("a third tree note")
     });
-    ws.update_in(cx, |w, window, cx| w.open(&last, window, cx));
+    ws.update_in(cx, |w, window, cx| w.open(&near, window, cx));
     draw(cx, &ws, (390., 844.));
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     let b = cx
@@ -616,6 +619,11 @@ fn the_phone_drawer_opens_at_its_head_with_the_quick_rows_visible(cx: &mut TestA
             "{name} near the top of the opened drawer: {bounds:?}"
         );
     }
+    assert!(
+        cx.update(|window, _| window.debug_bounds(&format!("tr-doc-{near}")))
+            .is_some(),
+        "the current note's row is drawn with the head rows"
+    );
     crate::design::motion::freeze(None);
 }
 
