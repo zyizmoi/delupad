@@ -599,16 +599,27 @@ impl Workspace {
     /// is one Back away, as the tour's replay did; from the library there is no note under
     /// the card (it is shown over a note only), so the latest note opens first (QA 17).
     pub(crate) fn gs_reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view == View::Settings {
-            self.go(crate::nav_history::Dir::Back, window, cx);
-        }
-        if self.view != View::Doc || self.editor.is_none() {
-            match self.shell_latest() {
-                Some(id) => self.open(&id, window, cx),
-                // No note to show it over: opening invisibly would leave it queued over
-                // whatever opens next, so say nothing and stay closed.
-                None => return,
+        // The card is shown over a note only, so land on one first. From Settings, peek
+        // where Back would go and open that note ourselves: stepping Back is deferred
+        // (and on the web it is a browser-history step), so a step followed by an open
+        // races itself and the load is dropped. From the library (no note behind
+        // Settings) the latest note opens instead (QA 17).
+        let note = if self.view == View::Settings {
+            match self.nav_dest(crate::nav_history::Dir::Back) {
+                Some(crate::nav_history::Place::Note(id)) => Some(id),
+                _ => self.shell_latest(),
             }
+        } else if self.view != View::Doc || self.editor.is_none() {
+            self.shell_latest()
+        } else {
+            None
+        };
+        if let Some(id) = note {
+            self.open(&id, window, cx);
+        } else if self.view != View::Doc || self.editor.is_none() {
+            // No note to show it over: opening invisibly would leave it queued over
+            // whatever opens next, so say nothing and stay closed.
+            return;
         }
         self.gs_open_at(1, false, cx);
     }
@@ -3271,7 +3282,7 @@ impl Workspace {
             crate::delu_sync::EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
             crate::delu_sync::EmbedPhase::Off => tr(
                 "30 MB 一次 · 保留在此设备 · 之后离线可用",
-                "30 MB once \u{b7} stays on this device \u{b7} works offline after that",
+                "30 MB once \u{b7} works offline after that",
             )
             .to_owned(),
         };
