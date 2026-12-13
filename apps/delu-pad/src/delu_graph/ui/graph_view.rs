@@ -1251,7 +1251,7 @@ impl Workspace {
             return Some(text.clone());
         }
         let root = self.graph.read(cx).library()?;
-        let text = crate::delu_graph::library::read_note(&root, rel)?;
+        let text = crate::delu_graph::library::read_note(root, rel)?;
         self.gx.idea_text = Some((rel.to_owned(), text.clone()));
         Some(text)
     }
