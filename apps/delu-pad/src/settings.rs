@@ -1556,18 +1556,18 @@ fn swatch(bg: gpui::Hsla, line: gpui::Hsla) -> Div {
     faint.a = 0.5;
     div()
         .flex_none()
-        .w(px(28.))
-        .h(px(20.))
+        .w(px(34.))
+        .h(px(24.))
         .rounded(px(4.))
         .border_1()
         .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
         .bg(bg)
-        .p(px(5.))
+        .p(px(6.))
         .flex()
         .flex_col()
         .gap(px(3.))
-        .child(div().w_full().h(px(2.)).rounded(px(1.)).bg(line))
-        .child(div().w(px(10.)).h(px(2.)).rounded(px(1.)).bg(faint))
+        .child(div().w_full().h(px(3.)).rounded(px(1.)).bg(line))
+        .child(div().w(px(12.)).h(px(3.)).rounded(px(1.)).bg(faint))
 }
 
 /// A `Switch` that takes the click (the switch itself only draws).
