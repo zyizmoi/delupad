@@ -28,7 +28,7 @@ See the embedded section ![[Callouts#Folding]] and block ![[Code and math#^calc]
 A line with #tag, #nested/tag and #my_tag inside. Z
 #standalone-tag Z
 Some ==highlighted words== and %%a hidden comment%% here. Z
-A paragraph with a block ID ^intro-block Z
+A paragraph with a block ID Z ^intro-block
 
 - an item Z
 - another item Z

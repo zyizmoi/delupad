@@ -3285,7 +3285,7 @@ impl Workspace {
             return;
         };
         let field = cx.new(|cx| {
-            let mut f = TextField::new(crate::model::UNTITLED, cx);
+            let mut f = TextField::new(crate::model::untitled(), cx);
             f.set_text(&title, cx);
             f.select_all_text(cx);
             f

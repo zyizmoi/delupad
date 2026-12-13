@@ -1109,7 +1109,11 @@ impl<L: LlmClient> ReaderSession<L> {
         let mut held: Vec<(delu_annot::Kind, usize)> = all
             .iter()
             .filter(|a| {
-                a.kind.is_ai() && matches!(a.state, State::Open | State::Accepted | State::Pinned)
+                a.kind.is_ai()
+                    && matches!(
+                        a.state,
+                        State::Open | State::Uncertain | State::Accepted | State::Pinned
+                    )
             })
             .filter_map(|a| Some((a.kind, block_at(&text, &blocks, a.anchor.start)?)))
             .collect();
@@ -1351,6 +1355,30 @@ impl<L: LlmClient> ReaderSession<L> {
     ) -> Result<(), ReaderError> {
         let _ = self.find_ai(ws, path, id).await?;
         ws.set_state(path, id, State::Open).await?;
+        Ok(())
+    }
+
+    /// "Keep here": the author confirms a doubtful anchor ("not sure where", BRIEF §4.3)
+    /// sits in the right place. The anchor is rebuilt on the current text with a fresh
+    /// block hash and the note opens again, persisted as a re-anchor
+    /// (`Reanchored` + `StateChanged`), never as a bare state flip.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoSuchAnnotation`] or a workspace error.
+    pub async fn keep_here<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+    ) -> Result<(), ReaderError> {
+        let ann = ws
+            .annotations(path)
+            .await?
+            .into_iter()
+            .find(|a| &a.id == id)
+            .ok_or_else(|| ReaderError::NoSuchAnnotation(id.to_string()))?;
+        ws.reattach_annotation(path, id, ann.anchor.start, ann.anchor.end)
+            .await?;
         Ok(())
     }
 

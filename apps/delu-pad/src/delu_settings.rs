@@ -3671,6 +3671,7 @@ impl Workspace {
                                 &[b],
                                 kind,
                                 false,
+                                false,
                                 1.,
                                 px(22.4),
                                 16.,

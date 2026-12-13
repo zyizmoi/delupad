@@ -31,7 +31,7 @@ tag:#compat Z
 not done Z
 ```
 
-Inline math $e^{i\pi} + 1 = 0$ in a line. ^calc Z
+Inline math $e^{i\pi} + 1 = 0$ in a line. Z ^calc
 
 $$
 \int_0^1 x^2\,dx = \frac{1}{3}

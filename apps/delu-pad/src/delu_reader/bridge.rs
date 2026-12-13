@@ -378,7 +378,10 @@ impl Bridge {
         let all = self.annotations(path);
         let body_at = text.chars().count() - body.chars().count();
         for a in &all {
-            if !matches!(a.state, State::Open | State::Stale | State::Detached) {
+            if !matches!(
+                a.state,
+                State::Open | State::Stale | State::Uncertain | State::Detached
+            ) {
                 continue;
             }
             let Some(rest) = past_front(text, &a.anchor.exact) else {
@@ -509,7 +512,10 @@ impl Bridge {
             .filter(|(id, s, e, _, quote)| {
                 now.iter().find(|a| &a.id == id).is_some_and(|a| {
                     (a.state != State::Open || (a.anchor.start, a.anchor.end) != (*s, *e))
-                        && matches!(a.state, State::Open | State::Stale | State::Detached)
+                        && matches!(
+                            a.state,
+                            State::Open | State::Stale | State::Uncertain | State::Detached
+                        )
                         && holds_hash(text, *s, *e, *quote)
                 })
             })
@@ -730,7 +736,7 @@ impl Bridge {
         self.ws.note_by_id(id).map(|n| n.path.to_string())
     }
 
-    /// Fair point, Dismiss or Pin.
+    /// Fair point, Dismiss, Pin or Keep here.
     pub(crate) fn act(
         &mut self,
         path: &str,
@@ -744,6 +750,7 @@ impl Bridge {
             Action::Dismiss => drive(self.session.dismiss(&self.ws, &vp, id, now)),
             Action::Pin => drive(self.session.pin(&self.ws, &vp, id, now)),
             Action::Unpin => drive(self.session.unpin(&self.ws, &vp, id)),
+            Action::KeepHere => drive(self.session.keep_here(&self.ws, &vp, id)),
         };
         Ok(r.ok_or(BridgeError::NotReady)??)
     }
@@ -978,6 +985,8 @@ pub(crate) enum Action {
     Pin,
     /// Unpin: the pin is a toggle (QA 55).
     Unpin,
+    /// Keep here: confirm a doubtful anchor.
+    KeepHere,
 }
 
 impl Action {
@@ -1002,6 +1011,7 @@ impl Action {
             "dismiss" => Some(Self::Dismiss),
             "pin" => Some(Self::Pin),
             "unpin" => Some(Self::Unpin),
+            "keep_here" | "keep" => Some(Self::KeepHere),
             _ => None,
         }
     }

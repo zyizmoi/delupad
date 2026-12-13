@@ -209,6 +209,7 @@ fn text_drag_v4_held_paints_every_mark_in_both_paragraphs(cx: &mut TestAppContex
                     kind: Kind::Comment,
                     quote: "two".into(),
                     at: 0,
+                    uncertain: false,
                 }],
             );
             e.margin.by_block.insert(
@@ -219,6 +220,7 @@ fn text_drag_v4_held_paints_every_mark_in_both_paragraphs(cx: &mut TestAppContex
                     kind: Kind::Comment,
                     quote: "nine".into(),
                     at: 0,
+                    uncertain: false,
                 }],
             );
             cx.notify();
@@ -264,6 +266,7 @@ fn text_drag_v4_held_paints_every_mark_in_both_paragraphs(cx: &mut TestAppContex
                             kind: Kind::Comment,
                             quote: "two".into(),
                             at: 0,
+                            uncertain: false,
                         },
                     ));
                 }
@@ -276,6 +279,7 @@ fn text_drag_v4_held_paints_every_mark_in_both_paragraphs(cx: &mut TestAppContex
                             kind: Kind::Comment,
                             quote: "nine".into(),
                             at: 0,
+                            uncertain: false,
                         },
                     ));
                 }
@@ -431,6 +435,7 @@ fn text_drag_v4_held_margin_card_line_matches_drop_at_390(cx: &mut TestAppContex
                     kind: Kind::Comment,
                     quote: "two".into(),
                     at: 0,
+                    uncertain: false,
                 }],
             );
             cx.notify();
@@ -1433,6 +1438,7 @@ fn text_drag_v4_mark_beside_the_slot_survives(cx: &mut TestAppContext) {
                         kind: Kind::Comment,
                         quote: text[mark.clone()].to_string(),
                         at: 0,
+                        uncertain: false,
                     }],
                 );
                 e.set_find_hits_for_test(block, vec![mark.clone()]);
@@ -3197,6 +3203,7 @@ fn text_drag_v4_held_target_mark_straddling_the_slot_is_painted(cx: &mut TestApp
                     kind: Kind::Comment,
                     quote: target_text.clone(),
                     at: 0,
+                    uncertain: false,
                 }],
             );
             cx.notify();
@@ -3225,6 +3232,7 @@ fn text_drag_v4_held_target_mark_straddling_the_slot_is_painted(cx: &mut TestApp
                     kind: Kind::Comment,
                     quote: after_text.clone(),
                     at: 0,
+                    uncertain: false,
                 }],
             );
             cx.notify();

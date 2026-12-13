@@ -281,19 +281,25 @@ fn color_title(t: &'static str) -> Div {
 
 /// 在下方添加 ›: hovering opens the insert panel next to the handle menu.
 fn add_below_row(open: bool, cx: &Context<Editor>) -> MenuItem {
-    row("bm-add", "square-plus", "在下方添加", true, open)
-        .on_mouse_move(crate::design::sub_move(cx.listener(
-            |e: &mut Editor, _: &MouseMoveEvent, _, cx| {
-                if let Some(Menu::Block { sub, .. }) = &mut e.menu
-                    && !matches!(sub, Some(BlockSub::Add(_)))
-                {
-                    *sub = Some(BlockSub::Add(usize::MAX));
-                    e.slash_scroll.set_offset(Point::default());
-                    cx.notify();
-                }
-            },
-        )))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    row(
+        "bm-add",
+        "square-plus",
+        crate::settings::tr("在下方添加", "Add below"),
+        true,
+        open,
+    )
+    .on_mouse_move(crate::design::sub_move(cx.listener(
+        |e: &mut Editor, _: &MouseMoveEvent, _, cx| {
+            if let Some(Menu::Block { sub, .. }) = &mut e.menu
+                && !matches!(sub, Some(BlockSub::Add(_)))
+            {
+                *sub = Some(BlockSub::Add(usize::MAX));
+                e.slash_scroll.set_offset(Point::default());
+                cx.notify();
+            }
+        },
+    )))
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// A menu separator that can take the pointer (leaving a submenu's row).
@@ -1866,33 +1872,36 @@ impl Editor {
             .px(px(10.))
             .pb(px(12.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(title("字体颜色"))
+            .child(title(crate::settings::tr("字体颜色", "Text color")))
             .child(fonts)
-            .child(title("边框颜色"))
+            .child(title(crate::settings::tr("边框颜色", "Border color")))
             .child(borders)
-            .child(title("填充颜色"))
+            .child(title(crate::settings::tr("填充颜色", "Fill color")))
             .child(fills)
             .child(
                 div()
                     .mt(px(12.))
                     .flex()
                     .gap(px(8.))
-                    .child(button("callout-random", "随机").on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |e, _, window, cx| {
-                            cx.stop_propagation();
-                            let hue = theme::HUES[menus::random_index(theme::HUES.len())];
-                            e.set_callout(
-                                block,
-                                |bg, b, _, _| {
-                                    *bg = Some(ColorName(format!("light-{hue}")));
-                                    *b = Some(ColorName(hue.to_string()));
-                                },
-                                window,
-                                cx,
-                            );
-                        }),
-                    ))
+                    .child(
+                        button("callout-random", crate::settings::tr("随机", "Random"))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |e, _, window, cx| {
+                                    cx.stop_propagation();
+                                    let hue = theme::HUES[menus::random_index(theme::HUES.len())];
+                                    e.set_callout(
+                                        block,
+                                        |bg, b, _, _| {
+                                            *bg = Some(ColorName(format!("light-{hue}")));
+                                            *b = Some(ColorName(hue.to_string()));
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            ),
+                    )
                     .child(
                         button("callout-reset", crate::settings::text("恢复默认")).on_mouse_down(
                             MouseButton::Left,

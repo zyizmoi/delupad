@@ -1664,6 +1664,7 @@ fn v4_cross_accept_move(
                     kind: Kind::Comment,
                     quote: text[mark_at.clone()].to_string(),
                     at: 0,
+                    uncertain: false,
                 }],
             );
             e.set_find_hits_for_test(block, vec![mark_at.clone()]);

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad — uncertain margin state mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-3:oklch(91.6% 0.013 85);
+  --raised:oklch(99% 0.005 85); --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --k-assume:oklch(66% 0.15 62); --k-assume-tint:oklch(94.5% 0.04 72); --k-assume-ink:oklch(41% 0.10 58);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-3:oklch(24% 0.010 80);
+  --raised:oklch(22.5% 0.010 80); --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --k-assume:oklch(78% 0.13 68); --k-assume-tint:oklch(28% 0.045 68); --k-assume-ink:oklch(87% 0.09 72);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+}
+*{box-sizing:border-box} body{margin:0;background:var(--board);color:var(--ink);
+  font-family:"Bricolage Grotesque","Avenir Next",ui-sans-serif,sans-serif;padding:32px 20px 64px}
+h1{font-size:22px;font-weight:650;letter-spacing:-.02em;margin:0 0 4px}
+.sub{color:var(--ink-2);font-size:13.5px;max-width:760px;line-height:1.5;margin:0 0 28px}
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+figure{margin:0} figcaption{font-family:"Geist Mono",monospace;font-size:11px;color:var(--ink-3);margin:0 0 8px}
+.frame{background:var(--paper);border:1px solid var(--rule);border-radius:14px;padding:22px 26px;width:760px;max-width:94vw;
+  display:grid;grid-template-columns:400px 300px;gap:34px}
+.prose{font-family:Newsreader,serif;font-size:18.5px;line-height:1.55;color:var(--ink)}
+.prose h2{font-size:23px;letter-spacing:-.02em;margin:0 0 10px;font-weight:560}
+.prose p{margin:0 0 12px}
+.u-unc{border-bottom:2px dashed var(--ink-4);padding-bottom:1px}
+.u-ok{border-bottom:2px solid var(--k-assume);padding-bottom:1px}
+.margin{display:flex;flex-direction:column;gap:18px;padding-top:30px}
+.note{border-radius:10px;padding:12px 14px;font-size:13.5px;line-height:1.45}
+.note.open{background:var(--raised);border:1px solid var(--rule-2);box-shadow:var(--shadow-note);
+  border-left:2px solid var(--ink-4);color:var(--ink-2)}
+.note.closed{color:var(--ink-3);padding:0 2px}
+.kind{display:flex;align-items:center;gap:7px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px}
+.glyph{width:9px;height:9px;border-radius:50%;background:var(--k-assume);flex:none}
+.note .kind{color:var(--k-assume-ink)}
+.tag{font-family:"Geist Mono",monospace;font-size:10.5px;letter-spacing:0;text-transform:none;
+  border:1px solid var(--rule-2);border-radius:99px;padding:1px 8px;color:var(--ink-3);background:var(--paper)}
+.hint{color:var(--ink-3);font-size:12.5px;margin:0 0 6px}
+.hint b{color:var(--ink-2);font-weight:600}
+.body{color:var(--ink-2);margin:0}
+.note.open .body{color:var(--ink)}
+.actions{display:flex;gap:14px;margin-top:10px;font-size:12.5px;color:var(--ink-3)}
+.foot{max-width:760px;margin-top:26px;font-size:13px;line-height:1.6;color:var(--ink-2)}
+.foot code{font-family:"Geist Mono",monospace;font-size:12px}
+@media (max-width:820px){.frame{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<h1>Uncertain margin state</h1>
+<p class="sub">BRIEF §4.3: a fuzzy re-anchor can land on a lookalike paragraph, so a doubtful match shows as
+“uncertain”. Proposal: reuse the stale treatment (grey, design-notes §5 “text changed”) with a
+<code>Not sure where</code> tag in the kind line, a heading hint, and a Keep here action that confirms the anchor (persisted as a re-anchor).
+The anchor underline is dashed grey. Nothing is dropped: the note stays until the writer dismisses it.</p>
+<div class="row">
+<figure data-theme="light">
+<figcaption>light — open uncertain note, closed note, certain anchor for contrast</figcaption>
+<div class="frame">
+  <div class="prose">
+    <h2>The objection I keep dodging</h2>
+    <p>Opponents of reform mostly just want to protect their own free spot at the kerb.
+    <span class="u-ok">Buffalo dropped its minimums in 2017 and the sky did not fall.</span></p>
+    <p>Scrap the mandates and <span class="u-unc">developers will build exactly as much parking
+    as their tenants are willing to pay for.</span> They know their buildings better than a zoning board.</p>
+  </div>
+  <div class="margin">
+    <div class="note open">
+      <div class="kind"><span class="glyph"></span>Assumption <span class="tag">Not sure where</span></div>
+      <p class="hint">Two paragraphs read alike. This may belong under <b>“The objection I keep dodging”</b>.</p>
+      <p class="body">Who carries the cost? This holds only if tenants can actually choose less parking, not just pay for the default.</p>
+      <div class="actions"><span>Keep here</span><span>Fair point</span><span>Argue back</span><span>Dismiss</span></div>
+    </div>
+    <div class="note closed">Assumption · not sure where</div>
+  </div>
+</div>
+</figure>
+<figure data-theme="dark">
+<figcaption>dark — same states</figcaption>
+<div class="frame">
+  <div class="prose">
+    <h2>The objection I keep dodging</h2>
+    <p>Opponents of reform mostly just want to protect their own free spot at the kerb.
+    <span class="u-ok">Buffalo dropped its minimums in 2017 and the sky did not fall.</span></p>
+    <p>Scrap the mandates and <span class="u-unc">developers will build exactly as much parking
+    as their tenants are willing to pay for.</span> They know their buildings better than a zoning board.</p>
+  </div>
+  <div class="margin">
+    <div class="note open">
+      <div class="kind"><span class="glyph"></span>Assumption <span class="tag">Not sure where</span></div>
+      <p class="hint">Two paragraphs read alike. This may belong under <b>“The objection I keep dodging”</b>.</p>
+      <p class="body">Who carries the cost? This holds only if tenants can actually choose less parking, not just pay for the default.</p>
+      <div class="actions"><span>Keep here</span><span>Fair point</span><span>Argue back</span><span>Dismiss</span></div>
+    </div>
+    <div class="note closed">Assumption · not sure where</div>
+  </div>
+</div>
+</figure>
+</div>
+<p class="foot">Stale stays as designed today: grey “text changed”, dropped at the next read unless pinned (design-notes §5).
+Uncertain differs only in cause and copy: the text is still there, in two places at once. Source of truth in code:
+<code>delu_annot::Located::Uncertain</code> (two candidates nearly equally good); the heading hint is the anchor
+block’s nearest heading. Open questions: dashed grey underline vs the kind’s own underline in grey;
+the word “Uncertain” vs “Not sure where this belongs”.</p>
+</body>
+</html>
