@@ -502,4 +502,14 @@ mod tests {
         assert_eq!(merge_t(&a, &b), merge_t(&b, &a));
         assert_eq!(parse_jsonl(&merge_t(&a, &b)).events.len(), 1);
     }
+
+    #[test]
+    fn an_unknown_state_name_parses_as_stale_not_dropped() {
+        let text = to_jsonl_t(&[created("e1", "a", 1), state("e2", "a", 2, State::Uncertain)])
+            .replace("\"uncertain\"", "\"some_future_state\"");
+        let parsed = parse_jsonl(&text);
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        assert_eq!(parsed.events.len(), 2);
+        assert_eq!(fold(&parsed.events)[0].state, State::Stale);
+    }
 }

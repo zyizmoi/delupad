@@ -611,7 +611,9 @@ pub(super) struct Env {
     pub row_shift: f32,
 }
 
-const TEXT_PLACEHOLDER: &str = "输入“/”快速插入内容";
+fn text_placeholder() -> &'static str {
+    crate::settings::tr("输入“/”快速插入内容", "Type / to insert content")
+}
 /// 打字机模式 holds the caret's line this far down the page (0.5: the middle).
 pub(super) const TYPEWRITER_LINE: f32 = 0.5;
 
@@ -1788,7 +1790,7 @@ impl R<'_> {
                     && (self.caret_in_empty(b) || self.only_empty_block(b))
                     && self.ed.slash.is_none() =>
             {
-                Some(crate::settings::text(TEXT_PLACEHOLDER).into())
+                Some(text_placeholder().into())
             }
             // Empty headings always show "H1"…"H9", focused or not.
             BlockKind::Heading { level, .. } if b.text.is_empty() => {
@@ -4404,7 +4406,7 @@ impl R<'_> {
                     && (self.caret_in_empty(b) || self.only_empty_block(b))
                     && self.ed.slash.is_none() =>
             {
-                Some(crate::settings::text(TEXT_PLACEHOLDER).into())
+                Some(text_placeholder().into())
             }
             // Empty headings always show "H1"…"H9", focused or not.
             BlockKind::Heading { level, .. } if b.text.is_empty() => {

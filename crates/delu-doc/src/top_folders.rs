@@ -85,9 +85,29 @@ pub enum AddError {
 impl std::fmt::Display for AddError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AddError::Open(_) => write!(f, "这个文件夹已经打开"),
-            AddError::TooBroad => write!(f, "请分别添加文稿、桌面等文件夹"),
-            AddError::System => write!(f, "请添加存放笔记的文件夹"),
+            AddError::Open(_) => write!(
+                f,
+                "{}",
+                crate::model::tr("这个文件夹已经打开", "This folder is already open")
+            ),
+            AddError::TooBroad => {
+                write!(
+                    f,
+                    "{}",
+                    crate::model::tr(
+                        "请分别添加文稿、桌面等文件夹",
+                        "Add folders such as Documents or Desktop separately"
+                    )
+                )
+            }
+            AddError::System => write!(
+                f,
+                "{}",
+                crate::model::tr(
+                    "请添加存放笔记的文件夹",
+                    "Add the folder that holds your notes"
+                )
+            ),
             AddError::Other(e) => write!(f, "{e}"),
         }
     }
@@ -1627,7 +1647,7 @@ mod tests {
         let e = a
             .move_across(b, &note, None, crate::store::Place::Before(None))
             .unwrap_err();
-        assert_eq!(e.to_string(), "已在这个文件夹里");
+        assert_eq!(e.to_string(), "Already in this folder");
         assert_eq!(
             crate::vfs::read_to_string(under(&o, "inner/note.md")).unwrap(),
             "# note\n"
@@ -1639,7 +1659,7 @@ mod tests {
             a.move_across(b, &folder, None, crate::store::Place::Before(None))
                 .unwrap_err()
                 .to_string(),
-            "不能移动到自身或后代文件夹中"
+            "A folder can't move into itself or a folder inside it"
         );
         assert!(
             under(&o, "inner/.delu/library/format.json").fs_is_file()
@@ -1658,7 +1678,7 @@ mod tests {
             b.move_across(a, &ni, Some(&fo), crate::store::Place::Before(None))
                 .unwrap_err()
                 .to_string(),
-            "已在这个文件夹里"
+            "Already in this folder"
         );
         assert_eq!(rels(&mut tops, &ki), before_i);
         // O's own page into I: on disk now in I's folder; each lists it once.

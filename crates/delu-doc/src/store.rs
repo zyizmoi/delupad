@@ -10121,7 +10121,7 @@ mod tests {
         let id = s.create_from(&doc("moved")).unwrap();
         let anchor = uuid::Uuid::new_v4().to_string();
         let err = s.move_in_tree(&id, None, Some(&anchor)).unwrap_err();
-        assert!(err.to_string().contains("目标位置已改变，请重试"));
+        assert!(err.to_string().contains("The folder changed. Try again."));
     }
 
     #[test]
@@ -14049,7 +14049,7 @@ mod tests {
             (&w2, "工作/周报 (2).xml"),
             (&top, "周报.xml"),
             (&odd, "工作/子/x：y？＜z＞.xml"),
-            (&empty, "a／b/未命名文档.xml"),
+            (&empty, "a／b/Untitled.xml"),
             (&con, "CON_.xml"),
             (&dot, "孤儿/hidden.xml"),
             (&md, "工作/子/深/随手记.md"),
@@ -14243,7 +14243,7 @@ mod tests {
             .filter(|(p, _)| !p.starts_with(lib.0.join(".delu")) && !p.ends_with(".lock"))
             .collect();
         let err = Store::migrate(&lib.0).expect_err("the injected failure");
-        assert!(err.to_string().contains("已保持原样"), "{err}");
+        assert!(err.to_string().contains("is unchanged"), "{err}");
         let after: Vec<_> = snapshot(&lib.0)
             .into_iter()
             .filter(|(p, _)| !p.starts_with(lib.0.join(".delu")) && !p.ends_with(".lock"))

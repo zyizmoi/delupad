@@ -3939,6 +3939,7 @@ impl Element for RichTextElement {
                 crate::delu_reader::marks::paint_mark_drawn(
                     &all,
                     m.kind,
+                    m.uncertain,
                     active,
                     fade * segs.first().map_or(1., |s| s.ink),
                     drawn,
@@ -3955,6 +3956,7 @@ impl Element for RichTextElement {
                     crate::delu_reader::marks::paint_mark_drawn(
                         &rects,
                         m.kind,
+                        m.uncertain,
                         active,
                         fade * seg.ink,
                         drawn,

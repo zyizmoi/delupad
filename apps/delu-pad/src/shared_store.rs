@@ -545,8 +545,12 @@ impl SharedStore {
             .collect()
     }
     fn on_res<R>(&self, id: &str, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
-        self.on(id, f)
-            .unwrap_or_else(|| Err(anyhow::anyhow!("文档或文件夹不存在")))
+        self.on(id, f).unwrap_or_else(|| {
+            Err(anyhow::anyhow!(crate::settings::tr(
+                "文档或文件夹不存在",
+                "This page or folder is no longer here"
+            )))
+        })
     }
     /// `f` on the library a new entry in `parent` goes to, with `parent` as
     /// that library sees it (a top-level folder's own row is its top level).
@@ -878,7 +882,12 @@ impl SharedStore {
             .iter_mut()
             .filter_map(|r| r.store.as_mut())
             .find_map(|s| s.trashed(id).then_some(s))
-            .ok_or_else(|| anyhow::anyhow!("回收站里没有这篇文档"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!(crate::settings::tr(
+                    "回收站里没有这篇文档",
+                    "That note is not in the Trash"
+                ))
+            })?;
         s.restore(id)
     }
     /// The top-level folder whose 回收站 holds `id`.

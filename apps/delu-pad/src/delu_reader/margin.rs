@@ -1070,6 +1070,25 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
         .when_some(c.sub_label(), |d, f| {
             d.child(small(Token::Ink3).font_weight(FontWeight::MEDIUM).child(f))
         })
+        .when(c.state == State::Uncertain && open, |d| {
+            d.child(
+                div()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(ink(Token::Rule2))
+                    .px(px(7.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(10.5))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .child(crate::settings::tr("不确定位置", "Not sure where")),
+            )
+        })
+        .when(c.state == State::Uncertain && !open, |d| {
+            d.child(
+                small(Token::Ink3).child(crate::settings::tr("· 不确定位置", "· not sure where")),
+            )
+        })
         .child(div().flex_1())
         .when(open && pos.1 > 1, |d| {
             d.child(small(Token::Ink3).child(format!("{} of {}", pos.0, pos.1)))
@@ -1158,7 +1177,14 @@ fn card(
             c.body.clone()
         };
         if !shown.is_empty() {
-            col = col.child(div().pl(px(28.)).child(text(shown, Token::Ink2)));
+            col = col.child(div().pl(px(28.)).child(text(
+                shown,
+                if c.state == State::Uncertain {
+                    Token::Ink3
+                } else {
+                    Token::Ink2
+                },
+            )));
         }
         return base
             .ml(px(INSET))
@@ -1176,8 +1202,26 @@ fn card(
             col = col.child(source_block(c, i, src, false, cx));
         }
     }
+    if c.state == State::Uncertain
+        && let Some(h) = &c.hint
+    {
+        col = col.child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(18.))
+                .text_color(ink(Token::Ink3))
+                .child(h.clone()),
+        );
+    }
     if !c.body.is_empty() {
-        col = col.child(text(c.body.clone(), Token::Ink));
+        col = col.child(text(
+            c.body.clone(),
+            if c.state == State::Uncertain {
+                Token::Ink2
+            } else {
+                Token::Ink
+            },
+        ));
     }
     if !contra {
         for (i, src) in c.sources.iter().enumerate() {
@@ -1235,7 +1279,13 @@ fn card(
                 .child(field),
         );
     }
-    let (a, d, p, rpl) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
+    let (a, d, p, rpl, k) = (
+        c.id.clone(),
+        c.id.clone(),
+        c.id.clone(),
+        c.id.clone(),
+        c.id.clone(),
+    );
     let act = |action: Action, id: String| {
         cx.listener(move |this, _, window, cx| {
             // The card's own click would toggle it shut under the button (QA 50 P2-2).
@@ -1258,6 +1308,15 @@ fn card(
             .ml(px(-28.))
             .pl(px(28.))
             .w(px(margin_w() + OVER_R - 14.))
+            .when(c.state == State::Uncertain, |d| {
+                d.child(
+                    Button::outline("note-keep-here")
+                        .sized(ButtonSize::Xs)
+                        .h(px(26.))
+                        .label(crate::settings::tr("就放这里", "Keep here"))
+                        .on_click(act(Action::KeepHere, k)),
+                )
+            })
             .child(
                 Button::primary("note-accept")
                     .sized(ButtonSize::Xs)

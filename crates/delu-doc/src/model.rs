@@ -25,12 +25,52 @@ pub const UNTITLED: &str = "未命名文档";
 static UNTITLED_NAME: std::sync::RwLock<&'static str> = std::sync::RwLock::new(UNTITLED);
 
 /// `UNTITLED` in the interface's language, for file names and exports too (#271).
+/// Until the app sets a name, the locale's own word for it.
 pub fn untitled() -> &'static str {
-    *UNTITLED_NAME.read().unwrap_or_else(|e| e.into_inner())
+    let name = *UNTITLED_NAME.read().unwrap_or_else(|e| e.into_inner());
+    if name == UNTITLED {
+        tr(UNTITLED, "Untitled")
+    } else {
+        name
+    }
 }
 /// Set by the app when its language is chosen.
 pub fn set_untitled(name: &'static str) {
     *UNTITLED_NAME.write().unwrap_or_else(|e| e.into_inner()) = name;
+}
+
+/// Whether user-facing strings come out in Chinese. English is the default; the app sets
+/// this from the system locale at startup (see `set_locale_zh`).
+static LOCALE_ZH: std::sync::RwLock<bool> = std::sync::RwLock::new(false);
+
+/// Set by the app from the system locale: Chinese when the system language is Chinese.
+pub fn set_locale_zh(zh: bool) {
+    *LOCALE_ZH.write().unwrap_or_else(|e| e.into_inner()) = zh;
+}
+
+/// Whether the current locale is Chinese (the app sets it; see `set_locale_zh`).
+pub fn locale_zh() -> bool {
+    *LOCALE_ZH.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A user-facing string in the current locale: the Chinese original, or its English
+/// translation when the locale is not Chinese (English is the default and the fallback).
+/// New strings need English only and may pass it as both arguments.
+pub fn tr(zh: &'static str, en: &'static str) -> &'static str {
+    if locale_zh() { zh } else { en }
+}
+
+/// A formatted user-facing string in the current locale: `zh` and `en` are the same
+/// template in two languages, formatted with the same arguments.
+#[macro_export]
+macro_rules! localized_format {
+    ($zh:literal, $en:literal $(, $($args:tt)+)?) => {{
+        if $crate::model::locale_zh() {
+            format!($zh $(, $($args)+)?)
+        } else {
+            format!($en $(, $($args)+)?)
+        }
+    }};
 }
 
 /// A document title as shown in lists and links.
@@ -179,9 +219,9 @@ impl ButtonAction {
     /// The type menu's label, also a new button's text.
     pub fn label(self) -> &'static str {
         match self {
-            ButtonAction::OpenLink => "打开超链接",
-            ButtonAction::DuplicatePage => "创建副本",
-            ButtonAction::FollowPage => "关注文档更新",
+            ButtonAction::OpenLink => tr("打开超链接", "Open link"),
+            ButtonAction::DuplicatePage => tr("创建副本", "Duplicate page"),
+            ButtonAction::FollowPage => tr("关注文档更新", "Follow page updates"),
         }
     }
 }
@@ -215,9 +255,18 @@ impl InlineReminder {
     pub fn label(&self, sep: &str) -> String {
         let (y, m, d, h, mi) = crate::time::civil(self.expire.max(0) as u64 / 1000);
         if self.whole_day {
-            format!("{y}年{m}月{d}日")
+            crate::localized_format!("{y}年{m}月{d}日", "{m}/{d}/{y}", y = y, m = m, d = d)
         } else {
-            format!("{y}年{m}月{d}日{sep}{h:02}:{mi:02}")
+            crate::localized_format!(
+                "{y}年{m}月{d}日{sep}{h:02}:{mi:02}",
+                "{m}/{d}/{y}{sep}{h:02}:{mi:02}",
+                y = y,
+                m = m,
+                d = d,
+                sep = sep,
+                h = h,
+                mi = mi
+            )
         }
     }
 }
@@ -1100,6 +1149,9 @@ pub struct Block {
     /// Collapsed (`folded="true"`): hides children, and for a heading its
     /// section too.
     pub folded: bool,
+    /// The block's id on disk (`^id` in a Markdown file), when something links to the block.
+    /// `None` for every block nothing links to: annotating a note never writes one (BRIEF §4.1).
+    pub md_id: Option<String>,
 }
 
 impl Block {
@@ -1112,6 +1164,7 @@ impl Block {
             bg: None,
             children: vec![],
             folded: false,
+            md_id: None,
         }
     }
 
@@ -1124,7 +1177,10 @@ impl Block {
         self
     }
 
-    /// Deep clone with fresh ids (used for paste / duplicate).
+    /// Deep clone with fresh ids (used for paste / duplicate). The on-disk `^id` is
+    /// carried, not dropped: pasting a block moves it, and the id a user's own `^word`
+    /// already had must not silently vanish from the file (a duplicate shares the id
+    /// until it is re-minted, exactly as pasted text would).
     pub fn fresh_ids(&self) -> Block {
         let mut b = self.clone();
         fn walk(b: &mut Block) {

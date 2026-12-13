@@ -2150,7 +2150,7 @@ impl Workspace {
             match action {
                 Action::Accept => crate::delu_face::Moment::Nod,
                 Action::Dismiss => crate::delu_face::Moment::Sheepish,
-                Action::Pin | Action::Unpin => crate::delu_face::Moment::Flick,
+                Action::Pin | Action::Unpin | Action::KeepHere => crate::delu_face::Moment::Flick,
             },
             cx,
         );
@@ -2680,6 +2680,7 @@ impl Workspace {
                 id: a.id.to_string(),
                 quote: a.anchor.exact.clone(),
                 at: a.created_at,
+                uncertain: a.state == State::Uncertain,
             })
             .collect();
         let shown = |a: &delu_annot::Annotation| {
@@ -2687,11 +2688,17 @@ impl Workspace {
                 a.kind == Kind::Comment
                     && matches!(
                         a.state,
-                        State::Open | State::Stale | State::Accepted | State::Pinned
+                        State::Open
+                            | State::Stale
+                            | State::Uncertain
+                            | State::Accepted
+                            | State::Pinned
                     )
             } else {
-                matches!(a.state, State::Open | State::Accepted | State::Pinned)
-                    || undo.contains(&a.id.to_string())
+                matches!(
+                    a.state,
+                    State::Open | State::Uncertain | State::Accepted | State::Pinned
+                ) || undo.contains(&a.id.to_string())
             }
         };
         let mut cards: Vec<Card> = anns
@@ -2712,6 +2719,11 @@ impl Workspace {
                 .get(&c.id)
                 .and_then(|(i, _)| texts.get(*i))
                 .map(|(id, _)| *id);
+            if c.state == State::Uncertain {
+                c.hint = Some(Self::uncertain_hint(
+                    c.block.and_then(|b| self.reader_heading_above(b, cx)),
+                ));
+            }
         }
         // cards in reading order
         let order = |c: &Card| {
@@ -2758,6 +2770,43 @@ impl Workspace {
             }
         });
         found.filter(|n| *n > 0)
+    }
+
+    /// The hint on a doubtful anchor's card. It names where the note sits now (the heading
+    /// above the best candidate), not where it belongs: the runner-up candidate is not
+    /// known here, so promising the note belongs under this heading would mislead.
+    fn uncertain_hint(heading: Option<String>) -> String {
+        match heading {
+            Some(h) => crate::localized_format!(
+                "它当前位于\u{201c}{}\u{201d}之下；相似段落另有其处。",
+                "Shown under \u{201c}{}\u{201d}; a lookalike paragraph is elsewhere.",
+                h
+            ),
+            None => crate::settings::tr("两段文字很像。", "Two paragraphs read alike.").to_string(),
+        }
+    }
+
+    /// The heading above block `id` (its own text when it is one): where a doubtful
+    /// anchor currently sits (BRIEF §4.3).
+    fn reader_heading_above(&self, id: u64, cx: &gpui::App) -> Option<String> {
+        let ed = self.editor.as_ref()?;
+        let (mut heading, mut found) = (None::<String>, None::<Option<String>>);
+        ed.read(cx).core.doc.for_each_block(|b| {
+            if found.is_some() {
+                return;
+            }
+            let own = matches!(b.kind, BlockKind::Heading { .. });
+            if b.id.0 == id {
+                found = Some(if own {
+                    Some(b.text.text.trim().to_string())
+                } else {
+                    heading.clone()
+                });
+            } else if own && !b.text.text.trim().is_empty() {
+                heading = Some(b.text.text.trim().to_string());
+            }
+        });
+        found.flatten().filter(|h| !h.is_empty())
     }
 
     fn reader_block_texts(&self, cx: &gpui::App) -> Vec<(u64, String)> {
@@ -2820,6 +2869,7 @@ impl Workspace {
                 kind: c.kind,
                 quote: c.quote.clone(),
                 at: c.at,
+                uncertain: c.state == State::Uncertain,
             });
         }
         for h in &self.reader.highlights {
@@ -2835,6 +2885,7 @@ impl Workspace {
                 kind: Kind::Highlight,
                 quote: h.quote.clone(),
                 at: h.at,
+                uncertain: h.uncertain,
             });
         }
         let selected = self.reader.selected.clone();
@@ -3674,6 +3725,24 @@ mod wake_tests {
         assert_eq!(
             wake_delay("", Some(15), 10, false, true),
             Some(Duration::from_millis(5))
+        );
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+
+    #[test]
+    fn uncertain_hint_names_where_the_note_sits_now() {
+        assert_eq!(
+            Workspace::uncertain_hint(Some("The objection I keep dodging".into())),
+            "Shown under \u{201c}The objection I keep dodging\u{201d}; \
+             a lookalike paragraph is elsewhere."
+        );
+        assert_eq!(
+            Workspace::uncertain_hint(None),
+            "Two paragraphs read alike."
         );
     }
 }

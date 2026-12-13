@@ -2662,6 +2662,7 @@ fn a_drag_marks_sit_on_the_streamed_glyphs(cx: &mut TestAppContext) {
                     kind: Kind::Comment,
                     quote: "Everybody".into(),
                     at: 0,
+                    uncertain: false,
                 }],
             );
             cx.notify();

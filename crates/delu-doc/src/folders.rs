@@ -216,7 +216,10 @@ impl Store {
         while let Some(key) = p {
             anyhow::ensure!(
                 Some(key) != id && seen.insert(key),
-                "不能移动到自身或后代文件夹中"
+                crate::model::tr(
+                    "不能移动到自身或后代文件夹中",
+                    "A folder can't move into itself or a folder inside it"
+                )
             );
             let m = self
                 .index
@@ -314,10 +317,12 @@ impl Store {
     /// the pages inside mention of each other is their copies (`relink_copies`);
     /// what is outside it stays the original. Returns the copy's id.
     pub fn duplicate(&mut self, id: &str, title: &str) -> Result<String> {
-        let m = self
-            .index
-            .get(id)
-            .ok_or_else(|| anyhow::anyhow!("文档或文件夹不存在"))?;
+        let m = self.index.get(id).ok_or_else(|| {
+            anyhow::anyhow!(crate::model::tr(
+                "文档或文件夹不存在",
+                "This page or folder is no longer here"
+            ))
+        })?;
         let parent = if m.local() {
             None
         } else if let Some(f) = self.folder_of_note(id) {
@@ -331,7 +336,11 @@ impl Store {
         if copies.len() > 1
             && let Err(e) = self.relink_copies(&copies)
         {
-            self.warnings.push(format!("未能更新副本中的链接：{e}"));
+            self.warnings.push(crate::localized_format!(
+                "未能更新副本中的链接：{}",
+                "Links in the copy could not be updated: {}",
+                e
+            ));
         }
         Ok(new)
     }
@@ -345,11 +354,12 @@ impl Store {
         parent: Option<&str>,
         copies: &mut Vec<(String, String)>,
     ) -> Result<String> {
-        let m = self
-            .index
-            .get(id)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("文档或文件夹不存在"))?;
+        let m = self.index.get(id).cloned().ok_or_else(|| {
+            anyhow::anyhow!(crate::model::tr(
+                "文档或文件夹不存在",
+                "This page or folder is no longer here"
+            ))
+        })?;
         if let Some(name) = &m.folder {
             let title = title.unwrap_or(name);
             let (note, new) = (self.note_of(id), self.create_folder(title, parent)?);
@@ -541,7 +551,13 @@ impl Store {
         hand_order: bool,
     ) -> Result<()> {
         let _lock = self.begin_write()?;
-        anyhow::ensure!(self.index_has(id), "文档或文件夹不存在");
+        anyhow::ensure!(
+            self.index_has(id),
+            crate::model::tr(
+                "文档或文件夹不存在",
+                "This page or folder is no longer here"
+            )
+        );
         self.validate_folder(Some(id), parent)?;
         if let Some(anchor) = before {
             anyhow::ensure!(
@@ -549,7 +565,7 @@ impl Store {
                     .get(anchor)
                     .is_some_and(|m| m.parent.as_deref() == parent)
                     && self.index_has(anchor),
-                "目标位置已改变，请重试"
+                crate::model::tr("目标位置已改变，请重试", "The folder changed. Try again.")
             );
             if anchor == id {
                 return Ok(());

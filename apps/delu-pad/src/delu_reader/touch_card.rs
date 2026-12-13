@@ -289,8 +289,27 @@ impl MarginView {
                 );
             }
         } else {
+            if c.state == State::Uncertain
+                && let Some(h) = &c.hint
+            {
+                col = col.child(
+                    div()
+                        .ml(px(pad_l))
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(ink(Token::Ink3))
+                        .child(h.clone()),
+                );
+            }
             if !c.body.is_empty() {
-                col = col.child(text(&c.body, Token::Ink));
+                col = col.child(text(
+                    &c.body,
+                    if c.state == State::Uncertain {
+                        Token::Ink2
+                    } else {
+                        Token::Ink
+                    },
+                ));
             }
             if !contra {
                 for (i, src) in c.sources.iter().enumerate() {
@@ -579,12 +598,21 @@ impl MarginView {
                     .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
             })),
         );
+        let keep = btn(
+            "keep-here",
+            crate::settings::tr("就放这里", "Keep here"),
+            false,
+        )
+        .on_click(act(Action::KeepHere, c.id.clone()));
         if sheet {
             col = col.child(
                 div()
                     .mt(px(12.))
                     .flex()
                     .gap(px(8.))
+                    .when(c.state == State::Uncertain, |row| {
+                        row.child(keep.flex_1().min_w_0())
+                    })
                     .child(a.flex_1().min_w_0())
                     .child(d.flex_1().min_w_0())
                     .child(r.flex_1().min_w_0())
@@ -597,6 +625,7 @@ impl MarginView {
                     .ml(px(pad_l))
                     .flex()
                     .gap(px(6.))
+                    .when(c.state == State::Uncertain, |row| row.child(keep))
                     .child(a)
                     .child(d)
                     .child(pin),

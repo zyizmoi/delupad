@@ -386,19 +386,7 @@ impl Writer<'_> {
         let mut prev_list = false;
         let mut prev: Option<&BlockKind> = None;
         let mut seq = 0u32;
-        // A grid is what its columns hold, one after another, as it reads back: with the blocks around it.
-        fn flat<'a>(bs: &'a [Block], out: &mut Vec<&'a Block>) {
-            for b in bs {
-                if b.kind == BlockKind::Grid {
-                    b.children.iter().for_each(|c| flat(&c.children, out))
-                } else {
-                    out.push(b)
-                }
-            }
-        }
-        let mut blocks = vec![];
-        flat(bs, &mut blocks);
-        for b in blocks {
+        for b in bs {
             let list = b.kind.is_list();
             // Different kinds of list are separate lists.
             // An item numbered on its own starts a new list (read back, a tight one would continue the last).
@@ -551,8 +539,26 @@ impl Writer<'_> {
         } else {
             text
         };
-        match &b.kind {
-            BlockKind::Text => nested(self, text),
+        // Blocks that carry a trailing ` ^id` on their own line (paragraphs, headings, list
+        // items): the suffix goes on that line, before any nested children, so a minted id
+        // never splits a list. Other kinds get the own-line form after the block.
+        let trailing_id = matches!(
+            b.kind,
+            BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. }
+        );
+        let id_suffix = if trailing_id {
+            b.md_id
+                .as_ref()
+                .map_or_else(String::new, |id| format!(" ^{id}"))
+        } else {
+            String::new()
+        };
+        let s = match &b.kind {
+            BlockKind::Text => nested(self, format!("{text}{id_suffix}")),
             BlockKind::Heading { level, .. } => {
                 // `#`s at its end after a space (or alone) would be the heading's closing ones: escaped.
                 let mut text = text;
@@ -562,14 +568,17 @@ impl Writer<'_> {
                 }
                 nested(
                     self,
-                    format!("{} {text}", "#".repeat((*level).clamp(1, 6) as usize)),
+                    format!(
+                        "{} {text}{id_suffix}",
+                        "#".repeat((*level).clamp(1, 6) as usize)
+                    ),
                 )
             }
-            BlockKind::Bullet => nested(self, format!("- {text}")),
-            BlockKind::Ordered { .. } => nested(self, format!("{seq}. {text}")),
+            BlockKind::Bullet => nested(self, format!("- {text}{id_suffix}")),
+            BlockKind::Ordered { .. } => nested(self, format!("{seq}. {text}{id_suffix}")),
             BlockKind::Todo { done } => nested(
                 self,
-                format!("- [{}] {text}", if *done { "x" } else { " " }),
+                format!("- [{}] {text}{id_suffix}", if *done { "x" } else { " " }),
             ),
             BlockKind::Code { lang, .. } => {
                 // A label we know no language by (`dataview`) is written as it was read.
@@ -605,9 +614,14 @@ impl Writer<'_> {
                             .filter(|&(i, _)| i != k)
                             .map(|(_, c)| c.clone())
                             .collect();
-                        // (its spaces at the ends are none of it: a reader trims them)
+                        // (its spaces at the ends are none of it: a reader trims them; a `^id`
+                        // taken off its end goes back on the title line, where it was read)
+                        let id = b.children[k]
+                            .md_id
+                            .as_ref()
+                            .map_or(String::new(), |id| format!(" ^{id}"));
                         (
-                            format!(" {}", inline(&t, &mut |k| self.object_link(k)).trim()),
+                            format!(" {}{id}", inline(&t, &mut |k| self.object_link(k)).trim()),
                             rest,
                         )
                     }
@@ -716,7 +730,20 @@ impl Writer<'_> {
                 None => String::new(),
             },
             BlockKind::Table(t) => table(t, self.opts.file, &mut |k| self.object_link(k)),
-            BlockKind::Grid | BlockKind::Column { .. } => self.blocks(&b.children),
+            // BRIEF §4.1: `> [!columns]` holding `> > [!column]` per column; ratios have no file form.
+            BlockKind::Grid => {
+                let mut cols: Vec<String> = Vec::with_capacity(b.children.len());
+                for c in &b.children {
+                    let body = self.blocks(&c.children);
+                    cols.push(if body.is_empty() || body.trim() == BLANK {
+                        "> [!column]".to_string()
+                    } else {
+                        format!("> [!column]\n{}", indent(&body, "> "))
+                    });
+                }
+                indent(&format!("[!columns]\n{}", cols.join("\n\n")), "> ")
+            }
+            BlockKind::Column { .. } => self.blocks(&b.children),
             // An add-on block: Markdown has nothing for it.
             BlockKind::Countdown(_) => String::new(),
             BlockKind::File(f) => self
@@ -753,6 +780,19 @@ impl Writer<'_> {
                 }
                 (text, _) => escape(&text).replace('\n', "<br>"),
             },
+        };
+        let Some(id) = &b.md_id else { return s };
+        if s.is_empty() {
+            return s;
+        }
+        match &b.kind {
+            // Already carried on the block's own line above.
+            BlockKind::Text
+            | BlockKind::Heading { .. }
+            | BlockKind::Bullet
+            | BlockKind::Ordered { .. }
+            | BlockKind::Todo { .. } => s,
+            _ => format!("{s}\n\n^{id}"),
         }
     }
 
@@ -1274,6 +1314,55 @@ pub fn find_heading(doc: &Document, anchor: &str) -> Option<BlockId> {
             })
         })
         .map(|h| h.0)
+}
+
+/// The block `#^id` points at: the block whose on-disk id (`md_id`, minted when a link
+/// picked it) is `id`, letter case aside. None when no block carries it.
+pub fn find_md_id(doc: &Document, anchor: &str) -> Option<BlockId> {
+    let key = percent_decode(anchor.trim_start_matches('#').trim_start_matches('^'))
+        .trim()
+        .to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    doc.for_each_block(|b| {
+        if found.is_none()
+            && b.md_id
+                .as_deref()
+                .is_some_and(|id| id.to_lowercase() == key)
+        {
+            found = Some(b.id);
+        }
+    });
+    found
+}
+
+/// The id to mint for `target` when a link picks it: `b{in-memory id}`, uniquified
+/// against the ids already in the document (the in-memory counter restarts each
+/// session, so the bare form can already be taken by an earlier session's block).
+/// The target's own current id, if any, does not count as taken.
+pub fn fresh_md_id(doc: &Document, target: BlockId) -> String {
+    let base = format!("b{}", target.0);
+    let mut taken: Vec<String> = vec![];
+    doc.for_each_block(|b| {
+        if b.id != target
+            && let Some(id) = &b.md_id
+        {
+            taken.push(id.clone());
+        }
+    });
+    if !taken.contains(&base) {
+        return base;
+    }
+    let mut n = 2;
+    loop {
+        let cand = format!("{base}-{n}");
+        if !taken.contains(&cand) {
+            return cand;
+        }
+        n += 1;
+    }
 }
 
 /// Relative and `file://` image sources made absolute against `base`.
@@ -1881,6 +1970,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
     if let Some(dir) = base {
         resolve_images(&mut blocks, dir);
     }
+    take_md_ids(&mut blocks);
     if blocks.is_empty() {
         blocks.push(Block::text(""));
     }
@@ -1890,6 +1980,104 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
         cover: None,
         blocks,
     }
+}
+
+/// A trailing ` ^id` on a paragraph or heading and a `^id` line of its own name the block
+/// before them (Obsidian's block ids, read as `delu_md` reads them): they move onto that
+/// block as `md_id`, out of its text, and the writer puts them back. Nothing else changes,
+/// so a file carrying ids splices back byte for byte.
+fn take_md_ids(blocks: &mut Vec<Block>) {
+    fn valid(id: &str) -> bool {
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }
+    fn trailing_id(s: &str) -> Option<(usize, String)> {
+        // Only the exact form the writer puts back (` ^id` at the very end): one whose
+        // spaces around the id differed would splice back changed, so it stays words.
+        let (pre, id) = s.rsplit_once('^')?;
+        (pre.ends_with(' ') && !pre.ends_with("  ") && valid(id))
+            .then(|| (pre.trim_end().len(), id.to_string()))
+    }
+    fn lift(b: &mut Block, relaxed: bool) {
+        if b.md_id.is_none()
+            && matches!(
+                b.kind,
+                BlockKind::Text
+                    | BlockKind::Heading { .. }
+                    | BlockKind::Bullet
+                    | BlockKind::Ordered { .. }
+                    | BlockKind::Todo { .. }
+            )
+            && let Some((at, id)) = trailing_id(&b.text.text)
+            // (what remains must still be words: a bare `&nbsp;` is the empty paragraph's
+            // written form, and the writer escapes it once it stands alone)
+            && !b.text.text[..at].trim().is_empty()
+            && b.text.text[..at].trim() != BLANK
+            // (the ` ^id` itself must be plain unmarked text: a `^word` inside a code span
+            // or a link label is those words, not a block id — Obsidian reads the raw line
+            // and only a marker at its very end, outside any span, counts. A callout's
+            // title is bold by construction and the writer strips that bold when it puts
+            // the id back on the title line, so there bold and friends are allowed.)
+            && b.text.spans().filter(|(r, _)| r.end > at).all(|(_, m)| {
+                !m.code
+                    && m.link.is_none()
+                    && m.inline.is_none()
+                    && (relaxed
+                        || (!m.bold
+                            && !m.italic
+                            && !m.underline
+                            && !m.strike
+                            && m.text_color.is_none()
+                            && m.bg_color.is_none()))
+            })
+        {
+            b.text.replace(at..b.text.len(), &RichText::default());
+            b.md_id = Some(id);
+        }
+    }
+    fn walk(blocks: &mut Vec<Block>) {
+        for b in blocks.iter_mut() {
+            let titled = matches!(b.kind, BlockKind::Callout { md: Some(_), .. });
+            let mut title_done = false;
+            for c in b.children.iter_mut() {
+                let relaxed = titled && !title_done && callout_title(c);
+                if relaxed {
+                    title_done = true;
+                }
+                walk(&mut c.children);
+                lift(c, relaxed);
+            }
+            lift(b, false);
+        }
+        let mut i = 1;
+        while i < blocks.len() {
+            let own = (blocks[i].md_id.is_none()
+                && matches!(blocks[i].kind, BlockKind::Text)
+                && blocks[i].children.is_empty()
+                && blocks[i - 1].md_id.is_none()
+                // (only after a block the writer gives the own-line form to: after a
+                // paragraph, heading or list item it would write the trailing form
+                // instead and rewrite an untouched file, so there the line stays words)
+                && !matches!(
+                    blocks[i - 1].kind,
+                    BlockKind::Text
+                        | BlockKind::Heading { .. }
+                        | BlockKind::Bullet
+                        | BlockKind::Ordered { .. }
+                        | BlockKind::Todo { .. }
+                ))
+            .then(|| blocks[i].text.text.strip_prefix('^').map(str::to_string))
+            .flatten()
+            .filter(|id| valid(id));
+            match own {
+                Some(id) => {
+                    blocks[i - 1].md_id = Some(id);
+                    blocks.remove(i);
+                }
+                None => i += 1,
+            }
+        }
+    }
+    walk(blocks);
 }
 
 /// The title of a Markdown file named `stem`: Delu's `delu-title:` or `title:` of its front
@@ -3992,6 +4180,155 @@ mod tests {
     }
 
     #[test]
+    fn columns_and_toggle_round_trip_in_markdown() {
+        // BRIEF §4.1 on disk: `> [!columns]` holding `> > [!column]`, and a toggle as a
+        // folded callout (`> [!note]-`).
+        let src = "> [!columns]\n> > [!column]\n> > Left\n>\n> > [!column]\n> > Right\n\n> [!note]- Folded\n> Hidden\n";
+        let doc = parse_file(src, "t", None);
+        assert!(
+            matches!(doc.blocks[0].kind, BlockKind::Grid),
+            "{:?}",
+            doc.blocks[0].kind
+        );
+        let cols = &doc.blocks[0].children;
+        assert_eq!(cols.len(), 2);
+        assert_eq!(cols[0].children[0].text.text, "Left");
+        assert_eq!(cols[1].children[0].text.text, "Right");
+        assert!(
+            matches!(&doc.blocks[1].kind, BlockKind::Callout { md: Some(m), .. } if m == "note-"),
+            "{:?}",
+            doc.blocks[1].kind
+        );
+        assert_eq!(write_file(&doc, "", None), src);
+        let twice = write_file(
+            &parse_file(&write_file(&doc, "", None), "t", None),
+            "",
+            None,
+        );
+        assert_eq!(twice, src);
+        // A grid built by the editor (even ratios) writes the same form.
+        let grid = Block::new(BlockKind::Grid, RichText::default()).with_children(vec![
+            Block::new(BlockKind::Column { ratio: 0.5 }, RichText::default())
+                .with_children(vec![Block::text("A")]),
+            Block::new(BlockKind::Column { ratio: 0.5 }, RichText::default())
+                .with_children(vec![Block::text("B")]),
+        ]);
+        let doc = Document {
+            blocks: vec![grid],
+            ..parse_file("", "t", None)
+        };
+        assert_eq!(
+            write_file(&doc, "", None),
+            "> [!columns]\n> > [!column]\n> > A\n>\n> > [!column]\n> > B\n"
+        );
+    }
+
+    #[test]
+    fn block_ids_round_trip_and_stay_out_of_the_text() {
+        // A trailing `^id` on a paragraph, and its own-line form after a quote (BRIEF §4.1).
+        let src = "A claim. ^c1\n\n> quoted\n\n^q7\n\nPlain.\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(doc.blocks[0].md_id.as_deref(), Some("c1"));
+        assert_eq!(doc.blocks[0].text.text, "A claim.");
+        assert_eq!(doc.blocks[1].md_id.as_deref(), Some("q7"));
+        assert_eq!(doc.blocks.len(), 3);
+        // Written back byte for byte, and spliced untouched.
+        assert_eq!(write_file(&doc, "", None), src);
+        assert_eq!(preserved(src, |_| {}), src);
+        // Minted only when set (a block link picked it): the writer adds it, nothing else does.
+        let mut doc = parse_file("A claim.\n\nPlain.\n", "t", None);
+        assert_eq!(doc.blocks.iter().filter(|b| b.md_id.is_some()).count(), 0);
+        doc.blocks[1].md_id = Some("p9".into());
+        assert_eq!(write_file(&doc, "", None), "A claim.\n\nPlain. ^p9\n");
+        // A trailing `^id` on a callout's title line is the title block's: written back there.
+        let src = "> [!note]- Folded ^c9\n> Hidden\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(doc.blocks[0].children[0].md_id.as_deref(), Some("c9"));
+        assert_eq!(write_file(&doc, "", None), src);
+        assert_eq!(preserved(src, |_| {}), src);
+        // `#^id` finds the block carrying it (and none other).
+        let doc = parse_file("A claim. ^c1\n\nPlain.\n", "t", None);
+        assert_eq!(find_md_id(&doc, "#^c1"), Some(doc.blocks[0].id));
+        assert_eq!(find_md_id(&doc, "#^C1"), Some(doc.blocks[0].id));
+        assert_eq!(find_md_id(&doc, "#^nope"), None);
+        assert_eq!(find_md_id(&doc, "#^"), None);
+        // A `^word` inside a code span or a link label is those words, not a block id:
+        // it stays in the text, byte for byte (Obsidian reads the raw line the same way).
+        for src in ["`x ^y`\n", "[a ^b](http://x.y)\n", "**bold ^y**\n"] {
+            let doc = parse_file(src, "t", None);
+            assert!(doc.blocks[0].md_id.is_none(), "{src:?}");
+            assert_eq!(write_file(&doc, "", None), src, "{src:?}");
+            assert_eq!(preserved(src, |_| {}), src, "{src:?}");
+        }
+        // An own-line `^id` after a paragraph or heading stays visible words there (the
+        // writer's trailing form would rewrite an untouched file); after a quote it lifts.
+        for src in [
+            "Hello\n\n^abc\n",
+            "Para\n\n^abc\n\nNext\n",
+            "# Head\n\n^h1\n",
+        ] {
+            let doc = parse_file(src, "t", None);
+            assert!(
+                doc.blocks.iter().all(|b| b.md_id.is_none()),
+                "{src:?}: {doc:?}"
+            );
+            assert_eq!(write_file(&doc, "", None), src, "{src:?}");
+            assert_eq!(preserved(src, |_| {}), src, "{src:?}");
+        }
+        // A list item carries its id trailing on its own line (Obsidian's form): minting
+        // one never splits the list, and an ordered list stays stable across writes.
+        for src in [
+            "- a\n- b ^b9\n- c\n",
+            "1. a\n2. b ^b9\n3. c\n",
+            "- [ ] a\n- [x] b ^b9\n",
+        ] {
+            let doc = parse_file(src, "t", None);
+            let item = doc
+                .blocks
+                .iter()
+                .find(|b| b.md_id.is_some())
+                .unwrap_or_else(|| panic!("no id lifted in {src:?}: {doc:?}"));
+            assert_eq!(item.md_id.as_deref(), Some("b9"), "{src:?}");
+            assert_eq!(write_file(&doc, "", None), src, "{src:?}");
+            assert_eq!(preserved(src, |_| {}), src, "{src:?}");
+            let twice = write_file(
+                &parse_file(&write_file(&doc, "", None), "t", None),
+                "",
+                None,
+            );
+            assert_eq!(twice, src, "{src:?}");
+        }
+        // Minted on the middle item of a list built in the editor: same trailing form.
+        let mut doc = parse_file("- a\n- b\n- c\n", "t", None);
+        doc.blocks[1].md_id = Some("b9".into());
+        assert_eq!(write_file(&doc, "", None), "- a\n- b ^b9\n- c\n");
+        // A parent item's id sits on its marker line, before its children.
+        let src = "- a ^p1\n  - child\n";
+        let doc = parse_file(src, "t", None);
+        assert_eq!(doc.blocks[0].md_id.as_deref(), Some("p1"), "{doc:?}");
+        assert_eq!(write_file(&doc, "", None), "- a ^p1\n    - child\n");
+        assert_eq!(preserved(src, |_| {}), src);
+        // A user's own ^word survives paste/duplicate: the fresh clone keeps the id (with
+        // a new in-memory id), so the file still carries it instead of dropping it.
+        let doc = parse_file("e = mc ^2\n", "t", None);
+        assert_eq!(doc.blocks[0].md_id.as_deref(), Some("2"));
+        let fresh = doc.blocks[0].fresh_ids();
+        assert_eq!(fresh.md_id.as_deref(), Some("2"));
+        assert_ne!(fresh.id, doc.blocks[0].id);
+        let mut doc2 = doc.clone();
+        doc2.blocks[0] = fresh;
+        assert_eq!(write_file(&doc2, "", None), "e = mc ^2\n");
+        // Minting uniquifies against ids already in the note: the in-memory counter
+        // restarts each session, so b5 may already be taken by an earlier session's block.
+        let mut doc = parse_file("A ^b5\n\nB\n\nC ^b5-2\n", "t", None);
+        doc.blocks[1].id = BlockId(5);
+        assert_eq!(fresh_md_id(&doc, doc.blocks[1].id), "b5-3");
+        // The target's own id does not block itself.
+        doc.blocks[0].id = BlockId(5);
+        assert_eq!(fresh_md_id(&doc, doc.blocks[0].id), "b5");
+    }
+
+    #[test]
     fn inline_equations_are_not_escaped() {
         let text = "a $X_t + \\alpha*b*$ z\n";
         let mut out = text.to_string();
@@ -4464,12 +4801,17 @@ mod tests {
             "[a][r]",
             "<https://a.b>",
             "line one\\",
-            "==hi== %%note%% ^abc123",
             "Key:: value",
             "snake_case and 2*3",
         ] {
             assert_eq!(typed(&format!("{src}\n")), format!("{src} Z\n"), "{src}");
         }
+        // A trailing `^id` is the block's on-disk id, not words: typing appends before it, and
+        // it stays at the end of the block.
+        assert_eq!(
+            typed("==hi== %%note%% ^abc123\n"),
+            "==hi== %%note%% Z ^abc123\n"
+        );
         // An escape the author wrote stays, though this reader would not need it.
         assert_eq!(typed("say \\<b>hi\\</b>\n"), "say \\<b>hi\\</b> Z\n");
         // A bare address stays bare (not `[url](url)`), its `_` unescaped.
@@ -5412,12 +5754,16 @@ mod tests {
     }
 
     /// Found by the format fuzzer: a grid was written apart from the blocks around it, list items
-    /// in it and next to it as separate lists, which read back (the grid gone) as one.
+    /// in it and next to it as separate lists, which read back (the grid gone) as one. It is
+    /// written as the columns callout (BRIEF §4.1) instead, kept whole between its neighbours.
     #[test]
     fn a_grid_is_written_with_the_blocks_around_it() {
         let doc = crate::docxml::parse("<title></title><checkbox done=\"false\">a</checkbox><grid><column width-ratio=\"0.5\"><checkbox done=\"true\">b</checkbox></column><column width-ratio=\"0.5\"><ol><li>c</li></ol></column></grid><ol><li>d</li></ol>").unwrap();
         let md = write_file(&doc, "", None);
-        assert_eq!(md, "- [ ] a\n- [x] b\n\n1. c\n2. d\n");
+        assert_eq!(
+            md,
+            "- [ ] a\n\n> [!columns]\n> > [!column]\n> > - [x] b\n>\n> > [!column]\n> > 1. c\n\n1. d\n"
+        );
         assert_eq!(write_file(&parse_file(&md, "", None), "", None), md);
     }
 

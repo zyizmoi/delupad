@@ -545,8 +545,8 @@ mod tests {
             "a／b＼c：d＊e？f＂g＜h＞i｜j"
         );
         assert_eq!(file_name_for("  ..隐藏. "), "隐藏");
-        assert_eq!(file_name_for(""), crate::model::UNTITLED);
-        assert_eq!(file_name_for("..."), crate::model::UNTITLED);
+        assert_eq!(file_name_for(""), crate::model::untitled());
+        assert_eq!(file_name_for("..."), crate::model::untitled());
         assert_eq!(file_name_for("一\n二\t三"), "一 二 三");
         assert_eq!(file_name_for("con"), "con_");
         assert_eq!(file_name_for("COM3.txt"), "COM3_.txt");

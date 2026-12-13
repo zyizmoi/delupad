@@ -472,7 +472,10 @@ impl Workspace {
         self.row_menu = None;
         let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
         let search = cx.new(|cx| {
-            let mut f = TextField::new("搜索目标位置", cx);
+            let mut f = TextField::new(
+                crate::settings::tr("搜索目标位置", "Search destinations"),
+                cx,
+            );
             f.placeholder_color = Theme::text_placeholder();
             f
         });

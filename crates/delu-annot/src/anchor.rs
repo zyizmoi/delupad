@@ -343,11 +343,11 @@ pub fn remap(anchor: &Anchor, old_text: &str, new_text: &str) -> Option<Anchor> 
 /// Never deletes: the output has the same annotations in the same order. For each one the
 /// old position is mapped through a diff, then [`locate`] looks for the quote:
 /// - found: the anchor is rebuilt; state becomes [`State::Stale`] if a block hash was
-///   recorded and the block's hash changed, otherwise a Stale/Detached note returns to Open;
-/// - doubtful ([`Located::Uncertain`]): anchor kept, state Stale;
+///   recorded and the block's hash changed, otherwise a Stale/Uncertain/Detached note returns to Open;
+/// - doubtful ([`Located::Uncertain`]): anchor moves to the best candidate, state [`State::Uncertain`];
 /// - not found: state [`State::Detached`], anchor kept.
 ///
-/// Only Open, Stale and Detached notes change state; Accepted, Dismissed and Pinned keep theirs
+/// Only Open, Stale, Uncertain and Detached notes change state; Accepted, Dismissed and Pinned keep theirs
 /// (their anchors still move when found).
 ///
 /// The note is diffed once for all annotations. An annotation that is already Detached is
@@ -378,7 +378,10 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
                 hint.start = s;
                 hint.end = e;
             }
-            let movable = matches!(ann.state, State::Open | State::Stale | State::Detached);
+            let movable = matches!(
+                ann.state,
+                State::Open | State::Stale | State::Uncertain | State::Detached
+            );
             let mut set_state = |st: State| {
                 if movable {
                     out.state = st;
@@ -401,7 +404,10 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
                     set_state(if stale { State::Stale } else { State::Open });
                     out.anchor = found;
                 }
-                Located::Uncertain { .. } => set_state(State::Stale),
+                Located::Uncertain { start, end, .. } => {
+                    out.anchor = Anchor::from_range(new_text, start, end);
+                    set_state(State::Uncertain);
+                }
                 Located::NotFound => set_state(State::Detached),
             }
             out

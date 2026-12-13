@@ -24,8 +24,22 @@ use std::{
 };
 use web_time::Instant;
 
-const COLOR_NAMES: [&str; 7] = ["红色", "橙色", "黄色", "绿色", "蓝色", "紫色", "灰色"];
-const UNITS: [&str; 4] = ["天", "时", "分", "秒"];
+fn color_names() -> [&'static str; 7] {
+    use crate::settings::tr;
+    [
+        tr("红色", "Red"),
+        tr("橙色", "Orange"),
+        tr("黄色", "Yellow"),
+        tr("绿色", "Green"),
+        tr("蓝色", "Blue"),
+        tr("紫色", "Purple"),
+        tr("灰色", "Gray"),
+    ]
+}
+fn units() -> [&'static str; 4] {
+    use crate::settings::tr;
+    [tr("天", "d"), tr("时", "h"), tr("分", "min"), tr("秒", "s")]
+}
 /// Largest value each duration field accepts (typed), and how many values
 /// its dropdown lists.
 const MAX: [u32; 4] = [999, 23, 59, 59];
@@ -305,7 +319,7 @@ impl R<'_> {
                             .text_size(px(13.))
                             .line_height(px(20.))
                             .text_color(unit)
-                            .child(crate::settings::text(UNITS[i])),
+                            .child(units()[i]),
                     ),
             );
         }
@@ -406,7 +420,7 @@ impl R<'_> {
                             })
                         })
                         .child(div().size(px(16.)).rounded(px(4.)).bg(sw))
-                        .tip_above(COLOR_NAMES[i], None)
+                        .tip_above(color_names()[i], None)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |e, _, window, cx| {
@@ -865,12 +879,7 @@ impl Editor {
                     .items_center()
                     .when(i > 0, |d| d.ml(px(16.)))
                     .child(picker)
-                    .child(
-                        div()
-                            .ml(px(8.))
-                            .line_height(px(22.))
-                            .child(crate::settings::text(UNITS[i])),
-                    ),
+                    .child(div().ml(px(8.)).line_height(px(22.)).child(units()[i])),
             );
         }
         let duration = option("cd-opt-dur", !by_date)

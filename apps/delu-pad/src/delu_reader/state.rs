@@ -153,6 +153,8 @@ pub(crate) struct Card {
     pub(crate) fallacy: Option<String>,
     pub(crate) title: String,
     pub(crate) body: String,
+    /// For a doubtful anchor ("not sure where"): the heading it currently sits under.
+    pub(crate) hint: Option<String>,
     pub(crate) question: Option<String>,
     /// Earlier notes quoted by a contradiction.
     pub(crate) sources: Vec<Source>,
@@ -173,6 +175,8 @@ pub(crate) struct Hl {
     pub(crate) quote: String,
     /// When it was made, ms since the epoch (a new one is swept across its words once).
     pub(crate) at: i64,
+    /// The anchor match was doubtful: grey dashed underline, not the kind's line.
+    pub(crate) uncertain: bool,
 }
 
 /// An annotation whose text could not be found again: listed in the margin, never dropped.
@@ -333,6 +337,7 @@ impl Card {
             fallacy: a.fallacy_name.as_deref().map(kinds::humanise),
             title: a.title.clone(),
             body: a.body.clone(),
+            hint: None,
             question: a
                 .question_for_author
                 .clone()

@@ -13,7 +13,13 @@ impl Store {
     /// numbered when taken. Every entry made is in the file journal (撤销 takes
     /// them back). The folder's id.
     pub fn import_welcome(&mut self, files: &[(&str, &[u8])], title: &str) -> Result<String> {
-        anyhow::ensure!(!self.flat, "旧格式的文档库没有真实文件夹");
+        anyhow::ensure!(
+            !self.flat,
+            crate::model::tr(
+                "旧格式的文档库没有真实文件夹",
+                "Move the library to real folders first"
+            )
+        );
         let (folder, _) = self.put_welcome_batch(files, title)?;
         // First at the top, where a new folder shows; placed by hand there (the others numbered
         // with it, as a drag does) so a folder page's first opening has no order of its own to
@@ -26,7 +32,11 @@ impl Store {
             .map(|(k, _)| k.clone());
         if let Err(e) = self.move_in_tree_with(&folder, None, first.as_deref(), self.place_by_hand)
         {
-            self.warnings.push(format!("未能排列导入的欢迎笔记：{e}"));
+            self.warnings.push(crate::localized_format!(
+                "未能排列导入的欢迎笔记：{}",
+                "The imported welcome notes could not be arranged: {}",
+                e
+            ));
         }
         Ok(folder)
     }
