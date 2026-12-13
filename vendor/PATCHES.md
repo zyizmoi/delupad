@@ -2,7 +2,7 @@
 
 Delu Pad takes GPUI from the [standalone GPUI repository](https://github.com/zed-industries/gpui) (tag `v0.3.0` since the 2026-12-10 trial-B re-base; before that, a Zed snapshot in `vendor/gpui`). The tree in `vendor/gpui` combines a pinned upstream snapshot and an ordered local patch series. `vendor/gpui/upstream.toml` records the commit and selected crates. Numbered patches in `vendor/gpui/patches`, applied in number order, produce `vendor/gpui/crates`, which the app consumes through Cargo path dependencies. Patched sites carry a `delu:` comment.
 
-Vendoring the selected crates avoids fetching the entire GPUI repository for a contributor's first build or CI run. The old `vendor/gpui` tree stays until the switch is proven, then is removed.
+Vendoring the selected crates avoids fetching the entire GPUI repository for a contributor's first build or CI run. The old Zed snapshot tree in `vendor/zed` stays until the switch is proven, then is removed. The app consumes `vendor/gpui` through Cargo path dependencies.
 
 ## Other vendored crates
 
