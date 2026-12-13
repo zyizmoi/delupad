@@ -74,8 +74,8 @@ EOF
   unset delu_server_dirs delu_lock delu_owner
 fi
 
-# The build queue runs the worker lanes together: one heavy build at 6 jobs and two light builds at 3
-# (owner decision, 11 Dec 2026, docs/development/build-queue.md; queue.sh clamps a light task back to
+# The build queue runs the worker lanes together: two heavy builds at 6 jobs and three light builds at 3
+# (docs/development/build-queue.md; queue.sh clamps a light task back to
 # 3, so the 6 exported here is the heavy/default value), so a queued dev build can use more of the
 # 18-core reference Mac than CI's three jobs per Dagu step (docs/development/build-budget.md). CI's
 # explicit CARGO_BUILD_JOBS=3, the Android personal build's 3 and the Linux images' 3 all keep their values; this only fills an unset one.

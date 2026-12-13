@@ -4,7 +4,7 @@
 #   scripts/queue.sh <command…>
 #   scripts/queue.sh --print-group [<command…>]   (prints the group and caps for that command, then exits)
 #
-# The command becomes one task in a worker lane (`heavy`, one slot, or `light`, two slots), chosen by
+# The command becomes one task in a worker lane (`heavy`, two slots, or `light`, three slots), chosen by
 # what the command is (`lane_for` below), or in `gate` when it runs in the coordinator's pre-merge
 # gate checkout or the main CI checkout. DELU_QUEUE_GROUP overrides the group (`rust` is the legacy
 # name for the lane choice, `unit` resolves to `light`) and DELU_QUEUE_LANE=heavy|light overrides the
@@ -53,7 +53,7 @@ in_pueue_task() {
 
 # Which worker lane a command belongs to, by what the command is (docs/development/build-queue.md).
 # Prints `heavy` or `light`; anything not recognised is `heavy`, so a new or opaque command (a script,
-# `sh -c …`, an unknown cargo subcommand) serialises on the one heavy slot instead of slipping into a
+# `sh -c …`, an unknown cargo subcommand) serialises on one of the heavy slots instead of slipping into a
 # light slot uncounted. A leading `nice [-n N]` and a leading shell (`zsh script.sh …`, the web
 # build's shape) are skipped to reach the real command. The rules, from the 48 h history to 11 Dec
 # 2026 (filtered delu-pad tests: median 23 s, p90 58 s; plain delu-pad clippy: max 39 s; delu-pad
@@ -65,8 +65,8 @@ in_pueue_task() {
 #   - cargo clippy: heavy only for delu-pad/default/--workspace with --all-targets, else light
 #   - cargo test: heavy for an unfiltered delu-pad/default/--workspace run, light for a filtered run
 #     or a small crate. A filtered run whose binary is not built yet compiles the crate (p99 about
-#     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of two light
-#     slots, while the heavy slot would queue it behind web/APK builds for longer.
+#     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of three light
+#     slots, while a heavy slot would queue it behind web/APK builds for longer.
 #   - the web, Android, Linux and mac-hot scripts: heavy; android-check.sh: light (a check)
 # No package on the command line is read from the working directory's path (crates/<name>,
 # apps/<name>), which is how a cargo run inside a crate directory names its crate.
@@ -220,8 +220,8 @@ queue_group() {
   lane_for "$@"
 }
 
-# Slots a group is created with when it does not exist yet: the two worker lanes are heavy (1) and
-# light (2, docs/development/build-queue.md); gate and any other group get one.
+# Slots a group is created with when it does not exist yet: the live worker lanes are heavy (2) and
+# light (3, docs/development/build-queue.md); gate and any other group get one.
 group_parallel() {
   case $1 in light) printf '2\n' ;; *) printf '1\n' ;; esac
 }
@@ -246,8 +246,8 @@ lane_cap_value() {
 }
 
 # `worker_cap` prints the assignments the dry run reports; `apply_worker_cap` exports the same ones.
-# Together the worker lanes stay at about 12 threads (heavy 6 + light 3 + light 3) on the 18-core
-# reference Mac, as the old two `rust` slots at 6 each did.
+# Together the worker lanes stay at about 21 threads (heavy 6 + heavy 6 + light 3 + light 3 + light 3)
+# on the 18-core reference Mac.
 worker_cap() {
   wc_jobs=$(lane_cap_value "$1" "${CARGO_BUILD_JOBS:-}")
   if [ -n "$wc_jobs" ]; then printf '%s\n' "CARGO_BUILD_JOBS=$wc_jobs"; fi
@@ -322,7 +322,7 @@ if [ -f "$marker" ]; then
 fi
 
 # One daemon call for reachability and the group list; a missing group is created once with its lane's
-# slot count (heavy and gate one, light two, docs/development/build-queue.md).
+# slot count (live: heavy two, light three, gate one, docs/development/build-queue.md).
 if ! groups=$(pueue --color never group 2> /dev/null); then
   echo "queue: pueued is not reachable; running directly (no queue)" >&2
   run_direct "$@"
