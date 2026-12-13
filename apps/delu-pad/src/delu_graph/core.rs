@@ -957,10 +957,11 @@ impl GraphCore {
         };
         let (ha, hb) = self.hashes_of(&a, &b);
         let (a_idea, b_idea) = self.proposal_refs(edge);
-        let basis = match (&a_idea, &b_idea) {
-            (Some(ra), Some(rb)) => format!("p:{:016x}{:016x}", ra.hash, rb.hash),
-            _ => basis(ha, hb),
-        };
+        // The dismissal basis stays note-level (as before idea scoping): a dismissal
+        // lapses when either note's text changes, even if the quoted idea itself is
+        // untouched (review B3 — the pre-slice-5 tests pin this). Scoped proposals
+        // carry the p: idea-hash basis instead; both formats lapse side by side.
+        let basis = basis(ha, hb);
         let ev = RelationEvent::Dismissed {
             eid: self.ids.new_id(),
             edge: edge.clone(),
@@ -1415,12 +1416,7 @@ pub(crate) mod tests {
         let e = core.petgraph().unwrap().edge(&edge).unwrap();
         assert_eq!(e.status, Status::Dismissed);
         // ... and a changed passage lets the pair be a candidate again.
-        // (Scoped dismissal: lapses when the quoted passage itself changes.)
-        std::fs::write(
-            dir.join("Lots.md"),
-            "# Lots\n\nMinimum lot sizes remain the same old trick for making housing cost more.\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("Lots.md"), format!("{LOTS}\nA new thought.\n")).unwrap();
         build(&mut core, None);
         assert!(
             core.petgraph()

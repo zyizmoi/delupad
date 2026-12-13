@@ -487,7 +487,11 @@ pub fn check_relation(
     let decided = if let (Some(rf), Some(rs)) = (ref_first, ref_second) {
         match engine.idea_decision(&id, &rf.id, &rs.id) {
             Some(d) if d.status == Status::Dismissed => {
+                // Both basis formats block (review B3): the scoped p: idea hashes, or
+                // the whole-note basis a dismissal carries.
                 scoped_basis.as_deref().is_some_and(|b| d.basis == b)
+                    || d.basis == basis_of(ta, tb)
+                    || d.basis == basis_of(tb, ta)
             }
             Some(d) => matches!(
                 d.status,
