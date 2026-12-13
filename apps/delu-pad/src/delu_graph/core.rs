@@ -472,7 +472,7 @@ impl GraphCore {
             embedder,
             decisions,
             annotation_notes: annotations.1.values().cloned().collect(),
-            previous_ideas: self.idea_refs.clone(),
+            previous_ideas: std::mem::take(&mut self.idea_refs),
             churn: self.churn,
             now,
         };
@@ -498,10 +498,14 @@ impl GraphCore {
                 true
             }
             UpdateOutcome::Full {
-                engine, embedded, ..
+                engine,
+                embedded,
+                idea_refs,
+                ..
             } => {
                 self.engine = Some(*engine);
                 self.embedded = embedded;
+                self.idea_refs = idea_refs;
                 self.apply_pending();
                 false
             }

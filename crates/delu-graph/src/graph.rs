@@ -24,6 +24,7 @@ pub struct GraphData {
     tags: HashMap<String, NodeId>,
     sources: HashMap<SourceRef, NodeId>,
     ideas: HashMap<IdeaId, NodeId>,
+    idea_slots: HashMap<NodeId, Vec<usize>>,
     by_id: HashMap<EdgeId, usize>,
 }
 
@@ -154,8 +155,10 @@ impl GraphData {
             return *id;
         }
         let key = idea.id.clone();
+        let parent = idea.note;
         let id = self.push(NodeData::Idea(idea));
         self.ideas.insert(key, id);
+        self.idea_slots.entry(parent).or_default().push(id.index());
         id
     }
 
@@ -176,9 +179,12 @@ impl GraphData {
     /// The ideas inside one note, in reading order (the order they were added).
     /// Empty-range tombstones left by [`GraphData::replace_note_ideas`] are skipped.
     pub fn ideas_of(&self, note: NodeId) -> impl Iterator<Item = (NodeId, &IdeaNode)> {
-        self.nodes.iter().filter_map(move |n| match &n.data {
-            NodeData::Idea(i) if i.note == note && !i.bytes.is_empty() => Some((n.id, i)),
-            _ => None,
+        let slots = self.idea_slots.get(&note).map_or(&[][..], Vec::as_slice);
+        slots.iter().filter_map(move |idx| {
+            self.nodes.get(*idx).and_then(|n| match &n.data {
+                NodeData::Idea(i) if !i.bytes.is_empty() => Some((n.id, i)),
+                _ => None,
+            })
         })
     }
 
@@ -186,13 +192,12 @@ impl GraphData {
     /// touched a replaced idea, whose slot may now hold another idea or nothing.
     #[must_use]
     pub fn idea_slot_ids(&self, note: NodeId) -> Vec<NodeId> {
-        self.nodes
-            .iter()
-            .filter_map(|n| match &n.data {
-                NodeData::Idea(i) if i.note == note => Some(n.id),
-                _ => None,
-            })
-            .collect()
+        self.idea_slots.get(&note).map_or_else(Vec::new, |slots| {
+            slots
+                .iter()
+                .filter_map(|idx| self.nodes.get(*idx).map(|n| n.id))
+                .collect()
+        })
     }
 
     /// Number of idea nodes.
@@ -214,14 +219,10 @@ impl GraphData {
     /// further ideas are appended. Returns the node ids of the new ideas, in order. Edges
     /// touching replaced ideas are the caller's to drop before adding fresh ones.
     pub fn replace_note_ideas(&mut self, note: NodeId, ideas: Vec<IdeaNode>) -> Vec<NodeId> {
-        let mut slots: Vec<usize> = Vec::new();
-        for (i, n) in self.nodes.iter().enumerate() {
-            if let NodeData::Idea(old) = &n.data
-                && old.note == note
-            {
-                slots.push(i);
-            }
-        }
+        let slots: Vec<usize> = self
+            .idea_slots
+            .get(&note)
+            .map_or_else(Vec::new, Clone::clone);
         // Every old id leaves the index first: removing slot by slot loses entries when
         // the same ideas come back in a different order (paragraphs swapped), because a
         // later slot would delete the mapping an earlier slot just wrote (review H2).

@@ -157,11 +157,11 @@ pub(crate) fn is_passage_basis(b: &str) -> bool {
 /// the previous vectors so the next build can match ids across an edit (slice 2).
 fn idea_refs_for(p: &ParsedNote, text: &str, data: &GraphData) -> Vec<IdeaRef> {
     let mut out = Vec::with_capacity(p.ideas.len());
-    for d in &p.ideas {
-        let Some(bytes) = u32_range(&d.bytes) else {
+    for (d, nid) in p.ideas.iter().zip(&p.idea_nodes) {
+        let Some(nid) = nid else {
             continue;
         };
-        let Some((_, node)) = data.ideas_of(p.node).find(|(_, i)| i.bytes == bytes) else {
+        let Some(node) = data.idea(*nid) else {
             continue;
         };
         out.push(idea_ref(&p.key, node.id.clone(), d, text, ""));
@@ -710,6 +710,9 @@ pub(crate) enum UpdateOutcome {
     Full {
         engine: Box<PetGraphEngine>,
         embedded: HashMap<NoteKey, EmbeddedNote>,
+        /// The previous idea refs, handed back so the caller need not clone the map to
+        /// fall back (the common path moves it into the job and back).
+        idea_refs: HashMap<NoteKey, Vec<IdeaRef>>,
         #[cfg_attr(
             not(test),
             expect(
@@ -782,6 +785,7 @@ impl UpdateJob {
         let full = |engine: PetGraphEngine, embedded, why| UpdateOutcome::Full {
             engine: Box::new(engine),
             embedded,
+            idea_refs: spec.previous_ideas.clone(),
             why,
         };
         if spec.paths.len() > MAX_UPDATE_NOTES {
@@ -1241,6 +1245,7 @@ pub(crate) mod tests {
             engine,
             embedded,
             why,
+            ..
         } = out
         else {
             panic!("a new note is a full build")
