@@ -74,11 +74,12 @@ EOF
   unset delu_server_dirs delu_lock delu_owner
 fi
 
-# The build queue runs the worker lanes together: four heavy builds at 6 jobs and five light builds at 3
-# (docs/development/build-queue.md; queue.sh clamps a light task back to
-# 3, so the 6 exported here is the heavy/default value), so a queued dev build can use more of the
-# 18-core reference Mac than CI's three jobs per Dagu step (docs/development/build-budget.md). CI's
-# explicit CARGO_BUILD_JOBS=3, the Android personal build's 3 and the Linux images' 3 all keep their values; this only fills an unset one.
+# The build queue runs the worker lanes together: two heavy builds at 6 jobs and three light builds
+# at 3 (six light while no heavy task is pending; docs/development/build-queue.md; queue.sh clamps a
+# light task back to 3, so the 6 exported here is the heavy/default value), so a queued dev build
+# can use more of the 18-core reference Mac than CI's three jobs per Dagu step
+# (docs/development/build-budget.md). CI's explicit CARGO_BUILD_JOBS=3, the Android personal
+# build's 3 and the Linux images' 3 all keep their values; this only fills an unset one.
 # The Android debug APK is a single queued dev build, so 6 is in budget.
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
 
