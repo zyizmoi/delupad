@@ -49,7 +49,7 @@ pub(crate) enum ToolKey {
     Bold,
     /// Italic.
     Italic,
-    /// Wikilink `[[`.
+    /// Link to a note (the picker).
     WikiLink,
     /// To-do.
     Todo,
@@ -174,11 +174,17 @@ fn key_button(
             .child("I"),
         // the phone's "Aa" (the tablet names the block type instead)
         ToolKey::TurnInto if super::metrics::current() == super::Layout::Compact => b.child("Aa"),
-        ToolKey::WikiLink => b
-            .font_family(crate::theme::MONO_FONT)
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_size(px(14.))
-            .child("[["),
+        // The link key names itself: chain icon over a tiny label, where a
+        // mono "[[" glyph used to ask the writer to read brackets.
+        ToolKey::WikiLink => b.child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(1.))
+                .child(crate::design::icon("link-chain", 18., ink))
+                .child(div().text_size(px(9.)).line_height(px(10.)).child("Link")),
+        ),
         other => match icon_of(other) {
             Some(i) => b.child(crate::design::icon(i, 20., ink)),
             None => b,

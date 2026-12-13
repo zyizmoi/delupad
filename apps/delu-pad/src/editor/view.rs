@@ -2466,6 +2466,7 @@ impl Editor {
                 let h = self.core.sel.head;
                 self.open_link_panel(h.block, h.offset..h.offset, false, window, cx);
             }
+            SlashKind::NoteLink => self.open_note_link(window, cx),
             _ => {}
         }
         self.changed(window, cx);

@@ -59,6 +59,9 @@ pub struct Mention {
     pub trigger: usize,
     pub start: usize,
     pub selected: usize,
+    /// The selected words a "Link to a note" pick wraps as the label
+    /// (`[[target|words]]`); `None` when the picker opened by typing.
+    pub label: Option<String>,
 }
 
 /// A folder in the @ panel gets the outline folder glyph on a blue tile, drawn in the page glyph's line color.
@@ -156,6 +159,7 @@ impl Editor {
             trigger,
             start: h.offset,
             selected: 0,
+            label: None,
         });
         self.mention_scroll.set_offset(Point::default());
     }
@@ -206,7 +210,9 @@ impl Editor {
             .get(m.start..sel.head.offset.max(m.start))
             .unwrap_or("");
         let prefix_ok = match m.kind {
-            MentionKind::At => matches!(text.get(m.trigger..m.start), Some("@") | Some("＠")),
+            MentionKind::At => {
+                matches!(text.get(m.trigger..m.start), Some("@") | Some("＠")) || m.label.is_some()
+            }
             MentionKind::Wiki => text.get(m.trigger..m.start) == Some("[["),
         };
         let closed = m.kind == MentionKind::Wiki && query.contains("]]");
@@ -287,6 +293,13 @@ impl Editor {
         };
         if close {
             self.mention = None;
+            // Cancelling a selection-opened picker puts the selection back.
+            if m.label.is_some() {
+                self.core.sel = Selection {
+                    anchor: Pos::new(m.block, m.trigger),
+                    head: Pos::new(m.block, m.start),
+                };
+            }
             cx.notify();
             return true;
         }
@@ -326,7 +339,11 @@ impl Editor {
         let Some(m) = self.mention.take() else { return };
         let head = self.core.sel.head;
         match m.kind {
-            MentionKind::At => {
+            // One write path: a note pick is a wikilink however the picker
+            // opened (`@`, `[[`, slash, selection bar, palette). A folder
+            // pick (the `@` panel only) stays a document link, which is
+            // what opens the folder.
+            MentionKind::At if d.folder => {
                 self.core.sel = Selection {
                     anchor: Pos::new(m.block, m.trigger),
                     head,
@@ -339,12 +356,16 @@ impl Editor {
                     self.core.sel = Selection::caret(head);
                 }
             }
-            MentionKind::Wiki => {
+            _ => {
                 let title = display_title(&d.title).to_string();
-                let (target, label) = wiki_parts(&title);
+                let (target, title_label) = wiki_parts(&title);
+                let (range, label) = match m.label {
+                    Some(words) => (m.trigger..m.start, words),
+                    None => (m.trigger..head.offset, title_label),
+                };
                 if self
                     .core
-                    .insert_wikilink(m.block, m.trigger..head.offset, &target, &label)
+                    .insert_wikilink(m.block, range, &target, &label)
                     .is_none()
                 {
                     self.core.sel = Selection::caret(head);
@@ -352,6 +373,53 @@ impl Editor {
             }
         }
         self.changed(window, cx);
+    }
+
+    /// "Link to a note" from the slash menu, the selection bars and the
+    /// palette: at a caret it types `@`, which opens the same picker;
+    /// over a one-block selection it opens the picker with the selection
+    /// kept as the link's label. A multi-block selection links from its
+    /// start instead of wrapping lines it cannot label.
+    pub fn open_note_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let h = self.core.sel.head;
+        if h.block == crate::editor::core::TITLE || self.core.is_code(h.block) {
+            return;
+        }
+        if !self.core.kind_of(h.block).is_some_and(|k| k.has_text()) {
+            return;
+        }
+        let (start, end) = self.core.ordered();
+        if start == end {
+            self.touch_insert("@", window, cx);
+            return;
+        }
+        let words = if start.block == end.block {
+            self.core
+                .text_of(start.block)
+                .and_then(|t| t.text.get(start.offset..end.offset).map(str::to_string))
+                .filter(|w| !w.is_empty() && !w.contains(['\n', '\r']))
+        } else {
+            None
+        };
+        match words {
+            Some(words) => {
+                self.core.sel = Selection::caret(end);
+                self.mention = Some(Mention {
+                    block: start.block,
+                    kind: MentionKind::At,
+                    trigger: start.offset,
+                    start: end.offset,
+                    selected: 0,
+                    label: Some(words),
+                });
+                self.mention_scroll.set_offset(Point::default());
+                cx.notify();
+            }
+            None => {
+                self.core.sel = Selection::caret(start);
+                self.touch_insert("@", window, cx);
+            }
+        }
     }
 
     /// 280 wide, the documents as 48px options, in the editor's list
@@ -383,18 +451,26 @@ impl Editor {
             &self.mention_scroll,
             crate::design::geo().menu_r,
         ));
-        if m.kind == MentionKind::Wiki {
-            list = list.child(
+        // Both triggers get the named header: whichever the writer typed,
+        // the picker says what it does and shows the other trigger. Header
+        // and footer sit outside the scroller, so they never scroll away.
+        let header = div()
+            .px(px(12.))
+            .pt(px(4.))
+            .pb(px(6.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .text_color(Theme::text_caption())
+            .child(ui_text(crate::settings::text("Link to a note")))
+            .child(
                 div()
-                    .px(px(12.))
-                    .pt(px(4.))
-                    .pb(px(6.))
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(Theme::text_caption())
-                    .child(ui_text(crate::settings::text("Link to a note"))),
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .child("@ or [["),
             );
-        }
         if results.is_empty() {
             list = list.child(
                 div()
@@ -507,13 +583,36 @@ impl Editor {
                     ),
             );
         }
+        let footer = div()
+            .px(px(12.))
+            .pt(px(7.))
+            .pb(px(5.))
+            .border_t_1()
+            .border_color(Theme::line_divider())
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .text_color(Theme::text_caption())
+            .child(ui_text(crate::settings::text(
+                if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+                    "Tap a note to link to it · tap outside to cancel"
+                } else {
+                    "Click a note, or press Enter, to link to it · Esc to cancel"
+                },
+            )));
         let el = Popover::new("mention-box")
             .w(px(280.) + crate::design::scroll::room("mention-list", pad))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(list);
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(list)
+                    .child(footer),
+            );
         let vh = f32::from(window.viewport_size().height);
         let below = point(p.x, p.y + lh);
-        Some(if vh - f32::from(below.y) < 380. {
+        Some(if vh - f32::from(below.y) < 440. {
             at(self.rel(p), Anchor::BottomLeft, el)
         } else {
             at(self.rel(below), Anchor::TopLeft, el)
