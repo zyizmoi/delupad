@@ -20,6 +20,8 @@ target/
 *.jks
 *.p8
 *.mobileprovision
+# The release-feed local config (feed host + pinned public key); template is tracked
+/.release-feed-local.sh
 
 # Editors, OS, tools
 .DS_Store

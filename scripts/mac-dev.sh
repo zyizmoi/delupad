@@ -48,11 +48,18 @@ log=$root/target/$run.log
 . "$root/scripts/lib/dev-library.sh"
 dev_library_path "$root"
 
+# The updater is a dev-build feature (it ships off until Developer ID signing): the build
+# below passes it, and the feed config is injected when the untracked local file exists.
+# Without the file the Settings row says "Not available in this build" and nothing is sent.
+if [ -f "$root/.release-feed-local.sh" ]; then
+  . "$root/.release-feed-local.sh"
+  export DELU_FEED_URL="$DELU_FEED_BASE/beta.json" DELU_RELEASE_PUBKEY_B64
+fi
 build() {
   # perf-hud: the two personal dev builds (debug and RELEASE=1) carry the Perf HUD; the
   # release, web and CI builds never pass the feature. dock-mic rides along: the phone dock's
   # mic is present in dev builds and hidden in production.
-  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys,perf-hud,dock-mic)
+  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys,perf-hud,dock-mic,updater)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.

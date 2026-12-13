@@ -39,6 +39,10 @@ if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed,debug-api); fi
 # (`PERF_HUD=1`, set by scripts/web-dev.sh). The release build and CI's FAST build ask for nothing.
 # The dock mic (`dock-mic`) rides along: present in dev web builds, hidden in production.
 if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud,dock-mic); fi
+# The updater row is dev-only too: scripts/web-dev.sh sets UPDATER=1 for the quick build
+# it serves; the release build and CI's FAST build never pass the feature (the shipped
+# web build has no update row and makes no update request).
+if [ -n "${UPDATER:-}" ]; then features+=(--features updater); fi
 if [ -n "$FAST" ]; then
   DELU_PROXY_PORT=$proxy_port cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
 else
