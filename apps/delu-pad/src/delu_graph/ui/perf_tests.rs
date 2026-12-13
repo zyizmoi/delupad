@@ -100,6 +100,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         card: None,
         excerpts: None,
         zoom_card: None,
+        ideas: None,
     }
 }
 
@@ -247,6 +248,8 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             hold: false,
             onboarding: false,
             excerpts: false,
+            idea_nodes: false,
+            selected_idea: None,
             root: None,
             excerpt_drops: Vec::new(),
             page_dy: 0.,
@@ -854,6 +857,8 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             hold: false,
             onboarding: false,
             excerpts: false,
+            idea_nodes: false,
+            selected_idea: None,
             root: None,
             excerpt_drops: Vec::new(),
             page_dy: 0.,

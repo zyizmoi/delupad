@@ -24,14 +24,14 @@ use super::excerpts::{self, Entry, Excerpts};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{
     Camera, CardParams, Depth, ExcerptParams, ExcerptReady, Frame, PAGE_ZOOM, Params, PathMark,
-    Scene, hit_area, hit_edge, hit_excerpt, hit_node,
+    Scene, hit_area, hit_edge, hit_excerpt, hit_idea, hit_node,
 };
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::motion;
 
 /// What the canvas tells the Workspace.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Out {
     /// The pointer is on a line (or left it): the peek card.
     Peek(Option<u32>),
@@ -40,6 +40,8 @@ pub(crate) enum Out {
         node: Option<u32>,
         area: Option<u32>,
         edge: Option<u32>,
+        /// The idea disc under the click, when one was hit instead of its note.
+        idea: Option<delu_graph::IdeaId>,
     },
     /// The hairball guard changed with the last frame: the status strip says "Showing area links only".
     Guard,
@@ -121,6 +123,9 @@ pub(crate) struct Input {
     /// "First lines when zoomed in" (graph-zoom slice 1): excerpt boxes past the close
     /// zoom, read on this device only.
     pub(crate) excerpts: bool,
+    /// Idea rings inside expanded notes (slice 6): the preference, and the selected idea.
+    pub(crate) idea_nodes: bool,
+    pub(crate) selected_idea: Option<delu_graph::IdeaId>,
     /// The library folder excerpt reads come from; `None` reads nothing.
     pub(crate) root: Option<PathBuf>,
     /// Note paths whose cached excerpt went stale since the last draw.
@@ -156,6 +161,8 @@ struct Key {
     excerpts: (u64, u32),
     /// The zoom card's sticky target path (slice 3), when the stage is on.
     zoom_card: Option<String>,
+    /// The selected idea (slice 6): its ring restyles, so the frame differs.
+    selected_idea: Option<delu_graph::IdeaId>,
 }
 
 impl Key {
@@ -231,6 +238,10 @@ pub(crate) struct GraphCanvas {
     /// Close-zoom excerpts (slice 1): the cache and its in-flight reads. Dropped when
     /// the Graph closes; saves and moves drop single entries through the input.
     excerpts: Excerpts,
+    /// Idea-label texts (slice 6): full note text by key for the current scene,
+    /// read on this device for expanded notes only; cleared on scene change.
+    idea_texts: std::cell::RefCell<HashMap<delu_graph::NoteKey, String>>,
+    idea_text_scene: u64,
     excerpt_tasks: Vec<(u64, Task<()>)>,
     excerpt_seq: u64,
     /// Zoom card (slice 3): note texts, in-flight reads, the sticky target path,
@@ -289,6 +300,8 @@ impl GraphCanvas {
             focus: None,
             near: None,
             excerpts: Excerpts::default(),
+            idea_texts: std::cell::RefCell::new(HashMap::new()),
+            idea_text_scene: 0,
             excerpt_tasks: Vec::new(),
             excerpt_seq: 0,
             card_texts: CardTexts::default(),
@@ -980,6 +993,7 @@ impl GraphCanvas {
                 node: hit_node(f, l, slop).or_else(|| hit_excerpt(f, l)),
                 area: hit_area(f, l),
                 edge: hit_edge(f, l, 6.),
+                idea: hit_idea(f, l, slop).map(|(_, id)| id),
             }
         };
         self.tell(out, cx);
@@ -1086,6 +1100,7 @@ impl GraphCanvas {
             zoom_card: (inp.excerpts && cam.zoom >= PAGE_ZOOM)
                 .then(|| self.card_key.clone())
                 .flatten(),
+            selected_idea: inp.selected_idea.clone(),
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -1148,6 +1163,45 @@ impl GraphCanvas {
                     unavailable: &unavail,
                     hover: hover_node,
                 });
+                if self.idea_text_scene != sid {
+                    self.idea_text_scene = sid;
+                    self.idea_texts.borrow_mut().clear();
+                }
+                let cache = &self.idea_texts;
+                let root_c = inp.root.clone();
+                let text_of = move |k: &delu_graph::NoteKey| -> Option<String> {
+                    let root = root_c.as_ref()?;
+                    let mut cache = cache.borrow_mut();
+                    let hit = cache.get(k).cloned();
+                    if let Some(t) = hit {
+                        return Some(t);
+                    }
+                    let t = super::super::library::read_note(root, k.as_str()).unwrap_or_default();
+                    if t.is_empty() {
+                        return None;
+                    }
+                    cache.insert(k.clone(), t.clone());
+                    Some(t)
+                };
+                let idea_params = if inp.idea_nodes {
+                    let (max_expanded, max_discs, max_labels, max_edges) = if size[0] < 600. {
+                        (1, 16, 1, 32)
+                    } else if size[0] < 900. {
+                        (1, 32, 4, 64)
+                    } else {
+                        (4, 96, 12, 256)
+                    };
+                    Some(super::scene::IdeaParams {
+                        text_of: &text_of,
+                        selected: inp.selected_idea.clone(),
+                        max_expanded,
+                        max_discs,
+                        max_labels,
+                        max_edges,
+                    })
+                } else {
+                    None
+                };
                 let p = Params {
                     line_margin: PathCache::MARGIN,
                     cam,
@@ -1173,6 +1227,7 @@ impl GraphCanvas {
                         focus: self.zoom_focus.unwrap_or([size[0] / 2., size[1] / 2.]),
                         page_dy: inp.page_dy,
                     }),
+                    ideas: idea_params,
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));

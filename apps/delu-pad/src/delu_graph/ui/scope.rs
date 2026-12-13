@@ -306,6 +306,7 @@ mod tests {
             area: None,
             loose: false,
             edited,
+            ideas: Vec::new(),
         }
     }
 

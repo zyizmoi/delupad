@@ -320,6 +320,8 @@ pub(crate) struct GraphUi {
     /// Relation chips on (bit per [Filter]).
     pub(crate) mask: u16,
     pub(crate) selected: Option<String>,
+    /// The selected idea inside the selected note (slice 6), when one was picked.
+    pub(crate) idea_selected: Option<delu_graph::IdeaId>,
     /// The edge Show in graph highlighted (slice B): cleared by a manual pick, by Esc
     /// with the focus, and by a rename (its derived id goes stale).
     pub(crate) focus_edge: Option<delu_graph::EdgeId>,
@@ -431,6 +433,7 @@ impl Default for GraphUi {
             expanded: None,
             mask: ALL_ON,
             selected: None,
+            idea_selected: None,
             focus_auto: false,
             depth: 1,
             path: None,
