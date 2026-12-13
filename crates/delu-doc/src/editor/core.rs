@@ -8332,7 +8332,7 @@ impl Core {
             let n = blocks.len();
             blocks.retain(|b| !matches!(b.kind, BlockKind::Table(_)));
             if blocks.len() < n {
-                self.notice = Some("当前位置不支持粘贴表格");
+                self.notice = Some("Tables can't be pasted here");
             }
             if blocks.is_empty() {
                 return None;
@@ -10325,7 +10325,7 @@ mod tests {
         )
         .unwrap();
         c.paste_blocks(src.blocks);
-        assert_eq!(c.notice, Some("当前位置不支持粘贴表格"));
+        assert_eq!(c.notice, Some("Tables can't be pasted here"));
         assert_eq!(c.text_of(id(&c, 1)).unwrap().text, "1p");
     }
 
