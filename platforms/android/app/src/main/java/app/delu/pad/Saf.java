@@ -33,7 +33,7 @@ final class Saf {
         DocumentsContract.Document.COLUMN_SIZE,
     };
     /** Folders other tools keep in a synced folder; they are not notes. */
-    private static final Set<String> SKIP = new HashSet<>(Arrays.asList(".git", ".stfolder", ".stversions", ".trash", ".thumbnails"));
+    private static final Set<String> SKIP = new HashSet<>(Arrays.asList(".delu", ".git", ".stfolder", ".stversions", ".trash", ".thumbnails"));
     private static final int MAX_ENTRIES = 50_000;
     private static final long MAX_BYTES = 64L << 20;
 

@@ -120,8 +120,10 @@ fn scan_local(root: &Path) -> BTreeMap<String, Stamp> {
         };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            // The app's own index and cache, git's data and half-written copies stay out of the shared folder.
-            if matches!(name.as_str(), ".delu/library" | ".git") || name.ends_with(".delu-part") {
+            // The app's own data (`.delu/`: index, History, Trash, per-device state), git's
+            // data and half-written copies stay out of the shared folder (M2): the name is one
+            // path component, so it is compared as such, never as a joined path.
+            if matches!(name.as_str(), ".delu" | ".git") || name.ends_with(".delu-part") {
                 continue;
             }
             let Ok(meta) = e.metadata() else { continue };
@@ -270,4 +272,34 @@ pub(crate) fn rescan(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<
     mirror::write_atomic(manifest_file, manifest.to_string().as_bytes())
         .context("write manifest")?;
     Ok(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    /// M2: the mirror scan never lists the app's own `.delu/` tree (or git
+    /// data, or push temps), so none of it is ever pushed to the shared
+    /// folder where tidying it there would read back as local deletions
+    /// of History and Trash.
+    #[test]
+    fn scan_local_never_lists_the_apps_own_data() {
+        let dir = std::env::temp_dir().join(format!("delu-saf-scan-{}", uuid::Uuid::new_v4()));
+        for (rel, text) in [
+            ("Note.md", "note"),
+            ("pic.png", "pic"),
+            (".delu/library/history/x.md", "history"),
+            (".delu/library/trash/y.md", "trash"),
+            (".delu/library/index.json", "{}"),
+            ("sub/.delu/z.md", "nested"),
+            (".git/config", "git"),
+            ("draft.md.delu-part", "part"),
+        ] {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            std::fs::write(&path, text).expect("file");
+        }
+        let found = super::scan_local(&dir);
+        let keys: Vec<&String> = found.keys().collect();
+        assert_eq!(keys, vec!["Note.md", "pic.png"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
