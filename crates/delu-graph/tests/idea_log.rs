@@ -1,0 +1,217 @@
+//! Slice 3 of graph-idea-nodes: the decision log carries idea refs (`a_idea`/`b_idea`)
+//! without moving the note-level fact. Old lines read as note-level; new lines round-trip;
+//! a rename rewrites refs at fold time; a dismissal lapses when its basis changes.
+
+use delu_annot::Anchor;
+use delu_graph::{
+    Actor, ConfirmRequest, Decisions, EdgeId, EdgeType, GraphStore, IdeaId, IdeaRef, NoteKey,
+    PlaceNote, Places, RelationEvent, Status, StemResolver, Wrote, confirm_relation, merge_logs,
+    parse_log, to_log,
+};
+use delu_ports::{MemoryVault, Vault};
+use futures::executor::block_on;
+
+fn k(p: &str) -> NoteKey {
+    NoteKey::new(p).expect("key")
+}
+
+fn idea_ref(note: &str, seed: u64) -> IdeaRef {
+    IdeaRef {
+        note: k(note),
+        id: IdeaId::derive(&k(note), seed, 0),
+        hash: seed,
+        anchor: Anchor {
+            exact: "quoted words from the note".into(),
+            prefix: String::new(),
+            suffix: String::new(),
+            start: 0,
+            end: 26,
+            block_hash: None,
+        },
+        heading: "The bill".into(),
+    }
+}
+
+fn edge() -> EdgeId {
+    EdgeId::derive(EdgeType::Supports, "a.md", "b.md", "")
+}
+
+fn proposed(eid: &str, at: i64, basis: &str, a: IdeaRef, b: IdeaRef) -> RelationEvent {
+    RelationEvent::Proposed {
+        eid: eid.into(),
+        edge: edge(),
+        ty: EdgeType::Supports,
+        a: k("a.md"),
+        b: k("b.md"),
+        a_idea: Some(a),
+        b_idea: Some(b),
+        evidence: vec![],
+        by: Actor::Ai,
+        model: Some("mock".into()),
+        reason: None,
+        confidence: delu_graph::Weight::new(0.8),
+        basis: basis.into(),
+        at,
+    }
+}
+
+#[test]
+fn old_lines_read_as_note_level() {
+    let line = r#"{"ev":"dismissed","eid":"e1","edge":"x","type":"supports","a":"a.md","b":"b.md","basis":"p:1","by":"user","at":5}"#;
+    let parsed = parse_log(line);
+    assert_eq!(parsed.events.len(), 1);
+    assert!(parsed.events[0].a_idea().is_none());
+    assert!(parsed.events[0].b_idea().is_none());
+    // A None ref is not written at all, so an older Delu sees today's line shape.
+    let ev = RelationEvent::Dismissed {
+        eid: "e2".into(),
+        edge: edge(),
+        ty: EdgeType::Supports,
+        a: k("a.md"),
+        b: k("b.md"),
+        a_idea: None,
+        b_idea: None,
+        basis: "p:1".into(),
+        by: Actor::User,
+        at: 6,
+    };
+    let out = to_log(&[ev]).expect("log");
+    assert!(!out.contains("a_idea"), "{out}");
+}
+
+#[test]
+fn new_lines_round_trip_with_refs() {
+    let ev = proposed("e1", 5, "p:aaa", idea_ref("a.md", 11), idea_ref("b.md", 22));
+    let text = to_log(std::slice::from_ref(&ev)).expect("log");
+    assert!(text.contains("a_idea"), "{text}");
+    let parsed = parse_log(&text);
+    assert_eq!(parsed.events, vec![ev]);
+}
+
+#[test]
+fn merge_keeps_refs() {
+    let a = proposed("e1", 1, "p:1", idea_ref("a.md", 11), idea_ref("b.md", 22));
+    let b = proposed("e2", 2, "p:1", idea_ref("a.md", 33), idea_ref("b.md", 44));
+    let la = to_log(&[a]).expect("log");
+    let lb = to_log(&[b]).expect("log");
+    let merged = merge_logs(&la, &lb).expect("merge");
+    let parsed = parse_log(&merged);
+    assert_eq!(parsed.events.len(), 2);
+    assert!(parsed.events.iter().all(|e| e.a_idea().is_some()));
+    assert_eq!(merge_logs(&merged, &lb).expect("merge"), merged);
+}
+
+#[test]
+fn dismissal_lapses_when_basis_changes_and_pairs_stay_scoped() {
+    let (ra1, rb1) = (idea_ref("a.md", 11), idea_ref("b.md", 22));
+    let (ra2, rb2) = (idea_ref("a.md", 33), idea_ref("b.md", 44));
+    let events = vec![
+        proposed("e1", 1, "p:aaa", ra1.clone(), rb1.clone()),
+        RelationEvent::Dismissed {
+            eid: "e2".into(),
+            edge: edge(),
+            ty: EdgeType::Supports,
+            a: k("a.md"),
+            b: k("b.md"),
+            a_idea: Some(ra1.clone()),
+            b_idea: Some(rb1.clone()),
+            basis: "p:aaa".into(),
+            by: Actor::User,
+            at: 2,
+        },
+        // A different idea pair of the same notes is its own record.
+        proposed("e3", 3, "p:bbb", ra2.clone(), rb2.clone()),
+    ];
+    let d = Decisions::fold(&events);
+    assert_eq!(d.for_edge(&edge()).len(), 2);
+    assert_eq!(
+        d.get_idea(&edge(), &ra1.id, &rb1.id).map(|x| x.status),
+        Some(Status::Dismissed)
+    );
+    assert_eq!(
+        d.get_idea(&edge(), &ra2.id, &rb2.id).map(|x| x.status),
+        Some(Status::Proposed)
+    );
+    // The same pair proposed again from changed text: the dismissal has lapsed.
+    let mut events2 = events.clone();
+    events2.push(proposed("e4", 4, "p:ccc", ra1.clone(), rb1.clone()));
+    let d2 = Decisions::fold(&events2);
+    assert_eq!(
+        d2.get_idea(&edge(), &ra1.id, &rb1.id).map(|x| x.status),
+        Some(Status::Proposed)
+    );
+}
+
+#[test]
+fn rename_rewrites_refs_at_fold() {
+    let ra = idea_ref("a.md", 11);
+    let rb = idea_ref("b.md", 22);
+    let ev = proposed("e1", 1, "p:aaa", ra.clone(), rb.clone());
+    let places = Places::default().reconcile(
+        &[PlaceNote {
+            path: "a.md",
+            id: Some("x"),
+            hash: 1,
+        }],
+        ["a.md"],
+    );
+    let places = places.reconcile(
+        &[PlaceNote {
+            path: "Essays/a.md",
+            id: Some("x"),
+            hash: 1,
+        }],
+        [],
+    );
+    let moved = Decisions::fold(&[ev]).follow(&places);
+    let new_edge = EdgeId::derive(EdgeType::Supports, "Essays/a.md", "b.md", "");
+    let d = moved
+        .get_idea(&new_edge, &ra.id, &rb.id)
+        .expect("decision followed the rename");
+    assert_eq!(
+        d.a_idea.as_ref().map(|r| r.note.as_str()),
+        Some("Essays/a.md")
+    );
+    assert_eq!(d.a.as_str(), "Essays/a.md");
+}
+
+#[test]
+fn confirmed_with_refs_writes_the_same_frontmatter_key() {
+    let vault = MemoryVault::new();
+    let (a, b) = (k("Essay.md"), k("Lots.md"));
+    block_on(vault.write(a.path(), b"---\nstatus: draft\n---\nBody\n")).expect("write");
+    let r = StemResolver::new([&a, &b].into_iter());
+    let ra = idea_ref("Essay.md", 11);
+    let rb = idea_ref("Lots.md", 22);
+    let req = ConfirmRequest {
+        edge: EdgeId::derive(EdgeType::Supports, "Essay.md", "Lots.md", ""),
+        ty: EdgeType::Supports,
+        a: a.clone(),
+        b: b.clone(),
+        from_note: a.clone(),
+        eid: "e1".into(),
+        a_idea: Some(ra.clone()),
+        b_idea: Some(rb),
+        now: 5,
+    };
+    let done =
+        block_on(confirm_relation(&vault, &GraphStore::new(&vault), &r, &req)).expect("confirm");
+    let text = String::from_utf8(block_on(vault.read(a.path())).expect("read")).expect("utf8");
+    assert_eq!(
+        text,
+        "---\nstatus: draft\nsupports:\n  - \"[[Lots]]\"\n---\nBody\n"
+    );
+    match &done.event {
+        RelationEvent::Confirmed { a_idea, wrote, .. } => {
+            assert_eq!(a_idea.as_ref().map(|x| x.id.clone()), Some(ra.id));
+            assert_eq!(wrote.key, "supports");
+        }
+        other => panic!("expected confirmed, got {other:?}"),
+    }
+    // The written record is unchanged in shape: note, key, target only.
+    let _wrote = Wrote {
+        note: a,
+        key: "supports".into(),
+        target: "Lots".into(),
+    };
+}

@@ -827,6 +827,8 @@ impl GraphCore {
             b,
             from_note: from,
             eid: self.ids.new_id(),
+            a_idea: None,
+            b_idea: None,
             now,
         };
         let done = drive(confirm_relation(
@@ -888,6 +890,8 @@ impl GraphCore {
             ty,
             a,
             b,
+            a_idea: None,
+            b_idea: None,
             basis: basis(ha, hb),
             by: delu_graph::Actor::User,
             at: now,
@@ -922,6 +926,8 @@ impl GraphCore {
             ty: EdgeType::SimilarTo,
             a: a.clone(),
             b: b.clone(),
+            a_idea: None,
+            b_idea: None,
             basis,
             by: delu_graph::Actor::User,
             at: now,

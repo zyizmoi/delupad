@@ -25,6 +25,11 @@ pub struct ConfirmRequest {
     pub from_note: NoteKey,
     /// A unique id for the log event.
     pub eid: String,
+    /// The idea in `a` this confirmation is about, when it is about one. Logged only; the
+    /// frontmatter write stays note-level.
+    pub a_idea: Option<crate::IdeaRef>,
+    /// The idea in `b` this confirmation is about, when it is about one.
+    pub b_idea: Option<crate::IdeaRef>,
     /// Now, Unix ms.
     pub now: i64,
 }
@@ -132,7 +137,7 @@ async fn restore_after_failed_append<V: Vault>(
 /// block_on(vault.write(a.path(), b"---\nstatus: draft\n---\nBody\n"))?;
 /// let r = StemResolver::new([&a, &b].into_iter());
 /// let req = ConfirmRequest { edge: EdgeId::derive(EdgeType::Supports, "Essay.md", "Lots.md", ""),
-///     ty: EdgeType::Supports, a: a.clone(), b, from_note: a.clone(), eid: "e1".into(), now: 5 };
+///     ty: EdgeType::Supports, a: a.clone(), b, from_note: a.clone(), eid: "e1".into(), a_idea: None, b_idea: None, now: 5 };
 /// let done = block_on(confirm_relation(&vault, &GraphStore::new(&vault), &r, &req))?;
 /// assert!(done.edit.is_some());
 /// let text = String::from_utf8(block_on(vault.read(a.path()))?).unwrap_or_default();
@@ -180,6 +185,8 @@ pub async fn confirm_relation<V: Vault>(
         ty: req.ty,
         a: req.a.clone(),
         b: req.b.clone(),
+        a_idea: req.a_idea.clone(),
+        b_idea: req.b_idea.clone(),
         wrote: Wrote {
             note: note.clone(),
             key: key.as_key().to_owned(),
@@ -257,6 +264,8 @@ pub async fn take_back_relation<V: Vault>(
         ty: *ty,
         a: a.clone(),
         b: b.clone(),
+        a_idea: confirmed.a_idea().cloned(),
+        b_idea: confirmed.b_idea().cloned(),
         by: Actor::User,
         undo,
         at: now,
