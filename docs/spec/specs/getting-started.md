@@ -124,16 +124,18 @@ questionnaire Delupad does not have.
 
 Copy budget, hard limits: title ≤ 6 words; at most two lines, each
 ≤ 15 words, only where a line carries a fact the preview cannot
-show; ≤ 85 words of instructional copy in the whole flow (raised
-from 65 for the Graph screen, owner decision 13 Dec 2026). Sample
+show; ≤ 90 words of instructional copy in the whole flow (raised
+from 65 to 85 for the Graph screen, owner decision 13 Dec 2026;
+raised again to 90 for the palette hint line on screen 2,
+empty-states spec §6/§9, 14 Dec 2026). Sample
 text inside previews does not count, and stays under 30 words per
 preview. Tone follows DESIGN.md §2: sentence case, plain, a little
 dreamy, no exclamation marks, no full stop on titles or labels.
 Copy goes through `tr()` like the rest of the app (owner decision
-13 Dec 2026). The shipped copy is 84 words in total (titles and
+13 Dec 2026). The shipped copy is 89 words in total (titles and
 lines; `#`, `/` and a key combination each count as one word; the
-phone variant of screen 4's second line is one word shorter, at
-83):
+phone variant of screen 4's second line is one word shorter and
+carries no palette hint, at 83):
 
 | Screen | Title | Line | Why the line earns its place |
 |---|---|---|---|
