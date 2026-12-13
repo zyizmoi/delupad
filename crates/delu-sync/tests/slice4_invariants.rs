@@ -4227,6 +4227,13 @@ fn refusing_hook_leaves_files_untouched() {
         "both paths skipped dirty: {report:?}"
     );
     assert!(
+        report
+            .skip_reasons
+            .iter()
+            .all(|r| r.reason == delu_sync::engine::SkipReason::HistoryRefused),
+        "a refusing hook is named HistoryRefused, not ChangedDuringRound (L2): {report:?}"
+    );
+    assert!(
         report.published.is_none(),
         "nothing published over the remote: {report:?}"
     );

@@ -6966,7 +6966,7 @@ impl Store {
         if let Err(e) = write_atomic(&target, &bytes) {
             self.trash.remove(id);
             let _ = self.save_trash();
-            return Err(e.into());
+            return Err(e);
         }
         crate::versions::move_to_trash(&base, id);
         self.index.remove(id);

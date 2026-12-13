@@ -50,9 +50,17 @@ pub enum Error {
     #[error("the repository is busy with an unfinished operation: {0}")]
     Unfinished(String),
     /// A pre-sync History snapshot could not be written, so the sync
-    /// stopped before applying anything. The detail is for logs only.
-    #[error("could not save a file to history before sync: {0}")]
-    History(String),
+    /// stopped before applying anything. `path` is the file the
+    /// snapshot refused; `detail` is the hook's cause (out of space,
+    /// permission, no store), kept for logs via the Display below —
+    /// it used to be dropped at the mapping site (L2).
+    #[error("could not save {path} to history before sync: {detail}")]
+    History {
+        /// The file whose pre-sync snapshot was refused.
+        path: String,
+        /// The hook's cause, for logs (via Display).
+        detail: String,
+    },
 }
 
 impl From<git2::Error> for Error {
@@ -98,7 +106,7 @@ impl Error {
             Self::Path(_) | Self::Merge(_) | Self::Git(_) => {
                 "Sync stopped because of a problem. Your notes are safe here."
             }
-            Self::History(_) => {
+            Self::History { .. } => {
                 "Sync stopped before changing your notes, because a copy could not be saved to History first. Your notes are safe here."
             }
         }

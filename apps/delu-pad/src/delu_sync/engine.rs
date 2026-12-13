@@ -35,27 +35,19 @@ pub(crate) fn sync_once(
     let vault = GitVault::open_or_init(&t.root, GitConfig::new(t.device.clone()))?;
     vault.set_remote(&t.remote)?;
     let date = civil_date(now_secs);
-    // Resolve clash snapshot ids through the store (format 5/6 libraries keep
-    // ids in meta files, not index.json). Only when this root already is a
-    // library; snapshot failures never fail the sync (review H1/M1).
-    let internal = t.root.join(delu_doc::store::INTERNAL);
-    let has_store = internal.is_dir() || t.root.join("index.json").is_file();
-    let store = has_store
-        .then(|| delu_doc::store::Store::open_library(t.root.clone()))
-        .transpose()
-        .ok()
-        .flatten();
+    // One library store for the whole round (L1): clash snapshots and
+    // pre-sync snapshots resolve note ids through the same
+    // `AppHistory` instead of opening the library twice.
+    let history = super::dsync::AppHistory::open(&t.root);
+    let clash_history = history.clone();
     let on_clash = move |path: &str, our: &str, local: &[u8], their: &str, remote: &[u8]| {
-        if let Some(store) = &store {
-            super::dsync::snapshot_clash_pair(store, &internal, path, our, local, their, remote);
-        }
+        clash_history.snapshot_clash_pair(path, our, local, their, remote);
     };
     // Before the checkout overwrites or deletes any file, its current
     // bytes go to History as a protected pre-sync snapshot; a refusal
     // stops the sync before anything is applied (branch unmoved).
     // The affected paths are recorded so a note this pull deleted can
     // follow its snapshot into the Trash afterwards (H1).
-    let history = super::dsync::AppHistory::open(&t.root);
     let affected = Arc::new(Mutex::new(Vec::<String>::new()));
     let affected_in_hook = affected.clone();
     let hook_history = history.clone();
@@ -83,10 +75,7 @@ pub(crate) fn sync_once(
                 eprintln!("[delu-sync] could not move sync-deleted {path} to the Trash: {e}");
             }
         }
-        delu_doc::versions::fit_budget(
-            &t.root.join(delu_doc::store::INTERNAL),
-            delu_doc::time::now_ms(),
-        );
+        history.fit_budget();
     }
     result
 }
@@ -96,7 +85,7 @@ pub(crate) fn sync_once(
 /// fix that file's History folder, then sync again — nothing changed.
 pub(crate) fn git_error_message(e: &Error) -> String {
     match e {
-        Error::History(path) => {
+        Error::History { path, .. } => {
             format!(
                 "Sync stopped before changing anything: couldn't save a backup copy of {path}. \
                  Free disk space or fix the History folder for it, then sync again. \
@@ -241,7 +230,7 @@ mod tests {
         // stopped the sync; the pre-sync snapshot now does.)
         let err = sync_once(&tb, &none, now + 3).unwrap_err();
         assert!(
-            matches!(&err, Error::History(p) if p == "Plan.md"),
+            matches!(&err, Error::History { path, .. } if path == "Plan.md"),
             "{err:?}"
         );
         let message = git_error_message(&err);

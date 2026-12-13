@@ -116,8 +116,9 @@ pub fn unpin_for_doc(internal_dir: &Path, id: &str) {
 
 /// A snapshot file extension: short lowercase alphanumerics, never the
 /// sidecar suffixes (`name`, `pin`) a snapshot's own files carry, and
-/// never `tmp` (an interrupted atomic write's leftover, M2).
-fn valid_ext(ext: &str) -> bool {
+/// never `tmp` (an interrupted atomic write's leftover, M2). The one
+/// definition, shared with the app's sync extension mapping (N1).
+pub fn valid_ext(ext: &str) -> bool {
     !ext.is_empty()
         && ext.len() <= 8
         && ext != "name"
@@ -817,8 +818,8 @@ fn trim_library(internal_dir: &Path, now_ms: u64) {
                 }
                 if let Some(file_name) = path.file_name() {
                     let name = file_name.to_string_lossy();
-                    let _ = crate::vfs::remove_file(&path.with_file_name(format!("{name}.pin")));
-                    let _ = crate::vfs::remove_file(&path.with_file_name(format!("{name}.name")));
+                    let _ = crate::vfs::remove_file(path.with_file_name(format!("{name}.pin")));
+                    let _ = crate::vfs::remove_file(path.with_file_name(format!("{name}.name")));
                 }
             }
         }
@@ -1133,12 +1134,8 @@ mod tests {
             v.iter()
                 .any(|x| read(&internal_dir, "a", &x.name, false).unwrap() == "before sync")
         );
-        assert!(
-            v.len() <= 4,
-            "plain kept {} plus the pre-sync one: {}",
-            2,
-            v.len()
-        );
+        // Exactly the plain limit (2) plus the pinned pre-sync copy (N2).
+        assert_eq!(v.len(), 3, "2 plain + 1 pre-sync pin: {v:?}");
         crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
@@ -1242,7 +1239,7 @@ mod tests {
             origin_path(&internal_dir, id, true).as_deref(),
             Some(origin)
         );
-        assert_eq!(path_snapshots(&internal_dir)[0].trashed, true);
+        assert!(path_snapshots(&internal_dir)[0].trashed);
         restore_from_trash(&internal_dir, id);
         assert_eq!(
             origin_path(&internal_dir, id, false).as_deref(),
