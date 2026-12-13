@@ -32,6 +32,13 @@ step() {
     printf '%s\n' "$1"
 }
 
+# True when the Delupad copy being replaced is the one running. Matching
+# the destination path (not any process named delu-pad) keeps an unrelated
+# dev build elsewhere on the machine from blocking a tester install.
+app_running() {
+    pgrep -f "$DEST/Delupad.app/Contents/MacOS/delu-pad" >/dev/null 2>&1
+}
+
 command -v curl >/dev/null 2>&1 || die "curl is missing, so this installer cannot download Delupad. Install the disk image by hand instead (see the tester guide)."
 command -v hdiutil >/dev/null 2>&1 || die "hdiutil is missing, so this installer cannot open the Delupad disk image."
 [ "$(uname -s)" = "Darwin" ] || die "This installer is for macOS only."
@@ -43,7 +50,7 @@ case $ARCH in
     *) die "This Mac's chip ($ARCH) has no beta build. Ask for a build for your Mac, or install by hand if one was sent to you." ;;
 esac
 
-if pgrep -x delu-pad >/dev/null 2>&1; then
+if app_running; then
     die "Delupad is running. Quit Delupad completely, then run this installer again. Nothing was changed."
 fi
 
@@ -52,6 +59,11 @@ MOUNTED=""
 cleanup() {
     if [ -n "$MOUNTED" ]; then
         hdiutil detach "$MOUNTED" >/dev/null 2>&1 || true
+    fi
+    # If we died between moving the old copy aside and moving the new one
+    # in, put the old copy back so $DEST never ends up with no Delupad.
+    if [ -n "${BACKUP:-}" ] && [ -e "${BACKUP:-}" ] && [ ! -e "$DEST/Delupad.app" ]; then
+        mv "${BACKUP:-}" "$DEST/Delupad.app" >/dev/null 2>&1 || true
     fi
     rm -rf "$WORK"
 }
@@ -105,13 +117,14 @@ MOUNTED=$MOUNT
 [ -d "$MOUNT/Delupad.app" ] || die "The disk image opens, but it does not contain Delupad.app. Nothing was installed."
 codesign --verify --deep --strict "$MOUNT/Delupad.app" >/dev/null 2>&1 || die "The app signature check failed, so Delupad was not installed. Run this installer again; if it keeps failing, tell the person who sent you the beta link."
 
-if pgrep -x delu-pad >/dev/null 2>&1; then
+if app_running; then
     die "Delupad started while the installer was running. Quit Delupad completely, then run this installer again. Nothing was changed."
 fi
 
 step "Putting Delupad in $DEST..."
 mkdir -p "$DEST" 2>/dev/null || die "Cannot create $DEST, so Delupad was not installed."
 STAGED="$DEST/.Delupad.app.new.$$"
+BACKUP="$DEST/.Delupad.app.old.$$"
 USE_SUDO=0
 if [ ! -w "$DEST" ]; then
     command -v sudo >/dev/null 2>&1 || die "$DEST is not writable and sudo is missing, so Delupad was not installed."
@@ -124,12 +137,25 @@ with_sudo() {
         "$@"
     fi
 }
-with_sudo rm -rf "$STAGED" || die "Could not clear the old staging folder in $DEST. Nothing was changed."
+# Stage the new copy beside the old one first; the old app stays untouched
+# until the new copy is fully in place. The swap is two renames inside the
+# same folder: old app aside, new app in. If the second rename fails, the
+# old app is put back (cleanup() does the same if we die in between).
+with_sudo rm -rf "$STAGED" "$BACKUP" || die "Could not clear the old staging folders in $DEST. Nothing was changed."
 with_sudo ditto "$MOUNT/Delupad.app" "$STAGED" || die "Could not copy Delupad into $DEST. Nothing was installed."
 if [ -e "$DEST/Delupad.app" ]; then
-    with_sudo rm -rf "$DEST/Delupad.app" || die "Could not remove the old Delupad in $DEST. The new copy is staged at $STAGED."
+    with_sudo mv "$DEST/Delupad.app" "$BACKUP" || die "Could not move the old Delupad aside in $DEST. Nothing was changed; the new copy is staged at $STAGED."
 fi
-with_sudo mv "$STAGED" "$DEST/Delupad.app" || die "Could not finish putting Delupad in $DEST."
+if ! with_sudo mv "$STAGED" "$DEST/Delupad.app"; then
+    if [ -e "$BACKUP" ]; then
+        with_sudo mv "$BACKUP" "$DEST/Delupad.app" || true
+        die "Could not finish putting Delupad in $DEST. The old copy is back in place."
+    fi
+    die "Could not finish putting Delupad in $DEST. Nothing was installed."
+fi
+if [ -e "$BACKUP" ]; then
+    with_sudo rm -rf "$BACKUP" || step "Note: the old Delupad copy is still at $BACKUP and can be deleted by hand."
+fi
 xattr -dr com.apple.quarantine "$DEST/Delupad.app" >/dev/null 2>&1 || true
 
 step ""

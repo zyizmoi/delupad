@@ -97,15 +97,27 @@ printf '%s' "$OUT" | grep -q "Delupad is installed" || fail "happy path output d
 printf '%s' "$OUT" | grep -q "macos-$HOST_ARCH-" || fail "happy path picked the wrong arch: $OUT"
 pass "installs the $HOST_ARCH build into a fresh folder and says so"
 
-# --- bad hash ----------------------------------------------------------------
+# --- bad hash (an existing install stays untouched) -------------------------
 cp "$WORK/server/SHA256SUMS" "$WORK/SHA256SUMS.good"
 sed -i '' 's/^[0-9a-f]\{64\}/0000000000000000000000000000000000000000000000000000000000000000/' "$WORK/server/SHA256SUMS"
 DEST="$WORK/dest-badhash"
+mkdir -p "$DEST/Delupad.app/Contents/MacOS"
+printf 'old copy\n' >"$DEST/Delupad.app/Contents/MacOS/OLD-MARKER"
 if OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1); then fail "bad-hash run unexpectedly succeeded: $OUT"; fi
 printf '%s' "$OUT" | grep -q "does not match SHA256SUMS" || fail "bad-hash run gave the wrong message: $OUT"
-[ ! -e "$DEST/Delupad.app" ] || fail "bad-hash run installed something"
+[ -f "$DEST/Delupad.app/Contents/MacOS/OLD-MARKER" ] || fail "bad-hash run touched the existing install"
 cp "$WORK/SHA256SUMS.good" "$WORK/server/SHA256SUMS"
-pass "refuses a download whose hash does not match and installs nothing"
+pass "refuses a download whose hash does not match and leaves the old copy in place"
+
+# --- replacing an existing install -------------------------------------------
+DEST="$WORK/dest-replace"
+mkdir -p "$DEST/Delupad.app/Contents/MacOS"
+printf 'old copy\n' >"$DEST/Delupad.app/Contents/MacOS/OLD-MARKER"
+OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1) || fail "replace run failed: $OUT"
+[ -x "$DEST/Delupad.app/Contents/MacOS/delu-pad" ] || fail "replace run did not install the new app"
+[ ! -e "$DEST/Delupad.app/Contents/MacOS/OLD-MARKER" ] || fail "replace run left the old copy's files behind"
+for leftover in "$DEST"/.Delupad.app.*; do [ -e "$leftover" ] && fail "replace run left staging or backup behind: $leftover"; done
+pass "replaces an existing install and leaves no staging or backup behind"
 
 # --- no build for this arch --------------------------------------------------
 write_sums host
@@ -118,26 +130,28 @@ printf '%s' "$OUT" | grep -q "No beta build for a $WANT_ARCH Mac" || fail "wrong
 write_sums both
 pass "refuses when SHA256SUMS has no build for this Mac's chip"
 
-# --- Delupad already running ---------------------------------------------------
-# A tiny compiled process actually named delu-pad: a copied /bin/sleep
-# dies at once on macOS, and a shell script's process name is the shell.
-FAKEBIN="$WORK/fakebin"
-mkdir -p "$FAKEBIN"
+# --- the copy being replaced is already running -------------------------------
+# A tiny compiled process at the destination app's own executable path: a
+# copied /bin/sleep dies at once on macOS, and a shell script's process name
+# is the shell. The installer matches this exact path, so a delu-pad process
+# from somewhere else on the machine (a dev build) does not block the test.
+DEST="$WORK/dest-running"
+mkdir -p "$DEST/Delupad.app/Contents/MacOS"
 printf '#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n' >"$WORK/fake.c"
 command -v cc >/dev/null 2>&1 || fail "cc is needed to build the fake running Delupad process"
-cc -o "$FAKEBIN/delu-pad" "$WORK/fake.c" || fail "could not build the fake running Delupad process"
-"$FAKEBIN/delu-pad" &
+cc -o "$DEST/Delupad.app/Contents/MacOS/delu-pad" "$WORK/fake.c" || fail "could not build the fake running Delupad process"
+printf 'running copy\n' >"$DEST/Delupad.app/Contents/MacOS/OLD-MARKER"
+"$DEST/Delupad.app/Contents/MacOS/delu-pad" &
 FAKE_PID=$!
 sleep 0.3
-pgrep -x delu-pad >/dev/null 2>&1 || fail "fake delu-pad process is not visible to pgrep"
-DEST="$WORK/dest-running"
+pgrep -f "$DEST/Delupad.app/Contents/MacOS/delu-pad" >/dev/null 2>&1 || fail "fake running Delupad is not visible to pgrep"
 if OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1); then fail "running-app run unexpectedly succeeded: $OUT"; fi
 printf '%s' "$OUT" | grep -q "Delupad is running" || fail "running-app run gave the wrong message: $OUT"
-[ ! -e "$DEST/Delupad.app" ] || fail "running-app run installed something"
+[ -f "$DEST/Delupad.app/Contents/MacOS/OLD-MARKER" ] || fail "running-app run touched the running copy"
 kill "$FAKE_PID" 2>/dev/null || true
 wait "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=""
-pass "refuses to overwrite while Delupad is running"
+pass "refuses to overwrite while the destination copy is running"
 
 # --- truncated download does nothing -----------------------------------------
 DEST="$WORK/dest-truncated"
