@@ -64,33 +64,37 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
 }
 
 /// True when the provider refused the named model itself (withdrawn, renamed, or not offered on
-/// this endpoint): a 404, or a 400/403 whose body names the model as not found or unavailable.
-/// Callers retry such a call once on a fallback model; ordinary auth/quota errors never qualify.
-pub(crate) fn model_unavailable(e: &ProviderError) -> bool {
+/// this endpoint): a 404 whose body names the requested `model`, or a 400/403 whose body names a
+/// model as not found or unavailable. A bare 404 (a proxy or path miss) never qualifies, so it
+/// surfaces as the error it is instead of silently retrying elsewhere. Callers retry such a call
+/// once on a fallback model; ordinary auth/quota errors never qualify.
+pub(crate) fn model_unavailable(e: &ProviderError, model: &str) -> bool {
     let ProviderError::ProviderResponse(r) = e else {
         return false;
     };
     let status = r.status.map_or(0, |s| s.as_u16());
+    let body = r.body.to_lowercase();
+    let named = !model.is_empty() && body.contains(&model.to_lowercase());
     if status == 404 {
-        return true;
+        return named;
     }
     if status != 400 && status != 403 {
         return false;
     }
-    let body = r.body.to_lowercase();
-    [
-        "model_not_found",
-        "model not found",
-        "model-not-found",
-        "unknown model",
-        "no such model",
-        "model_unavailable",
-        "model unavailable",
-        "model not available",
-        "model is not available",
-    ]
-    .iter()
-    .any(|w| body.contains(w))
+    named
+        || [
+            "model_not_found",
+            "model not found",
+            "model-not-found",
+            "unknown model",
+            "no such model",
+            "model_unavailable",
+            "model unavailable",
+            "model not available",
+            "model is not available",
+        ]
+        .iter()
+        .any(|w| body.contains(w))
 }
 
 pub(crate) fn finish(
@@ -185,25 +189,42 @@ mod tests {
 
     #[test]
     fn a_withdrawn_model_is_recognised_but_auth_and_quota_are_not() {
-        assert!(model_unavailable(&resp(404, "missing", None)));
-        assert!(model_unavailable(&resp(
-            400,
-            r#"{"error":{"code":"model_not_found"}}"#,
-            None
-        )));
-        assert!(model_unavailable(&resp(
-            403,
-            "this model is not available for your region",
-            None
-        )));
-        assert!(!model_unavailable(&resp(401, "bad key", None)));
-        assert!(!model_unavailable(&resp(403, "bad key", None)));
-        assert!(!model_unavailable(&resp(
-            429,
-            "model_not_found slow down",
-            None
-        )));
-        assert!(!model_unavailable(&ProviderError::Truncated));
+        let m = "muse-ember-1.1-free";
+        // A 404 counts only when the body names the requested model.
+        assert!(model_unavailable(
+            &resp(404, "model muse-ember-1.1-free not found", None),
+            m
+        ));
+        assert!(
+            !model_unavailable(&resp(404, "missing", None), m),
+            "a bare 404 names no model"
+        );
+        assert!(
+            !model_unavailable(
+                &resp(
+                    404,
+                    r#"{"error":{"message":"the dev proxy forwards only the app's endpoints"}}"#,
+                    None
+                ),
+                m
+            ),
+            "a proxy/path 404 must surface, not fall back"
+        );
+        assert!(model_unavailable(
+            &resp(400, r#"{"error":{"code":"model_not_found"}}"#, None),
+            m
+        ));
+        assert!(model_unavailable(
+            &resp(403, "this model is not available for your region", None),
+            m
+        ));
+        assert!(!model_unavailable(&resp(401, "bad key", None), m));
+        assert!(!model_unavailable(&resp(403, "bad key", None), m));
+        assert!(!model_unavailable(
+            &resp(429, "model_not_found slow down", None),
+            m
+        ));
+        assert!(!model_unavailable(&ProviderError::Truncated, m));
     }
 
     #[test]
