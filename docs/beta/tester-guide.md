@@ -12,10 +12,11 @@ every bug report.
 
 ## Before you start
 
-- Test with a **copy** of a notes folder, or a fresh folder. The app's default
-  notes folder is `Delu Notes` in your Documents folder. Keep your original
+- Test with a **copy** of a notes folder, or a fresh folder. A new install
+  defaults to `Documents/Delupad/notes`. Keep your original
   folder backed up until you trust the build.
-- Install only the build file you were sent, from the person running the beta.
+- Install the Mac build with the one-line installer below, or the Linux
+  build file you were sent by the person running the beta.
 
 ## Getting a newer build
 
