@@ -2249,7 +2249,18 @@ impl Workspace {
                     paths.dedup();
                     paths.len()
                 };
-                let outcome = super::model::outcome_sentence(clash_notes, binary, kept);
+                let deleted_elsewhere = report
+                    .remote_deletes
+                    .iter()
+                    .filter(|p| p.ends_with(".md") || p.ends_with(".xml"))
+                    .count();
+                let outcome = super::model::outcome_sentence(
+                    clash_notes,
+                    binary,
+                    kept,
+                    deleted_elsewhere,
+                    &report.their_device,
+                );
                 self.sync.outcome = if outcome.is_empty() {
                     None
                 } else {
