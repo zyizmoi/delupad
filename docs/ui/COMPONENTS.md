@@ -156,7 +156,7 @@ When the editor has focus, GPUI dispatches the editor's own Esc and Enter bindin
 
 ### Not yet replaced
 
-- **Option graphics in the board properties panel** (`assets/icons/excalidraw/`): fill, stroke width / style, line style, corners, arrows, fonts, align, layers. The buttons show what the thing looks like on the canvas, and still use Excalidraw's graphics. The buttons themselves are already `Toggle` / `Button`. The Nucleo license allows at most 100 icons, so they cannot be swapped, and there is no matching graphic.
+- **Option graphics in the board properties panel** (`assets/icons/excalidraw/`): fill, stroke width / style, line style, corners, arrows, fonts, align, layers. The buttons show what the thing looks like on the canvas, and still use Excalidraw's graphics. The buttons themselves are already `Toggle` / `Button`. No Lucide glyph matches these canvas-option previews, so they have not been swapped.
 - **Onboarding buttons over the video background** (skip, back, select all): dark, translucent, white text. The component hover background is hard to see over the grass scene. When the background is flat they already use design buttons.
 - **The dark control bar of the large image viewer**: white icons over a black backdrop. Ghost's `muted` cannot be seen on it.
 - **Language / copy / wrap on a code block header** (`render.rs`): inside the block and follows the document theme (document font, theme colors). It is not a floating toolbar.

@@ -125,6 +125,11 @@ steps:
     description: user-facing strings go through tr() (English default); no hard-coded Chinese UI text outside the allowlist (cargo xtask guard english)
     run: 'scripts/xtask.sh guard english'
 
+  - name: check-no-nucleo
+    depends: xtask-build
+    description: no asset under apps/delu-pad/assets names or derives from the retired commercial icon set (cargo xtask guard no-nucleo)
+    run: 'scripts/xtask.sh guard no-nucleo'
+
   - name: check-links
     depends: xtask-build
     description: every relative link in a tracked Markdown file resolves (cargo xtask links); skipped in post-gate mode
@@ -186,7 +191,7 @@ steps:
         expected: "full"
     continue_on:
       skipped: true
-    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, vendor-check, patches, big-files, secrets, check-screenshots, check-english, check-links, demo-seed, check-shell, proxy-port, deny]
+    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, vendor-check, patches, big-files, secrets, check-screenshots, check-english, check-no-nucleo, check-links, demo-seed, check-shell, proxy-port, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order

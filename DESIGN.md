@@ -284,9 +284,9 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 
 ## 6. Iconography
 
-- **Set.** Nucleo UI Outline 18 first. If it has no fitting icon, draw one and mark it as project artwork in a comment on the first line of the SVG ([apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), [docs/architecture/ICONS.md](docs/architecture/ICONS.md)). Update `THIRD_PARTY.md` when adding or removing icons. The Nucleo licence caps the project at 100 icons, so reuse before adding.
-- **Stroke.** 1.5, round caps and joins, no fill, `stroke="currentColor"`. Monochrome. Icons take the text colour, normally `--ink-3` and `--ink-2` when they lead a label.
-- **Grid.** Nucleo icons use an 18 × 18 viewBox. Keep edges on .75 or .25 so strokes land on whole pixels. Rules for matching drawings are in [ICONS.md](docs/architecture/ICONS.md).
+- **Set.** Lucide, pinned at `lucide-static` 0.544.0 (ISC), drawn at 0.83 geometry scale in a 24 × 24 viewBox (see [docs/architecture/ICONS.md](docs/architecture/ICONS.md) for the pin, the scale wrap and the per-file inventory). If Lucide has no fitting icon, draw one to the same rules and mark it as project artwork in a comment on the first line of the SVG. Update `THIRD_PARTY.md` when adding or removing icons. `cargo xtask guard no-nucleo` fails if an asset again derives from the retired commercial set.
+- **Stroke.** 2 on the 24 grid before the 0.83 scale (effective 1.66), round caps and joins, no fill, `stroke="currentColor"`. Monochrome. Icons take the text colour, normally `--ink-3` and `--ink-2` when they lead a label. Project drawings redrawn to the same rules keep effective stroke 1.66 (18-grid sources: stroke 1.5 at scale 1.107; 16-grid sources: 1.333 at scale 1.245).
+- **Grid.** 24 × 24 viewBox with the drawing wrapped at 0.83 geometry scale (`translate(12 12) scale(0.83) translate(-12 -12)`), so span (~69%) and stroke match alongside project drawings. Rules for matching drawings are in [ICONS.md](docs/architecture/ICONS.md).
 - **Sizes.** 16 in chrome and menus. 14 inside a 20 px glyph tile. 18 for the block handle and palette search. 12 in the smallest tiles. On touch: 18 to 20, and 16 inside a 26 px tile.
 - **Project-drawn icons** (in `apps/delu-pad/assets/icons/`):
   - Kind glyphs: `kind-counterpoint` (opposing arrows), `diamond` (steelman), `kind-fallacy` (wave), `kind-assumption` (dashed circle), `kind-contradiction` (not-equal). `circle-question` serves questions, evidence gaps and ambiguity.
@@ -678,7 +678,7 @@ Every window remembers where you have been. Two arrows step back and forward thr
 - **A chevron has a name.** "‹ Parking reform", "‹ Settings", "Essays › Title". A chevron always sits beside the word it leads to. That is why the pair is not drawn as chevrons: beside the crumb's › they read as one more level.
 - **Close is Back.** The exit row, Esc, ⌘W, the Back arrow, the mouse's back button and the system back are one step, to one place. There is no second idea of "closing" a page.
 
-**No new colour and no new component.** An icon button, a sidebar row, a key cap, a menu, a tooltip, a toast. The icons are Nucleo UI Outline 18 ArrowLeft and ArrowRight for the pair and ChevronLeft for a named exit; all three are already in `apps/delu-pad/assets/icons/`. This is chrome. It has no pear, no badge and no Delu moment.
+**No new colour and no new component.** An icon button, a sidebar row, a key cap, a menu, a tooltip, a toast. The icons are Lucide `arrow-left` and `arrow-right` (pinned 0.544.0, 0.83 scale) for the pair and `chevron-left` for a named exit; all three are already in `apps/delu-pad/assets/icons/`. This is chrome. It has no pear, no badge and no Delu moment.
 
 **The pair.** Two ghost icon buttons, 28 × 28 (radius 6), 2 px apart, with an 18 px icon. The crumb starts 12 px after them.
 
@@ -1056,7 +1056,7 @@ Layout and components
 - [ ] Spacing on the 4 pt scale. Radii from the §5 table. Hairlines: `--rule` to divide, `--rule-2` to press, `--rule-3` to type.
 - [ ] Surfaces opaque. No blur, gradient or glow. A shadow only if the layer is transient.
 - [ ] Built from `crate::design` components, with state through `selected` / `disabled` / `destructive`. New components added to the gallery.
-- [ ] Icons from Nucleo UI Outline 18, or drawn to match and marked as project artwork.
+- [ ] Icons from Lucide pinned 0.544.0 at 0.83 scale (docs/architecture/ICONS.md), or project-drawn to the same rules and marked as project artwork.
 - [ ] Empty, loading and error states designed. Loading is a text change. Empty shows no sample content.
 
 Behaviour
@@ -1081,7 +1081,7 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 
 | # | Topic | Mockups and design notes | Code | Wins |
 |---|---|---|---|---|
-| 9 | Icon grid | Notes §9: "one monochrome 16 px set at 1.5 px stroke" | apps/delu-pad/CLAUDE.md: Nucleo UI Outline 18 first. Delu shell icons are drawn on a 16 grid, kind glyphs on an 18 grid. | Code: Nucleo 18 is the rule; both grids ship. |
+| 9 | Icon grid | Notes §9: "one monochrome 16 px set at 1.5 px stroke" | apps/delu-pad/AGENTS.md: Lucide pinned 0.544.0 at 0.83 scale first. Delu shell icons are redrawn into the same 24 grid at the same scale. | Code: the pinned Lucide set at 0.83 scale is the rule (Dec 2026 swap); former 16/18 grids were redrawn into it. |
 | 17 | Toasts | Notes arrive with no toast; undo is 8 s | `design::Toast` follows Sonner: 4 s (6 s with an action), stacks of three. Dismiss undo is an inline "Dismissed · Undo" strip, not a toast. | Code |
 | 21 | Lifted block | Tilted -0.6° | No tilt; GPUI cannot rotate elements | Code |
 | 23 | Palette footer | "⌘↵ open beside" | Not shown; no split view in v1 | Code |

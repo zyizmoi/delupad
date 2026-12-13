@@ -10,7 +10,7 @@
 use crate::app::Workspace;
 use gpui::*;
 
-/// The menu row's glyph, a layer in front of others (Nucleo LayerFront): the
+/// The menu row's glyph, a layer in front of others (Lucide `layers-2`, pinned): the
 /// pin is 置顶's, which pins a document, not the window.
 pub const ICON: &str = "layer-front";
 

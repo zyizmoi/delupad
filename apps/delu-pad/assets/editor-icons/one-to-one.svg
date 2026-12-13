@@ -1,7 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="2" y="4" width="20" height="16" rx="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><rect x="2" y="4" width="20" height="16" rx="2"/>
   <path d="M7 9.5 8.5 9v6"/>
   <path d="M15.5 9.5 17 9v6"/>
   <path d="M12 11v.01"/>
-  <path d="M12 14v.01"/>
-</svg>
+  <path d="M12 14v.01"/></g></svg>

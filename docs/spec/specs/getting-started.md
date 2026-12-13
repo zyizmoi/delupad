@@ -505,7 +505,7 @@ would put a key field inside the teaching image.
   lazily on first reaching screen 6, as the Settings picker already
   does, and user themes are not enumerated. No asset, font or icon
   beyond what ships
-  today (`delu-mark` and Nucleo icons already in the tree). Idle cost
+  today (`delu-mark` and Lucide icons already in the tree). Idle cost
   after dismiss is exactly the dismissed cost: nothing drawn, nothing
   requested. No AI call, no network, no token spend (Article 3).
 

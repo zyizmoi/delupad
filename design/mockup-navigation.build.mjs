@@ -32,16 +32,17 @@ const lift = (src, id) => block(src, src.lastIndexOf('<div', at(src, `id="${id}"
 const swap = (s, a, b) => { if (!s.includes(a)) throw new Error('swap: not found: ' + a.slice(0, 80)); return s.replace(a, () => b); };
 const retag = (html, id, theme) => { const e = html.indexOf('>'); return html.slice(0, e).replace(/ id="[^"]*"/, '').replace(/ data-theme="[^"]*"/, '') + ` id="${id}" data-theme="${theme}"` + html.slice(e); };
 
-// ---------- icons. Back and Forward are Nucleo UI Outline 18 ArrowLeft and ArrowRight (apps/delu-pad/assets/icons/arrow-left.svg, arrow-right.svg);
-// the bin is the 16 px drawing of mockup-voice.html. Nothing new is drawn. NAV_GLYPH=chevron draws the pair as chevrons instead: the option
+// ---------- icons. Back and Forward are Lucide arrow-left/right (ISC, pinned lucide-static 0.544.0, drawn at 0.83 scale;
+// apps/delu-pad/assets/icons/arrow-left.svg, arrow-right.svg); the bin is Lucide trash-2 (icons/bin.svg) and restore is
+// Lucide rotate-ccw (icons/restore.svg), same pin and scale. NAV_GLYPH=chevron draws the pair as chevrons instead: the option
 // the design turned down, kept so the two can be compared (DESIGN.md §10b, "A chevron has a name"). ----------
 const icons = `
-<symbol id="n-back" viewBox="0 0 18 18"><path d="M15.25 9H2.75M7 13.25 2.75 9 7 4.75"/></symbol>
-<symbol id="n-fwd" viewBox="0 0 18 18"><path d="M2.75 9h12.5M11 4.75 15.25 9 11 13.25"/></symbol>
-<symbol id="n-chev-l" viewBox="0 0 18 18"><path d="M11.5 2.75 5.25 9l6.25 6.25"/></symbol>
-<symbol id="n-chev-r" viewBox="0 0 18 18"><path d="M6.5 2.75 12.75 9 6.5 15.25"/></symbol>
-<symbol id="i-trash" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5M6.75 7v4M9.25 7v4"/></symbol>
-<symbol id="i-restore" viewBox="0 0 16 16"><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v3h3"/></symbol>`;
+<symbol id="n-back" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></g></symbol>
+<symbol id="n-fwd" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></g></symbol>
+<symbol id="n-chev-l" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m15 18-6-6 6-6"/></g></symbol>
+<symbol id="n-chev-r" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m9 18 6-6-6-6"/></g></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></g></symbol>
+<symbol id="i-restore" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></g></symbol>`;
 const GLYPH = process.env.NAV_GLYPH === 'chevron' ? ['n-chev-l', 'n-chev-r'] : ['n-back', 'n-fwd'];
 
 // ---------- CSS added on top of the copied mockup CSS ----------
