@@ -434,11 +434,25 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
     );
     let thumb = cx.debug_bounds("gs-thumb-feishu").expect("a page thumb");
     assert!(thumb.size.height >= px(48.), "thumbs are 48 px: {thumb:?}");
-    for sel in ["gs-look", "gs-doc-size"] {
+    let pad = crate::design::geo().seg_pad;
+    for (sel, first, last) in [
+        ("gs-look", "gs-look-0", "gs-look-2"),
+        ("gs-doc-size", "gs-doc-size-0", "gs-doc-size-2"),
+    ] {
         let seg = cx.debug_bounds(sel).expect("a segmented track");
         assert!(
             seg.size.height >= px(48.),
             "phone segments are 48 px touch targets: {sel} {seg:?}"
+        );
+        let first = cx.debug_bounds(first).expect("the first segment");
+        let last = cx.debug_bounds(last).expect("the last segment");
+        let inset = |a: f32, b: f32| (a - b).abs() <= 1.;
+        assert!(
+            inset(f32::from(first.origin.x - seg.origin.x), pad)
+                && inset(f32::from(seg.right() - last.right()), pad)
+                && inset(f32::from(first.origin.y - seg.origin.y), pad)
+                && inset(f32::from(seg.bottom() - first.bottom()), pad),
+            "phone segments sit {pad} inside the {sel} track: {seg:?} {first:?} {last:?}"
         );
     }
 }
