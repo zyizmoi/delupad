@@ -11,10 +11,14 @@ export default defineConfig({
 		// Only the route below serves this Worker: no public workers.dev
 		// hostname, so the bucket is reachable only through the beta host.
 		workersDev: false,
+		// Privacy first (docs/beta/hosting.md): Workers Logs invocation
+		// logs would store request headers (client IP, full User-Agent)
+		// and selected cf properties, and traces would store the original
+		// User-Agent, ASN and city-level geo. Keep error logging only:
+		// this Worker logs nothing itself, so just uncaught exceptions.
 		observability: {
-			enabled: true,
-			logs: { enabled: true },
-			traces: { enabled: true },
+			logs: { enabled: true, invocationLogs: false },
+			traces: { enabled: false },
 		},
 		// The hostname still needs its proxied DNS record in the zone
 		// before this route can fire (docs/beta/hosting.md, owner-go step).

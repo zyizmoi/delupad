@@ -8,6 +8,7 @@ import {
 	routeForPath,
 	versionFromFileName,
 } from "../src/index.ts";
+import config from "../cloudflare.config.ts";
 
 // Fixture objects seeded into the simulated bucket. The disk image is 1000
 // bytes of a repeating pattern, so a range slice is easy to check.
@@ -166,6 +167,20 @@ describe("countryCode", () => {
 		expect(countryCode("de")).toBe("");
 		expect(countryCode("TOOLONG")).toBe("");
 		expect(countryCode("D")).toBe("");
+	});
+});
+
+describe("cloudflare.config.ts observability (privacy)", () => {
+	it("keeps invocation logs and traces off", () => {
+		// Invocation logs store request headers (client IP, full
+		// User-Agent) and cf properties; traces store the original
+		// User-Agent, ASN and city-level geo. The download site must
+		// store none of that (hosting.md), so both stay off. Error
+		// logging stays on: the Worker logs nothing itself.
+		const observability = config.worker?.observability;
+		expect(observability).toBeDefined();
+		expect(observability?.logs?.invocationLogs).toBe(false);
+		expect(observability?.traces?.enabled).toBe(false);
 	});
 });
 
