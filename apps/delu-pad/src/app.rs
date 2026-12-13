@@ -3937,11 +3937,12 @@ impl Workspace {
         let merged = delu_sync::merge_markdown(&base, &ours, &disk, ("Delu Pad", "outside")).text;
         let landed = self.store.with(Some(id), |s| {
             s.keep_unsaved(id, &doc);
-            s.adopt_merged(id, &merged, &disk).map(|_| ())
+            s.adopt_merged(id, &merged, &disk)
+                .map(|(_, written)| written)
         });
-        if landed.is_err() {
+        let Ok(written) = landed else {
             return false;
-        }
+        };
         let loaded = self.store.with(Some(id), |s| s.load_for_edit(id, false));
         let Ok(adopted) = loaded else {
             return false;
@@ -3959,7 +3960,7 @@ impl Workspace {
             )
             .action(crate::settings::tr("撤销", "Undo"), move |_window, cx| {
                 me.update(cx, |w, cx| {
-                    w.undo_merge(id_owned.clone(), ours.clone(), merged.clone(), cx)
+                    w.undo_merge(id_owned.clone(), ours.clone(), written.clone(), cx)
                 });
             });
             self.show_toast_with(t, cx);
@@ -3973,15 +3974,26 @@ impl Workspace {
         &mut self,
         id: String,
         ours: String,
-        expected_merged: String,
+        expected_written: String,
         cx: &mut Context<Self>,
     ) {
         let done = self.store.with(Some(&id), |s| {
-            s.adopt_merged(&id, &ours, &expected_merged)?;
+            let _ = s.adopt_merged(&id, &ours, &expected_written)?;
             s.load_for_edit(&id, false)
         });
         if let Ok(doc) = done {
             self.adopt_external(&id, doc, cx);
+        } else {
+            // F4 (H1 review): a refused Undo (the note changed since the
+            // merge) says so instead of doing nothing.
+            self.show_toast_kind(
+                ToastKind::Error,
+                crate::settings::tr(
+                    "无法撤销合并：笔记已变更",
+                    "Couldn't undo the merge: the note changed since",
+                ),
+                cx,
+            );
         }
         cx.notify();
     }
