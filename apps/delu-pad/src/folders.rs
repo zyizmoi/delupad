@@ -233,6 +233,12 @@ impl Workspace {
         self.outline_sheet = false;
         // The sidebar's folders stay as they are (#556); a click on the folder's own row unfolds it (`sidebar_click`).
         window.focus(&self.focus, cx);
+        // An empty folder lands with its New note button focused (specs/empty-states.md §4):
+        // creating is the page's one action, so the keys start there. Scheduled a frame on,
+        // once the button is drawn; a rename already in flight (new_folder) keeps the keys.
+        if self.level_entries(Some(id)).is_empty() {
+            self.focus_empty_new(window, cx);
+        }
         cx.notify();
         true
     }
@@ -260,7 +266,10 @@ impl Workspace {
                 }
                 // Select and open the new folder (like 新建文档), then focus its name
                 // field. open_folder focuses the pane, so start_rename must follow it.
-                if self.open_folder(&id, window, cx) {
+                self.empty_focus_suppressed = true;
+                let opened = self.open_folder(&id, window, cx);
+                self.empty_focus_suppressed = false;
+                if opened {
                     self.start_rename(&id, window, cx);
                 }
             }
@@ -714,16 +723,12 @@ impl Workspace {
         // not a band between, where a scrolling row was cut off 8 under the header
         let grid = self.folder_page.grid && !children.is_empty();
         let body = if children.is_empty() {
-            crate::trash::empty_state(
-                "illus/empty-list.svg",
-                tr("这个文件夹还是空的", "This folder is empty"),
-            )
-            .into_any_element()
+            self.folder_empty_block(&id, window, cx)
         } else {
             let items = if grid {
                 self.render_page_grid(&children, window, cx)
             } else {
-                self.render_page_list(&children, cx)
+                self.render_page_list(&children, &id, window, cx)
             };
             self.page_keys(
                 items,
