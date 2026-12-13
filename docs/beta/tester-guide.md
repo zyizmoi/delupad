@@ -5,9 +5,9 @@ Windows is paused for this round. The builds are unsigned tester builds
 (ad-hoc signed on Mac, not notarized), so the first launch needs one extra
 click — that is expected, and it is the only unusual step.
 
-Your build stamp looks like `0.1.0+2026-12-13T120000.97b77fd4` (version, build
-time, commit). You will find it in **Settings → About**. Please include it in
-every bug report.
+Your build stamp looks like `0.1.0-beta+20261213T0602Z.c688364` (version,
+build time, commit), with the `beta` marker every beta build carries. You
+will find it in **Settings → About**. Please include it in every bug report.
 
 ## Before you start
 
@@ -65,7 +65,7 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
 
 ## What this beta does not do yet
 
-- **No sync.** Settings → Vault and files shows both sync rows (git sync and
+- **No sync.** Settings → General (Sync section) shows both sync rows (git sync and
   Delu Sync) greyed out with a “Coming soon” tag. Nothing is uploaded, there is
   no account, and this build cannot start a sync round even if an older build
   left sync switched on in your settings. Your notes stay in the folder on

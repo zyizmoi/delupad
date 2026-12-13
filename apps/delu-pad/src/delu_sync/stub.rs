@@ -534,6 +534,13 @@ impl Workspace {
             "sync-row-title",
         )
         .into_any_element();
+        if super::gate::sync_off() {
+            let delu_row = super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_OFF_DESC);
+            return vec![
+                crate::settings::group("group-sync", Some("Sync"), vec![row, delu_row])
+                    .into_any_element(),
+            ];
+        }
         vec![
             crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element(),
             self.dsync_group(cx),

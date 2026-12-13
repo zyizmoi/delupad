@@ -334,6 +334,9 @@ pub(crate) fn row_pub(
         .into_any_element()
 }
 
+/// The Delu Sync row's words while the gate holds, shared by every gated caller.
+pub(crate) const DELU_SYNC_OFF_DESC: &str = "Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.";
+
 /// A greyed-out sync row for a build that cannot sync (beta, and Delu Sync on
 /// the web): the live row's words in the disabled ink, a small trailing
 /// “Coming soon” badge and an off switch at half opacity. The switch only
@@ -349,7 +352,10 @@ pub(crate) fn coming_soon_row(title: &'static str, desc: &'static str) -> AnyEle
             .child(
                 div()
                     .debug_selector(|| "sync-coming-soon".to_owned())
-                    .child(Badge::new("Coming soon")),
+                    .child(
+                        Badge::outline("Coming soon")
+                            .text_color(crate::design::color::muted_foreground()),
+                    ),
             )
             .child(Switch::new(false).disabled(true)),
     )
@@ -608,10 +614,13 @@ impl Workspace {
     /// which is about the library, not about sync. No live control is built.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_groups_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = vec![coming_soon_row(
-            "Sync with a remote",
-            "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
-        )];
+        let mut rows = vec![
+            coming_soon_row(
+                "Sync with a remote",
+                "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
+            ),
+            coming_soon_row("Delu Sync", DELU_SYNC_OFF_DESC),
+        ];
         if !self.refused.is_empty() {
             let n = self.refused.len();
             rows.push(row(
@@ -630,10 +639,7 @@ impl Workspace {
                 )),
             ));
         }
-        vec![
-            crate::settings::group("group-sync", Some("Sync"), rows).into_any_element(),
-            self.dsync_group(cx),
-        ]
+        vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
     }
 
     /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.
