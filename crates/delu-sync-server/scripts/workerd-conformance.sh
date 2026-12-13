@@ -25,13 +25,40 @@ command -v worker-build >/dev/null 2>&1 || {
   echo "worker-build not found: cargo install worker-build" >&2
   exit 2
 }
+# Engine floors (package.json `engines`): Bun does not enforce `engines`,
+# so check them here rather than failing later inside Wrangler.
+# Wrangler's bin runs under node (its shebang), so node >=22.19.0 is
+# required; bun >=1.2 is required for the install tooling below.
+command -v node >/dev/null 2>&1 || {
+  echo "node not found: Wrangler needs node >=22.19.0 (see package.json engines)" >&2
+  exit 2
+}
+command -v bun >/dev/null 2>&1 || {
+  echo "bun not found: bun >=1.2 required (see package.json engines)" >&2
+  exit 2
+}
+node_version=$(node --version | sed 's/^v//')
+node_major=$(printf '%s' "$node_version" | cut -d. -f1)
+node_minor=$(printf '%s' "$node_version" | cut -d. -f2)
+if [ "$node_major" -lt 22 ] || { [ "$node_major" -eq 22 ] && [ "$node_minor" -lt 19 ]; }; then
+  echo "node $node_version too old: Wrangler needs node >=22.19.0 (see package.json engines)" >&2
+  exit 2
+fi
+bun_version=$(bun --version)
+bun_major=$(printf '%s' "$bun_version" | cut -d. -f1)
+bun_minor=$(printf '%s' "$bun_version" | cut -d. -f2)
+if [ "$bun_major" -lt 1 ] || { [ "$bun_major" -eq 1 ] && [ "$bun_minor" -lt 2 ]; }; then
+  echo "bun $bun_version too old: bun >=1.2 required (see package.json engines)" >&2
+  exit 2
+fi
 
 # Wrangler is a repo-local pinned dev dependency (owner decision):
-# installed here with `bun install` and run via `bunx wrangler`, which
-# resolves this crate's node_modules copy, never a global or fetched
-# one. The cf CLI stays for everything else.
+# installed here with `bun install` and run from this crate's
+# node_modules copy by direct path, never a global or fetched one
+# (a bare `bunx wrangler` would fetch the latest if the local .bin
+# were missing). The cf CLI stays for everything else.
 [ -x "$crate/node_modules/.bin/wrangler" ] || {
-  echo "local wrangler missing: cd crates/delu-sync-server && bun install" >&2
+  echo "local wrangler missing: cd crates/delu-sync-server && bun install --frozen-lockfile" >&2
   exit 2
 }
 # The [build] command in wrangler.toml runs worker-build; run it here
@@ -54,7 +81,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-bunx wrangler dev --local --port "$PORT" --ip 127.0.0.1 --persist-to "$PERSIST_DIR" >"$LOG_FILE" 2>&1 &
+"$crate/node_modules/.bin/wrangler" dev --local --port "$PORT" --ip 127.0.0.1 --persist-to "$PERSIST_DIR" >"$LOG_FILE" 2>&1 &
 WPID=$!
 
 # Wait (bounded) for the local server to answer.
@@ -92,5 +119,11 @@ case "$slot_headers" in
   *) echo "CORS header missing on DO response (review H1):" >&2; echo "$slot_headers" >&2; exit 1 ;;
 esac
 echo "workerd CORS: preflight + DO response carry allow-origin"
+
+# The conformance client runs under Bun (the `bun -e` readiness probe
+# above and `bun run` here), so its fetch is Bun's fetch, not Node's
+# undici fetch. Header behaviour such as Origin handling could differ
+# from Node in future; if a failure looks client-side, rerun the
+# client under node before blaming workerd.
 
 SYNC_PORT="$PORT" SYNC_ORIGIN="http://127.0.0.1:$PORT" bun run tests/workerd_conformance.mjs
