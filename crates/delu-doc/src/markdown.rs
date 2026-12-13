@@ -1944,8 +1944,7 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
         (pre.ends_with(' ') && !pre.ends_with("  ") && valid(id))
             .then(|| (pre.trim_end().len(), id.to_string()))
     }
-    for b in blocks.iter_mut() {
-        take_md_ids(&mut b.children);
+    fn lift(b: &mut Block, relaxed: bool) {
         if b.md_id.is_none()
             && matches!(b.kind, BlockKind::Text | BlockKind::Heading { .. })
             && let Some((at, id)) = trailing_id(&b.text.text)
@@ -1953,28 +1952,61 @@ fn take_md_ids(blocks: &mut Vec<Block>) {
             // written form, and the writer escapes it once it stands alone)
             && !b.text.text[..at].trim().is_empty()
             && b.text.text[..at].trim() != BLANK
+            // (the ` ^id` itself must be plain unmarked text: a `^word` inside a code span
+            // or a link label is those words, not a block id — Obsidian reads the raw line
+            // and only a marker at its very end, outside any span, counts. A callout's
+            // title is bold by construction and the writer strips that bold when it puts
+            // the id back on the title line, so there bold and friends are allowed.)
+            && b.text.spans().filter(|(r, _)| r.end > at).all(|(_, m)| {
+                !m.code
+                    && m.link.is_none()
+                    && m.inline.is_none()
+                    && (relaxed
+                        || (!m.bold
+                            && !m.italic
+                            && !m.underline
+                            && !m.strike
+                            && m.text_color.is_none()
+                            && m.bg_color.is_none()))
+            })
         {
             b.text.replace(at..b.text.len(), &RichText::default());
             b.md_id = Some(id);
         }
     }
-    let mut i = 1;
-    while i < blocks.len() {
-        let own = (blocks[i].md_id.is_none()
-            && matches!(blocks[i].kind, BlockKind::Text)
-            && blocks[i].children.is_empty()
-            && blocks[i - 1].md_id.is_none())
-        .then(|| blocks[i].text.text.strip_prefix('^').map(str::to_string))
-        .flatten()
-        .filter(|id| valid(id));
-        match own {
-            Some(id) => {
-                blocks[i - 1].md_id = Some(id);
-                blocks.remove(i);
+    fn walk(blocks: &mut Vec<Block>) {
+        for b in blocks.iter_mut() {
+            let titled = matches!(b.kind, BlockKind::Callout { md: Some(_), .. });
+            let mut title_done = false;
+            for c in b.children.iter_mut() {
+                let relaxed = titled && !title_done && callout_title(c);
+                if relaxed {
+                    title_done = true;
+                }
+                walk(&mut c.children);
+                lift(c, relaxed);
             }
-            None => i += 1,
+            lift(b, false);
+        }
+        let mut i = 1;
+        while i < blocks.len() {
+            let own = (blocks[i].md_id.is_none()
+                && matches!(blocks[i].kind, BlockKind::Text)
+                && blocks[i].children.is_empty()
+                && blocks[i - 1].md_id.is_none())
+            .then(|| blocks[i].text.text.strip_prefix('^').map(str::to_string))
+            .flatten()
+            .filter(|id| valid(id));
+            match own {
+                Some(id) => {
+                    blocks[i - 1].md_id = Some(id);
+                    blocks.remove(i);
+                }
+                None => i += 1,
+            }
         }
     }
+    walk(blocks);
 }
 
 /// The title of a Markdown file named `stem`: Delu's `delu-title:` or `title:` of its front
@@ -4149,6 +4181,14 @@ mod tests {
         assert_eq!(find_md_id(&doc, "#^C1"), Some(doc.blocks[0].id));
         assert_eq!(find_md_id(&doc, "#^nope"), None);
         assert_eq!(find_md_id(&doc, "#^"), None);
+        // A `^word` inside a code span or a link label is those words, not a block id:
+        // it stays in the text, byte for byte (Obsidian reads the raw line the same way).
+        for src in ["`x ^y`\n", "[a ^b](http://x.y)\n", "**bold ^y**\n"] {
+            let doc = parse_file(src, "t", None);
+            assert!(doc.blocks[0].md_id.is_none(), "{src:?}");
+            assert_eq!(write_file(&doc, "", None), src, "{src:?}");
+            assert_eq!(preserved(src, |_| {}), src, "{src:?}");
+        }
     }
 
     #[test]

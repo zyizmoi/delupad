@@ -830,7 +830,13 @@ fn md_inline(rng: &mut Rng) -> String {
         .collect::<Vec<_>>()
         .join(*rng.pick(&[" ", " ", "", "  "]));
     if rng.chance(5) {
-        s.push_str(" ^blk-1")
+        // Sometimes the ^id sits inside a code span or a link label, where it is words,
+        // not a block id, and must survive untouched.
+        match rng.below(3) {
+            1 if !s.contains('`') => s = format!("`{s} ^blk-1`"),
+            2 if !s.contains(['[', ']', '\n']) => s = format!("[{s} ^blk-1](https://example.org)"),
+            _ => s.push_str(" ^blk-1"),
+        }
     }
     s
 }
