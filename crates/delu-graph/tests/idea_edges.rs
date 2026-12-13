@@ -192,7 +192,7 @@ fn rollup_note_edge_carries_best_idea_pair_evidence() {
         NoteSource::new(
             k("b.md"),
             format!(
-                "# B\n\n{shared_sentence}\n\nOrchard ladders baskets apples cider harvest time in autumn.\n"
+                "# B\n\n{shared_sentence}\n\nOrchard ladders baskets apples cider harvest time in spring.\n"
             ),
         ),
         NoteSource::new(
@@ -347,4 +347,27 @@ fn replace_note_ideas_survives_a_swap_and_a_shrink() {
     assert_eq!(g.ideas_of(note).count(), 1);
     assert_eq!(g.idea_nodes().count(), 1);
     assert_eq!(g.idea_slot_ids(note).len(), 2, "both slots still exist");
+}
+
+/// M4 (review round 2): idea edges do not inflate note degree or the status-strip
+/// edge counts; note-level counts stay exactly what they were without ideas.
+#[test]
+fn idea_edges_do_not_inflate_note_counts() {
+    use delu_graph::GraphEngine as _;
+    let notes = vec![
+        NoteSource::new(
+            k("a.md"),
+            "# A\n\nSee [[b]] for the rent argument and keep reading this paragraph carefully.\n",
+        ),
+        NoteSource::new(k("b.md"), "# B\n\nRent argument lives here in full.\n"),
+    ];
+    let built = build(&notes, None);
+    let b_view = built.engine.note(&k("b.md")).expect("note view");
+    assert_eq!(
+        b_view.degree, 1,
+        "one note-level link, idea link not counted"
+    );
+    let stats = built.engine.stats();
+    assert_eq!(stats.edges.get(&EdgeType::LinksTo), Some(&1));
+    assert!(stats.ideas > 0, "ideas counted separately: {stats:?}");
 }
