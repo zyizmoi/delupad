@@ -906,8 +906,8 @@ fn the_graph_meaning_notice_opens_the_earlier_note_search_row(cx: &mut TestAppCo
     );
 }
 
-/// The browser build cannot run earlier-note search: the graph switches say so and are inert,
-/// while the saved preference is untouched. Today they draw on and clickable.
+/// A build that cannot run earlier-note search (test hook): the detail rows are
+/// held-looking and inert, while saved preferences stay untouched.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext) {
@@ -919,8 +919,8 @@ fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext
     ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
     draw(cx, &ws, (1360., 900.));
     assert!(
-        cx.debug_bounds("graph-similar-desktop-only").is_some(),
-        "the row says why the browser cannot search by meaning"
+        cx.debug_bounds("graph-meaning").is_some(),
+        "the master switch is drawn, held-looking"
     );
     let switch = cx
         .debug_bounds("graph-similar")
@@ -933,6 +933,35 @@ fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext
         "a disabled row does not write the saved preference"
     );
     set_for_test(None);
+}
+
+/// Option A: the master row offers the one-time download in place while the
+/// model is missing, and the switch already reads on (new-save default).
+/// The click itself only calls `sync_set_meaning_search(true)` — the same
+/// call the panel's Turn on and the Delu AI row make — so it is not clicked
+/// here: that would start a real download on the test executor.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_master_download_button_is_drawn_while_the_model_is_missing(cx: &mut TestAppContext) {
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("graph-meaning-download").is_some(),
+        "the in-place Download button is drawn while the model is missing"
+    );
+    assert!(
+        cx.debug_bounds("graph-meaning").is_some(),
+        "the master switch is drawn"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.sync.embed_armed,
+            "nothing downloads until the person taps Download"
+        );
+    });
+    crate::delu_sync::prefs::set_meaning_for_test(None);
 }
 
 /// Meaning stays disabled until v1.1, but its hover reason is on the control itself.
