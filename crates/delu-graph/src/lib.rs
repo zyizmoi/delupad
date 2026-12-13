@@ -78,8 +78,8 @@ pub use cache::{CACHE_FORMAT, GraphCache, Manifest};
 pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
 pub use engine::{
     AreaView, Capabilities, CypherResult, CypherValue, Direction, EdgeView, Endpoint, GraphEngine,
-    GraphStats, HistoryEntry, HistoryQuery, Hop, NeighbourQuery, NoteView, Path, PathQuery,
-    PathStep, QuoteView, SimilarHit, Tension, TensionQuery,
+    GraphStats, HistoryEntry, HistoryQuery, Hop, IdeaCheck, NeighbourQuery, NoteView, Path,
+    PathQuery, PathStep, QuoteView, SimilarHit, Tension, TensionQuery,
 };
 pub use error::GraphError;
 pub use excerpt::{EXCERPT_CHARS, excerpt};

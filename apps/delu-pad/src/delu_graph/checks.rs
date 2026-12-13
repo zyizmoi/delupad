@@ -305,6 +305,62 @@ pub(crate) fn candidates(
 /// blocks (a same-question pair, say).
 pub(crate) fn pair_of(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> Option<Pair> {
     let texts = core.texts(&[a, b]);
+    // Best idea pair first (slice 5): a live idea-level SimilarTo edge between the
+    // notes' ideas names the passages to check; the note-level hit quotes are the
+    // fallback when no idea pair is similar.
+    if let Some(pg) = core.petgraph() {
+        let data = pg.data();
+        let mut best: Option<(f32, std::ops::Range<usize>, std::ops::Range<usize>)> = None;
+        for e in data.edges() {
+            if e.ty != EdgeType::SimilarTo || e.status != Status::Live {
+                continue;
+            }
+            let (Some(ia), Some(ib)) = (data.idea(e.from), data.idea(e.to)) else {
+                continue;
+            };
+            let (Some(na), Some(nb)) = (data.note(ia.note), data.note(ib.note)) else {
+                continue;
+            };
+            let (ra, rb) = if na.key == *a && nb.key == *b {
+                (
+                    ia.bytes.start as usize..ia.bytes.end as usize,
+                    ib.bytes.start as usize..ib.bytes.end as usize,
+                )
+            } else if na.key == *b && nb.key == *a {
+                (
+                    ib.bytes.start as usize..ib.bytes.end as usize,
+                    ia.bytes.start as usize..ia.bytes.end as usize,
+                )
+            } else {
+                continue;
+            };
+            let w = e.weight.get();
+            if best.as_ref().is_none_or(|(bw, _, _)| w > *bw) {
+                best = Some((w, ra, rb));
+            }
+        }
+        if let Some((_, ra, rb)) = best {
+            let pa = texts
+                .get(a)
+                .and_then(|t| t.get(ra.clone()))
+                .map(delu_graph::plain_text);
+            let pb = texts
+                .get(b)
+                .and_then(|t| t.get(rb.clone()))
+                .map(delu_graph::plain_text);
+            if let (Some(pa), Some(pb)) = (pa, pb) {
+                return Some(Pair {
+                    a: a.clone(),
+                    b: b.clone(),
+                    passage_a: cut(&pa),
+                    passage_b: cut(&pb),
+                    hash_a: hash_of(core, a),
+                    hash_b: hash_of(core, b),
+                });
+            }
+        }
+    }
+    let texts = core.texts(&[a, b]);
     let engine = core.engine()?;
     let best = engine
         .similar(a, 10, Some(&texts as &dyn NoteTexts))

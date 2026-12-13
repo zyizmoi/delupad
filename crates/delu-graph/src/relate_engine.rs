@@ -203,6 +203,25 @@ impl GraphEngine for RelateEngine {
             as_of: true,
         }
     }
+    fn idea_range_check(
+        &self,
+        note: &NoteKey,
+        start: usize,
+        end: usize,
+        text: &str,
+    ) -> crate::IdeaCheck {
+        self.inner.idea_range_check(note, start, end, text)
+    }
+
+    fn idea_decision(
+        &self,
+        edge: &EdgeId,
+        a: &crate::IdeaId,
+        b: &crate::IdeaId,
+    ) -> Option<crate::Decision> {
+        self.inner.idea_decision(edge, a, b)
+    }
+
     fn stats(&self) -> GraphStats {
         self.inner.stats()
     }

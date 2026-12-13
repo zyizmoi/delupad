@@ -306,6 +306,64 @@ impl GraphEngine for PetGraphEngine {
         }
     }
 
+    fn idea_range_check(
+        &self,
+        note: &NoteKey,
+        start: usize,
+        end: usize,
+        text: &str,
+    ) -> crate::IdeaCheck {
+        let Some(note_node) = self.data.note_id(note) else {
+            return crate::IdeaCheck::NoIdeas;
+        };
+        let ideas: Vec<(NodeId, &crate::IdeaNode)> = self.data.ideas_of(note_node).collect();
+        if ideas.is_empty() {
+            return crate::IdeaCheck::NoIdeas;
+        }
+        let char_of = |byte: usize| text.get(..byte).map_or(0, |t| t.chars().count());
+        for (_, idea) in &ideas {
+            let heading = if idea.heading_block == u32::MAX {
+                String::new()
+            } else {
+                delu_md::parse(text)
+                    .blocks()
+                    .get(idea.heading_block as usize)
+                    .map_or_else(String::new, |b| b.text.clone())
+            };
+            let (cs, ce) = (
+                char_of(idea.bytes.start as usize),
+                char_of(idea.bytes.end as usize),
+            );
+            if cs <= start && end <= ce {
+                return crate::IdeaCheck::Inside(crate::idea_ref(
+                    note,
+                    idea.id.clone(),
+                    &crate::IdeaDraft {
+                        block: 0,
+                        bytes: idea.bytes.start as usize..idea.bytes.end as usize,
+                        text: String::new(),
+                        hash: idea.hash,
+                        heading_block: idea.heading_block,
+                        list_item: idea.list_item,
+                        occurrence: 0,
+                    },
+                    text,
+                    &heading,
+                ));
+            }
+        }
+        crate::IdeaCheck::Outside
+    }
+
+    fn idea_decision(
+        &self,
+        edge: &EdgeId,
+        a: &crate::IdeaId,
+        b: &crate::IdeaId,
+    ) -> Option<crate::Decision> {
+        self.decisions.get_idea(edge, a, b).cloned()
+    }
+
     fn stats(&self) -> GraphStats {
         let mut edges: BTreeMap<EdgeType, usize> = BTreeMap::new();
         let mut proposed = 0;
