@@ -3899,6 +3899,7 @@ impl Workspace {
     /// The save itself, without the on-save reader trigger `flush` adds: the autosave
     /// lands through here and never wakes the reader on its own (F10).
     pub(crate) fn flush_inner(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
         // Read once, here: the file may have become non-UTF-8 since the last look (⌘S, quit,

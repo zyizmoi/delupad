@@ -433,6 +433,39 @@ fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut Test
     assert_eq!(std::fs::read_to_string(&path).expect("read"), second);
 }
 
+/// M3: an explicit flush cancels the pending autosave timer, so it cannot fire later
+/// (against whatever note is open then). Restores the cancel F10's flush split dropped.
+#[gpui::test]
+fn an_explicit_flush_cancels_the_pending_autosave_timer(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text("CCC");
+        });
+        w.schedule_save(window, cx);
+        assert!(w.save_task.is_some(), "the autosave timer is armed");
+        assert!(w.flush(cx), "the flush saves");
+        assert!(w.save_task.is_none(), "and the timer is cancelled");
+    });
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCC"), "{saved}");
+}
+
 /// Two windows on one note (#488): the first has a background save on its way holding the text so far, types
 /// more (which the second shows), and the second saves that before the first one's write is made. The older
 /// text must not be written over the newer, neither window may read as saved while the disk is stale, and
