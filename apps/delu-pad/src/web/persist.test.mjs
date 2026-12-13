@@ -255,3 +255,26 @@ test("a second tab losing the wrap-key race re-reads the winner's key (M3)", asy
   assert.equal(await second.syncSecretGet("delu-sync/V/identity"), "first-tab-seed");
   assert.equal(await first.syncSecretGet("delu-sync/V/vault-key"), "second-tab-value");
 });
+
+test("the first tab claims the library lock; a second tab does not (M3 tabs)", async () => {
+  const held = new Set();
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      locks: {
+        request: async (name, opts, cb) => {
+          // ifAvailable with the lock held elsewhere: the callback runs
+          // with a null lock and the request resolves.
+          if (held.has(name)) return cb(null);
+          held.add(name);
+          return cb({}); // the leader's callback never settles (lock held)
+        },
+      },
+    },
+  });
+  const p = await import("./persist.js?locktab");
+  assert.equal(await p.claimLibraryLock(), true);
+  assert.equal(await p.claimLibraryLock(), false);
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  assert.equal(await p.claimLibraryLock(), true, "no Web Locks: lead, as before");
+});

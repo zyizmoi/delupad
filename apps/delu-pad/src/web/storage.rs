@@ -28,6 +28,8 @@ extern "C" {
     fn folder_picker_supported() -> bool;
     #[wasm_bindgen(js_name = requestPersist)]
     async fn request_persist() -> JsValue;
+    #[wasm_bindgen(js_name = claimLibraryLock, catch)]
+    async fn claim_library_lock() -> Result<JsValue, JsValue>;
     async fn sleep(ms: f64);
     #[wasm_bindgen(js_name = installLifecycle)]
     fn install_lifecycle(cb: &js_sys::Function, unsaved: &js_sys::Function);
@@ -184,6 +186,10 @@ struct State {
     lib: String,
     root: PathBuf,
     enabled: bool,
+    /// M3: the Web Lock decision for this tab (see `start`): until it is
+    /// decided, and in a follower tab, nothing is saved from here.
+    leader: bool,
+    decided: bool,
     folder: FolderState,
     handle: Option<JsValue>,
     flushing: bool,
@@ -526,6 +532,16 @@ pub(crate) async fn save_all() {
     if !state(|s| s.enabled) {
         return;
     }
+    // M3: a second tab waits for the leader decision before writing
+    // anything (bounded, as the wait below).
+    let mut waited = 0;
+    while !state(|s| s.decided) && waited < 250 {
+        sleep(20.).await;
+        waited += 1;
+    }
+    if !state(|s| s.enabled) || !state(|s| s.leader) {
+        return;
+    }
     // A delta save in flight writes the same files: let it finish (bounded, so a hung write cannot
     // hold the full save off for ever).
     let mut waited = 0;
@@ -585,6 +601,29 @@ pub(crate) fn start() {
     wasm_bindgen_futures::spawn_local(async {
         let _ = request_persist().await;
     });
+    // M3 (data-safety audit): one tab leads the saver for this origin's
+    // library. A second tab cannot take the Web Lock: it runs read-only
+    // (saving disabled here, its edits kept only in its memory) and says
+    // so with the usual notice, instead of last-write-wins with the
+    // leader tab over the same OPFS tree.
+    wasm_bindgen_futures::spawn_local(async {
+        let leader = claim_library_lock()
+            .await
+            .map(|v| v.as_bool().unwrap_or(true))
+            .unwrap_or(true);
+        state(|s| {
+            s.leader = leader;
+            s.decided = true;
+            if !leader {
+                s.enabled = false;
+            }
+        });
+        if !leader {
+            notice(
+                "This library is open in another tab. This tab is read-only: edits here are not saved.",
+            );
+        }
+    });
     let cb = Closure::<dyn FnMut()>::new(|| wasm_bindgen_futures::spawn_local(flush()));
     let unsaved = Closure::<dyn FnMut() -> bool>::new(|| {
         !policy::may_reload(
@@ -631,7 +670,7 @@ async fn flush_once() -> Result<(), StorageError> {
         if s.flushing || s.saving_all {
             s.again = true;
         }
-        !s.enabled || s.saving_all || std::mem::replace(&mut s.flushing, true)
+        !s.enabled || !s.leader || s.saving_all || std::mem::replace(&mut s.flushing, true)
     }) {
         return Ok(());
     }
