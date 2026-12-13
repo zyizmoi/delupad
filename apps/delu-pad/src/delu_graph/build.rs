@@ -1523,27 +1523,10 @@ pub(crate) mod tests {
         }
         let b = BuildJob::new(spec_for(&dir, None)).run();
         let d = b.engine.data();
-        let n = d.node_count();
-        let mut area_of: Vec<Option<u32>> = vec![None; n];
-        for (id, note) in d.note_nodes() {
-            area_of[id.index()] = b.engine.area_of(&note.key).map(|a| a.0);
-        }
-        let edges: Vec<(u32, u32, f32)> = d
-            .edges()
-            .iter()
-            .filter(|e| e.status.is_visible())
-            .map(|e| (e.from.index() as u32, e.to.index() as u32, e.weight.get()))
-            .collect();
-        let mut l = Layout::start(
-            &LayoutInput {
-                n,
-                edges: &edges,
-                area_of: &area_of,
-                saved: &[],
-                seed: 1,
-            },
-            LayoutConfig::default(),
-        );
+        let layout_data = delu_graph::layout_data_for(d, &|k| b.engine.area_of(k), &|_| None);
+        let n = layout_data.n;
+        let area_of = &layout_data.area_of;
+        let mut l = Layout::start(&layout_data.input(), LayoutConfig::default());
         l.run(3000);
         l.pack();
         let k = area_of

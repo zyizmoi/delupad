@@ -427,35 +427,12 @@ fn laid_out(
     let data = pg.data();
     let notes: Vec<(usize, delu_graph::NoteKey)> = data
         .note_nodes()
-        .map(|(id, n)| (id.index(), n.key.clone()))
+        .enumerate()
+        .map(|(i, (_, n))| (i, n.key.clone()))
         .collect();
-    let n = data.node_count();
-    let mut area_of: Vec<Option<u32>> = vec![None; n];
-    for (i, k) in &notes {
-        area_of[*i] = pg.area_of(k).map(|a| a.0);
-    }
-    let edges: Vec<(u32, u32, f32)> = data
-        .edges()
-        .iter()
-        .filter(|e| e.status.is_visible())
-        .map(|e| (e.from.index() as u32, e.to.index() as u32, e.weight.get()))
-        .collect();
-    let saved = vec![None; n];
-    let input = LayoutInput {
-        n,
-        edges: &edges,
-        area_of: &area_of,
-        saved: &saved,
-        seed: {
-            let mut text = String::new();
-            for (_, k) in &notes {
-                text.push_str(k.as_str());
-                text.push('\n');
-            }
-            delu_graph::content_hash(&text)
-        },
-    };
-    let mut layout = Layout::start(&input, LayoutConfig::default());
+    let layout_data = delu_graph::layout_data_for(data, &|k| pg.area_of(k), &|_| None);
+    let area_of = layout_data.area_of.clone();
+    let mut layout = Layout::start(&layout_data.input(), LayoutConfig::default());
     layout.run(1_000);
     layout.pack();
     let pos: Vec<(delu_graph::NoteKey, delu_graph::Point)> = notes
