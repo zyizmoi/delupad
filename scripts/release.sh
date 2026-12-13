@@ -48,8 +48,23 @@ DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
 export DELU_BUILD_NUMBER="$build_number"
 feature_args=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then
+  # A feature variant is a tester/dev package, never the signed release: refuse it with a
+  # real signing identity, and refuse any value outside the allow-list (`beta`, the closed-
+  # beta feature), so this passthrough cannot smuggle dev-keys, personal or perf-hud into a
+  # shipped build unseen by the static script guards. The binary scan below still runs.
+  if [ "$SIGNING_IDENTITY" != - ]; then
+    echo "release.sh: DELU_APP_FEATURES is set but SIGNING_IDENTITY is a real identity; feature variants are ad-hoc packages only (unset DELU_APP_FEATURES for a signed release)" >&2
+    exit 1
+  fi
+  case "$DELU_APP_FEATURES" in
+    beta) ;;
+    *)
+      echo "release.sh: DELU_APP_FEATURES='$DELU_APP_FEATURES' is not allowed; only 'beta' may be passed (closed-beta packages)" >&2
+      exit 1
+      ;;
+  esac
   feature_args=(--features "$DELU_APP_FEATURES")
-  echo "release.sh: DELU_APP_FEATURES=$DELU_APP_FEATURES (a feature variant, never the signed release)"
+  echo "release.sh: DELU_APP_FEATURES=$DELU_APP_FEATURES (beta tester package, ad-hoc signed)"
 fi
 # The dist profile (root Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
@@ -143,7 +158,11 @@ codesign -d --entitlements - "$app" 2>/dev/null | grep -q 'com.apple.security.ap
   || { echo "Delupad.app is not signed with the App Sandbox entitlement" >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$app"
 if [ "$SIGNING_IDENTITY" = - ]; then
-  echo "CI package only: ad-hoc signed, without notarization; do not publish."
+  if [ "${DELU_APP_FEATURES:-}" = beta ]; then
+    echo "Beta package: ad-hoc signed, without notarization (testers open it via docs/beta/tester-guide.md)."
+  else
+    echo "CI package only: ad-hoc signed, without notarization; do not publish."
+  fi
 else
   ditto -c -k --norsrc --noextattr --noqtn --keepParent "$app" "$out/notarization.zip"
   xcrun notarytool submit "$out/notarization.zip" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json > "$out/notarization.json"
