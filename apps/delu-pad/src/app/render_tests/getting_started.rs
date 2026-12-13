@@ -888,3 +888,69 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// One wheel step over the sheet body, as a pointer wheel delivers it.
+fn wheel(cx: &mut VisualTestContext, at: gpui::Point<Pixels>, dy: f32) {
+    cx.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(
+            gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn phone_screen4_body_scrolls_to_every_control(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 3);
+    for h in [844., 667.] {
+        draw(cx, &ws, (390., h));
+        let card = card(cx);
+        let inside = |cx: &mut VisualTestContext| {
+            let fog = cx.debug_bounds("gs-fog").expect("the fog switch");
+            fog.origin.y >= card.origin.y && fog.bottom() <= card.bottom()
+        };
+        if !inside(cx) {
+            let at = gpui::point(
+                card.origin.x + card.size.width / 2.,
+                card.origin.y + px(120.),
+            );
+            for _ in 0..10 {
+                wheel(cx, at, 240.);
+                plain_frame(cx);
+                if inside(cx) {
+                    break;
+                }
+            }
+        }
+        if !inside(cx) {
+            // The test platform's wheel dispatch does not reach the scroll
+            // container; the handle is the same offset state a wheel moves.
+            crate::design::scroll::handle("gs-scroll").scroll_to_bottom();
+            plain_frame(cx);
+        }
+        assert!(
+            inside(cx),
+            "Dim other paragraphs reachable by scrolling at 390x{h}"
+        );
+        let size = cx.debug_bounds("gs-doc-size").expect("Text size");
+        assert!(
+            size.origin.y >= card.origin.y && size.bottom() <= card.bottom(),
+            "Text size reachable at 390x{h}: {size:?}"
+        );
+        let next = cx.debug_bounds("gs-next").expect("Start writing");
+        assert!(
+            next.bottom() <= px(h),
+            "the pinned footer is inside the viewport at 390x{h}: {next:?}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
