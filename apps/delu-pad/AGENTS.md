@@ -11,7 +11,7 @@ The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI
 - The design system is `crate::design` (`src/design/`, docs/ui/DESIGN_SYSTEM.md, docs/ui/COMPONENTS.md). New UI uses its components and tokens (`design::{color, chip, geo, shadow}`) and states (`selected`, `disabled`, `destructive`). Add components to the gallery (`src/gallery/`, `scripts/components.sh`).
 - `unsafe` is denied crate-wide. A module that needs it (AppKit, Win32, the allocator, JNI) carries `#![allow(unsafe_code, reason = "...")]` and a `SAFETY:` comment at each block.
 - `clippy.toml` denies std calls that panic in a browser (wasm32); keep shared code wasm-safe.
-- Icons: Nucleo UI Outline 18 first; otherwise draw one and mark it as project artwork in a comment at the top of the SVG. Update THIRD_PARTY.md.
+- Icons: Lucide pinned 0.544.0 first, drawn at 0.83 geometry scale (24 viewBox, stroke 2 before the scale — see docs/architecture/ICONS.md); otherwise draw one to the same rules (effective stroke 1.66) and mark it as project artwork in a comment at the top of the SVG. Update THIRD_PARTY.md. `cargo xtask guard no-nucleo` must pass.
 - The vendored Zed tree (`vendor/zed`) is a pinned snapshot plus patches. After editing it run `cargo xtask vendor save <slug>`; a failing `cargo xtask vendor check` means unrecorded changes.
 - Increment `store::FORMAT` if older versions would misread a library layout change. Add `#[serde(default)]` to every new Meta field.
 - Changing an existing preference default: bump `PREFS_SCHEMA` in `settings.rs` and add its step to `migrate_prefs` (a value equal to the old default at the previous schema moves to the new default). A new preference key needs no bump: a missing key takes the current default.
