@@ -1061,6 +1061,7 @@ impl Workspace {
                     .min_w_0()
                     .min_h(px(0.))
                     .overflow_y_scroll()
+                    .track_scroll(&crate::design::scroll::handle("gs-scroll"))
                     .px(px(pad))
                     .pt(px(pad))
                     .child(screened),
