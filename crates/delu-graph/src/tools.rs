@@ -449,6 +449,31 @@ pub fn check_relation(
     let Ok(reason) = Reason::new(&raw.reason) else {
         return Drop(Dropped::BadReason);
     };
+    // Idea-scoped checks (slice 5): when a note has ideas, each quote must fall inside
+    // one idea's range; the containing ideas ride on the event as refs.
+    let check_a = engine.idea_range_check(a, anchor_a.start, anchor_a.end, ta);
+    let check_b = engine.idea_range_check(b, anchor_b.start, anchor_b.end, tb);
+    if matches!(check_a, crate::IdeaCheck::Outside) || matches!(check_b, crate::IdeaCheck::Outside)
+    {
+        return Drop(Dropped::QuoteNotFound);
+    }
+    let ref_a = match check_a {
+        crate::IdeaCheck::Inside(r) => Some(r),
+        _ => None,
+    };
+    let ref_b = match check_b {
+        crate::IdeaCheck::Inside(r) => Some(r),
+        _ => None,
+    };
+    let (ref_first, ref_second) = if first.as_str() == a.as_str() {
+        (&ref_a, &ref_b)
+    } else {
+        (&ref_b, &ref_a)
+    };
+    let scoped_basis = match (ref_first, ref_second) {
+        (Some(rf), Some(rs)) => Some(format!("p:{:016x}{:016x}", rf.hash, rs.hash)),
+        _ => None,
+    };
     let low = reason.as_str().to_lowercase();
     if [&raw.quote_a, &raw.quote_b]
         .iter()
@@ -457,21 +482,38 @@ pub fn check_relation(
         return Drop(Dropped::BadReason);
     }
     let id = EdgeId::derive(ty, first.as_str(), second.as_str(), "");
-    let decided = engine
-        .history(&HistoryQuery {
-            edge: Some(id.clone()),
-            note: None,
-            as_of: None,
-        })
-        .is_ok_and(|h| {
-            h.last().is_some_and(|e| {
-                matches!(
-                    e.status_after,
-                    Status::Dismissed | Status::Removed | Status::Confirmed | Status::Proposed
-                )
+    // Scoped pairs are decided by their own record: a dismissal made from the same
+    // basis blocks a re-proposal, from a changed basis it has lapsed (spec 3.4/4.4).
+    let decided = if let (Some(rf), Some(rs)) = (ref_first, ref_second) {
+        match engine.idea_decision(&id, &rf.id, &rs.id) {
+            Some(d) if d.status == Status::Dismissed => {
+                scoped_basis.as_deref().is_some_and(|b| d.basis == b)
+            }
+            Some(d) => matches!(
+                d.status,
+                Status::Removed | Status::Confirmed | Status::Proposed
+            ),
+            None => false,
+        }
+    } else {
+        engine
+            .history(&HistoryQuery {
+                edge: Some(id.clone()),
+                note: None,
+                as_of: None,
             })
-        });
-    let related = engine.edge(&id).is_some_and(|e| e.status != Status::Stale);
+            .is_ok_and(|h| {
+                h.last().is_some_and(|e| {
+                    matches!(
+                        e.status_after,
+                        Status::Dismissed | Status::Removed | Status::Confirmed | Status::Proposed
+                    )
+                })
+            })
+    };
+    let related = engine
+        .edge(&id)
+        .is_some_and(|e| !matches!(e.status, Status::Stale | Status::Dismissed));
     if decided || related {
         return Drop(Dropped::AlreadyDecided);
     }
@@ -495,14 +537,14 @@ pub fn check_relation(
         ty,
         a: first.clone(),
         b: second.clone(),
-        a_idea: None,
-        b_idea: None,
+        a_idea: (*ref_first).clone(),
+        b_idea: (*ref_second).clone(),
         evidence,
         by: Actor::Ai,
         model: Some(model.to_owned()),
         reason: Some(reason),
         confidence: Weight::new(weight),
-        basis: basis_of(ta, tb),
+        basis: scoped_basis.unwrap_or_else(|| basis_of(ta, tb)),
         at: now,
     }))
 }
