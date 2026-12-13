@@ -154,7 +154,7 @@ svg.ic{width:18px;height:18px;flex:none}
 <h2>Empty folder — three options</h2>
 <p>All options keep the header “+” menu (Markdown / Folder / Import) for non-empty folders, so the change reads as one system. Copy is plain English, sentence case, no full stop on buttons (DESIGN §2).</p>
 
-<h3>Option A — centred block with one primary button (recommended)</h3>
+<h3>Option A — centred block with one primary button (chosen by owner, 14 Dec 2026)</h3>
 <p>The DESIGN §7 empty-state anatomy, finally used as drawn: 44 px paper-3 tile, heading, one line, one default button. Primary creates a note <i>here</i> directly — no menu. “New folder” and “Import…” sit under it as ghost actions.</p>
 <div class="frames">
 <figure data-theme="light"><figcaption>A1 · Desktop 1280, light</figcaption>
@@ -231,16 +231,16 @@ svg.ic{width:18px;height:18px;flex:none}
 <tr><td>One-time hint (Getting started)</td><td>NN/g: in-context cues beat forced tutorials; a first-run mention is a “pull revelation”, not a permanent control.</td><td>Decays the moment the user skips or forgets. Useful complement (one line on screen 2), never the entry point itself.</td></tr>
 </table>
 
-<h3>Recommended: visible trigger (drawn)</h3>
+<h3>Chosen: visible trigger, one entry per layout (drawn)</h3>
 <div class="frames">
-<figure data-theme="light"><figcaption>P1 · Folder page header, desktop light</figcaption>
-<div class="app" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<figure data-theme="light"><figcaption>P1 · Folder page, sidebar closed, desktop light</figcaption>
+<div class="app" style="width:880px"><div class="main">
 <div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> Essays <span>›</span> <b>Untitled folder</b></div><div class="sp"></div>
 <button class="trigger">@@SEARCH@@<span class="grow">Search or do anything…</span><span class="kbd">⌘K</span></button><span class="ibtn primary">@@PLUS@@</span><span class="ibtn">@@GRID@@</span><span class="ibtn">@@DOTS@@</span><span class="ibtn">@@X@@</span></div>
 <div class="empty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Add a note, a folder, or import something.</p>
 <div class="acts"><button class="btn btn--primary btn-lg">@@PLUS@@ New note <span class="kbd">⌘N</span></button></div>
 <div class="second"><button class="btn btn--ghost">New folder</button><button class="btn btn--ghost">Import…</button></div></div>
-</div></div><p class="cap">The trigger replaces the bare search icon on folder pages. It is never a real input: click opens the same palette ⌘K opens. Below ~1000 px it shrinks to an icon button with the same tooltip (width rule in the spec).</p></figure>
+</div></div><p class="cap">Owner rule: exactly one labelled palette entry per layout. Sidebar closed here, so the header carries the trigger (field form at this width; icon form below ~1000 px pane). With the sidebar open there is no header trigger at all — the sidebar field (renamed “Search or do anything… ⌘K”) is the entry. The trigger is never a real input: click opens the same palette ⌘K opens.</p></figure>
 
 <figure data-theme="dark"><figcaption>P2 · Note page, sidebar hidden, dark</figcaption>
 <div class="app" style="width:880px"><div class="main">
@@ -276,7 +276,7 @@ svg.ic{width:18px;height:18px;flex:none}
 
 <h2>Recommendation</h2>
 <div class="rec"><b>Empty folder: Option A.</b> Centred DESIGN §7 block — tile, heading “This folder is empty”, line “Add a note, a folder, or import something.”, primary ink button “New note ⌘N” (direct create, no menu), ghost “New folder” and “Import…” beneath. Header “+” unchanged. Same block (minus shortcut hint, 48 px targets) on phones. Follows NN/g (direct pathway in the empty state) and Apple (one prominent primary) without inventing a component.</div>
-<div class="rec"><b>Command panel: visible trigger, no FAB.</b> Rename the sidebar field to “Search or do anything… ⌘K”; put the same trigger in folder/note top bars when width allows (icon+tooltip when narrow); label the phone dock search (“Search” pill). Getting started screen 2 may add one line — “⌘K finds notes and commands” — as a complement only. Follows Apple search placement + Setproduct/NN/g on printing the shortcut beside the command; rejects the FAB where Material’s own one-primary rule and the editor’s text column both say no.</div>
+<div class="rec"><b>Command panel: visible trigger, no FAB — with the owner's sidebar rule.</b> Rename the sidebar field to “Search or do anything…” (⌘K chip on pointer layouts, none on touch without a hardware keyboard). When the sidebar is open beside the page, that field is the only entry and headers show no trigger; only when the sidebar is closed or hidden by the narrow layout do folder/note headers carry the trigger (field form when room allows, icon form when narrow). Label the phone dock search (“Search” pill). Getting started screen 2 adds one line — “⌘K finds notes and commands” — pointer layouts only, as a complement. Follows Apple search placement + Setproduct/NN/g on printing the shortcut beside the command; rejects the FAB where Material's own one-primary rule and the editor's text column both say no.</div>
 <p><b>Cost (CONSTITUTION).</b> No new dependency, asset, or always-on work. The centred block replaces a 120 px SVG illustration with text layout the app already does; the trigger is an existing button style. Idle CPU stays 0%: nothing animates at rest, no timers. Web wasm delta: zero (no new crates; the illustration asset can be dropped from this surface, not added).</p>
 <p class="note">Scope guard: empty library and quick-page empties reuse the same block/component (spec §5). Trash keeps its own illustration empty state — deleting is not creating, and DESIGN §7’s “no illustration” applies to task empties; the spec records the decision rather than silently unifying them.</p>
 </div>

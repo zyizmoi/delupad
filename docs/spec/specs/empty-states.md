@@ -1,6 +1,6 @@
 # Empty states and finding the command panel
 
-Status: proposal, 14 Dec 2026. Owner decision pending; no app code changes until the owner picks an option (§4, §6).
+Status: owner decisions made 14 Dec 2026 (Q1 = A, Q2 = P with the sidebar rule in §6, Q3 direct create, Q4 keep trash illustration). Implementation follows §7–§8.
 Mockup: [design/mockup-empty-folder.html](../../design/mockup-empty-folder.html).
 Audit captures: [design/empty-folder-audit/](../../design/empty-folder-audit/) (web build on a fresh origin, 1280 and 390, light and dark, 13–14 Dec 2026).
 It amends DESIGN.md §7 "Empty states" (the anatomy there is quoted in §3) and the copy rules in DESIGN.md §2. Files named in §8 are the implementation surface when the owner approves.
@@ -66,7 +66,7 @@ Findings:
 
 Common to all: the header "+" and its create menu (Markdown / Folder / Import ›) stay exactly as today for non-empty folders, so the folder page reads as one system (mockup frame A5). ⌘N on a folder page creates a note in that folder (existing "New note here" behaviour; §7 AC-3 makes it a test).
 
-### Option A — centred block, one primary button (recommended)
+### Option A — centred block, one primary button (chosen, owner 14 Dec 2026)
 
 Tile (folder icon) → heading "This folder is empty" → body "Add a note, a folder, or import something." → primary ink button "+ New note ⌘N" (36 px desktop, radius 8) → ghost row "New folder" · "Import…". The primary creates a Markdown note in the folder directly, caret in the title; it does not open the create menu. On a phone: same block, primary 48 px pill "New note" (no shortcut hint), ghost actions 44 px. The block takes keyboard focus on landing (focus ring visible); Enter/Space activates; ⌘N works regardless of focus. Follows NN/g guideline 3 (direct pathway inside the empty state), Apple (one prominent primary, here centred because the pane *is* the task), and DESIGN §7 anatomy verbatim.
 
@@ -90,13 +90,15 @@ Replace the header "+" with a primary "New note" button; keep the caption-only c
 
 Requirement (owner, 14 Dec 2026): a first-time, non-technical user must find the palette without knowing ⌘K, on desktop and phone, without covering text or competing with "New note".
 
-### Option P — visible search-field trigger (recommended)
+### Option P — visible search-field trigger, one entry per layout (chosen, with the sidebar rule)
 
-1. Rename the sidebar field from "Search or jump to…" to "Search or do anything…" (keeps the ⌘K keycap at its right). The palette already does notes, commands (`>`), tags (`#`), links (`[[`) and blocks (`/`); the old wording undersells commands to exactly the users who need them.
-2. Folder page header: replace the bare search icon button with the same trigger ("Search or do anything…" + ⌘K keycap, 30 px, raised fill, `--rule-2` border — the sidebar field's existing tokens). It is a button, never a text input: click or Enter opens the palette with the input focused, as ⌘K does today.
-3. Note top bar: show the trigger when the pane is wide enough that the title keeps at least its current truncated width at 1000 px pane width (the expanded class floor); below that, an icon button with tooltip "Search or do anything… (⌘K)". In focus mode the bar is hidden with the rest of the chrome and ⌘K still works (DESIGN §10b, unchanged).
-4. Phone: the dock search circle (`bb-search`) becomes a labelled pill "Search" (icon + text, 48 px). The notes pill truncates first (existing behaviour); "Check me" (pear) is untouched. The library screen's labelled field stays as it is.
-5. Getting started, screen 2 ("Start typing"): add one line under the sample — "⌘K finds notes and commands." Complement only; the permanent triggers above carry the requirement.
+Owner's rule (14 Dec 2026): there is exactly one labelled palette entry per layout state. When the sidebar is open beside the page, the existing sidebar field is that entry and the header shows no second trigger. Only when the sidebar is closed — or hidden by the narrow layout (drawer, phone library screen) — does the header carry the trigger.
+
+1. Rename the sidebar field from "Search or jump to…" to "Search or do anything…" (keeps the ⌘K keycap at its right on pointer layouts; on touch layouts the chip appears only with a hardware keyboard attached, the existing `show_hints` gate, and the phone library field never carries it). The palette already does notes, commands (`>`), tags (`#`), links (`[[`) and blocks (`/`); the old wording undersells commands to exactly the users who need them.
+2. Folder page header: the header search control exists only when the sidebar is not beside the page (`!sidebar_beside(layout, sidebar_open)`). In that state it is the same field-styled trigger ("Search or do anything…" + ⌘K keycap, 30 px raised, `--rule-2` border — the sidebar field's existing tokens) at pane widths of 1000 px and up, collapsing to today's search icon button (tooltip "Search or do anything… (⌘K)") below that. When the sidebar is beside the page there is no search control in the folder header at all. The trigger is a button, never a text input: click or Enter opens the palette with the input focused, as ⌘K does today.
+3. Note top bar: same rule — the trigger appears only when the sidebar is not beside the page (and never on the phone bar, whose dock pill is P.4). It takes leftover room only (the bar plan's fold order gains it last, after the status words), field form first, icon form when only icon room remains, absent when neither fits; the title floor is never spent on it. In focus mode the bar hides as today and ⌘K still works (DESIGN §10b, unchanged).
+4. Phone: the dock search circle (`bb-search`) becomes a labelled pill "Search" (icon + text, 48 px, no keycap). The notes pill truncates first (existing behaviour); "Check me" (pear) is untouched. The library screen's labelled field stays as it is (new copy, still no chip).
+5. Getting started, screen 2 ("Start typing"): add one line under the sample — "⌘K finds notes and commands." — on pointer layouts only. Complement only; the permanent entries above carry the requirement.
 
 Width rule (all triggers): the trigger is the first control to shrink (field → icon button) and the title is the last thing to give up room after the existing folder-crumb rule (navigation spec §6.1: folder leaves the crumb first, then title ellipsis; controls never shrink). The trigger never causes title truncation that does not already happen without it at the same width.
 
@@ -131,10 +133,10 @@ Phone (390, touch):
 
 Command panel entry:
 
-- **AC-8** Sidebar field reads "Search or do anything…" with the ⌘K keycap on desktop and phone library screens. Clicking/tapping it (or ⌘K) opens the palette with input focused; Esc returns focus to the trigger.
-- **AC-9** Folder header trigger (desktop ≥1000 px pane): field-styled button "Search or do anything…" + ⌘K; below that width it collapses to the search icon button with tooltip "Search or do anything… (⌘K)". At no width does the trigger truncate a title that today's header leaves whole (checked at 600/820/1000/1280 panes).
-- **AC-10** Note top bar shows the trigger under the same width rule; in focus mode the bar hides as today and ⌘K still opens the palette.
-- **AC-11** Phone dock: search is a labelled "Search" pill (icon + text, 48 px); at 390 px the notes pill truncates before the Search label does; "Check me" keeps its pear pill and position.
+- **AC-8** Sidebar field reads "Search or do anything…" on desktop and phone library screens: with the ⌘K keycap on pointer layouts, without it on touch layouts (chip only when a hardware keyboard is attached, existing `show_hints` gate). Clicking/tapping it (or ⌘K) opens the palette with input focused; Esc returns focus to the field.
+- **AC-9** Header trigger exists only when the sidebar is not beside the page. Folder header, sidebar closed, pane ≥1000 px: field-styled trigger "Search or do anything…" + ⌘K (debug selector `palette-trigger`); below 1000 px pane: today's search icon button with tooltip "Search or do anything… (⌘K)" (`palette-trigger-icon`). Folder header, sidebar beside the page: no search control (`palette-trigger` and `palette-trigger-icon` absent, debug-bounds empty) at every width. At no width does the trigger truncate a title that today's header leaves whole (checked at 600/820/1000/1280 panes, sidebar open and closed).
+- **AC-10** Note top bar follows the same sidebar rule and width rule (field → icon → absent, leftover room only, title floor untouched); in focus mode the bar hides as today and ⌘K still opens the palette.
+- **AC-11** Phone dock: search is a labelled "Search" pill (icon + text, 48 px, no keycap); at 390 px the notes pill truncates before the Search label does; "Check me" keeps its pear pill and position.
 - **AC-12** No FAB is drawn in any layout. The palette's no-results copy remains "Nothing matches. Try fewer letters." and the palette footer hints are unchanged.
 - **AC-13** Getting started screen 2 carries the line "⌘K finds notes and commands." (desktop/pointer only; omitted on touch layouts). Skipping Getting started never removes AC-8–AC-11.
 
@@ -146,13 +148,13 @@ Cost:
 
 - **AC-15** No new crate, asset, font, network host, timer, or animation loop. `cargo xtask guard size`-relevant wasm delta expected 0 (text/layout only; `illus/empty-list.svg` stops being used by folder surfaces). Idle CPU/memory probes unchanged (CONSTITUTION Articles 1–2).
 
-## 8. Implementation surface (when approved, not now)
+## 8. Implementation surface
 
-- `apps/delu-pad/src/folders.rs` `render_folder`: replace the `trash::empty_state` branch with the §4 block (new `folder_empty` helper beside it).
+- `apps/delu-pad/src/folders.rs` `render_folder`: replace the `trash::empty_state` branch with the §4 block (new `folder_empty` helper beside it, shared with the list view).
 - `apps/delu-pad/src/folder_page.rs` `render_page_list`: replace its illustration empty with the same helper.
-- `apps/delu-pad/src/trash.rs` `empty_state`: gains an optional action row (primary + ghosts) instead of a new component; Trash keeps calling it without actions.
-- `apps/delu-pad/src/folder_header.rs`: search icon button → trigger button (reuses the sidebar field's styling), width-collapsed to today's icon below the §6 threshold.
-- `apps/delu-pad/src/delu_shell.rs`: sidebar field copy change; `render_quick_page` Inbox-empty ghost button.
+- `apps/delu-pad/src/trash.rs` `empty_state`: unchanged (Q4); the folder block is built in `folders.rs`, not by extending the trash helper.
+- `apps/delu-pad/src/folder_header.rs`: header search control gated on `!sidebar_beside(...)`; field trigger at ≥1000 px pane, today's icon below; absent when the sidebar is beside the page.
+- `apps/delu-pad/src/delu_shell.rs`: sidebar field copy change; note-bar trigger in the bar plan (sidebar-closed only); `render_quick_page` Inbox-empty ghost button.
 - `apps/delu-pad/src/delu_mobile/bottom_bar.rs`: `bb-search` circle → labelled pill.
 - `apps/delu-pad/src/getting_started.rs`: screen 2 line (pointer layouts only).
 - Tests beside the code (`#[cfg(test)]`): AC-2/AC-3 creation targets, AC-4 focus, AC-9/AC-10 width collapse points, AC-11 dock label truncation; render tests in `app/render_tests/` for both empty views at desktop and phone sizes, light retained as the render-test theme with token-level dark parity (existing pattern).
@@ -160,9 +162,11 @@ Cost:
 
 ## 9. Decision record
 
-| # | Question | Options | Pick (pending owner) |
+Owner decisions, 14 Dec 2026.
+
+| # | Question | Options | Pick |
 |---|---|---|---|
-| Q1 | Empty-folder primary action | A centred block / B ghost page / C header button | A (§4) |
-| Q2 | Palette entry for non-keyboard users | P visible trigger / F FAB / S sidebar-only / H hint-only | P, with H as complement (§6) |
-| Q3 | Primary button behaviour | direct create / open create menu | direct create (fewest steps to words; menu remains on "+") |
-| Q4 | Trash illustration | keep / unify with folder block | keep (§5) |
+| Q1 | Empty-folder primary action | A centred block / B ghost page / C header button | **A** (§4): tile, heading, one line, filled "New note ⌘N" primary (direct create), ghost "New folder" and "Import…" below, primary focused on open; non-empty folders unchanged |
+| Q2 | Palette entry for non-keyboard users | P visible trigger / F FAB / S sidebar-only / H hint-only | **P with the sidebar rule** (§6): sidebar open → existing sidebar field only (copy "Search or do anything…", ⌘K chip on pointer, none on touch), no second header trigger; sidebar closed/hidden → header trigger (folder + note bars); phone dock labelled "Search" pill; Getting started one-line hint as complement |
+| Q3 | Primary button behaviour | direct create / open create menu | **direct create** (fewest steps to words; menu remains on "+") |
+| Q4 | Trash illustration | keep / unify with folder block | **keep** (§5) |
