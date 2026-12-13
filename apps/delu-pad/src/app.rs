@@ -747,6 +747,27 @@ pub struct Workspace {
     >,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
+    /// The pending format-epoch raise prompt: (library root, from, to, asked-at ms).
+    /// Shown once per launch per vault, only behind the real gate (this build
+    /// writes a higher epoch than the vault holds, in a synced vault).
+    pub(crate) epoch_prompt: Option<(
+        std::path::PathBuf,
+        delu_annot::Epoch,
+        delu_annot::Epoch,
+        u64,
+    )>,
+    /// Vault roots whose raise prompt was put off this launch ("Not now").
+    pub(crate) epoch_prompt_off: std::collections::HashSet<std::path::PathBuf>,
+    /// The cached epoch-gate verdict for one library root: `(root, due)` with
+    /// `due` = (from, to, asked-at ms) when a raise is due. `.delu/format.json`
+    /// is read once per root (library open) and re-read only when a sync round
+    /// ends, a sync toggle flips, or the file watcher reports `format.json`
+    /// changed (`epoch_gate_note_paths`) — never per frame (CONSTITUTION
+    /// Article 2). One root: another library misses and checks afresh.
+    pub(crate) epoch_gate: Option<(
+        std::path::PathBuf,
+        Option<(delu_annot::Epoch, delu_annot::Epoch, u64)>,
+    )>,
     /// The traffic lights have been put on the header row's middle after the window showed.
     lights_placed: bool,
     /// The cached region views (sidebar, top bar, status bar), made when first drawn.
@@ -1421,6 +1442,9 @@ impl Workspace {
             crumb_menu_last: Default::default(),
             library_menu_last: Default::default(),
             chrome_epoch: 0,
+            epoch_prompt: None,
+            epoch_prompt_off: Default::default(),
+            epoch_gate: None,
             lights_placed: false,
             shell_views: Default::default(),
             words_memo: Default::default(),
@@ -1865,6 +1889,11 @@ impl Workspace {
                     let changed = watch
                         .as_ref()
                         .map_or_else(crate::fs_watch::Changed::default, |w| w.take());
+                    // A new `.delu/format.json` (another device's sync, written
+                    // into this folder) drops the cached epoch-gate verdict.
+                    let _ = this.update(cx, |w, _| {
+                        w.epoch_gate_note_paths(&changed.paths, changed.rescan)
+                    });
                     // A rescan (or a theme path) may be a theme file; reload those. The theme
                     // list is small and this is a debounced, real event.
                     if (changed.rescan
@@ -4910,6 +4939,7 @@ impl Workspace {
         let doc_sheet = self.render_note_sheet(window, cx);
         let history = self.render_history(window, cx);
         let dsync_dialog = self.dsync_overlay(window, cx);
+        let epoch_prompt = self.epoch_prompt_layer(window, cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
             self.export_md.is_some()
@@ -4917,7 +4947,8 @@ impl Workspace {
                 || self.import_apps.is_some()
                 || self.refused_dialog.is_some()
                 || self.guide.is_some()
-                || self.dsync_sheet_is_open(cx),
+                || self.dsync_sheet_is_open(cx)
+                || self.epoch_prompt.is_some(),
             window,
             cx,
         );
@@ -5991,6 +6022,7 @@ impl Workspace {
             .children(nav_menu)
             .children(doc_sheet)
             .children(dsync_dialog)
+            .children(epoch_prompt)
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)

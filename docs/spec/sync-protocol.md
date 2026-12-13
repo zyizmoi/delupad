@@ -429,7 +429,7 @@ These numbers are the abuse floor, not product limits, and they do bind one real
 
 Deletion by a malicious or compromised server cannot be forced; the guarantee is: an honest server purges on this schedule, and the client copy (7.7) never says more than that.
 
-**Do not double up:** if the app detects another sync working on the same folder (built-in git sync on, or Syncthing/Dropbox conflict copies appearing — `detect_conflict_copy`, section 4), Settings and the status line warn and offer to pause Delu Sync for that folder (7.6). Two engines writing one folder is how notes get hurt; the warning is a feature, not a nag.
+**Do not double up:** if the app detects another sync working on the same folder (built-in git sync on, or Syncthing/Dropbox conflict copies appearing — `detect_conflict_copy`, section 4), Settings warns and offers to pause Delu Sync for that folder (7.6). Two engines writing one folder is how notes get hurt; the warning is a feature, not a nag.
 
 ### 7.6 Client in the app
 One Rust client path on desktop, Android and web, per the brief: merge planning is pure (`delu-sync` manifest fold and path planner + sections 3–4 merges, `delu-crypt` envelopes), IO goes through existing ports (`Vault`, `HttpClient`, `SecretStore`, `Clock`, `IdGen`, plus the new `RandomSource`, a signer port for the web build's WebCrypto adapter (§7.6 web build), and a `SyncStateStore` port for the §7.4 state — native adapter: app-data files; web adapter: OPFS). The app glue is a new module beside the git sync UI (`apps/delu-pad/src/delu_sync/`), reusing its `Status` line, conflict banner and merge view verbatim: a Delu Sync conflict is the same `Item`/`MergeOutcome` shape, so the person sees one sync story, not two.
@@ -456,7 +456,7 @@ One Rust client path on desktop, Android and web, per the brief: merge planning 
 
 **Pairing UI.** QR display is drawn by the app (a small encoder crate is a slice decision; licences must pass `deny.toml`) and carries the pairing secret screen-to-camera (§7.2); QR *scanning* uses the platform camera where one is already plumbed (Android first, browser `getUserMedia` second) and manual PAKE entry everywhere (§7.2 step 6). The approval sheet is a blocking step with the new device's name and key fingerprint — it is the human half of the security model, so it gets the consent sheet's prominence, not a toast.
 
-**Web clash review (slice-6 deferral, recorded):** §7.6's "conflict banner and merge view unchanged" is not yet true on the web. The clash itself is safe there — callout and conflict copy are written by the shared engine and History keeps both versions — but "Review…" on the web only opens the clashed note (with a toast); there is no in-app keep-this / keep-other / keep-both merge view yet, so resolution is by hand-editing the callout or deleting the copy. Follow-up: port the native review flow (the History pick splice) to the web build. Until then, do not read "merge view unchanged" as already true on web.
+**Web clash review:** the web build runs the same review flow as native — the clash label menu, "Review this merge" and the Settings Review button all open the History pick view over the pair snapshots recorded at sync time (the engine's `HistoryHook::on_clash` hands both whole sides to the app on every platform; the sidecar reads go through `delu_doc::vfs`, so OPFS works). The slice-6 deferral that left the web with a toast-only stub is closed.
 
 ### 7.7 Privacy copy (exact wording drafts)
 

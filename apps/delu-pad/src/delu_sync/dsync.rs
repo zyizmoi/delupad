@@ -599,10 +599,16 @@ impl Vault for VfsVault {
 pub(crate) struct AppHistory {
     store: Option<std::sync::Arc<std::sync::Mutex<delu_doc::store::Store>>>,
     internal: PathBuf,
+    /// This device's name (the engine's `our_device`), for clash pairs.
+    device: String,
+    /// `(path, local bytes)` whose clash snapshot `on_clash` just took:
+    /// the write that follows must not snapshot the same bytes again
+    /// (the newest snapshot is then the other side's).
+    clash_local_done: Option<(String, Vec<u8>)>,
 }
 
 impl AppHistory {
-    pub(crate) fn open(root: &Path) -> Self {
+    pub(crate) fn open(root: &Path, device: String) -> Self {
         let internal = root.join(delu_doc::store::INTERNAL);
         #[cfg(not(target_family = "wasm"))]
         let has_store = internal.is_dir() || root.join("index.json").is_file();
@@ -615,7 +621,12 @@ impl AppHistory {
             .ok()
             .flatten()
             .map(|s| std::sync::Arc::new(std::sync::Mutex::new(s)));
-        Self { store, internal }
+        Self {
+            store,
+            internal,
+            device,
+            clash_local_done: None,
+        }
     }
 
     fn snapshot(&self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
@@ -641,12 +652,192 @@ impl AppHistory {
 
 impl HistoryHook for AppHistory {
     fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
+        if let Some((done_path, done_bytes)) = &self.clash_local_done
+            && done_path == path
+            && done_bytes.as_slice() == old_bytes
+        {
+            self.clash_local_done = None;
+            return Ok(());
+        }
         self.snapshot(path, old_bytes)
     }
 
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.snapshot(path, old_bytes)
     }
+
+    fn on_clash(
+        &mut self,
+        path: &str,
+        local_bytes: &[u8],
+        remote_bytes: &[u8],
+        other_device: &str,
+    ) {
+        if !path.ends_with(".md") {
+            return;
+        }
+        let Some(store) = &self.store else { return };
+        let Ok(store) = store.lock() else { return };
+        snapshot_clash_pair(
+            &store,
+            &self.internal,
+            path,
+            &self.device.clone(),
+            local_bytes,
+            other_device,
+            remote_bytes,
+        );
+        self.clash_local_done = Some((path.to_string(), local_bytes.to_vec()));
+    }
+}
+
+/// Snapshots both sides of one clash into the note's version history before
+/// the merged write, at the library's own history limit, and records the
+/// pair in a sidecar (`clash-pairs.jsonl` beside the snapshots) so History
+/// can offer exactly this pair later. Clash snapshots are plain versions:
+/// no named-version labels, so they neither trim the user's named versions
+/// nor enjoy the named-version budget exemption. Shared by Delu Sync
+/// rounds (the engine hook) and built-in git sync (its `on_clash` glue).
+/// Best-effort: failures are logged and never fail the sync — the clash
+/// pair itself is already in the note.
+#[allow(clippy::print_stderr)]
+pub(crate) fn snapshot_clash_pair(
+    store: &delu_doc::store::Store,
+    internal: &Path,
+    path: &str,
+    our: &str,
+    local: &[u8],
+    their: &str,
+    remote: &[u8],
+) {
+    let Some(id) = store.ids_at(path).into_iter().next() else {
+        eprintln!("[delu-sync] clash snapshot skipped (no note id yet): {path}");
+        return;
+    };
+    let limit = store.settings().history_limit();
+    let now = delu_doc::time::now_ms();
+    let mut written: Vec<(String, String)> = Vec::new();
+    for (bytes, device) in [(local, our), (remote, their)] {
+        let before: std::collections::HashSet<String> =
+            delu_doc::versions::list(internal, &id, false)
+                .iter()
+                .map(|v| v.name.clone())
+                .collect();
+        match delu_doc::versions::snapshot_bytes(internal, &id, "md", bytes, now, limit, true) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("[delu-sync] clash snapshot failed for {path}: {e}");
+                continue;
+            }
+        }
+        let after = delu_doc::versions::list(internal, &id, false);
+        let name = after
+            .iter()
+            .find(|v| !before.contains(&v.name))
+            .or_else(|| after.first())
+            .map(|v| v.name.clone());
+        if let Some(name) = name {
+            written.push((device.to_string(), name));
+        }
+    }
+    if written.len() == 2 {
+        let line = serde_json::json!({
+            "ts": now,
+            "local_device": written[0].0,
+            "local": written[0].1,
+            "other_device": written[1].0,
+            "other": written[1].1,
+        })
+        .to_string();
+        let sidecar = internal.join("history").join(&id).join("clash-pairs.jsonl");
+        let mut text = delu_doc::vfs::read_to_string(&sidecar).unwrap_or_default();
+        text.push_str(&line);
+        text.push('\n');
+        if let Err(e) = delu_doc::vfs::write(&sidecar, text) {
+            eprintln!("[delu-sync] clash pair record failed for {path}: {e}");
+        }
+    } else {
+        eprintln!(
+            "[delu-sync] clash snapshot incomplete for {path}: {} of 2 sides written",
+            written.len()
+        );
+    }
+}
+
+/// A sign that another sync tool also writes this library (BRIEF §4.4,
+/// "Don't double up", sync-protocol §7.6): two engines writing one folder
+/// is how notes get hurt, so Settings warns and offers to pause Delu Sync.
+/// Signals with no filesystem marker (iCloud on Windows, a browser OPFS
+/// vault, Android shared folders) simply never fire — documented here
+/// rather than guessed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExternalSync {
+    /// A `.git` folder sits at the vault root while built-in git sync is off.
+    GitFolder,
+    /// Syncthing/Dropbox conflict copies appeared in the vault.
+    ConflictCopies,
+    /// The vault root is under `~/Library/Mobile Documents` (iCloud Drive).
+    ICloudDrive,
+    /// The vault root is under `~/Library/CloudStorage/*` (Dropbox,
+    /// OneDrive, Google Drive, or iCloud via File Provider).
+    CloudStorage,
+    /// The vault root is under `~/Dropbox` with a `.dropbox` marker.
+    Dropbox,
+}
+
+impl ExternalSync {
+    /// One plain clause for the warning row.
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Self::GitFolder => "A .git folder sits here, but built-in git sync is off",
+            Self::ConflictCopies => "Syncthing or Dropbox conflict copies appeared here",
+            Self::ICloudDrive => "This folder is in iCloud Drive",
+            Self::CloudStorage => {
+                "This folder is in a cloud-storage folder (Dropbox, OneDrive, Google Drive, or iCloud)"
+            }
+            Self::Dropbox => "This folder is in Dropbox",
+        }
+    }
+}
+
+/// The external-sync signals for one Delu Sync library, pure over its
+/// inputs (the caller reads `.git`/`.dropbox` existence and the conflict
+/// copy paths through the vault's own storage, web included). Delu's own
+/// conflict copies never count: they are clash evidence, not a second tool.
+pub(crate) fn external_sync_signals(
+    root: &Path,
+    home: Option<&Path>,
+    git_on: bool,
+    has_git_dir: bool,
+    dropbox_marker: bool,
+    copy_paths: &[String],
+) -> Vec<ExternalSync> {
+    let mut out = Vec::new();
+    if has_git_dir && !git_on {
+        out.push(ExternalSync::GitFolder);
+    }
+    if copy_paths.iter().any(|p| {
+        delu_sync::detect_conflict_copy(p)
+            .is_some_and(|c| !matches!(c.source, delu_sync::ConflictSource::Delu))
+    }) {
+        out.push(ExternalSync::ConflictCopies);
+    }
+    if let Some(home) = home {
+        if root
+            .strip_prefix(home.join("Library").join("Mobile Documents"))
+            .is_ok()
+        {
+            out.push(ExternalSync::ICloudDrive);
+        } else if root
+            .strip_prefix(home.join("Library").join("CloudStorage"))
+            .is_ok()
+        {
+            out.push(ExternalSync::CloudStorage);
+        } else if dropbox_marker && root.strip_prefix(home.join("Dropbox")).is_ok() {
+            out.push(ExternalSync::Dropbox);
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -956,7 +1147,7 @@ pub(crate) async fn run_round(
     #[cfg(target_family = "wasm")]
     let vault = VfsVault::new(root.to_path_buf());
     let state = platform_state_store();
-    let history = AppHistory::open(root);
+    let history = AppHistory::open(root, prefs.device_name());
     let mut engine = SyncEngine::new(
         ports.http.as_ref(),
         secrets,
@@ -3354,5 +3545,101 @@ mod flow_tests {
         let listed = futures::executor::block_on(vault.list("")).expect("list");
         assert_eq!(listed.len(), 1, "only Fresh.md remains: {listed:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod external_sync_tests {
+    use super::{ExternalSync, external_sync_signals};
+    use std::path::{Path, PathBuf};
+
+    fn root(p: &str) -> PathBuf {
+        PathBuf::from(p)
+    }
+
+    #[test]
+    fn path_signals_fire_by_location() {
+        let home = Path::new("/Users/ada");
+        assert_eq!(
+            external_sync_signals(
+                &root("/Users/ada/Library/Mobile Documents/Notes"),
+                Some(home),
+                false,
+                false,
+                false,
+                &[],
+            ),
+            [ExternalSync::ICloudDrive]
+        );
+        assert_eq!(
+            external_sync_signals(
+                &root("/Users/ada/Library/CloudStorage/OneDrive-ada/Notes"),
+                Some(home),
+                false,
+                false,
+                false,
+                &[],
+            ),
+            [ExternalSync::CloudStorage]
+        );
+        assert_eq!(
+            external_sync_signals(
+                &root("/Users/ada/Dropbox/Notes"),
+                Some(home),
+                false,
+                false,
+                true,
+                &[],
+            ),
+            [ExternalSync::Dropbox]
+        );
+        // No .dropbox marker: a plain folder named Dropbox proves nothing.
+        assert!(
+            external_sync_signals(
+                &root("/Users/ada/Dropbox/Notes"),
+                Some(home),
+                false,
+                false,
+                false,
+                &[],
+            )
+            .is_empty()
+        );
+        // No home (web/Android): no path signal ever fires.
+        assert!(
+            external_sync_signals(
+                &root("/Users/ada/Library/Mobile Documents/Notes"),
+                None,
+                false,
+                false,
+                true,
+                &[],
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn git_folder_and_foreign_copies_fire_delus_own_do_not() {
+        let notes = root("/tmp/Notes");
+        assert_eq!(
+            external_sync_signals(&notes, None, false, true, false, &[]),
+            [ExternalSync::GitFolder]
+        );
+        // Built-in git sync on: its own warning row covers the folder.
+        assert!(external_sync_signals(&notes, None, true, true, false, &[]).is_empty());
+        let copies = vec![
+            "Plan.sync-conflict-20261204-101500-ABCDEFG.md".to_string(),
+            "Plan (conflict 2026-12-04 laptop).md".to_string(),
+        ];
+        assert_eq!(
+            external_sync_signals(&notes, None, false, false, false, &copies),
+            [ExternalSync::ConflictCopies]
+        );
+        let own_only = vec!["Plan (conflict 2026-12-04 laptop).md".to_string()];
+        assert!(
+            external_sync_signals(&notes, None, false, false, false, &own_only).is_empty(),
+            "Delu's own clash copy is not a second tool"
+        );
     }
 }

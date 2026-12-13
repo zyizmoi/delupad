@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad — Raising a vault's format epoch mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Raising the data format epoch (docs/spec/VERSIONING.md 6.3): a prompt in a
+ * synced vault, a local backup first, never silent. Same tokens and window
+ * language as design/mockup-sync-clash.html. No new colours: the dialog is
+ * --raised, the primary button is --ink, the backup line is --ink-2 in a
+ * --well box, mono is the file. Nothing red, nothing urgent-looking: a
+ * calm decision, not an error. */
+.th-light{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-ink:oklch(27% 0.05 108);
+  --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --prose-w:400;
+}
+.th-dark{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80);
+  --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80);
+  --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85);
+  --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85);
+  --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --hl-ink:oklch(24% 0.05 108);
+  --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --prose-w:370;
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:oklch(93.2% 0.012 85);color:#1c1712;font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,figure,ul,pre{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+.board{max-width:1560px;margin:0 auto;padding:48px 32px 72px}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:end;padding-bottom:32px;border-bottom:1px solid oklch(80% 0.014 85)}
+.wordmark{font-weight:800;font-size:56px;line-height:1;letter-spacing:-0.045em}
+.wordmark mark{background:oklch(91% 0.17 108);color:oklch(27% 0.05 108);padding:0 .12em;border-radius:6px}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:oklch(37% 0.012 70);max-width:52ch;margin-top:16px}
+.decisions{display:grid;gap:8px;font-size:14px;color:oklch(37% 0.012 70)}
+.decisions li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid oklch(89% 0.012 85)}
+.decisions li:first-child{border-top:0}
+.decisions .k{font-weight:650;color:oklch(21% 0.012 70)}
+.decisions code{font-family:var(--font-mono);font-size:12px}
+.shot{margin-top:56px}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:32px;align-items:baseline;margin-bottom:20px}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot figcaption p{font-size:14.5px;line-height:1.55;color:oklch(37% 0.012 70)}
+.pair{display:flex;flex-wrap:wrap;gap:48px;padding:8px;align-items:flex-start}
+.tag{display:block;font-size:12px;color:var(--ink-3);margin-bottom:8px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.note{font-size:13px;color:oklch(37% 0.012 70);max-width:72ch;margin-top:16px;line-height:1.55}
+.note b{color:oklch(21% 0.012 70)}
+
+/* ---------- window frame (from mockup-sync-clash.html) ---------- */
+.win{background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-note);display:flex;flex-direction:column}
+.winbar{height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--paper-2);border-bottom:1px solid var(--rule)}
+.winbar .dot{width:11px;height:11px;border-radius:50%;background:var(--rule-2)}
+.winbar .wtitle{font-size:12px;color:var(--ink-3);margin-left:8px}
+.winbody{display:flex;min-height:0;flex:1;position:relative}
+.side{width:248px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:14px 10px;font-size:13px;color:var(--ink-2)}
+.winbody{min-height:560px}
+.side .vault{font-weight:650;color:var(--ink);font-size:14px;padding:2px 6px 10px}
+.side .search{border:1px solid var(--rule-2);background:var(--raised);border-radius:6px;padding:6px 10px;color:var(--ink-3);font-size:12.5px;margin-bottom:12px}
+.side .row{display:flex;justify-content:space-between;padding:5px 6px;border-radius:6px}
+.side .row.on{background:var(--paper-3);color:var(--ink)}
+.side .sec{font-size:11px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3);padding:14px 6px 4px}
+.side .n{color:var(--ink-3);font-size:11.5px}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;padding:28px 40px 40px}
+.main .crumb{font-size:13px;color:var(--ink-3);margin-bottom:14px}
+.main h1{font-size:30px;font-weight:750;letter-spacing:-0.025em;line-height:1.1}
+.main .body{font-family:var(--font-prose);font-size:19px;font-weight:var(--prose-w);line-height:1.55;color:var(--ink);max-width:56ch;margin-top:14px}
+.main .body.dim{color:var(--ink-2)}
+.statusbar{height:28px;flex:none;display:flex;align-items:center;gap:16px;padding:0 14px;background:var(--paper-2);border-top:1px solid var(--rule);font-size:12px;color:var(--ink-3)}
+
+/* ---------- the prompt dialog / sheet ---------- */
+.scrim{position:absolute;inset:0;background:var(--scrim);display:flex;align-items:center;justify-content:center;padding:20px}
+.dialog{background:var(--raised);color:var(--ink);border:1px solid var(--rule-2);border-radius:14px;box-shadow:var(--shadow-pop);width:min(440px,100%);padding:22px 22px 18px}
+.dialog h3{font-size:19px;font-weight:700;letter-spacing:-0.02em;line-height:1.2}
+.dialog .lede2{font-size:14px;line-height:1.55;color:var(--ink-2);margin-top:10px}
+.dialog .lede2 b{color:var(--ink);font-weight:650}
+.backupbox{background:var(--well);border:1px solid var(--rule);border-radius:10px;padding:12px 14px;margin-top:14px;font-size:13px;line-height:1.55;color:var(--ink-2)}
+.backupbox b{color:var(--ink);font-weight:650}
+.backupbox .mono{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);display:block;margin-top:6px}
+.dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border-radius:6px;font-size:13.5px;font-weight:600;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);cursor:pointer}
+.btn.primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.sheetwrap{position:absolute;inset:0;background:var(--scrim);display:flex;align-items:flex-end}
+.sheet{background:var(--raised);color:var(--ink);border:1px solid var(--rule-2);border-bottom:0;border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);width:100%;padding:10px 20px 20px}
+.sheet .grab{width:36px;height:4px;border-radius:2px;background:var(--rule-2);margin:4px auto 14px}
+.sheet h3{font-size:19px;font-weight:700;letter-spacing:-0.02em;line-height:1.2}
+.sheet .lede2{font-size:14px;line-height:1.55;color:var(--ink-2);margin-top:10px}
+.sheet .lede2 b{color:var(--ink);font-weight:650}
+.sheet .actions{display:grid;gap:8px;margin-top:18px}
+.sheet .btn{min-height:48px;font-size:15px;width:100%}
+
+/* ---------- phone frame ---------- */
+.phone{width:390px;flex:none;background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:36px;overflow:hidden;box-shadow:var(--shadow-note)}
+.phone .notch{height:26px;display:flex;justify-content:center;align-items:center}
+.phone .notch i{width:96px;height:5px;border-radius:3px;background:var(--rule-2);display:block}
+.phone .pbody{position:relative;height:480px;padding:14px 20px}
+.phone .crumb{font-size:13px;color:var(--ink-3)}
+.phone h1{font-size:24px;font-weight:750;letter-spacing:-0.025em;margin-top:8px}
+.phone .body{font-family:var(--font-prose);font-size:17.5px;font-weight:var(--prose-w);line-height:1.52;color:var(--ink);margin-top:10px}
+
+/* ---------- toast + read-only banner (existing shapes) ---------- */
+.toast{display:inline-flex;align-items:center;gap:10px;background:var(--raised);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-pop);padding:10px 14px;font-size:13.5px;max-width:520px}
+.toast .sub{display:block;font-size:12px;color:var(--ink-3);margin-top:1px}
+.banner{display:flex;gap:10px;align-items:flex-start;background:var(--paper-3);border:1px solid var(--rule-2);border-radius:10px;padding:12px 14px;font-size:13.5px;color:var(--ink);max-width:640px}
+.banner .mono{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);display:block;margin-top:3px}
+</style>
+</head>
+<body>
+<div class="board">
+
+  <header class="board-head">
+    <div>
+      <div class="wordmark">Delu <mark>Pad</mark></div>
+      <p class="lede">One calm prompt before a synced vault moves to a new data format epoch: what changes, what the other devices will need, and the backup taken first. No epoch above 1 exists yet — this frame is drawn ahead of the first one, gated on this build writing a higher epoch than the vault holds.</p>
+    </div>
+    <ul class="decisions">
+      <li><span class="k">Gate</span><span>Shown once per launch, only when this stable build writes a higher epoch than the vault holds. Pre-releases never prompt (VERSIONING 6.3.5).</span></li>
+      <li><span class="k">Backup first</span><span>The raise copies <code>.delu/format.json</code> and the annotation/graph logs into this device&rsquo;s app data (<code>before-epoch-1-…/</code>), kept 30 days. Nothing in the notes changes.</span></li>
+      <li><span class="k">Not now</span><span>Nothing is written. The vault stays at its epoch and the prompt returns next launch.</span></li>
+      <li><span class="k">Older devices</span><span>Open the raised vault read-only, with the existing banner (frame 4). No refusal screen.</span></li>
+    </ul>
+  </header>
+
+  <!-- Frame 1: desktop prompt -->
+  <figure class="shot">
+    <figcaption>
+      <h2>1 · The prompt, desktop</h2>
+      <p>Over the open note, flat scrim, one raised card. The title says what it is; the body names the minimum version the other devices need; the grey box is the backup, stated before it happens. Content words are sample values: the version and epoch numbers are the ones the first real raise will use.</p>
+    </figcaption>
+    <div class="pair">
+      <span class="tag">Light</span>
+      <div class="win th-light" style="width:880px">
+        <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Notes</span></div>
+        <div class="winbody">
+          <div class="side">
+            <div class="vault">Notes</div>
+            <div class="search">Search</div>
+            <div class="row on">Parking mandates <span class="n">2</span></div>
+            <div class="row">Minimum lot sizes <span class="n"></span></div>
+            <div class="sec">Folders</div>
+            <div class="row">Essays <span class="n">14</span></div>
+            <div class="row">Reading <span class="n">9</span></div>
+          </div>
+          <div class="main">
+            <div class="crumb">Essays / Parking mandates</div>
+            <h1>Scrap the mandates and let cities build</h1>
+            <p class="body">Developers will build exactly as much parking as their tenants are willing to pay for. The mandate simply makes every home carry the cost of spaces its occupants may never use.</p>
+            <p class="body dim">Minimum lot sizes are the same trick, turned sideways.</p>
+            <div class="scrim">
+              <div class="dialog" role="dialog" aria-label="Update this folder's format">
+                <h3>Update this folder&rsquo;s format?</h3>
+                <p class="lede2">This folder uses <b>format version 1</b>. Delupad 0.4 writes <b>version 2</b>, and this folder syncs to your other devices &mdash; they will need <b>Delupad 0.4 or later</b> to edit its margin notes. Older versions will open it read-only.</p>
+                <div class="backupbox">
+                  <b>First, a backup on this device.</b> Delu copies the folder&rsquo;s sidecars (annotations and graph notes) into this device&rsquo;s app data, kept for 30 days. Your notes do not change.
+                  <span class="mono">app-data/format-backups/before-format-1-20261213/</span>
+                </div>
+                <div class="actions">
+                  <button class="btn">Not now</button>
+                  <button class="btn primary">Update format</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="statusbar"><span>Notes</span><span>1,204 words</span><span>Synced 2 min ago</span></div>
+      </div>
+    </div>
+    <p class="note"><b>Decided:</b> the prompt is a blocking-centred dialog like the consent sheet, not a banner &mdash; raising an epoch rewrites a file every device shares, so it earns one explicit decision. Escape means the same as &ldquo;Not now&rdquo;. No pear, no red: nothing has gone wrong.</p>
+  </figure>
+
+  <!-- Frame 2: phone sheet -->
+  <figure class="shot">
+    <figcaption>
+      <h2>2 · The prompt, phone</h2>
+      <p>The same words as a bottom sheet, full-width buttons at touch height. The note stays readable above the scrim edge; nothing else on the phone changes.</p>
+    </figcaption>
+    <div class="pair">
+      <span class="tag">Phone · light</span>
+      <div class="phone th-light">
+        <div class="notch"><i></i></div>
+        <div class="pbody">
+          <div class="crumb">Essays</div>
+          <h1>Parking mandates</h1>
+          <p class="body">Developers will build exactly as much parking as their tenants are willing to pay for.</p>
+          <div class="sheetwrap">
+            <div class="sheet" role="dialog" aria-label="Update this folder's format">
+              <div class="grab"></div>
+              <h3>Update this folder&rsquo;s format?</h3>
+              <p class="lede2">This folder uses <b>format version 1</b>. It syncs to your other devices, which will need <b>Delupad 0.4 or later</b> to edit its margin notes.</p>
+              <div class="backupbox" style="margin-top:12px">
+                <b>First, a backup on this device</b>, kept for 30 days. Your notes do not change.
+              </div>
+              <div class="actions">
+                <button class="btn primary">Update format</button>
+                <button class="btn">Not now</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- Frame 3: dark -->
+  <figure class="shot">
+    <figcaption>
+      <h2>3 · Dark</h2>
+      <p>The desktop frame in the dark theme. Same shapes, same words; elevation is the lighter raised surface, no glow.</p>
+    </figcaption>
+    <div class="pair">
+      <span class="tag">Dark</span>
+      <div class="win th-dark" style="width:880px">
+        <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Notes</span></div>
+        <div class="winbody">
+          <div class="side">
+            <div class="vault">Notes</div>
+            <div class="search">Search</div>
+            <div class="row on">Parking mandates <span class="n">2</span></div>
+            <div class="sec">Folders</div>
+            <div class="row">Essays <span class="n">14</span></div>
+          </div>
+          <div class="main">
+            <div class="crumb">Essays / Parking mandates</div>
+            <h1>Scrap the mandates and let cities build</h1>
+            <p class="body">Developers will build exactly as much parking as their tenants are willing to pay for.</p>
+            <div class="scrim">
+              <div class="dialog" role="dialog" aria-label="Update this folder's format">
+                <h3>Update this folder&rsquo;s format?</h3>
+                <p class="lede2">This folder uses <b>format version 1</b>. Delupad 0.4 writes <b>version 2</b>, and this folder syncs to your other devices &mdash; they will need <b>Delupad 0.4 or later</b> to edit its margin notes. Older versions will open it read-only.</p>
+                <div class="backupbox">
+                  <b>First, a backup on this device.</b> Delu copies the folder&rsquo;s sidecars (annotations and graph notes) into this device&rsquo;s app data, kept for 30 days. Your notes do not change.
+                  <span class="mono">app-data/format-backups/before-format-1-20261213/</span>
+                </div>
+                <div class="actions">
+                  <button class="btn">Not now</button>
+                  <button class="btn primary">Update format</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="statusbar"><span>Notes</span><span>1,204 words</span><span>Synced 2 min ago</span></div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- Frame 4: after -->
+  <figure class="shot">
+    <figcaption>
+      <h2>4 · After the raise</h2>
+      <p>Left: the confirmation toast on the device that raised. Right: what an older device sees in the same synced folder &mdash; the existing read-only banner, unchanged, with the vault&rsquo;s epoch in mono so a bug report can name it.</p>
+    </figcaption>
+    <div class="pair">
+      <span class="tag">This device</span>
+      <div class="toast th-light">
+        <svg class="i" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>
+        <span>Folder format updated to version 2
+          <span class="sub">Backup kept on this device for 30 days. Your notes did not change.</span>
+        </span>
+      </div>
+    </div>
+    <div class="pair" style="margin-top:20px">
+      <span class="tag">Older device</span>
+      <div class="banner th-light">
+        <svg class="i" viewBox="0 0 24 24"><path d="M12 8v5"/><path d="M12 16.5v.01"/><circle cx="12" cy="12" r="9"/></svg>
+        <span>This vault was updated by a newer Delupad. Update Delu to edit it.
+          <span class="mono">.delu/format.json {"epoch":2}</span>
+        </span>
+      </div>
+    </div>
+    <p class="note"><b>Decided:</b> (1) &ldquo;Not now&rdquo; returns next launch; no decline is remembered. (2) The minimum-version sentence names the raising release (0.4 here); the real number comes from the release that ships the new format. (3) User-facing words say &ldquo;format version&rdquo;, never &ldquo;epoch&rdquo;; the file and code keep <code>epoch</code>. Backup folders are <code>before-format-&lt;from&gt;-&lt;ms&gt;</code> under <code>format-backups/</code>.</p>
+  </figure>
+
+</div>
+</body>
+</html>

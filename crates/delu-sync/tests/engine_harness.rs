@@ -198,9 +198,12 @@ impl Harness {
     }
 }
 
+/// One `on_clash` call: (path, local bytes, remote bytes, other device).
+type ClashCall = (String, Vec<u8>, Vec<u8>, String);
 #[derive(Clone, Default)]
 struct RecordingHistory {
     calls: Arc<Mutex<Vec<String>>>,
+    clashes: Arc<Mutex<Vec<ClashCall>>>,
 }
 
 impl HistoryHook for RecordingHistory {
@@ -212,6 +215,21 @@ impl HistoryHook for RecordingHistory {
     fn before_remove(&mut self, path: &str, _old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("remove {path}"));
         Ok(())
+    }
+
+    fn on_clash(
+        &mut self,
+        path: &str,
+        local_bytes: &[u8],
+        remote_bytes: &[u8],
+        other_device: &str,
+    ) {
+        self.clashes.lock().unwrap().push((
+            path.to_string(),
+            local_bytes.to_vec(),
+            remote_bytes.to_vec(),
+            other_device.to_string(),
+        ));
     }
 }
 
@@ -364,6 +382,8 @@ fn concurrent_same_line_clash_at_path() {
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
     let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let hist_a = RecordingHistory::default();
+    let hist_b = RecordingHistory::default();
     let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
@@ -384,7 +404,7 @@ fn concurrent_same_line_clash_at_path() {
         &vault_a,
         &state_a,
         &mut rng_a,
-        RecordingHistory::default(),
+        hist_a.clone(),
         "Laptop",
         created.session,
     );
@@ -395,7 +415,7 @@ fn concurrent_same_line_clash_at_path() {
         &vault_b,
         &state_b,
         &mut rng_b,
-        RecordingHistory::default(),
+        hist_b.clone(),
         "Phone",
         session_b,
     );
@@ -411,6 +431,22 @@ fn concurrent_same_line_clash_at_path() {
             .any(|c| c.path == "a.md" && c.first == "from laptop" && c.second == "from phone"),
         "{report_b:?}"
     );
+    // The history hook got both whole sides at merge time, byte-exact,
+    // with the other device named (the pair snapshot source, §7).
+    assert_eq!(
+        hist_b.clashes.lock().unwrap().as_slice(),
+        [(
+            "a.md".to_string(),
+            b"from phone\n".to_vec(),
+            b"from laptop\n".to_vec(),
+            "Laptop".to_string(),
+        )],
+        "clash hook pair"
+    );
+    assert!(
+        hist_a.clashes.lock().unwrap().is_empty(),
+        "the pushing side merged nothing"
+    );
     let merged_b = read_text(&vault_b, "a.md");
     assert!(
         merged_b.contains("from laptop") && merged_b.contains("from phone"),
@@ -420,6 +456,80 @@ fn concurrent_same_line_clash_at_path() {
     round(&mut ea);
     assert!(!has_conflict_copy(&vault_a));
     assert_eq!(read_text(&vault_a, "a.md"), merged_b);
+}
+
+#[test]
+fn clash_hook_pair_in_the_other_orientation() {
+    // Phone pushes first; Laptop receives. The hook pair must still map
+    // local/remote to the right devices, whatever the name order.
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let hist_a = RecordingHistory::default();
+    let hist_b = RecordingHistory::default();
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"line\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        hist_a.clone(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        hist_b.clone(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "a.md", b"from laptop\n");
+    seed(&vault_b, "a.md", b"from phone\n");
+    round(&mut eb);
+    let report_a = round(&mut ea);
+    assert!(
+        report_a
+            .clashes
+            .iter()
+            .any(|c| c.path == "a.md" && c.first == "from laptop" && c.second == "from phone"),
+        "{report_a:?}"
+    );
+    assert_eq!(
+        hist_a.clashes.lock().unwrap().as_slice(),
+        [(
+            "a.md".to_string(),
+            b"from laptop\n".to_vec(),
+            b"from phone\n".to_vec(),
+            "Phone".to_string(),
+        )],
+        "clash hook pair, receiving orientation"
+    );
+    assert!(
+        hist_b.clashes.lock().unwrap().is_empty(),
+        "the pushing side merged nothing"
+    );
+    round(&mut eb);
+    assert_eq!(read_text(&vault_a, "a.md"), read_text(&vault_b, "a.md"));
 }
 
 #[test]
