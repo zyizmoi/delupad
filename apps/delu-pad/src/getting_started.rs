@@ -3261,6 +3261,7 @@ impl Workspace {
         let _ = (meaning_on, armed);
         let buttons = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.))
             .mt(px(16.))
