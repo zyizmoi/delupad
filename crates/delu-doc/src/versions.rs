@@ -431,7 +431,7 @@ pub fn snapshot_bytes(
 ) -> Result<()> {
     // The library's budget can only be passed when a snapshot was written.
     if write_snapshot(internal_dir, id, ext, previous, ms, limit, force)? {
-        trim_library(internal_dir);
+        trim_library(internal_dir, ms);
     }
     Ok(())
 }
@@ -573,9 +573,11 @@ fn write_snapshot(
     Ok(true)
 }
 
-/// The library's history back under `LIBRARY_BUDGET`, after `snapshot_unbudgeted`.
-pub fn fit_budget(internal_dir: &Path) {
-    trim_library(internal_dir)
+/// The library's history back under `LIBRARY_BUDGET` and the pinned
+/// sub-cap, at `now_ms` (an input: core logic never reads a clock,
+/// M1), after `snapshot_unbudgeted`.
+pub fn fit_budget(internal_dir: &Path, now_ms: u64) {
+    trim_library(internal_dir, now_ms)
 }
 
 /// Total bytes of pinned snapshots in the library, against their
@@ -665,9 +667,9 @@ fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32, 
 /// Global ceiling: drop the oldest snapshots across all documents, the
 /// 回收站's included (theirs first), until the library fits again. Named
 /// snapshots count but are never dropped here, and neither are protected
-/// pinned ones: every pin younger than [`PIN_KEEP_MS`] at the newest
-/// stamp in the library, and the newest [`PinReason::PreSync`] pin per
-/// document beyond that. Pinned bytes count toward the budget (H2)
+/// pinned ones: every pin younger than [`PIN_KEEP_MS`] at `now_ms`
+/// (passed in, M1; a future stamp counts as young), and the newest
+/// [`PinReason::PreSync`] pin per document beyond that. Pinned bytes count toward the budget (H2)
 /// under their own sub-cap [`PINNED_BUDGET`]: past it, the oldest pins
 /// go first (a second pass below), but never a named snapshot, never
 /// the newest pre-sync pin of a document, and never a document's only
@@ -677,7 +679,7 @@ fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32, 
 /// snapshots remain over a ceiling, the library stays over it until a
 /// later pass can drop some. [`pinned_bytes`] reports the pinned
 /// total (Settings shows it beside the cap).
-fn trim_library(internal_dir: &Path) {
+fn trim_library(internal_dir: &Path, now_ms: u64) {
     // (in the trash, ms, size, path, named, pin reason, parent dir)
     let mut all: Vec<(bool, u64, u64, PathBuf, bool, Option<PinReason>, PathBuf)> = vec![];
     for (trashed, root) in [
@@ -728,11 +730,10 @@ fn trim_library(internal_dir: &Path) {
             }
         }
     }
-    let newest_overall = all
-        .iter()
-        .map(|(_, ms, _, _, _, _, _)| *ms)
-        .max()
-        .unwrap_or(0);
+    // (M1: `now_ms` is an input, never the newest stamp in the library.
+    // A future-stamped snapshot — a device clock once wrong, another
+    // device ahead in time — saturates to age 0 below and counts as
+    // young, so it cannot expire every real pin around it.)
     let mut newest_presync: std::collections::BTreeMap<PathBuf, u64> =
         std::collections::BTreeMap::new();
     for (_, ms, _, _, _, pin, parent) in &all {
@@ -741,9 +742,8 @@ fn trim_library(internal_dir: &Path) {
             *slot = (*slot).max(*ms);
         }
     }
-    let young_pin = |ms: u64, pin: Option<PinReason>| {
-        pin.is_some() && newest_overall.saturating_sub(ms) < PIN_KEEP_MS
-    };
+    let young_pin =
+        |ms: u64, pin: Option<PinReason>| pin.is_some() && now_ms.saturating_sub(ms) < PIN_KEEP_MS;
     // Pinned bytes count toward LIBRARY_BUDGET (H2): young pins are
     // still never dropped by this pass, but they are no longer free.
     let counted: u64 = all.iter().map(|(_, _, n, _, _, _, _)| *n).sum();
@@ -1236,7 +1236,7 @@ mod tests {
         let filler = filler_dir.join("1700000001000-abcd1234.md");
         let file = std::fs::File::create(&filler).unwrap();
         file.set_len(LIBRARY_BUDGET + 1).unwrap();
-        fit_budget(&internal_dir);
+        fit_budget(&internal_dir, base);
         let v = list(&internal_dir, "a", false);
         assert_eq!(v.len(), 1);
         assert_eq!(
@@ -1315,7 +1315,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(pinned_bytes(&internal_dir), 80 << 20);
-        fit_budget(&internal_dir);
+        fit_budget(&internal_dir, base + 4 * hour);
         let kept: Vec<String> = list(&internal_dir, "a", false)
             .iter()
             .map(|v| {
@@ -1351,7 +1351,7 @@ mod tests {
             .unwrap()
             .set_len(60 << 20)
             .unwrap();
-        fit_budget(&internal_dir);
+        fit_budget(&internal_dir, base + 4 * hour);
         assert!(
             read(
                 &internal_dir,
@@ -1368,6 +1368,131 @@ mod tests {
             1,
             "the excess came from a's older pin instead"
         );
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn a_future_stamped_pin_does_not_expire_every_pin() {
+        // M1: `now_ms` is an input. One snapshot stamped 100 days in
+        // the future (a device clock once wrong) must not make every
+        // real pin look older than PIN_KEEP_MS under budget pressure.
+        let internal_dir = lib();
+        let base = 1_700_000_000_000u64;
+        let day = 24 * 60 * 60 * 1000u64;
+        snapshot_presync(
+            &internal_dir,
+            "a",
+            "md",
+            b"ten days old",
+            base - 10 * day,
+            20,
+        )
+        .unwrap();
+        snapshot_presync(
+            &internal_dir,
+            "b",
+            "md",
+            b"from the future",
+            base + 100 * day,
+            20,
+        )
+        .unwrap();
+        // A plain filler pushes the library over budget.
+        snapshot(&internal_dir, "c", "md", "filler", base, 20, true).unwrap();
+        let filler = list(&internal_dir, "c", false);
+        std::fs::File::options()
+            .write(true)
+            .open(history_dir(&internal_dir).join("c").join(&filler[0].name))
+            .unwrap()
+            .set_len(LIBRARY_BUDGET + 1)
+            .unwrap();
+        fit_budget(&internal_dir, base);
+        assert_eq!(
+            list(&internal_dir, "a", false).len(),
+            1,
+            "the ten-day-old pin is young at now and survives"
+        );
+        assert_eq!(
+            read(
+                &internal_dir,
+                "a",
+                &list(&internal_dir, "a", false)[0].name,
+                false
+            )
+            .unwrap(),
+            "ten days old"
+        );
+        assert_eq!(
+            list(&internal_dir, "b", false).len(),
+            1,
+            "the future pin survives"
+        );
+        assert!(
+            list(&internal_dir, "c", false).is_empty(),
+            "the filler took the pressure"
+        );
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn expired_pins_drop_but_the_newest_presync_pin_stays() {
+        // N2/shape of M1: at a `now` past PIN_KEEP_MS, an expired pin
+        // drops in both passes while the newest pre-sync pin stays.
+        let internal_dir = lib();
+        let base = 1_700_000_000_000u64;
+        let day = 24 * 60 * 60 * 1000u64;
+        let hour = 60 * 60 * 1000u64;
+        // trim (per-document): an Overwritten pin rescued at `base`
+        // expires once a later snapshot is taken 40 days on.
+        snapshot_pinned(
+            &internal_dir,
+            "a",
+            "md",
+            b"rescued",
+            base,
+            20,
+            PinReason::Overwritten,
+        )
+        .unwrap();
+        snapshot(&internal_dir, "a", "md", "later", base + 40 * day, 20, true).unwrap();
+        assert_eq!(
+            list(&internal_dir, "a", false)
+                .iter()
+                .filter(|v| read(&internal_dir, "a", &v.name, false).unwrap() == "rescued")
+                .count(),
+            0,
+            "the expired Overwritten pin dropped in trim"
+        );
+        // trim_library: two pre-sync pins (throttle-spaced), both past
+        // the window at `now`; the older drops under budget pressure,
+        // the newest pre-sync pin stays.
+        snapshot_presync(&internal_dir, "b", "md", b"old pin", base, 20).unwrap();
+        snapshot_presync(&internal_dir, "b", "md", b"new pin", base + 2 * hour, 20).unwrap();
+        // The filler is stamped after both pins, so the expired older
+        // pin is the oldest candidate and drops first.
+        snapshot(
+            &internal_dir,
+            "c",
+            "md",
+            "filler",
+            base + 3 * hour,
+            20,
+            true,
+        )
+        .unwrap();
+        let filler = list(&internal_dir, "c", false);
+        std::fs::File::options()
+            .write(true)
+            .open(history_dir(&internal_dir).join("c").join(&filler[0].name))
+            .unwrap()
+            .set_len(LIBRARY_BUDGET + 1)
+            .unwrap();
+        fit_budget(&internal_dir, base + 40 * day);
+        let kept: Vec<String> = list(&internal_dir, "b", false)
+            .iter()
+            .map(|v| read(&internal_dir, "b", &v.name, false).unwrap())
+            .collect();
+        assert_eq!(kept, ["new pin"], "expired older pin dropped, newest stays");
         crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 

@@ -570,7 +570,7 @@ impl Store {
         }
         // The versions kept of the pages rewritten, in either library.
         for q in [self.history_base(), to.history_base()] {
-            crate::versions::fit_budget(&q);
+            crate::versions::fit_budget(&q, crate::time::now_ms());
         }
         if self.file_changes.iter().any(|w| w.strong_count() > 0)
             || to.file_changes.iter().any(|w| w.strong_count() > 0)

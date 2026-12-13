@@ -770,10 +770,10 @@ impl AppHistory {
         }
     }
 
-    /// Bring the library's History back under its budget once, after a
-    /// round took pre-sync snapshots (young ones sit outside the budget).
+    /// Bring the library's History back under its budget (and the
+    /// pinned sub-cap) once, after a round took pre-sync snapshots.
     pub(crate) fn fit_budget(&self) {
-        delu_doc::versions::fit_budget(&self.internal);
+        delu_doc::versions::fit_budget(&self.internal, delu_doc::time::now_ms());
     }
 }
 

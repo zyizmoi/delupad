@@ -6070,7 +6070,7 @@ impl Store {
             force,
         );
         if budget {
-            crate::versions::fit_budget(&base);
+            crate::versions::fit_budget(&base, crate::time::now_ms());
         }
     }
 
