@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad — empty folder and command panel proposal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Companion to mockup.html / mockup-navigation.html: tokens copied from mockup-navigation.html.
+ * Proposal only (14 Dec 2026): empty-folder primary action + a visible way into the command panel.
+ * Spec: docs/spec/specs/empty-states.md. No app code changes until the owner picks. */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --well:oklch(95% 0.010 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
+  --caret:oklch(21% 0.012 70); --focus:oklch(21% 0.012 70); --scrim:oklch(21% 0.012 70 / 0.28);
+  --bezel:oklch(24% 0.012 70); --prose-w:400;
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
+  --caret:oklch(88% 0.16 108); --focus:oklch(88% 0.16 108); --scrim:oklch(8% 0.008 80 / 0.5);
+  --bezel:oklch(30% 0.010 80); --prose-w:370;
+}
+*{box-sizing:border-box}
+body{margin:0;background:oklch(93.2% 0.012 85);color:oklch(21% 0.012 70);font-family:"Bricolage Grotesque","Avenir Next",sans-serif;font-size:14px;line-height:1.5;padding:40px 24px 80px}
+.board{max-width:1320px;margin:0 auto}
+h1{font-size:28px;font-weight:750;letter-spacing:-0.025em;margin:0 0 6px}
+h2{font-size:21px;font-weight:750;letter-spacing:-0.02em;margin:56px 0 4px}
+h3{font-size:16px;font-weight:750;margin:28px 0 4px}
+p{max-width:820px}
+.sub{color:#5a554d;max-width:820px}
+.lede{font-size:16px;color:#443f39;max-width:820px}
+small,.note{color:#66615a;font-size:12.5px}
+ol.refs,ul.refs{max-width:860px;padding-left:20px}
+ol.refs li{margin:4px 0}
+table{border-collapse:collapse;background:#fdfcf8;max-width:980px;margin:12px 0}
+th,td{border:1px solid #dedad2;padding:7px 10px;text-align:left;vertical-align:top;font-size:13px}
+th{background:#f1eee7;font-weight:650}
+code{font-family:"Geist Mono",monospace;font-size:12px}
+.rec{background:#f9f6f1;border:1px solid #c2bdb4;border-radius:10px;padding:12px 16px;max-width:980px;margin:16px 0}
+.rec b:first-child{font-size:15px}
+.frames{display:flex;flex-wrap:wrap;gap:28px;margin-top:16px;align-items:flex-start}
+figure{margin:0}
+figcaption{font-size:12.5px;font-weight:650;margin-bottom:8px}
+figcaption span{font-weight:400;color:#66615a}
+.cap{font-size:12.5px;color:#5a554d;max-width:640px;margin-top:8px}
+.audit{border-radius:10px;border:1px solid #c2bdb4;max-width:640px}
+/* app chrome */
+.app{background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;display:flex;font-size:13px;box-shadow:0 16px 40px -16px oklch(21% 0.02 70 / 0.25)}
+.side{width:248px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:10px 8px;display:flex;flex-direction:column;gap:1px}
+.side .lib{display:flex;align-items:center;gap:8px;font-weight:750;font-size:14px;padding:4px 8px 10px}
+.mark{width:22px;height:22px;border-radius:6px;background:var(--hl);color:var(--hl-ink);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none}
+.field{display:flex;align-items:center;gap:7px;border:1px solid var(--rule-3);border-radius:6px;background:var(--paper);color:var(--ink-3);padding:6px 8px;margin-bottom:10px}
+.field .grow{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:6px;color:var(--ink-2);white-space:nowrap}
+.row.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.row .n{margin-left:auto;color:var(--ink-3);font-size:11.5px}
+.seclab{font-size:12px;font-weight:600;color:var(--ink-3);padding:12px 8px 4px}
+.foot{margin-top:auto;padding:8px;color:var(--ink-3);font-family:"Geist Mono",monospace;font-size:11px}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.tb{height:44px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px 0 12px;border-bottom:1px solid var(--rule)}
+.tb .crumb{display:flex;align-items:center;gap:6px;color:var(--ink-3);font-weight:600;white-space:nowrap;overflow:hidden}
+.tb .crumb b{color:var(--ink);font-weight:600}
+.tb .sp{flex:1}
+.ibtn{width:32px;height:32px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--ink-2)}
+.ibtn.primary{color:var(--ink)}
+svg.ic{width:18px;height:18px;flex:none}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);font:600 12.5px "Bricolage Grotesque",sans-serif;white-space:nowrap}
+.btn--primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.btn--primary .kbd{background:transparent;border-color:var(--ink-4);color:var(--paper)}
+.btn--ghost{background:transparent;border-color:transparent;color:var(--ink-2);font-weight:500}
+.btn--ghost:hover{background:var(--paper-3)}
+.btn-lg{height:36px;padding:0 16px;font-size:13.5px;border-radius:8px}
+.kbd{font-family:"Geist Mono",monospace;font-size:10.5px;border:1px solid var(--rule-2);border-radius:4px;padding:1px 5px;color:var(--ink-3);background:var(--paper)}
+/* empty block (DESIGN §7 anatomy) */
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 24px 72px;text-align:center}
+.tile{width:44px;height:44px;border-radius:10px;background:var(--paper-3);display:flex;align-items:center;justify-content:center;color:var(--ink-2);margin-bottom:16px}
+.tile svg{width:22px;height:22px}
+.empty h4{font-size:19px;font-weight:700;letter-spacing:-0.02em;margin:0 0 4px}
+.empty p.body{font-size:14px;line-height:1.5;color:var(--ink-2);margin:0 0 18px;max-width:360px}
+.empty .acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.empty .second{margin-top:10px;display:flex;gap:4px}
+/* ghost page (option B) */
+.ghostpage{width:300px;border:1.5px dashed var(--rule-3);border-radius:10px;background:var(--raised);padding:22px;text-align:left;color:var(--ink-3)}
+.ghostpage .t{font-family:"Newsreader",Georgia,serif;font-size:24px;font-weight:600;color:var(--ink-4);letter-spacing:-0.02em}
+.ghostpage .lines{margin-top:14px}
+.ghostpage .ln{height:10px;border-radius:5px;background:var(--paper-3);margin:8px 0}
+.ghostpage .ln.s{width:55%}
+/* trigger field (command panel entry) */
+.trigger{display:flex;align-items:center;gap:7px;height:30px;padding:0 6px 0 9px;border:1px solid var(--rule-2);border-radius:6px;background:var(--raised);color:var(--ink-3);min-width:216px}
+.trigger .grow{flex:1;text-align:left;white-space:nowrap}
+/* cards (non-empty) */
+.cards{flex:1;padding:16px 20px;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;align-content:start}
+.card{border:1px solid var(--rule);border-radius:10px;background:var(--raised);padding:12px;min-height:104px}
+.card .ct{font-weight:650;font-size:13px;line-height:1.35;margin-bottom:7px}
+.card .cl{height:8px;border-radius:4px;background:var(--paper-3);margin:6px 0}
+.card .cl.s{width:60%}
+/* phone */
+.phone{width:390px;background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:34px;overflow:hidden;display:flex;flex-direction:column;font-size:14px;box-shadow:0 16px 40px -16px oklch(21% 0.02 70 / 0.25)}
+.ptb{height:48px;flex:none;display:flex;align-items:center;gap:2px;padding:0 6px;border-bottom:1px solid var(--rule)}
+.ptb .ttl{font-weight:750;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 4px}
+.pibtn{width:44px;height:44px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;color:var(--ink-2)}
+.pempty{height:560px}
+.dock{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px 14px;border-top:1px solid var(--rule);background:var(--paper)}
+.dock .searchpill{display:inline-flex;align-items:center;gap:6px;height:48px;padding:0 14px;border-radius:999px;border:1px solid var(--rule-2);background:var(--raised);font-weight:600}
+.dock .notes{flex:1;height:48px;border-radius:999px;background:var(--paper-3);display:flex;align-items:center;padding:0 14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dock .check{height:48px;padding:0 16px;border-radius:999px;background:var(--hl);border:1px solid var(--hl-edge);color:var(--hl-ink);display:flex;align-items:center;font-weight:650}
+.pnew{height:48px;padding:0 18px;border-radius:999px;background:var(--ink);color:var(--paper);display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:14.5px}
+.fab{position:absolute;width:56px;height:56px;border-radius:16px;background:var(--ink);color:var(--paper);display:flex;align-items:center;justify-content:center;box-shadow:0 16px 40px -16px oklch(21% 0.02 70 / 0.4)}
+.fab svg{width:24px;height:24px}
+.rel{position:relative}
+.focusring{outline:2px solid var(--focus);outline-offset:2px}
+@media (max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}.side{display:none}}
+</style>
+</head>
+<body>
+<div class="board">
+<h1>Empty folder, and finding the command panel</h1>
+<p class="lede">Proposal, 14 Dec 2026. No app code changes until the owner picks. Spec: <code>docs/spec/specs/empty-states.md</code>. Audit captures: <code>design/empty-folder-audit/</code> (web build, fresh origin, 1280 and 390, light and dark).</p>
+
+<h2>Research first (cited, read 14 Dec 2026)</h2>
+<p><b>Empty states.</b> NN/g (Kaplan, 19 Sep 2021): empty states divide three ways — communicate system status, give learning cues in context, and “provide direct pathways for getting started with key tasks”; do not leave a container blank, and put a direct action (their example is a <i>Create</i> button) inside the empty state. <a href="https://www.nngroup.com/articles/empty-state-interface-design">nngroup.com/articles/empty-state-interface-design</a></p>
+<p><b>Prominence in toolbars.</b> Apple HIG, Toolbars: “Use the <code>.prominent</code> style for key actions such as Done or Submit… Only specify one primary action, and put it on the trailing side of the toolbar.” Apple has no FAB; the prominent toolbar button is its equivalent. <a href="https://developer.apple.com/design/human-interface-guidelines/toolbars">developer.apple.com/…/toolbars</a></p>
+<p><b>FAB.</b> Material 3: “Use a FAB for the most important action on a screen; it appears in front of all other content” — one per screen, for the single primary action (e.g. Create, Reply). <a href="https://m3.material.io/components/floating-action-button/guidelines">m3.material.io/…/floating-action-button/guidelines</a> Practitioner critique (Kroes): FABs sit late in tab order and make keyboard access hard. <a href="https://www.erikkroes.nl/blog/floating-action-buttons-are-bad-and-what-to-do-instead-1">erikkroes.nl</a></p>
+<p><b>Shortcuts need a visible twin.</b> NN/g, UI Copy (Kaley, 3 Mar 2019): shortcuts speed frequent tasks, but “UI copy and familiar conventions are needed to make users aware of these time savers”; show the shortcut beside the command in tooltips/menus, keep command names short verb phrases (“New note”, not “New”). <a href="https://www.nngroup.com/articles/ui-copy/">nngroup.com/articles/ui-copy</a> Setproduct palette teardown (25 Sep 2026): “The visible trigger sits in the header as a clickable button styled to look like a search field, with the shortcut printed on the right… Printing the binding on it is the cheapest adoption tool you have.” <a href="https://www.setproduct.com/blog/command-palette-ui-design-guide">setproduct.com/blog/command-palette-ui-design-guide</a></p>
+<p><b>Search placement.</b> Apple HIG, Search fields: on macOS/iPadOS put the field at the trailing side of the toolbar or at the top of the sidebar (“Apps such as Settings… filter the sidebar”); placeholder text should say what can be searched. <a href="https://developer.apple.com/design/human-interface-guidelines/search-fields">developer.apple.com/…/search-fields</a></p>
+<p><b>Shipped apps.</b> Notion: “Click Search at the top of your sidebar” (also ⌘P/⌘K). <a href="https://www.notion.com/help/search">notion.com/help/search</a> Obsidian: Quick switcher via ⌘O, menu File → Open Quickly, and on mobile “tap the plus icon at bottom center” when not editing. <a href="https://obsidian.md/help/plugins/quick-switcher">obsidian.md/help/Plugins/Quick+switcher</a> Linear: command menu is Cmd+K-first (“Press Cmd+K… then type the page or action”). <a href="https://linear.app/enablement/guide/navigating-linear">linear.app/enablement/guide/navigating-linear</a> VS Code: Command Palette ⇧⌘P, “the most important key combination to know”. <a href="https://code.visualstudio.com/docs/getstarted/userinterface">code.visualstudio.com/…/userinterface</a></p>
+<p><b>Where sources disagree.</b> Material endorses a FAB for the one primary action; Apple instead makes that action a prominent toolbar button and has no floating button. Both agree on one primary action per screen — which is why this proposal never draws a palette FAB and an empty-state “New note” as rivals: the empty block owns “new”, the header owns “find/do”.</p>
+
+<h2>Today (audit, web build)</h2>
+<table>
+<tr><th>Surface</th><th>What the user sees</th><th>Problem</th></tr>
+<tr><td>Empty folder, 1280 light/dark</td><td>120 px blue illustration (inbox tray, off-token blue), caption “This folder is empty” (13 px). Only action: unlabeled “+” in the header (32 px, tooltip “New ⌘N” on hover) opening a menu (Markdown / Folder / Import).</td><td>The empty pane itself offers nothing; the one action is a small icon far from the centre, with no label until hover. No keyboard hint on screen.</td></tr>
+<tr><td>Empty folder, 390</td><td>Same illustration + caption. Five unlabeled icons in the top bar; the folder title is already clipped (“Umbrella…”). No button in the body, no bottom action.</td><td>On a phone the “+” is one of five identical icons. Touch has no hover tooltip, so “New” is unnamed.</td></tr>
+<tr><td>Empty library</td><td>No empty library bundle ships in the web build (<code>?lib=</code> probe: 404). In code an empty default view reuses the same illustration+caption; first launch is gated by Getting started.</td><td>Same missing-action problem, on the very first screen a new user could meet.</td></tr>
+<tr><td>Empty search (palette)</td><td>“Nothing matches. Try fewer letters.” plus prefix chips and footer hints.</td><td>Good pattern to copy: state + next step. The folder empty state has the state but no next step.</td></tr>
+<tr><td>Finding the palette, desktop</td><td>Sidebar top: labelled field “Search or jump to… ⌘K” (opens the palette). Note top bar: no entry. Folder top bar: search icon only (tooltip “Search notes ⌘K”). Sidebar hidden (focus mode, closed sidebar): only ⌘K remains.</td><td>Exists but easy to miss: it says “search”, not “do anything”; it vanishes with the sidebar; nothing in Getting started mentions ⌘K.</td></tr>
+<tr><td>Finding the palette, phone</td><td>Library screen: labelled search field at the top. Note dock: icon-only search circle, no label.</td><td>Icon-only on touch = the same unnamed-icon problem as the folder “+”.</td></tr>
+<tr><td>Quick pages (Today/Inbox/Pinned) empty</td><td>One line, 14 px, ink-3: “Nothing here yet”.</td><td>Fine as a small empty (DESIGN §7), but no action where one exists (Inbox → New note).</td></tr>
+</table>
+<div class="frames">
+<figure><figcaption>Today, 1280 light <span>— audit capture 01</span></figcaption><img class="audit" src="empty-folder-audit/01-empty-folder-1280-light.png" alt="Empty folder today at 1280 light: illustration and caption, no button in the pane"><p class="cap">The illustration carries no action. The “+” at top right is 32 px and unlabeled.</p></figure>
+<figure><figcaption>Today, 390 light <span>— audit capture 03</span></figcaption><img class="audit" style="max-width:300px" src="empty-folder-audit/03-empty-folder-390-light.png" alt="Empty folder today on a phone: five unlabeled icons, title clipped, no button in the body"><p class="cap">Five identical icons; title clipped. Nothing in the body can be tapped to create.</p></figure>
+</div>
+
+<h2>Empty folder — three options</h2>
+<p>All options keep the header “+” menu (Markdown / Folder / Import) for non-empty folders, so the change reads as one system. Copy is plain English, sentence case, no full stop on buttons (DESIGN §2).</p>
+
+<h3>Option A — centred block with one primary button (recommended)</h3>
+<p>The DESIGN §7 empty-state anatomy, finally used as drawn: 44 px paper-3 tile, heading, one line, one default button. Primary creates a note <i>here</i> directly — no menu. “New folder” and “Import…” sit under it as ghost actions.</p>
+<div class="frames">
+<figure data-theme="light"><figcaption>A1 · Desktop 1280, light</figcaption>
+<div class="app" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> Essays <span>›</span> <b>Untitled folder</b></div><div class="sp"></div>@@HDRICONS@@</div>
+<div class="empty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Add a note, a folder, or import something.</p>
+<div class="acts"><button class="btn btn--primary btn-lg focusring">@@PLUS@@ New note <span class="kbd">⌘N</span></button></div>
+<div class="second"><button class="btn btn--ghost">New folder</button><button class="btn btn--ghost">Import…</button></div></div>
+</div></div><p class="cap">Primary button focused on open (ring shown). ⌘N does the same. Header “+” unchanged.</p></figure>
+
+<figure data-theme="dark"><figcaption>A2 · Desktop 1280, dark</figcaption>
+<div class="app" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> Essays <span>›</span> <b>Untitled folder</b></div><div class="sp"></div>@@HDRICONS@@</div>
+<div class="empty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Add a note, a folder, or import something.</p>
+<div class="acts"><button class="btn btn--primary btn-lg focusring">@@PLUS@@ New note <span class="kbd">⌘N</span></button></div>
+<div class="second"><button class="btn btn--ghost">New folder</button><button class="btn btn--ghost">Import…</button></div></div>
+</div></div><p class="cap">Ink button inverts (paper fill, ink text) — no new colour, no pear. Pear stays for Check me and highlights only.</p></figure>
+
+<figure data-theme="light"><figcaption>A3 · Phone 390, light</figcaption>
+<div class="phone"><div class="ptb"><span class="pibtn">@@SIDEBARIC@@</span><span class="ttl">Untitled folder</span><div style="flex:1"></div><span class="pibtn">@@PLUS@@</span><span class="pibtn">@@GRID@@</span><span class="pibtn">@@SEARCH@@</span><span class="pibtn">@@DOTS@@</span><span class="pibtn">@@X@@</span></div>
+<div class="empty pempty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Add a note, a folder, or import something.</p>
+<div class="acts"><button class="pnew">@@PLUS@@ New note</button></div>
+<div class="second"><button class="btn btn--ghost" style="height:44px">New folder</button><button class="btn btn--ghost" style="height:44px">Import…</button></div></div></div>
+<p class="cap">48 px primary target, no shortcut hint (no keyboard). Header keeps the same five icons as today.</p></figure>
+
+<figure data-theme="dark"><figcaption>A4 · Phone 390, dark</figcaption>
+<div class="phone"><div class="ptb"><span class="pibtn">@@SIDEBARIC@@</span><span class="ttl">Untitled folder</span><div style="flex:1"></div><span class="pibtn">@@PLUS@@</span><span class="pibtn">@@GRID@@</span><span class="pibtn">@@SEARCH@@</span><span class="pibtn">@@DOTS@@</span><span class="pibtn">@@X@@</span></div>
+<div class="empty pempty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Add a note, a folder, or import something.</p>
+<div class="acts"><button class="pnew">@@PLUS@@ New note</button></div>
+<div class="second"><button class="btn btn--ghost" style="height:44px">New folder</button><button class="btn btn--ghost" style="height:44px">Import…</button></div></div></div>
+<p class="cap">Same geometry in dark. Nothing animates at rest (DESIGN §9).</p></figure>
+
+<figure data-theme="light"><figcaption>A5 · Non-empty folder — unchanged</figcaption>
+<div class="app" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> <b>Essays</b></div><div class="sp"></div>@@HDRICONS@@</div>
+<div class="cards">@@CARDS@@</div>
+</div></div><p class="cap">With notes present, nothing changes: no centred block, header “+” still opens the create menu.</p></figure>
+</div>
+
+<h3>Option B — ghost first page you click into</h3>
+<div class="frames">
+<figure data-theme="light"><figcaption>B1 · Desktop, light</figcaption>
+<div class="app" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> Essays <span>›</span> <b>Untitled folder</b></div><div class="sp"></div>@@HDRICONS@@</div>
+<div class="empty"><div class="ghostpage" role="button" aria-label="New note, start writing"><div class="t">Start writing</div><div class="lines"><div class="ln"></div><div class="ln"></div><div class="ln s"></div></div></div>
+<p class="body" style="margin-top:16px">This folder is empty. Tap the page to start a note.</p></div>
+</div></div><p class="cap">Click / Enter creates the note with the caret ready. Lowest friction — but it looks editable before it is (DESIGN §7: no sample content), and screen readers need a button role on a fake page.</p></figure>
+<figure data-theme="light"><figcaption>B2 · Phone, light</figcaption>
+<div class="phone"><div class="ptb"><span class="pibtn">@@SIDEBARIC@@</span><span class="ttl">Untitled folder</span><div style="flex:1"></div><span class="pibtn">@@PLUS@@</span><span class="pibtn">@@GRID@@</span><span class="pibtn">@@SEARCH@@</span><span class="pibtn">@@DOTS@@</span><span class="pibtn">@@X@@</span></div>
+<div class="empty pempty"><div class="ghostpage" role="button" aria-label="New note, start writing" style="width:280px"><div class="t">Start writing</div><div class="lines"><div class="ln"></div><div class="ln s"></div></div></div>
+<p class="body" style="margin-top:16px">This folder is empty. Tap the page to start a note.</p></div></div></div>
+</div>
+
+<h3>Option C — bigger header button only</h3>
+<div class="frames">
+<figure data-theme="light"><figcaption>C1 · Desktop, light</figcaption>
+<div class="app" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> Essays <span>›</span> <b>Untitled folder</b></div><div class="sp"></div><button class="btn btn--primary">@@PLUS@@ New note</button><span class="ibtn">@@GRID@@</span><span class="ibtn">@@SEARCH@@</span><span class="ibtn">@@DOTS@@</span><span class="ibtn">@@X@@</span></div>
+<div class="empty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Use <b>New note</b> above, or press ⌘N.</p></div>
+</div></div><p class="cap">Labelled header button, no centred action. The eye must travel to the corner — and on a phone the bar is already truncating the title (audit 03).</p></figure>
+<figure data-theme="light"><figcaption>C2 · Phone, light — crowded</figcaption>
+<div class="phone"><div class="ptb"><span class="pibtn">@@SIDEBARIC@@</span><span class="ttl">Untitled…</span><span class="pnew" style="height:44px;padding:0 12px">@@PLUS@@ New</span><span class="pibtn">@@SEARCH@@</span><span class="pibtn">@@DOTS@@</span></div>
+<div class="empty pempty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Tap <b>New</b> above to start.</p></div></div>
+<p class="cap">The labelled button pushes the title to “Untitled…” and forces grid/close out. This is why C is not recommended.</p></figure>
+</div>
+
+<h2>Command panel — finding it without ⌘K</h2>
+<p>Today the sidebar field “Search or jump to… ⌘K” is the only labelled entry, and it disappears with the sidebar. Options compared first, then drawn.</p>
+<table>
+<tr><th>Option</th><th>Evidence</th><th>Cost / conflict</th></tr>
+<tr><td><b>Visible search-field trigger in the top bar</b> (“Search or do anything… ⌘K”) + rename the sidebar field to match + labelled Search pill in the phone dock</td><td>Setproduct: header trigger styled as a search field with the shortcut printed is “the cheapest adoption tool”. Apple HIG: search at trailing toolbar / top of sidebar. Notion: sidebar Search entry. VS Code title-bar search box.</td><td>Needs a width rule (hide/shrink before the title truncates). No floating layer; reuses existing field/button tokens.</td></tr>
+<tr><td>Floating action button (palette FAB)</td><td>Material 3: FAB = the one most important action on screen, in front of all content.</td><td>Conflicts twice: with the empty-folder “New note” (two primaries) and with the editor (floats over text, margin cards, phone dock/keyboard). Desktop note apps do not ship FABs; Apple’s equivalent is a prominent toolbar button. Icon-only FAB repeats today’s unnamed-icon problem.</td></tr>
+<tr><td>Sidebar button only (status quo, renamed)</td><td>Notion sidebar Search works — while the sidebar is shown.</td><td>Focus mode / closed sidebar / phone note view keep zero labelled entry. Rejected as the <i>only</i> entry; kept as one of two.</td></tr>
+<tr><td>One-time hint (Getting started)</td><td>NN/g: in-context cues beat forced tutorials; a first-run mention is a “pull revelation”, not a permanent control.</td><td>Decays the moment the user skips or forgets. Useful complement (one line on screen 2), never the entry point itself.</td></tr>
+</table>
+
+<h3>Recommended: visible trigger (drawn)</h3>
+<div class="frames">
+<figure data-theme="light"><figcaption>P1 · Folder page header, desktop light</figcaption>
+<div class="app" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> Essays <span>›</span> <b>Untitled folder</b></div><div class="sp"></div>
+<button class="trigger">@@SEARCH@@<span class="grow">Search or do anything…</span><span class="kbd">⌘K</span></button><span class="ibtn primary">@@PLUS@@</span><span class="ibtn">@@GRID@@</span><span class="ibtn">@@DOTS@@</span><span class="ibtn">@@X@@</span></div>
+<div class="empty"><div class="tile">@@FOLDER@@</div><h4>This folder is empty</h4><p class="body">Add a note, a folder, or import something.</p>
+<div class="acts"><button class="btn btn--primary btn-lg">@@PLUS@@ New note <span class="kbd">⌘N</span></button></div>
+<div class="second"><button class="btn btn--ghost">New folder</button><button class="btn btn--ghost">Import…</button></div></div>
+</div></div><p class="cap">The trigger replaces the bare search icon on folder pages. It is never a real input: click opens the same palette ⌘K opens. Below ~1000 px it shrinks to an icon button with the same tooltip (width rule in the spec).</p></figure>
+
+<figure data-theme="dark"><figcaption>P2 · Note page, sidebar hidden, dark</figcaption>
+<div class="app" style="width:880px"><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb"><b>Essays</b> <span>›</span> A street is a room…</div><div class="sp"></div>
+<button class="trigger">@@SEARCH@@<span class="grow">Search or do anything…</span><span class="kbd">⌘K</span></button><span class="btn btn--ghost">Check me</span><span class="ibtn">@@DOTS@@</span></div>
+<div style="padding:28px 40px;max-width:620px"><div style="font-size:28px;font-weight:750;letter-spacing:-0.03em;margin-bottom:10px">A street is a room without a ceiling</div>
+<p style="font-family:Newsreader,Georgia,serif;font-size:19px;line-height:1.55;color:var(--ink-2)">I have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.</p></div>
+</div></div><p class="cap">The case that fails today: sidebar closed, no ⌘K knowledge. The trigger keeps the palette findable in every desktop layout. (Reader status text abbreviated here for space.)</p></figure>
+
+<figure data-theme="light"><figcaption>P3 · Phone note dock, light</figcaption>
+<div class="phone"><div class="ptb"><span class="pibtn">@@SIDEBARIC@@</span><span class="ttl">Parking reform</span><div style="flex:1"></div><span class="pibtn">@@LINK@@</span><span class="pibtn">@@DOTS@@</span></div>
+<div style="flex:1;padding:20px"><div style="font-size:24px;font-weight:750;letter-spacing:-0.02em;margin-bottom:8px">Parking reform</div>
+<p style="font-family:Newsreader,Georgia,serif;font-size:17.5px;line-height:1.52;color:var(--ink-2)">The permit lottery decides who gets to park outside their own door.</p></div>
+<div class="dock"><button class="searchpill">@@SEARCH@@ Search</button><div class="notes">5 notes</div><div class="check">Check me</div></div></div>
+<p class="cap">Dock search circle becomes a labelled “Search” pill (48 px). The notes pill truncates first; Check me (pear) unchanged.</p></figure>
+</div>
+
+<h3>Not recommended: palette FAB (drawn so the cost is visible)</h3>
+<div class="frames">
+<figure data-theme="light"><figcaption>F1 · Desktop — FAB over the margin</figcaption>
+<div class="app rel" style="width:880px"><div class="side">@@SIDEBAR@@</div><div class="main">
+<div class="tb"><span class="ibtn">@@BACK@@</span><span class="ibtn">@@FWD@@</span><div class="crumb">Umbrella Notes <span>›</span> <b>Essays</b></div><div class="sp"></div>@@HDRICONS@@</div>
+<div class="cards">@@CARDS@@</div></div>
+<div class="fab" style="right:16px;bottom:16px" aria-label="Search or do anything">@@SEARCH@@</div></div>
+<p class="cap">Floats over cards/margin at rest, breaks “shadows only on transient layers”, and on an empty folder it would sit opposite a second primary (“New note”) — exactly the two-primaries conflict Material warns against (one FAB = the one action).</p></figure>
+<figure data-theme="light"><figcaption>F2 · Phone — FAB meets the dock</figcaption>
+<div class="phone rel"><div class="ptb"><span class="pibtn">@@SIDEBARIC@@</span><span class="ttl">Untitled folder</span><div style="flex:1"></div><span class="pibtn">@@PLUS@@</span><span class="pibtn">@@DOTS@@</span></div>
+<div class="empty pempty"><h4>This folder is empty</h4><p class="body">Add a note, a folder, or import something.</p></div>
+<div class="dock"><span class="pibtn" style="border:1px solid var(--rule-2);border-radius:999px;background:var(--raised)">@@SEARCH@@</span><div class="notes">Notes</div><div class="check">Check me</div></div>
+<div class="fab" style="right:16px;bottom:92px">@@SEARCH@@</div></div>
+<p class="cap">On a phone it collides with the dock today and the keyboard tomorrow; it must hide while typing, which removes it exactly when ⌘K users need it. Rejected.</p></figure>
+</div>
+
+<h2>Recommendation</h2>
+<div class="rec"><b>Empty folder: Option A.</b> Centred DESIGN §7 block — tile, heading “This folder is empty”, line “Add a note, a folder, or import something.”, primary ink button “New note ⌘N” (direct create, no menu), ghost “New folder” and “Import…” beneath. Header “+” unchanged. Same block (minus shortcut hint, 48 px targets) on phones. Follows NN/g (direct pathway in the empty state) and Apple (one prominent primary) without inventing a component.</div>
+<div class="rec"><b>Command panel: visible trigger, no FAB.</b> Rename the sidebar field to “Search or do anything… ⌘K”; put the same trigger in folder/note top bars when width allows (icon+tooltip when narrow); label the phone dock search (“Search” pill). Getting started screen 2 may add one line — “⌘K finds notes and commands” — as a complement only. Follows Apple search placement + Setproduct/NN/g on printing the shortcut beside the command; rejects the FAB where Material’s own one-primary rule and the editor’s text column both say no.</div>
+<p><b>Cost (CONSTITUTION).</b> No new dependency, asset, or always-on work. The centred block replaces a 120 px SVG illustration with text layout the app already does; the trigger is an existing button style. Idle CPU stays 0%: nothing animates at rest, no timers. Web wasm delta: zero (no new crates; the illustration asset can be dropped from this surface, not added).</p>
+<p class="note">Scope guard: empty library and quick-page empties reuse the same block/component (spec §5). Trash keeps its own illustration empty state — deleting is not creating, and DESIGN §7’s “no illustration” applies to task empties; the spec records the decision rather than silently unifying them.</p>
+</div>
+<script>
+/* Placeholder substitution for shared chrome/icons (static board, no behaviour). */
+const I = {
+BACK:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>',
+FWD:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>',
+PLUS:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+SEARCH:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
+GRID:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+DOTS:'<svg class="ic" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+X:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+FOLDER:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
+SIDEBARIC:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></svg>',
+LINK:'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>'
+};
+const SIDEBAR = '<div class="lib"><span class="mark">U</span> Umbrella Notes</div>'
++ '<button class="field">@@SEARCH@@<span class="grow">Search or do anything…</span><span class="kbd">⌘K</span></button>'
++ '<div class="row">Today</div><div class="row">Inbox<span class="n">16</span></div><div class="row">Pinned</div><div class="row">Graph</div>'
++ '<div class="seclab">Notes</div><div class="row on">Essays<span class="n">14</span></div><div class="row">Ideas<span class="n">59</span></div>'
++ '<div class="row">Reading notes<span class="n">16</span></div><div class="row">Projects<span class="n">20</span></div><div class="row">Daily<span class="n">24</span></div>'
++ '<div class="foot">Umbrella Notes · 152 files</div>';
+const HDRICONS = '<span class="ibtn primary">@@PLUS@@</span><span class="ibtn">@@GRID@@</span><span class="ibtn">@@SEARCH@@</span><span class="ibtn">@@DOTS@@</span><span class="ibtn">@@X@@</span>';
+const CARDS = ['A street is a room without a ceiling','Cities should build for the tired','What the walk is for','Slowness is a feature','Talent is a rumour','On keeping a commonplace book','The beginner’s bill','Reading as a form of walking']
+.map(t=>'<div class="card"><div class="ct">'+t+'</div><div class="cl"></div><div class="cl"></div><div class="cl s"></div></div>').join('');
+function sub(s){return s.replace(/@@(\w+)@@/g,(m,k)=>({BACK:I.BACK,FWD:I.FWD,PLUS:I.PLUS,SEARCH:I.SEARCH,GRID:I.GRID,DOTS:I.DOTS,X:I.X,FOLDER:I.FOLDER,SIDEBARIC:I.SIDEBARIC,LINK:I.LINK,SIDEBAR,HDRICONS,CARDS}[k]||m));}
+document.body.innerHTML = sub(sub(document.body.innerHTML));
+</script>
+</body>
+</html>
