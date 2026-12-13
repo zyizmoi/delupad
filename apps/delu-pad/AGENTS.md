@@ -3,6 +3,7 @@
 The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI, visual checks, user data, commits); read it and [CONSTITUTION.md](../../CONSTITUTION.md) first. This file only adds what is specific to the GPUI app in `apps/delu-pad/`, which began as a fork of Quiet.md (docs/architecture/fork-history.md); we own it now and depart from upstream conventions freely.
 
 ## Code
+- Industry best practice: follow the root rule in [AGENTS.md](../../AGENTS.md); for GPUI work, check Zed's patterns first and cite the source or any deliberate departure.
 - The document engine is `crates/delu-doc` (`delu_doc`), independent of GPUI: model, format, editing engine, library, import and Markdown export. Its modules reference only each other. UI code belongs here. See docs/architecture/ARCHITECTURE.md.
 - Change document structure through `editor::Core`: `checkpoint`, the Core method, then `Editor::changed()`. Add each new structural operation to the random choices in `step` in `fuzz_tests.rs`. Only blocks for which `BlockKind::nests()` is true and containers can have children; code blocks have neither styles nor inline objects.
 - Keep DocxXML output stable: `crates/delu-doc/tests/fixtures/all-blocks.xml` must round-trip byte for byte.
