@@ -62,8 +62,10 @@ fn a_background_save_overtaken_by_a_newer_one_does_not_write() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The background save wrote first, a newer save followed on the window's thread, and then the background
-/// save lands: its text is not the baseline any more, or the library's own save reads as an outside edit.
+/// The background save wrote first: it lands (`adopt_saved`, as `flush` settles it)
+/// before the window's own newer save, and the late landing never brings back an
+/// older baseline. Without the landing the newer save refuses against the disk
+/// the background save wrote (H1: it reads as a change outside this editor).
 #[test]
 fn a_save_that_lands_late_keeps_the_newer_baseline() {
     let (dir, mut s, id, doc) = open_note("late");
@@ -72,8 +74,8 @@ fn a_save_that_lands_late_keeps_the_newer_baseline() {
     let mut job = s.save_writer(&id);
     let n = s.writes();
     job.save_editor_naming_later(&id, &older).expect("the job");
-    s.save_editor(&id, &newer).expect("the newer save");
     s.adopt_saved(n, &id, job);
+    s.save_editor(&id, &newer).expect("the newer save");
     assert!(on_disk(&dir).contains("AAA12"));
     assert!(
         matches!(s.refresh_external(&id), Ok(None)),

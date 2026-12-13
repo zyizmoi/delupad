@@ -194,6 +194,18 @@ impl Workspace {
                 here && self.unsaved
             }
             Err(e) => {
+                // H1: the file changed outside while this note was open. Merge
+                // the editor's current text with the disk text and adopt it;
+                // only a failed merge keeps the save-failed status.
+                let here = self.current.as_deref() == Some(job.id.as_str());
+                if here
+                    && e.downcast_ref::<crate::store::ChangedOnDisk>().is_some()
+                    && self.merge_refused_save(&job.id, cx)
+                {
+                    self.dirty_since = None;
+                    cx.notify();
+                    return here && self.unsaved;
+                }
                 self.status = SaveStatus::Failed(crate::localized_format!(
                     "保存失败：{}",
                     "Could not save: {}",

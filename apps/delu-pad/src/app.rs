@@ -3771,12 +3771,16 @@ impl Workspace {
         };
         install(self, cx);
         for peer in Self::other_workspaces(cx) {
-            if peer
-                .read(cx)
-                .current
-                .as_deref()
-                .is_some_and(|c| self.store.same_file(c, id))
-            {
+            // A peer still typing on this file keeps its text: its next save
+            // refuses against the new baseline and merges then (H1).
+            let show = {
+                let w = peer.read(cx);
+                !w.unsaved
+                    && w.current
+                        .as_deref()
+                        .is_some_and(|c| self.store.same_file(c, id))
+            };
+            if show {
                 peer.update(cx, install);
             }
         }
@@ -3888,6 +3892,84 @@ impl Workspace {
         self.sort();
     }
 
+    /// H1: a save refused because the file changed outside Delu Pad while the
+    /// note was open. Merge the editor's text with the disk text (the sync
+    /// merge: a clash pair on overlap), both sides in History first, adopt
+    /// the result here (peers still typing merge on their own next save),
+    /// and say so with an Undo back to the editor's text. False when there
+    /// is nothing to merge with or the merge cannot land: the caller keeps
+    /// the ordinary save-failed path.
+    pub(crate) fn merge_refused_save(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if self.preview.is_some() || self.current.as_deref() != Some(id) {
+            return false;
+        }
+        let Some(ed) = self.editor.clone() else {
+            return false;
+        };
+        let doc = ed.read(cx).core.doc.clone();
+        let got = self.store.with(Some(id), |s| {
+            Ok((
+                s.is_markdown(id),
+                s.baseline_text(id),
+                s.disk_text(id).ok(),
+                s.editor_text(id, &doc).ok(),
+            ))
+        });
+        let Ok((true, Some(base), Some(disk), Some(ours))) = got else {
+            return false;
+        };
+        let merged = delu_sync::merge_markdown(&base, &ours, &disk, ("Delu Pad", "outside")).text;
+        let landed = self.store.with(Some(id), |s| {
+            s.keep_unsaved(id, &doc);
+            s.adopt_merged(id, &merged, &disk).map(|_| ())
+        });
+        if landed.is_err() {
+            return false;
+        }
+        let loaded = self.store.with(Some(id), |s| s.load_for_edit(id, false));
+        let Ok(adopted) = loaded else {
+            return false;
+        };
+        self.adopt_external(id, adopted, cx);
+        if merged != disk {
+            let me = cx.entity();
+            let id_owned = id.to_string();
+            let t = crate::design::Toast::new(
+                ToastKind::Success,
+                crate::settings::tr(
+                    "在 Delu Pad 外的更改已合并",
+                    "Merged changes made outside Delu Pad",
+                ),
+            )
+            .action(crate::settings::tr("撤销", "Undo"), move |_window, cx| {
+                me.update(cx, |w, cx| {
+                    w.undo_merge(id_owned.clone(), ours.clone(), merged.clone(), cx)
+                });
+            });
+            self.show_toast_with(t, cx);
+        }
+        true
+    }
+
+    /// The merge toast's Undo: the editor's pre-merge text back on disk (the
+    /// merged text is kept in History by that write), adopted in every window.
+    fn undo_merge(
+        &mut self,
+        id: String,
+        ours: String,
+        expected_merged: String,
+        cx: &mut Context<Self>,
+    ) {
+        let done = self.store.with(Some(&id), |s| {
+            s.adopt_merged(&id, &ours, &expected_merged)?;
+            s.load_for_edit(&id, false)
+        });
+        if let Ok(doc) = done {
+            self.adopt_external(&id, doc, cx);
+        }
+        cx.notify();
+    }
+
     /// Write the open document to disk if it has unsaved changes. False when
     /// that failed: the changes stay pending (a later save retries them) and
     /// the top bar shows the error.
@@ -3967,11 +4049,19 @@ impl Workspace {
                 self.saved_ok(id, Some(ed), meta, name_due, parts, true, cx);
             }
             Err(e) => {
-                self.status = SaveStatus::Failed(crate::localized_format!(
-                    "保存失败：{}",
-                    "Could not save: {}",
-                    crate::settings::diagnostic(&e.to_string())
-                ))
+                // H1: the file changed outside while this note was open. Merge
+                // and adopt; only a failed merge keeps the save-failed path.
+                if e.downcast_ref::<crate::store::ChangedOnDisk>().is_some()
+                    && self.merge_refused_save(&id, cx)
+                {
+                    // Adopted whole: nothing is left unsaved.
+                } else {
+                    self.status = SaveStatus::Failed(crate::localized_format!(
+                        "保存失败：{}",
+                        "Could not save: {}",
+                        crate::settings::diagnostic(&e.to_string())
+                    ))
+                }
             }
         }
         // A failed save tries again SAVE_MAX_DELAY after this attempt, not on every keystroke.
