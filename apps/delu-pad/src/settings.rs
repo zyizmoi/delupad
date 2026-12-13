@@ -244,11 +244,8 @@ fn web_languages() -> Vec<String> {
 #[cfg(target_os = "android")]
 fn android_languages() -> Vec<String> {
     use anyhow::Context as _;
-    use gpui_platform_android::{android_app, with_activity};
-    use jni::{
-        jni_sig, jni_str,
-        objects::{JString, JValue},
-    };
+    use gpui_platform_android::{android_app, java_string_to_rust, with_activity};
+    use jni::{jni_sig, jni_str, objects::JValue};
     let Some(app) = android_app() else {
         return vec![];
     };
@@ -290,13 +287,7 @@ fn android_languages() -> Vec<String> {
                 )?
                 .l()
                 .context("language tag is not an object")?;
-            let tag: JString = env.cast_local(tag_obj).context("tag is not a string")?;
-            out.push(
-                tag.mutf8_chars(env)
-                    .context("language tag decode")?
-                    .to_str()
-                    .into_owned(),
-            );
+            out.push(java_string_to_rust(env, tag_obj).context("language tag decode")?);
         }
         Ok(out)
     });
@@ -310,10 +301,11 @@ fn android_languages() -> Vec<String> {
     reason = "GetUserPreferredUILanguages through the windows crate"
 )]
 fn windows_languages() -> Vec<String> {
-    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_ID};
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
     let mut size: u32 = 0;
     let mut count: u32 = 0;
-    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_ID, &mut count, None, &mut size) }.is_err()
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut size) }
+        .is_err()
         || size == 0
     {
         return vec![];
@@ -321,7 +313,7 @@ fn windows_languages() -> Vec<String> {
     let mut buf = vec![0u16; size as usize];
     if unsafe {
         GetUserPreferredUILanguages(
-            MUI_LANGUAGE_ID,
+            MUI_LANGUAGE_NAME,
             &mut count,
             Some(windows::core::PWSTR(buf.as_mut_ptr())),
             &mut size,
