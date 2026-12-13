@@ -270,6 +270,7 @@ impl Bridge {
                 model: "mock".into(),
                 key: None,
                 chatgpt: false,
+                builtin_key: false,
             },
             None,
             HoldFlag::new(),
@@ -586,6 +587,7 @@ impl Bridge {
     pub(crate) fn set_client(&mut self, built: &Built) {
         self.session
             .set_llm(SharedLlm::clone(&built.client), built.model.clone());
+        self.session.set_builtin_key(built.builtin_key);
     }
 
     /// Nothing is read on its own until its text changes (the provider just changed).

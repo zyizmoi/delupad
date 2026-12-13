@@ -1062,6 +1062,7 @@ fn fake_bridge_http(
         mock: false,
         refusal: None,
         hold: hold.clone(),
+        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");

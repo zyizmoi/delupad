@@ -172,6 +172,14 @@ fn respond(path: &str, headers: &[(String, String)], body: &str) -> Reply {
     if !key_ok && !scenario.contains("nokey") {
         return err(401, "authentication_error", "bad key");
     }
+    // The fallback scenario's first call names the withdrawn free model; its retry does not.
+    if scenario.ends_with("_fallback") && body.contains("muse-ember-1.1-free") {
+        return err(
+            404,
+            "model_not_found",
+            "model muse-ember-1.1-free not found",
+        );
+    }
     let schema = body.contains("json_schema");
     let stream = body.contains("\"stream\":true");
     let text = if schema {
