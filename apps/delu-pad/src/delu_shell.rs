@@ -446,14 +446,14 @@ pub(crate) fn reorder<'a>(
     let only = |e: &Entry| {
         e.meta.folder.is_none()
             && e.meta.rel.rsplit_once('/').is_some_and(|(dir, _)| {
-            wildcard_covers(order, dir)
-                && rank(e) == usize::MAX
-                && !e
-                    .meta
-                    .parent
-                    .as_deref()
-                    .is_some_and(|p| show_all.contains(p))
-        })
+                wildcard_covers(order, dir)
+                    && rank(e) == usize::MAX
+                    && !e
+                        .meta
+                        .parent
+                        .as_deref()
+                        .is_some_and(|p| show_all.contains(p))
+            })
     };
     groups.retain(|g| g.first().is_none_or(|(e, _)| !only(e)));
     groups.sort_by_key(|g| g.first().map_or(usize::MAX, |(e, _)| rank(e)));
@@ -2871,6 +2871,54 @@ mod tests {
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
         assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// QA 39: a subfolder made under a folder whose `Folder/*` line lists only some notes stays
+    /// in the sidebar: the line curates notes ("Show all n" counts them), it does not hide
+    /// structure the user just made.
+    #[test]
+    fn a_new_subfolder_stays_in_the_sidebar_under_a_folder_line() {
+        use delu_doc::store::Store;
+        let dir = std::env::temp_dir().join(format!("delu-shell-subfolder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (rel, text) in [
+            ("Essays/Alpha.md", "alpha\n"),
+            ("Essays/Beta.md", "beta\n"),
+            (".delu/folder-order", "Essays/*\nEssays/Alpha\n"),
+        ] {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        {
+            let mut s = Store::open_at(dir.clone()).unwrap();
+            let essays = s
+                .list()
+                .iter()
+                .find(|e| e.meta.folder.is_some() && e.meta.rel == "Essays")
+                .map(|e| e.id.clone())
+                .unwrap();
+            s.create_folder("Sub", Some(&essays)).unwrap();
+        }
+        // the reload: a new store, the order read again, nothing remembered by id
+        let mut s = Store::open_at(dir.clone()).unwrap();
+        let entries = s.list();
+        let order: Vec<String> = std::fs::read_to_string(dir.join(".delu/folder-order"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let mut rows: Vec<_> = entries
+            .iter()
+            .map(|e| (e, e.meta.rel.matches('/').count() + 1))
+            .collect();
+        rows.sort_by_key(|(e, d)| (*d, e.meta.rel.clone()));
+        let shown = super::reorder(rows, &order, &Default::default(), &Default::default());
+        let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
+        assert!(names.contains(&"Essays/Sub"), "{names:?}");
+        assert!(names.contains(&"Essays/Alpha.md"), "{names:?}");
+        assert!(!names.contains(&"Essays/Beta.md"), "{names:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
