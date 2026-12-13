@@ -7,14 +7,18 @@
 //! drawn here and discarded. State is one small struct per window, read during renders the
 //! app already does; there is no timer, poll or subscription of its own.
 //!
-//! Motion follows design/motion.md, "Getting started": the card arrives on the long token
-//! the first time (`--dur-long`, `--shift-m`, `--ease-out`) over a flat scrim fade, screens
-//! crossfade and slide `--shift-s` along the direction of travel, and leaving is
-//! `--dur-exit` on `--ease-in`. At Motion Off every surface is at its end state and asks
-//! for no frame.
+//! Motion follows design/motion.md, "Getting started" (spec §12): the card arrives on the long token
+//! the first time (`--dur-long`, `--shift-m`, `--ease-out`) over a flat scrim fade, and a step
+//! change is one flight — the outgoing screen leaves under the incoming one (`--dur-exit` out, the
+//! incoming settling in over `--dur-medium` with `--shift-m` of travel along the direction of
+//! travel), the card's height morphs between the two screens' measured heights, and the footer
+//! (dots, Skip, Back, primary) does not move. Leaving is `--dur-exit` on `--ease-in`. At Motion
+//! Off every surface is at its end state and asks for no frame.
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use std::cell::Cell;
+use std::rc::Rc;
 use web_time::Instant;
 
 use crate::app::{View, Workspace};
@@ -134,6 +138,22 @@ pub(crate) struct Flow {
     /// The previous screen, kept painted (inert) for its exit fade; cleared once faded.
     pub prev_step: Option<usize>,
     prev_at: Option<Instant>,
+    /// The screen-to-screen flight in the air (spec §12), while one runs.
+    flight: Option<Flight>,
+    /// Screen 4's settle stamp: set on the Graph screen's first entry in this opening and
+    /// never restamped, so a Back return lands on the settled canvas.
+    pub(crate) graph_at: Option<Instant>,
+    /// The Graph screen was entered in this opening (its settle stamp is set).
+    graph_seen: bool,
+    /// Canvas reporters' last prepaint bounds: the live screen's wrapper, the footer
+    /// wrapper and the card. Read at the next render, the way the phone bar reads its pill.
+    body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    foot_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The card's natural height at the current width, refreshed on unmeasured frames.
+    nat_card_h: Option<f32>,
+    /// What the card adds beyond top padding + body + footer (its borders), at rest.
+    overhead: f32,
     /// True only for the very first showing: the arrival takes `--dur-long`.
     first_run: bool,
     /// The bundled themes were loaded for the appearance screen in this window.
@@ -177,6 +197,11 @@ impl Flow {
         self.folder_will_be = false;
         self.prev_step = None;
         self.prev_at = None;
+        self.flight = None;
+        self.graph_at = None;
+        self.graph_seen = false;
+        self.body_bounds.set(None);
+        self.nat_card_h = None;
         self.dir = 0;
         self.seq = self.seq.wrapping_add(1);
     }
@@ -228,6 +253,7 @@ impl Flow {
         self.open = false;
         self.prev_step = None;
         self.prev_at = None;
+        self.flight = None;
     }
 
     /// How long the current screen has been up, on the motion clock.
@@ -358,6 +384,16 @@ impl Workspace {
         }
     }
 
+    /// Stamps the Graph screen's settle on its first entry in this opening (spec §12.2):
+    /// the discs settle once; a Back return finds the stamp old and paints them settled.
+    fn gs_stamp_graph(&mut self) {
+        let f = &mut self.getting_started;
+        if SCREENS[f.step].id == ScreenId::Graph && !f.graph_seen {
+            f.graph_seen = true;
+            f.graph_at = f.since;
+        }
+    }
+
     /// Opens the flow at `step`, stamping the arrival and resetting the samples. `first_run`
     /// gives the arrival the long token; Delu peeks on screen 1 at Playful (rate-limited
     /// inside `delu_face`, dropped rather than queued).
@@ -365,6 +401,7 @@ impl Workspace {
         self.gs_refresh_folder_line();
         self.getting_started.start(step, first_run);
         self.getting_started.since = Some(crate::design::motion::now());
+        self.gs_stamp_graph();
         if step == 0 && crate::design::motion::playful() {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
@@ -401,6 +438,53 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Stamps a step change (spec §12.3): the arrival clocks and the flight the renderer
+    /// paints. A press mid-flight retargets from the painted values (height, opacities,
+    /// offsets) with the new press's direction; nothing queues. At Motion Off there is
+    /// no flight: the new screen is simply there.
+    fn gs_stepped(&mut self) {
+        let now = crate::design::motion::now();
+        let level = crate::design::motion::level();
+        let f = &mut self.getting_started;
+        f.prev_at = Some(now);
+        f.since = Some(now);
+        // The swap frame has not reported the incoming screen yet: drop the outgoing
+        // screen's stale body measure so the morph's target waits for the real one.
+        f.body_bounds.set(None);
+        if SCREENS[f.step].id == ScreenId::Graph && !f.graph_seen {
+            f.graph_seen = true;
+            f.graph_at = Some(now);
+        }
+        f.flight = match (f.prev_step, f.dir) {
+            (Some(from_step), dir) if dir != 0 && level != crate::design::motion::Level::Off => {
+                let (from_h, out_from) = match f.flight {
+                    Some(old) => {
+                        let painted = frame_of(&old, level);
+                        if painted.moving {
+                            let known = old.from_h.is_some() || old.to_h.is_some();
+                            (
+                                known.then_some(painted.height),
+                                (painted.in_opacity, painted.in_dx),
+                            )
+                        } else {
+                            (f.nat_card_h, (1., 0.))
+                        }
+                    }
+                    None => (f.nat_card_h, (1., 0.)),
+                };
+                Some(Flight {
+                    at: now,
+                    dir,
+                    from_step,
+                    from_h,
+                    to_h: None,
+                    out_from,
+                })
+            }
+            _ => None,
+        };
+    }
+
     /// Next (or, on screen 5, Start writing, which ends the flow and writes seen).
     /// Continuing past screen 1 on a beta first run creates the notes folder there and
     /// then (chosen place or the default), never silently at launch.
@@ -435,8 +519,7 @@ impl Workspace {
             self.getting_started.next()
         };
         if advanced {
-            self.getting_started.prev_at = Some(crate::design::motion::now());
-            self.getting_started.since = Some(crate::design::motion::now());
+            self.gs_stepped();
             if SCREENS[self.getting_started.step].bundled {
                 self.gs_ensure_bundled(cx);
             }
@@ -447,8 +530,7 @@ impl Workspace {
     /// Back one screen.
     pub(crate) fn gs_back(&mut self, cx: &mut Context<Self>) {
         if self.getting_started.back() {
-            self.getting_started.prev_at = Some(crate::design::motion::now());
-            self.getting_started.since = Some(crate::design::motion::now());
+            self.gs_stepped();
             cx.notify();
         }
     }
@@ -1513,11 +1595,12 @@ impl Workspace {
                 let opacity = 1. - crate::design::motion::ease_in(t);
                 Some(
                     crate::design::motion::paint_shift(
+                        fr.out_dx,
                         0.,
-                        0.,
-                        opacity,
+                        fr.out_opacity,
                         self.gs_screen(prev, compact, medium, btn_h, false, window, cx),
                     )
+                    .muted()
                     .into_any_element(),
                 )
             }
@@ -1525,43 +1608,33 @@ impl Workspace {
         };
         let body_inner = div()
             .relative()
-            .child(live_screen)
-            .children(prev_screen.map(|p| div().absolute().inset_0().child(p)));
-        // Between screens the incoming content slides `--shift-s` along the direction of
-        // travel and fades in on `--dur-short`; the card's height settles once with the new
-        // screen (no per-frame reflow). Arrival (dir 0) is the card's own arrive below.
-        let dir_dx = match self.getting_started.dir {
-            x if x < 0 => -crate::design::motion::SHIFT_S,
-            x if x > 0 => crate::design::motion::SHIFT_S,
-            _ => 0.,
-        };
-        let screen_id = format!("gs-screen-{step}-{}", self.getting_started.seq);
-        let first_run = self.getting_started.first_run;
-        // The screen change's arrival, shared by the body and the pinned footer: the
-        // outgoing content fades inert under it. The footer lives outside the scroll
-        // area, so the action row is reachable at phone heights without scrolling.
-        let screen_arrive = |id: String, el: AnyElement| -> AnyElement {
-            if dir_dx != 0. {
-                crate::design::motion::arrive(id, el)
-                    .from(dir_dx, 0.)
-                    .over(crate::design::motion::SHORT)
-                    .leave_if(leaving)
-                    .into_any_element()
+            .children(prev_screen.map(|p| div().absolute().inset_0().child(p)))
+            .child(live_wrapped);
+        let screened = body_inner.into_any_element();
+        // The footer (spec §12.2): still through a step change — no arrival wrapper, the
+        // Back slot always reserved, the active dot crossfading. The opening arrival and
+        // the leave keep their fades. It lives outside the scroll area, so the action row
+        // is reachable at phone heights without scrolling.
+        let foot_el = self.gs_footer(step, btn_h, true, cx);
+        let footer: AnyElement = if leaving.is_some() {
+            crate::design::motion::arrive("gs-leave-footer", foot_el)
+                .leave_if(leaving)
+                .into_any_element()
+        } else if self.getting_started.dir == 0 {
+            crate::design::motion::arrive(
+                format!("gs-screen-footer-{step}-{}", self.getting_started.seq),
+                foot_el,
+            )
+            .from(0., crate::design::motion::SHIFT_M)
+            .over(if self.getting_started.first_run {
+                crate::design::motion::LONG
             } else {
-                crate::design::motion::arrive(id, el)
-                    .from(0., crate::design::motion::SHIFT_M)
-                    .over(if first_run {
-                        crate::design::motion::LONG
-                    } else {
-                        crate::design::motion::MEDIUM
-                    })
-                    .leave_if(leaving)
-                    .into_any_element()
-            }
+                crate::design::motion::MEDIUM
+            })
+            .into_any_element()
+        } else {
+            foot_el
         };
-        let screened = screen_arrive(screen_id, body_inner.into_any_element());
-        let footer_id = format!("gs-screen-footer-{step}-{}", self.getting_started.seq);
-        let footer = screen_arrive(footer_id, self.gs_footer(step, btn_h, true, cx));
         let pad = if compact {
             14.
         } else if medium {
@@ -1586,6 +1659,7 @@ impl Workspace {
             .debug_selector(|| "gs-card".into())
             .w(px(card_w))
             .max_h(px(card_max_h))
+            .when(frame_h.is_some(), |d| d.h(px(frame_h.unwrap())))
             .flex()
             .flex_col()
             .bg(c(Token::Raised))
@@ -1615,7 +1689,24 @@ impl Workspace {
                     .pt(px(pad))
                     .child(screened),
             )
-            .child(div().flex_none().px(px(pad)).pb(px(pad)).child(footer));
+            .child(
+                div()
+                    .flex_none()
+                    .relative()
+                    .px(px(pad))
+                    .pb(px(pad))
+                    .child(footer)
+                    .child(
+                        canvas(move |b, _, _| foot_cell.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    ),
+            )
+            .child(
+                canvas(move |b, _, _| card_cell.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            );
         let card = if compact {
             // The sheet rises from the bottom edge, like the consent sheet on a phone.
             crate::design::motion::arrive("gs-arrive", card)
@@ -1771,24 +1862,33 @@ impl Workspace {
         col.into_any_element()
     }
 
-    /// The footer: progress dots (the active one pops at Playful), Skip (advances;
-    /// on the last screen it finishes, like the primary), Back, primary.
+    /// The footer: progress dots (the active one's colour crossfades on a step change),
+    /// Skip (advances; on the last screen it finishes, like the primary), Back (always in
+    /// the row — its slot is reserved, invisible and inert on screen 1, so nothing shifts),
+    /// primary. The footer itself never moves between screens (spec §12.2).
     fn gs_footer(&self, step: usize, btn_h: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
+        let ink = c(Token::Ink);
+        let rest = c(Token::Rule2);
+        let dot_t = match self.getting_started.flight {
+            Some(fl) if crate::design::motion::animating() => {
+                let t = (crate::design::motion::since(fl.at).as_secs_f32()
+                    / crate::design::motion::SHORT.as_secs_f32())
+                .clamp(0., 1.);
+                crate::design::motion::ease_out(t)
+            }
+            _ => 1.,
+        };
+        let from_step = self.getting_started.flight.map(|fl| fl.from_step);
         let mut dots = div().flex().items_center().gap(px(6.)).mr_auto();
         for i in 0..SCREEN_COUNT {
-            let dot = div().size(px(8.)).rounded_full().bg(if i == step {
-                c(Token::Ink)
+            let col = if i == step {
+                mix(rest, ink, dot_t)
+            } else if Some(i) == from_step {
+                mix(ink, rest, dot_t)
             } else {
-                c(Token::Rule2)
-            });
-            let dot = if i == step && live {
-                crate::design::motion::arrive(format!("gs-dot-{step}"), dot)
-                    .pop()
-                    .into_any_element()
-            } else {
-                dot.into_any_element()
+                rest
             };
-            dots = dots.child(dot);
+            dots = dots.child(div().size(px(8.)).rounded_full().bg(col));
         }
         let primary = match step {
             0 => tr("开始", "Begin"),
@@ -1814,20 +1914,28 @@ impl Workspace {
             live,
             |w, window, cx| w.gs_next(window, cx),
         ));
-        if step > 0 {
-            row = row.child(gs_button(
-                cx,
-                "gs-back",
-                tr("返回", "Back"),
-                2,
-                btn_h,
-                false,
-                false,
-                false,
-                live,
-                |w, _, cx| w.gs_back(cx),
-            ));
-        }
+        let back = gs_button(
+            cx,
+            "gs-back",
+            tr("返回", "Back"),
+            2,
+            btn_h,
+            false,
+            false,
+            false,
+            live,
+            |w, _, cx| w.gs_back(cx),
+        );
+        // Screen 1: the slot is reserved (the row's geometry never changes) but Back is
+        // not shown and takes no press or tab stop (spec §12.2).
+        let back = if step == 0 {
+            crate::design::motion::paint_shift(0., 0., 0., back)
+                .muted()
+                .into_any_element()
+        } else {
+            back
+        };
+        row = row.child(back);
         row = row.child(gs_button(
             cx,
             "gs-next",
@@ -2495,10 +2603,11 @@ impl Workspace {
     /// The Graph screen (spec screen 4): notes and the ideas inside them, drawn
     /// as points and lines in the writer's own words. A fixed sample in the
     /// Graph's own styles: no layout engine runs and the library is not read.
-    /// The discs settle once on arrival at Playful (the §9 Graph settle in
-    /// miniature); at Off, Gentle and OS reduced motion the preview is drawn
-    /// settled on the first frame and asks for no frame. The canvas carries no
-    /// control: the second line says where the Graph lives.
+    /// The discs settle once, on the Graph screen's first entry in this opening at
+    /// Playful (the §9 Graph settle in miniature), keyed to that entry's stamp — a Back
+    /// return paints them settled (spec §12.2); at Off, Gentle and OS reduced motion the
+    /// preview is drawn settled on the first frame and asks for no frame. The canvas
+    /// carries no control: the second line says where the Graph lives.
     fn gs_graph(
         &self,
         compact: bool,
@@ -2558,7 +2667,9 @@ impl Workspace {
                 ))
         };
         let playful = crate::design::motion::playful();
-        let age_ms = self.getting_started.age().as_millis() as i64;
+        let age_ms = self.getting_started.graph_at.map_or(i64::MAX / 2, |at| {
+            crate::design::motion::since(at).as_millis() as i64
+        });
         if live && playful && age_ms < 520 + 5 * 45 {
             window.request_animation_frame();
         }
@@ -3028,6 +3139,127 @@ mod gs_graph_tests {
                     !hits(rect, disc),
                     "label of node {i} (halo {rect:?}) covers disc {j} ({disc:?})"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod gs_step_tests {
+    use super::step_frame;
+    use crate::design::motion::Level;
+    use std::time::Duration;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// Spec §12.2's flight, number by number (test 19): the outgoing screen gone by
+    /// 120 ms, the incoming still at 0 before 40 ms and settled at 240 ms, the height
+    /// monotonic between its measured ends, offsets signed by direction; Gentle is
+    /// opacity-only on the short token, Off is the end state at once.
+    #[test]
+    fn step_transition_maths() {
+        let f = |at: u64, dir: i32, level: Level, out: (f32, f32)| {
+            step_frame(ms(at), dir, level, 400., 520., out)
+        };
+        // Playful, forward.
+        let at0 = f(0, 1, Level::Playful, (1., 0.));
+        assert_eq!(
+            (
+                at0.out_opacity,
+                at0.out_dx,
+                at0.in_opacity,
+                at0.in_dx,
+                at0.height
+            ),
+            (1., 0., 0., 8., 400.)
+        );
+        assert!(at0.moving);
+        assert_eq!(
+            f(39, 1, Level::Playful, (1., 0.)).in_opacity,
+            0.,
+            "incoming waits for the outgoing to clear"
+        );
+        let mid = f(120, 1, Level::Playful, (1., 0.));
+        assert_eq!(mid.out_opacity, 0., "outgoing gone by 120 ms");
+        assert_eq!(mid.out_dx, -8., "forward exits left");
+        assert!(
+            mid.in_opacity > 0.5 && mid.in_opacity < 1.,
+            "incoming part-arrived at 120 ms: {}",
+            mid.in_opacity
+        );
+        assert!(
+            mid.in_dx > 0. && mid.in_dx < 8.,
+            "incoming still travelling right: {}",
+            mid.in_dx
+        );
+        assert!(
+            mid.height > 400. && mid.height < 520.,
+            "height mid-morph at 120 ms: {}",
+            mid.height
+        );
+        assert!(mid.moving);
+        for at in [240, 500] {
+            let end = f(at, 1, Level::Playful, (1., 0.));
+            assert_eq!(
+                (end.out_opacity, end.in_opacity, end.in_dx, end.height),
+                (0., 1., 0., 520.)
+            );
+            assert!(!end.moving, "settled at {at} ms");
+        }
+        // Height monotonic, exact at both ends.
+        let mut prev = 400.;
+        for at in (0..=240).step_by(20) {
+            let h = f(at, 1, Level::Playful, (1., 0.)).height;
+            assert!(h >= prev - 0.001, "height went backwards at {at} ms");
+            prev = h;
+        }
+        assert_eq!(prev, 520.);
+        // Back mirrors every sign.
+        assert_eq!(
+            f(0, -1, Level::Playful, (1., 0.)).in_dx,
+            -8.,
+            "Back enters from the left"
+        );
+        let back_mid = f(120, -1, Level::Playful, (1., 0.));
+        assert_eq!(back_mid.out_dx, 8., "Back exits right");
+        assert!(back_mid.in_dx < 0. && back_mid.in_dx > -8.);
+        // Retarget: the outgoing starts from its painted values.
+        let re = f(0, 1, Level::Playful, (0.5, 4.));
+        assert_eq!((re.out_opacity, re.out_dx), (0.5, 4.));
+        let re_end = f(120, 1, Level::Playful, (0.5, 4.));
+        assert_eq!((re_end.out_opacity, re_end.out_dx), (0., -8.));
+        // Gentle: opacity only, on --dur-short.
+        for at in [0, 60, 120, 159] {
+            let g = f(at, 1, Level::Gentle, (1., 0.));
+            assert_eq!(
+                (g.out_dx, g.in_dx),
+                (0., 0.),
+                "Gentle never travels (at {at} ms)"
+            );
+        }
+        assert_eq!(f(120, 1, Level::Gentle, (1., 0.)).out_opacity, 0.);
+        assert_eq!(f(39, 1, Level::Gentle, (1., 0.)).in_opacity, 0.);
+        let g_mid = f(100, 1, Level::Gentle, (1., 0.));
+        assert!(
+            g_mid.height > 400. && g_mid.height < 520.,
+            "Gentle height morphs too: {}",
+            g_mid.height
+        );
+        let g_end = f(160, 1, Level::Gentle, (1., 0.));
+        assert_eq!((g_end.in_opacity, g_end.height), (1., 520.));
+        assert!(!g_end.moving);
+        // Off and the opening arrival collapse to the end state.
+        for (dir, level) in [(1, Level::Off), (-1, Level::Off), (0, Level::Playful)] {
+            for at in [0, 60, 1000] {
+                let r = f(at, dir, level, (1., 0.));
+                assert_eq!(
+                    (r.out_opacity, r.in_opacity, r.in_dx, r.height),
+                    (0., 1., 0., 520.),
+                    "dir {dir} at {at} ms"
+                );
+                assert!(!r.moving);
             }
         }
     }
