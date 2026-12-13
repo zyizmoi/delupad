@@ -2056,6 +2056,7 @@ fn tap_never_navigates(cx: &mut TestAppContext) {
 /// the expanded row.
 #[gpui::test]
 fn back_restores_panel_state(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     // Thirty notes link to Parking, so the panel's list is far taller than its pane
     // and scroll offsets of -1200/-1250 stand inside it (a short list clamps to 0).
     let mut files: Vec<(String, String)> = vec![(
@@ -2160,6 +2161,7 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-preview").is_some(),
         "Back restored the expanded row's preview"
     );
+    crate::design::motion::set_test_level(None);
 }
 
 /// Slice A: Esc backs out one layer at a time — the preview first, then the panel or
