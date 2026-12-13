@@ -48,6 +48,7 @@ pub(crate) enum ScreenId {
     Typing,
     Asks,
     Graph,
+    Download,
     Ai,
     Looks,
 }
@@ -67,7 +68,7 @@ fn screen_index(id: ScreenId) -> usize {
         .unwrap_or(LAST_SCREEN)
 }
 
-const SCREENS: [Screen; 6] = [
+const SCREENS: [Screen; 7] = [
     Screen {
         id: ScreenId::Welcome,
         title: || tr("开始使用", "Getting started"),
@@ -86,6 +87,12 @@ const SCREENS: [Screen; 6] = [
     Screen {
         id: ScreenId::Graph,
         title: || tr("你的笔记，连成图", "Your notes, connected"),
+        bundled: false,
+    },
+    Screen {
+        // Screen 5: the one-time model download, offered in place (connections-settings §11).
+        id: ScreenId::Download,
+        title: || tr("相同主题的笔记", "Notes about the same thing"),
         bundled: false,
     },
     Screen {
@@ -1573,6 +1580,50 @@ fn paint_gs_graph(
     }
 }
 
+/// The Download screen's preview: the Graph sample settled, with the two
+/// same-thing lines added (dotted Similar to one note, solid Question to the
+/// other). Painted settled at every motion level: no frames are requested.
+fn paint_gs_download(bounds: Bounds<Pixels>, compact: bool, window: &mut Window, cx: &mut App) {
+    use crate::delu_graph::ui::paint;
+    use crate::delu_graph::ui::scene::{DrawEdge, EdgeStyle};
+    paint_gs_graph(bounds, compact, i64::MAX / 2, false, window, cx);
+    let nodes = if compact {
+        GS_PHONE_NODES
+    } else {
+        GS_DESKTOP_NODES
+    };
+    let (lw, lh) = if compact { (340., 195.) } else { (640., 262.) };
+    let bw = f32::from(bounds.size.width);
+    let bh = f32::from(bounds.size.height);
+    let s = (bw / lw).min(bh / lh);
+    let o = point(
+        bounds.origin.x + px((bw - lw * s) / 2.),
+        bounds.origin.y + px((bh - lh * s) / 2.),
+    );
+    let pos = |i: usize| [nodes[i].p[0] * s, nodes[i].p[1] * s];
+    for (style, to) in [(EdgeStyle::Similar, 6usize), (EdgeStyle::Question, 7usize)] {
+        let edge = DrawEdge {
+            a: pos(0),
+            b: pos(to),
+            style,
+            proposed: false,
+            arrow: false,
+            tile: None,
+            count: 1,
+            src: None,
+            vis: true,
+        };
+        let st = paint::stroke_of(style, false, 1);
+        if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
+            window.paint_path(p, st.color());
+        }
+    }
+    for i in [0usize, 6, 7] {
+        let n = &nodes[i];
+        gs_disc(window, o, pos(i), n.r * s, n.kind, 1.);
+    }
+}
+
 /// A sample page's prose face and sizes from the active document theme (as the editor and
 /// Settings' sample draw them).
 fn prose_face() -> (SharedString, f32, f32) {
@@ -2208,6 +2259,7 @@ impl Workspace {
             ScreenId::Typing => col.child(self.gs_screen2(live, window, cx)),
             ScreenId::Asks => col.child(self.gs_screen3(compact, live, window, cx)),
             ScreenId::Graph => col.child(self.gs_graph(compact, live, window, cx)),
+            ScreenId::Download => col.child(self.gs_download(compact, live, window, cx)),
             ScreenId::Ai => col.child(self.gs_ai_screen(compact, live, window, cx)),
             ScreenId::Looks => col.child(self.gs_screen4(compact, medium, live, window, cx)),
         };
@@ -3079,6 +3131,164 @@ impl Workspace {
             .child(line1)
             .child(line2)
             .child(panel)
+    }
+
+    /// Screen 5 (connections-settings spec §11): the one-time model download,
+    /// offered after the Graph picture. Download starts the same pinned fetch
+    /// as Settings (progress inline, Continue still works); Not now advances
+    /// like Skip. No preference is written until Download is tapped.
+    fn gs_download(
+        &self,
+        compact: bool,
+        live: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let line_size = px(if compact { 15. } else { 16. });
+        let line = div()
+            .text_size(line_size)
+            .line_height(px(22.))
+            .text_color(c(Token::Ink2))
+            .mt(px(8.))
+            .child(tr(
+                "它在你的设备上查找含义相近的笔记。下载一次，之后可离线使用。",
+                "Finds notes that mean something similar, on this device. Offline after one download.",
+            ));
+        let graph = canvas(
+            |_, _, _| {},
+            move |bounds, _state, window, cx| {
+                paint_gs_download(bounds, compact, window, cx);
+            },
+        )
+        .w_full()
+        .h(px(if compact { 150. } else { 170. }));
+        let panel = div()
+            .when(live, |d| d.debug_selector(|| "gs-download-canvas".into()))
+            .mt(px(16.))
+            .p(px(if compact { 12. } else { 24. }))
+            .bg(c(Token::Paper))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .rounded(px(10.))
+            .child(graph);
+        let legend = div()
+            .text_size(px(12.))
+            .text_color(c(Token::Ink3))
+            .mt(px(6.))
+            .child(tr(
+                "点线 = 相似 · 实线上的 ? = 相同问题",
+                "Dotted line = similar · ? on a solid line = same question",
+            ));
+        let meaning_on = crate::delu_sync::prefs::get().meaning_search;
+        let armed = self.sync.embed_armed;
+        let phase = self.sync.embed.clone();
+        let fact: String = match &phase {
+            crate::delu_sync::EmbedPhase::Ready => {
+                tr("已就绪 · 在此设备上运行", "Ready · runs on this device").to_owned()
+            }
+            crate::delu_sync::EmbedPhase::Downloading => {
+                match crate::delu_sync::embed::percent_of(
+                    self.sync.embed_received,
+                    self.sync.embed_total,
+                ) {
+                    Some(p) if self.sync.embed_verifying => {
+                        format!("Checking the model on this device\u{2026} {p}%")
+                    }
+                    Some(p) => format!("Downloading · {p}%"),
+                    None => "Downloading\u{2026}".to_owned(),
+                }
+            }
+            crate::delu_sync::EmbedPhase::Verifying => {
+                "Checking the model on this device\u{2026}".to_owned()
+            }
+            crate::delu_sync::EmbedPhase::Loading => {
+                "Loading the model on this device\u{2026}".to_owned()
+            }
+            crate::delu_sync::EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
+            crate::delu_sync::EmbedPhase::Off => tr(
+                "30 MB 一次 · 保留在此设备 · 之后离线可用",
+                "30 MB once · stays on this device · works offline after",
+            )
+            .to_owned(),
+        };
+        let busy = matches!(
+            phase,
+            crate::delu_sync::EmbedPhase::Downloading
+                | crate::delu_sync::EmbedPhase::Verifying
+                | crate::delu_sync::EmbedPhase::Loading
+        );
+        let done = phase == crate::delu_sync::EmbedPhase::Ready;
+        let download_label: &'static str = match &phase {
+            crate::delu_sync::EmbedPhase::Failed(_) => tr("重试", "Try again"),
+            _ if busy => tr("正在下载", "Downloading"),
+            _ if done => tr("已下载", "Downloaded"),
+            _ => tr("下载", "Download"),
+        };
+        let btn_h = if compact { 48. } else { 36. };
+        fn start_download(w: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspace>) {
+            w.sync_set_meaning_search(true, cx);
+        }
+        fn not_now(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+            w.gs_next(window, cx);
+        }
+        fn noop(_w: &mut Workspace, _window: &mut Window, _cx: &mut Context<Workspace>) {}
+        let download_btn = gs_button(
+            cx,
+            "gs-download",
+            download_label,
+            0,
+            btn_h,
+            false,
+            false,
+            false,
+            busy || done,
+            live,
+            if busy || done { noop } else { start_download },
+        );
+        let not_now_btn = gs_button(
+            cx,
+            "gs-download-not-now",
+            tr("暂不", "Not now"),
+            1,
+            btn_h,
+            false,
+            false,
+            false,
+            false,
+            live,
+            not_now,
+        );
+        let _ = (meaning_on, armed);
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .mt(px(16.))
+            .child(download_btn)
+            .child(not_now_btn)
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(c(Token::Ink3))
+                    .child(tr(
+                        "之后可在“设置 › 连接与图谱”中开启。",
+                        "You can turn this on later in Settings › Connections and graph.",
+                    )),
+            );
+        let fact_line = div()
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(11.5))
+            .text_color(c(Token::Ink3))
+            .mt(px(12.))
+            .child(fact);
+        div()
+            .flex()
+            .flex_col()
+            .child(line)
+            .child(panel)
+            .child(legend)
+            .child(fact_line)
+            .child(buttons)
     }
 
     /// Screen 5 (spec §5.4): Add AI — the same connect rows and connection control as

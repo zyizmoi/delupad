@@ -77,7 +77,7 @@ fn a_stored_tour_seen_is_unread_and_the_flow_still_shows() {
 }
 
 #[test]
-fn the_flow_walks_six_screens_and_back() {
+fn the_flow_walks_seven_screens_and_back() {
     let mut f = crate::getting_started::Flow::default();
     f.start(0, true);
     assert!(f.open && f.step == 0);
@@ -87,11 +87,12 @@ fn the_flow_walks_six_screens_and_back() {
     assert!(f.next() && f.step == 3);
     assert!(f.next() && f.step == 4);
     assert!(f.next() && f.step == 5);
+    assert!(f.next() && f.step == 6);
     assert!(
         !f.next(),
-        "the primary on screen 6 ends the flow, not advances"
+        "the primary on screen 7 ends the flow, not advances"
     );
-    assert!(f.back() && f.step == 4);
+    assert!(f.back() && f.step == 5);
     f.end();
     assert!(!f.open && !f.next(), "a closed flow stays closed");
 }
@@ -237,7 +238,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gs-card").is_none());
 
     // Start writing, the last screen's primary.
-    open_flow(&ws, cx, 5);
+    open_flow(&ws, cx, 6);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-next");
     draw(cx, &ws, (1440., 900.));
@@ -245,7 +246,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gs-card").is_none());
 
     // Skip on the last screen finishes, like Start writing.
-    open_flow(&ws, cx, 5);
+    open_flow(&ws, cx, 6);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
@@ -258,7 +259,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
 fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 5);
+    open_flow(&ws, cx, 6);
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gs-sample").is_some(),
@@ -409,7 +410,7 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
     // The appearance screen on the phone: still inside, thumbs at touch height.
     // Walk to the appearance screen (the Graph screen is step 3).
     ws.update_in(cx, |w, window, cx| {
-        for _ in 0..5 {
+        for _ in 0..6 {
             w.gs_next(window, cx);
         }
     });
@@ -470,7 +471,7 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
     // Real key dispatch, as the browser sends it: Enter on the focused primary walks
     // the screens (no folder choice gates Begin on screen 1), and on the last screen the
     // focused Start writing button takes Enter itself.
-    for expected in [1usize, 2, 3, 4, 5] {
+    for expected in [1usize, 2, 3, 4, 5, 6] {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), expected);
@@ -486,7 +487,7 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
 
     // The appearance screen's controls from the keyboard: arrows move and pick in the segmented
     // groups, Space works the switch, all with real key dispatch.
-    open_flow(&ws, cx, 5);
+    open_flow(&ws, cx, 6);
     draw(cx, &ws, (1440., 900.));
     // Clicking a segment picks it but (by design, `focus::control`) does not take the
     // focus; Tab does. Probe with Tab + Right until the arrow lands in the group:
@@ -556,7 +557,7 @@ fn getting_started_no_frames_at_motion_off(cx: &mut TestAppContext) {
         .unwrap_or(0);
 
     open_flow(&ws, cx, 0);
-    for step in 0..5 {
+    for step in 0..7 {
         plain_frame(cx);
         let card = card(cx);
         assert!(
@@ -582,7 +583,7 @@ fn getting_started_no_frames_at_motion_off(cx: &mut TestAppContext) {
             drain_frames(cx) <= baseline + 2,
             "Motion Off asked for animation frames on screen {step}"
         );
-        if step < 4 {
+        if step < 6 {
             ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
         }
     }
@@ -619,13 +620,13 @@ fn getting_started_idle_after_arrival_requests_no_frames(cx: &mut TestAppContext
         false
     };
     open_flow(&ws, cx, 0);
-    for step in 0..5 {
+    for step in 0..7 {
         assert!(
             settled(cx),
             "screen {step} never settled to the window's own frame count (baseline {baseline})"
         );
         assert!(cx.debug_bounds("gs-card").is_some());
-        if step < 4 {
+        if step < 6 {
             ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
         }
     }
@@ -927,7 +928,7 @@ fn wheel(cx: &mut VisualTestContext, at: gpui::Point<Pixels>, dy: f32) {
 fn phone_appearance_body_scrolls_to_every_control(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 5);
+    open_flow(&ws, cx, 6);
     for h in [844., 667.] {
         draw(cx, &ws, (390., h));
         let card = card(cx);
@@ -999,6 +1000,61 @@ fn graph_preview_draws_the_sample_and_writes_nothing(cx: &mut TestAppContext) {
     let after = serde_json::to_string(&crate::settings::prefs()).expect("serializes");
     assert_eq!(before, after, "the Graph screen wrote no preference");
     assert!(!seen(), "passing the Graph screen does not finish the flow");
+    crate::design::motion::set_test_level(None);
+}
+
+/// Screen 5 (connections-settings §11): the download offer after the Graph.
+/// Its preview and both buttons draw; Not now advances to Add AI without
+/// writing the preference (the tap that would start a real download is not
+/// clicked here, as in the graph-page test).
+#[gpui::test]
+fn download_screen_offers_download_and_not_now_advances(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    crate::delu_sync::prefs::set_meaning_for_test(Some(false));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        4,
+        "on Download"
+    );
+    assert!(
+        cx.debug_bounds("gs-download-canvas").is_some(),
+        "the preview canvas"
+    );
+    assert!(
+        cx.debug_bounds("gs-download").is_some(),
+        "the Download button"
+    );
+    assert!(cx.debug_bounds("gs-download-not-now").is_some(), "Not now");
+    assert!(cx.debug_bounds("gs-next").is_some(), "footer Continue");
+    click(cx, "gs-download-not-now");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        5,
+        "Not now advances to Add AI"
+    );
+    assert!(
+        !crate::delu_sync::prefs::get().meaning_search,
+        "Not now wrote no preference"
+    );
+    ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        4,
+        "Back returns to Download"
+    );
+    ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        3,
+        "Back again returns to the Graph"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
     crate::design::motion::set_test_level(None);
 }
 
@@ -1311,22 +1367,22 @@ fn clamped_flights_land_on_settled_heights(cx: &mut TestAppContext) {
     for (w, ht) in [(390., 844.), (1280., 680.)] {
         // Settled heights at this size, walking forward (flights pinned at 400 ms).
         let mut settled: Vec<f32> = Vec::new();
-        for step in 0..6 {
+        for step in 0..7 {
             crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
             draw(cx, &ws, (w, ht));
             settled.push(settled_h(cx));
-            if step < 5 {
+            if step < 6 {
                 gs_next(&ws, cx);
             }
         }
         // Back to screen 1, settled.
-        for _ in 0..5 {
+        for _ in 0..6 {
             gs_back(&ws, cx);
             crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
             draw(cx, &ws, (w, ht));
         }
         // Forward: first and last flight frames against the settled heights.
-        for step in 0..5 {
+        for step in 0..6 {
             crate::design::motion::freeze(Some(std::time::Duration::ZERO));
             gs_next(&ws, cx);
             draw(cx, &ws, (w, ht));
@@ -1350,7 +1406,7 @@ fn clamped_flights_land_on_settled_heights(cx: &mut TestAppContext) {
             draw(cx, &ws, (w, ht));
         }
         // Backward: the same checks in reverse (the clamped Back of review H2).
-        for step in (1..6).rev() {
+        for step in (1..7).rev() {
             crate::design::motion::freeze(Some(std::time::Duration::ZERO));
             gs_back(&ws, cx);
             draw(cx, &ws, (w, ht));
@@ -1463,7 +1519,7 @@ fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestCon
 fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1360., 900.));
     ai_step_paste_openai_key(&ws, cx);
     let (mock, http) = fake_bridge_http(&ws, cx);
@@ -1484,7 +1540,7 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        5,
+        6,
         "Continue reaches How it looks"
     );
 }
@@ -1494,11 +1550,11 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ai_step_skip_advances_without_connecting(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
-    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 5);
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 6);
     assert_eq!(
         crate::settings::prefs().reader.provider,
         crate::delu_settings::Provider::NotConnected,
@@ -1512,7 +1568,7 @@ fn ai_step_skip_advances_without_connecting(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     assert!(cx.debug_bounds("OpenAI").is_some(), "the OpenAI row");
     #[cfg(target_family = "wasm")]
@@ -1558,7 +1614,7 @@ fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
 fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1360., 900.));
     ai_step_paste_openai_key(&ws, cx);
     let (mock, http) = fake_bridge_http(&ws, cx);
