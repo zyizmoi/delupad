@@ -7,31 +7,38 @@
 /// `DocumentsContract.EXTRA_INITIAL_URI`: the picker's starting location.
 pub(crate) const EXTRA_INITIAL_URI: &str = "android.intent.extra.INITIAL_URI";
 
-/// The document URI of the primary volume's root directory, on the external
-/// storage provider: authority `com.android.externalstorage.documents`,
-/// document id `primary:` (percent-encoded as `primary%3A` in the URI).
-///
-/// Document form, not tree form: DocumentsUI's `launchToInitialUri` accepts a
-/// document URI and opens straight at it, while a tree URI for an already
-/// granted folder is recognised as an authorised node, the last-accessed
-/// stack overrides the requested location and the pick button can stay
-/// hidden. A document URI for the volume root has no grant history, so the
-/// picker opens there and lists its folders.
-pub(crate) const PRIMARY_VOLUME_DOCUMENT_URI: &str =
-    "content://com.android.externalstorage.documents/document/primary%3A";
+/// `DocumentsContract.EXTRA_SHOW_ADVANCED`: show every root in the drawer,
+/// not only the picker's usual short list.
+pub(crate) const EXTRA_SHOW_ADVANCED: &str = "android.intent.extra.SHOW_ADVANCED";
 
-/// Where the directory picker starts: the primary volume's root directory, so
-/// its listing shows the top-level folders. Without an initial URI the picker
-/// falls back to the device root, which on Android 16 lists no folders and
+/// The root URI of the primary emulated volume, on the external storage
+/// provider: authority `com.android.externalstorage.documents`, root id
+/// `primary_emulated` (`DocumentsContract.EXTERNAL_STORAGE_PRIMARY_EMULATED_ROOT_ID`).
+///
+/// This is the form `StorageVolume.createOpenDocumentTreeIntent()` builds,
+/// extra for extra. DocumentsUI's `launchToInitialUri` sends a root URI
+/// through `loadRoot`, which opens the volume at its root directory with
+/// the top-level folders listed. The document form for the bare volume
+/// root (`.../document/primary%3A`) was tried first (delu patch 0171,
+/// first revision): on a Pixel 7 it fell back to the device root, the
+/// same empty "Can't use this folder" screen as no initial URI at all.
+pub(crate) const PRIMARY_VOLUME_ROOT_URI: &str =
+    "content://com.android.externalstorage.documents/root/primary_emulated";
+
+/// Where the directory picker starts: the primary volume, so its listing
+/// shows the top-level folders. Without an initial URI the picker falls
+/// back to the device root, which on Android 16 lists no folders and
 /// refuses the root itself ("Can't use this folder"), so no folder can be
 /// picked at all. Other volumes stay reachable from the picker's root menu.
 pub(crate) fn tree_picker_initial_uri() -> &'static str {
-    PRIMARY_VOLUME_DOCUMENT_URI
+    PRIMARY_VOLUME_ROOT_URI
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{EXTRA_INITIAL_URI, PRIMARY_VOLUME_DOCUMENT_URI, tree_picker_initial_uri};
+    use super::{
+        EXTRA_INITIAL_URI, EXTRA_SHOW_ADVANCED, PRIMARY_VOLUME_ROOT_URI, tree_picker_initial_uri,
+    };
 
     /// Minimal percent-decoding for the one encoded character these URIs carry.
     fn percent_decode(s: &str) -> String {
@@ -62,34 +69,38 @@ mod tests {
     }
 
     #[test]
-    fn the_initial_uri_names_the_primary_volume_root_as_a_document() {
+    fn the_initial_uri_is_the_primary_emulated_root_uri() {
         let uri = tree_picker_initial_uri();
-        assert_eq!(uri, PRIMARY_VOLUME_DOCUMENT_URI);
-        let (authority, kind, doc_id) = parts(uri);
+        assert_eq!(uri, PRIMARY_VOLUME_ROOT_URI);
+        let (authority, kind, root_id) = parts(uri);
         assert_eq!(authority, "com.android.externalstorage.documents");
-        // Document form: DocumentsUI opens straight at a document URI. Tree
-        // form would be hijacked by the last-accessed stack (see the const).
-        assert_eq!(kind, "document", "initial URI must be document-form: {uri}");
-        assert_eq!(doc_id, "primary:", "the root of the primary volume: {uri}");
+        // Root form: the shape StorageVolume.createOpenDocumentTreeIntent
+        // builds. DocumentsUI sends a root URI through loadRoot; the bare
+        // volume-root document URI fell back to the device root on device.
+        assert_eq!(kind, "root", "initial URI must be root-form: {uri}");
+        assert_eq!(
+            root_id, "primary_emulated",
+            "EXTERNAL_STORAGE_PRIMARY_EMULATED_ROOT_ID: {uri}"
+        );
     }
 
     #[test]
     fn the_initial_uri_is_not_a_restricted_location() {
-        // DocumentsUI pre-emptively refuses an initial URI inside
-        // /Android/data, /Android/obb or /Android/sandbox on the external
-        // storage provider and falls back to the device root.
-        let (_, _, doc_id) = parts(tree_picker_initial_uri());
-        let path = doc_id.strip_prefix("primary:").unwrap_or(&doc_id);
+        // DocumentsUI refuses an initial URI inside /Android/data,
+        // /Android/obb or /Android/sandbox and falls back to the device
+        // root. A root URI names a volume, never one of those paths.
+        let uri = tree_picker_initial_uri();
         for restricted in ["Android/data", "Android/obb", "Android/sandbox"] {
             assert!(
-                !path.starts_with(restricted),
-                "initial URI path {path:?} is restricted"
+                !uri.contains(restricted),
+                "initial URI {uri:?} names a restricted location"
             );
         }
     }
 
     #[test]
-    fn the_extra_name_is_documents_contracts() {
+    fn the_extra_names_are_documents_contracts() {
         assert_eq!(EXTRA_INITIAL_URI, "android.intent.extra.INITIAL_URI");
+        assert_eq!(EXTRA_SHOW_ADVANCED, "android.intent.extra.SHOW_ADVANCED");
     }
 }
