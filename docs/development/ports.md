@@ -8,7 +8,7 @@ Many agents run web builds and servers in parallel worktrees. Every script that 
 | 8792 | demo: the show-off library (`platforms/web/delu-demo`) as the default library | `just web-demo` on main |
 | 8830 | dev proxy (only the app's endpoints, and only pages on the web dev page's port: 8791 unless `PAGE_PORT` says otherwise). `PROXY_PORT` moves it and the page's build-time URL/CSP together | `just proxy`, `just web-ai` |
 | 8099 | Dagu UI | `just ci-ui` |
-| 8819 | fake LLM | `just fake-llm` |
+| 8819 | fake LLM server (test fixture only: the dev-key setup check) | `python3 scripts/fake-llm-server.py` from `scripts/test-dev-keys.sh` |
 | 8840 and up | agents, assigned by the coordinator | `just web PORT=8840` |
 
 ## What happens when a port is taken
@@ -26,7 +26,7 @@ With `AUTO_PORT=1` the script takes the next free port above the requested one (
 just web PORT=8840              # fails if 8840 is taken
 just web PORT=8840 AUTO_PORT=1  # moves to 8841 if 8840 is taken
 just proxy --port 8845          # same guard for the proxy
-just fake-llm --port 8846       # and the fake LLM
+python3 scripts/fake-llm-server.py --port 8846  # the test fixture, never an app run
 ```
 
 Watch mode is unaffected: the check runs once at start, not on each rebuild. Scripts that bind port 0 (`tools/harness`) cannot clash and are not guarded.

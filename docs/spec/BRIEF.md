@@ -502,7 +502,7 @@ Opt-in, separate from the margin notes ("Find relations with your model"). The r
 
 **Tools.** During a check the model may call typed, read-only graph tools: neighbours, path, similar, tensions, history, and Cypher where the optional relate adapter is present. No tool writes anything, and tool results are treated as untrusted data like any note text.
 
-**Mocked for now.** Like the reader, relation checks run on `MockLlm` until live AI ships.
+**Live provider required.** Like the reader, relation checks run only on the connected provider; with none connected they make no calls. Tests answer from cassettes and the offline stand-in, never a live model.
 
 ---
 

@@ -32,11 +32,11 @@ It does not send your margin notes or your highlights. Your key goes only to the
 | ChatGPT subscription | api.openai.com | sign-in uses auth.openai.com |
 | Ollama, LM Studio | 127.0.0.1 on this machine | nothing leaves the device |
 
-The mock reader makes no network call.
+With no provider connected, Delu makes no network call and makes no reads.
 
 Before the first read, a sheet names the provider and the host and asks when Delu should read. Until you choose, automatic reads wait and **Check me** opens the sheet. The same hold covers relation checks and the voice filing question "Ask your model which note".
 
-To stop it: Settings › Delu, choose **Only when I ask**, or pick Mock or a local model. To remove a key, use **Remove** beside the key field.
+To stop it: Settings › Delu AI, choose **Only when I ask**, or pick a local model. To remove a key, use **Remove** beside the key field.
 
 ## Earlier-note search
 
