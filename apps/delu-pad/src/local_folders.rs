@@ -27,15 +27,18 @@ pub(crate) fn show_in_files() -> &'static str {
     }
 }
 
-/// Folders to open: the system open panel, or a scripted answer.
-fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
+/// Folders to open: the system open panel (its message is `prompt_text`), or a scripted answer.
+fn pick_with(
+    cx: &mut App,
+    prompt_text: &'static str,
+) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
     let picked = crate::devtools::take_pick();
     let prompt = picked.is_none().then(|| {
         cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some(tr("添加到侧栏", "Add to Sidebar").into()),
+            prompt: Some(prompt_text.into()),
             extensions: None,
         })
     });
@@ -57,6 +60,21 @@ fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>>
         };
         paths
     }
+}
+
+fn pick(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+    pick_with(cx, tr("添加到侧栏", "Add to Sidebar"))
+}
+
+/// Getting started's folder step: one folder, asked for in plain words.
+pub(crate) fn pick_gs_folder(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+    pick_with(
+        cx,
+        tr(
+            "选择包含 Markdown 笔记的文件夹",
+            "Choose a folder with Markdown (.md) notes",
+        ),
+    )
 }
 
 impl Workspace {

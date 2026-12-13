@@ -1005,6 +1005,9 @@ pub struct Workspace {
     pub(crate) guide: Option<std::rc::Rc<Vec<crate::model::Block>>>,
     /// The joyride tour's per-window state (joyride.rs); the seen flag itself is a preference.
     pub(crate) joyride: crate::joyride::Tour,
+    /// The getting-started flow's per-window state (getting_started.rs); the seen flag itself
+    /// is a preference.
+    pub(crate) getting_started: crate::getting_started::Flow,
     _subs: Vec<Subscription>,
 }
 
@@ -1569,6 +1572,7 @@ impl Workspace {
             load_cover: false,
             guide: None,
             joyride: Default::default(),
+            getting_started: Default::default(),
             _subs: subs,
         };
         ws.sort();
@@ -4968,6 +4972,7 @@ impl Workspace {
         page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
+        page_menus.extend(self.getting_started_layer(window, cx));
         page_menus.extend(self.joyride_layer(window, cx));
         let theme_menu = self.render_theme_menu(window, cx);
         let pref_menu = self.render_pref_menu(window, cx);
@@ -5847,6 +5852,16 @@ impl Workspace {
                 }
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.consent_key(k.key.as_str(), window, cx)
+                {
+                    if k.key == "escape" {
+                        w.esc_spend();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                // Getting started's keys (consent above it, handled just above).
+                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.gs_key(k.key.as_str(), window, cx)
                 {
                     if k.key == "escape" {
                         w.esc_spend();

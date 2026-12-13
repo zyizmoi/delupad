@@ -1,0 +1,1944 @@
+//! Getting started: the first-run pop-up flow (docs/spec/specs/getting-started.md).
+//!
+//! Four screens over the open note: what Delupad does, how typing works, how its questions
+//! work, and how the page looks. Every pick writes through the same preference paths Settings
+//! uses (`set_pref`, `apply_theme`, `set_paragraph_focus`), so skipping keeps whatever was
+//! picked. The flow calls no provider, opens no panel and edits no note: its samples are
+//! drawn here and discarded. State is one small struct per window, read during renders the
+//! app already does; there is no timer, poll or subscription of its own.
+//!
+//! Motion follows design/motion.md, "Getting started": the card arrives on the long token
+//! the first time (`--dur-long`, `--shift-m`, `--ease-out`) over a flat scrim fade, screens
+//! crossfade and slide `--shift-s` along the direction of travel, and leaving is
+//! `--dur-exit` on `--ease-in`. At Motion Off every surface is at its end state and asks
+//! for no frame.
+
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use web_time::Instant;
+
+use crate::app::{View, Workspace};
+use crate::delu_mobile::Layout;
+use crate::delu_theme::{self as delu, Token};
+use crate::settings::{prefs, tr};
+
+fn c(t: Token) -> Hsla {
+    delu::color(t)
+}
+
+/// The four bundled page themes the appearance screen offers, in display order: Delu is the
+/// `feishu` base. (The mockup's labels; the ids are `themes::BUNDLED`'s.)
+const PAGE_THEMES: [(&str, &str); 4] = [
+    ("feishu", "Delu"),
+    ("craft", "Craft"),
+    ("notion", "Notion"),
+    ("obsidian", "Obsidian"),
+];
+
+/// How the screen-3 sample card ends: open, ticked by "Fair point", or dismissed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SampleEnd {
+    #[default]
+    Open,
+    Fair,
+    Dismissed,
+}
+
+/// One window's flow state. Closed draws nothing and costs nothing at rest.
+#[derive(Default)]
+pub(crate) struct Flow {
+    /// The card is up (or held under a higher layer such as consent).
+    pub open: bool,
+    /// 0 welcome, 1 start typing, 2 it asks, 3 how it looks.
+    pub step: usize,
+    /// The card's keyboard scope, kept across screens.
+    pub scope: Option<crate::design::focus::Scope>,
+    /// Screen 2's sample: the heading and the block menu are showing.
+    pub heading_on: bool,
+    pub menu_on: bool,
+    /// Bumped each time a chip toggles, so the sample re-draws with its arrival.
+    pub heading_seq: u32,
+    pub menu_seq: u32,
+    /// Screen 3's sample card.
+    pub sample_end: SampleEnd,
+    /// Bumped on every open and screen change: arrival element ids key off it.
+    pub seq: u32,
+    /// When the current screen arrived (the motion clock), for its slide and draws.
+    since: Option<Instant>,
+    /// +1 forward, -1 back, 0 the arrival itself.
+    dir: i32,
+    /// The previous screen, kept painted (inert) for its exit fade; cleared once faded.
+    pub prev_step: Option<usize>,
+    prev_at: Option<Instant>,
+    /// True only for the very first showing: the arrival takes `--dur-long`.
+    first_run: bool,
+    /// The bundled themes were loaded for screen 4 in this window.
+    bundled_loaded: bool,
+    /// The fog switch's last flip: the value it came from and when, for its crossfade.
+    fog_from: Option<(bool, Instant)>,
+    /// Screen 1's "Your notes are saved in …" line, refreshed on open and after a pick.
+    pub folder_line: String,
+    /// A picked folder with no Markdown notes in its top two levels, awaiting Keep / Pick again.
+    pub pending_folder: Option<std::path::PathBuf>,
+}
+
+impl Flow {
+    /// Opens (or reopens) the flow at `step`. Pure state; the Workspace wrapper stamps the
+    /// clock, refreshes the folder line and plays Delu's peek where it fits.
+    pub(crate) fn start(&mut self, step: usize, first_run: bool) {
+        self.open = true;
+        self.step = step.min(3);
+        self.first_run = first_run;
+        self.heading_on = false;
+        self.menu_on = false;
+        self.sample_end = SampleEnd::Open;
+        self.pending_folder = None;
+        self.prev_step = None;
+        self.prev_at = None;
+        self.dir = 0;
+        self.seq = self.seq.wrapping_add(1);
+    }
+
+    /// Advances one screen. False on the last screen, where the primary control ends the flow.
+    pub(crate) fn next(&mut self) -> bool {
+        if self.open && self.step < 3 {
+            self.prev_step = Some(self.step);
+            self.step += 1;
+            self.dir = 1;
+            self.seq = self.seq.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Steps back one screen. False on the first screen.
+    pub(crate) fn back(&mut self) -> bool {
+        if self.open && self.step > 0 {
+            self.prev_step = Some(self.step);
+            self.step -= 1;
+            self.dir = -1;
+            self.seq = self.seq.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ends the run without touching preferences (the Workspace wrapper writes `seen`).
+    pub(crate) fn end(&mut self) {
+        self.open = false;
+        self.prev_step = None;
+        self.prev_at = None;
+    }
+
+    /// How long the current screen has been up, on the motion clock.
+    fn age(&self) -> std::time::Duration {
+        self.since
+            .map_or(std::time::Duration::ZERO, crate::design::motion::since)
+    }
+
+    /// The previous screen's exit-fade progress (0 to 1), once it has faded past `--dur-exit`.
+    fn prev_faded(&self) -> bool {
+        match self.prev_at {
+            Some(at) => {
+                crate::design::motion::since(at) >= crate::design::motion::EXIT
+                    || !crate::design::motion::animating()
+            }
+            None => true,
+        }
+    }
+}
+
+/// Where `path` reads in the folder line: "Documents/Notes" under the home folder, "~/…"
+/// elsewhere under home, the path itself beyond that. Pure, so the line is a test.
+pub(crate) fn short_dir(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    if let Some(home) = home
+        && let Ok(rest) = path.strip_prefix(home)
+    {
+        if let Ok(docs) = rest.strip_prefix("Documents") {
+            if docs.as_os_str().is_empty() {
+                return "Documents".to_string();
+            }
+            return format!("Documents/{}", docs.display());
+        }
+        if rest.as_os_str().is_empty() {
+            return "~".to_string();
+        }
+        return format!("~/{rest}", rest = rest.display());
+    }
+    // A root-level folder (the web build's in-memory library): its name is the kindest form.
+    if path
+        .parent()
+        .is_some_and(|p| p.as_os_str().is_empty() || p == std::path::Path::new("/"))
+        && let Some(name) = path.file_name()
+    {
+        return name.to_string_lossy().into_owned();
+    }
+    path.display().to_string()
+}
+
+/// Screen 1's line: "Your notes are saved in Documents/Notes".
+pub(crate) fn notes_line(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    format!(
+        "{} {}",
+        tr("你的笔记保存在", "Your notes are saved in"),
+        short_dir(path, home)
+    )
+}
+
+/// Whether `dir` holds a Markdown file in its top two levels (the folder step's check).
+/// Cheap by construction: level one, then each level-one folder's level two, hidden folders
+/// skipped, first match wins. `.md` and `.markdown`, any case.
+pub(crate) fn has_markdown_top2(dir: &std::path::Path) -> bool {
+    fn is_md(path: &std::path::Path) -> bool {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+    }
+    let Ok(level1) = delu_doc::vfs::read_dir(dir) else {
+        return false;
+    };
+    let mut subdirs = Vec::new();
+    for entry in level1.flatten() {
+        let path = entry.path();
+        if is_md(&path) {
+            return true;
+        }
+        let hidden = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+        if !hidden && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            subdirs.push(path);
+        }
+    }
+    for sub in subdirs {
+        let Ok(level2) = delu_doc::vfs::read_dir(&sub) else {
+            continue;
+        };
+        if level2.flatten().any(|e| is_md(&e.path())) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The fog preview's veil factor part-way through a switch flip: Playful crossfades on
+/// `--dur-medium` (the editor's `FOG_FADE`), Gentle jumps, Off shows no veil at all (the
+/// editor's rule, preview included). Pure, so the three settles are a test.
+fn fog_factor_at(
+    from: bool,
+    to: bool,
+    elapsed: std::time::Duration,
+    level: crate::design::motion::Level,
+) -> f32 {
+    use crate::design::motion::Level;
+    if level == Level::Off {
+        return 0.;
+    }
+    let target = if to { 1. } else { 0. };
+    if level != Level::Playful {
+        return target;
+    }
+    let t = (elapsed.as_secs_f32() / crate::design::motion::FOG_FADE.as_secs_f32()).clamp(0., 1.);
+    let start = if from { 1. } else { 0. };
+    start + (target - start) * crate::design::motion::ease_out(t)
+}
+
+/// How far the dashed underline has been drawn along its words since the screen arrived:
+/// 1 at rest and at Off, eased over `--dur-medium` while arriving. Pure.
+fn draw_factor(age: std::time::Duration, level: crate::design::motion::Level) -> f32 {
+    if level == crate::design::motion::Level::Off {
+        return 1.;
+    }
+    let t = (age.as_secs_f32() / crate::design::motion::MEDIUM.as_secs_f32()).clamp(0., 1.);
+    crate::design::motion::ease_out(t)
+}
+
+impl Workspace {
+    /// The folder line for the folder the app is actually using.
+    fn gs_refresh_folder_line(&mut self) {
+        self.getting_started.folder_line = notes_line(
+            &crate::store::Store::active_dir(),
+            dirs::home_dir().as_deref(),
+        );
+    }
+
+    /// Opens the flow at `step`, stamping the arrival and resetting the samples. `first_run`
+    /// gives the arrival the long token; Delu peeks on screen 1 at Playful (rate-limited
+    /// inside `delu_face`, dropped rather than queued).
+    pub(crate) fn gs_open_at(&mut self, step: usize, first_run: bool, cx: &mut Context<Self>) {
+        self.gs_refresh_folder_line();
+        self.getting_started.start(step, first_run);
+        self.getting_started.since = Some(crate::design::motion::now());
+        if step == 0 && crate::design::motion::playful() {
+            crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+        }
+        if self.getting_started.step == 3 {
+            self.gs_ensure_bundled(cx);
+        }
+        cx.notify();
+    }
+
+    /// Reopen (palette, Settings › General): from screen 2, current preferences preselected
+    /// (they are read live at draw), `getting_started_seen` untouched. From Settings the note
+    /// is one Back away, as the tour's replay did.
+    pub(crate) fn gs_reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Settings {
+            self.go(crate::nav_history::Dir::Back, window, cx);
+        }
+        self.gs_open_at(1, false, cx);
+    }
+
+    /// Ends the flow, writing the device's seen flag: the one writer, for every way out —
+    /// Not now, the close affordance, Esc and system Back from any screen, and Start writing
+    /// on screen 4. Already-made appearance picks stay made.
+    pub(crate) fn gs_end(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.end();
+        self.set_pref(|p| p.getting_started_seen = true, cx);
+        cx.notify();
+    }
+
+    /// Next (or, on screen 4, Start writing, which ends the flow and writes seen).
+    pub(crate) fn gs_next(&mut self, cx: &mut Context<Self>) {
+        if self.getting_started.step >= 3 {
+            self.gs_end(cx);
+            return;
+        }
+        if self.getting_started.next() {
+            self.getting_started.prev_at = Some(crate::design::motion::now());
+            self.getting_started.since = Some(crate::design::motion::now());
+            if self.getting_started.step == 3 {
+                self.gs_ensure_bundled(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Back one screen.
+    pub(crate) fn gs_back(&mut self, cx: &mut Context<Self>) {
+        if self.getting_started.back() {
+            self.getting_started.prev_at = Some(crate::design::motion::now());
+            self.getting_started.since = Some(crate::design::motion::now());
+            cx.notify();
+        }
+    }
+
+    /// Loads the four bundled page themes for screen 4, once per window: the Settings
+    /// picker's lazy load, bounded to the bundled catalogue (user themes stay Settings').
+    fn gs_ensure_bundled(&mut self, cx: &mut Context<Self>) {
+        if self.getting_started.bundled_loaded {
+            return;
+        }
+        self.getting_started.bundled_loaded = true;
+        let id = prefs().theme_id();
+        crate::themes::load_bundled(&id, || cx.text_system().all_font_names());
+    }
+
+    // -- screen 4's picks, each through the Settings handlers' own writes --
+
+    /// Look: System / Light / Dark, the `appearance` key.
+    pub(crate) fn gs_set_look(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx)
+    }
+
+    /// Page: one of the four bundled themes, through the picker handler (`apply_theme`
+    /// writes `theme` with the `feishu` base flag).
+    pub(crate) fn gs_set_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        crate::settings::apply_theme(self, id.to_string(), cx)
+    }
+
+    /// Text size: Small / Default / Large, the `doc_size` preset values.
+    pub(crate) fn gs_set_doc_size(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.set_pref(|p| p.doc_size = ["small", "", "large"][i].into(), cx)
+    }
+
+    /// Dim other paragraphs: the Settings switch's own handler, recording the flip for the
+    /// preview's crossfade.
+    pub(crate) fn gs_toggle_fog(&mut self, cx: &mut Context<Self>) {
+        let on = !crate::settings::paragraph_focus();
+        self.getting_started.fog_from = Some((!on, crate::design::motion::now()));
+        self.set_paragraph_focus(on, false, cx);
+    }
+
+    // -- screen 2 and 3 sample interactions --
+
+    fn gs_toggle_heading(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.heading_on = !self.getting_started.heading_on;
+        self.getting_started.heading_seq = self.getting_started.heading_seq.wrapping_add(1);
+        cx.notify();
+    }
+
+    fn gs_toggle_menu(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.menu_on = !self.getting_started.menu_on;
+        self.getting_started.menu_seq = self.getting_started.menu_seq.wrapping_add(1);
+        cx.notify();
+    }
+
+    /// "Fair point" in the sample: the tick pops and the card closes to it, as a margin card
+    /// does. Delu nods (Playful only, rate-limited inside `delu_face`).
+    fn gs_sample_fair(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.sample_end = SampleEnd::Fair;
+        if crate::design::motion::playful() {
+            crate::delu_face::play(crate::delu_face::Moment::Nod, cx);
+        }
+        cx.notify();
+    }
+
+    fn gs_sample_dismiss(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.sample_end = SampleEnd::Dismissed;
+        cx.notify();
+    }
+
+    // -- screen 1's folder step --
+
+    /// "Use a folder I already have…": pick a folder; one with Markdown notes in its top two
+    /// levels opens in place at once (the existing add-folder path, sandbox bookmark and
+    /// all), one without waits in the card for Keep / Pick again. Skipping keeps the default.
+    pub(crate) fn gs_pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.still_loading(cx) {
+            return;
+        }
+        let paths = crate::local_folders::pick_gs_folder(cx);
+        let bg = cx.background_executor().clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(paths) = paths.await else { return };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let dir2 = dir.clone();
+            let has_md = bg.spawn(async move { has_markdown_top2(&dir2) }).await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                if has_md {
+                    w.getting_started.pending_folder = None;
+                    w.add_folders(&[dir], window, cx);
+                    w.gs_refresh_folder_line();
+                } else {
+                    w.getting_started.pending_folder = Some(dir);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Keep this folder: the no-Markdown folder the user kept anyway opens in place.
+    pub(crate) fn gs_keep_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.getting_started.pending_folder.take() else {
+            return;
+        };
+        self.add_folders(&[dir], window, cx);
+        self.gs_refresh_folder_line();
+        cx.notify();
+    }
+
+    /// Pick again: forget the pending folder and open the picker anew.
+    pub(crate) fn gs_pick_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.getting_started.pending_folder = None;
+        cx.notify();
+        self.gs_pick_folder(window, cx);
+    }
+
+    /// Whether the card is on screen: flow open on a note, with no higher layer over it
+    /// (consent above all). Hidden, never dismissed, under consent, so it resumes on the
+    /// same screen when the sheet closes. Shared by the layer and the root key handler.
+    pub(crate) fn gs_shown(&self, cx: &App, id: EntityId) -> bool {
+        self.getting_started.open
+            && self.view == View::Doc
+            && self.editor.is_some()
+            && !crate::delu_consent::is_open(cx, id)
+            && self.guide.is_none()
+            && !self.search_open
+            && !self.doc_menu
+            && self.confirm.is_none()
+            && self.export_md.is_none()
+            && self.import_apps.is_none()
+            && self.move_dlg.is_none()
+            && self.nav_menu.is_none()
+            && !self.outline_sheet
+            && !self.mobile.drawer
+    }
+
+    /// The card's keys at the window root (the consent sheet's pattern): while the card is
+    /// shown its keys win over the editor, so no keystroke reaches the note behind it. On
+    /// screen 4 the arrows belong to the segmented controls, and Enter on a focused segment
+    /// picks it; everywhere else Enter advances.
+    pub(crate) fn gs_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.gs_shown(cx, cx.entity_id()) {
+            return false;
+        }
+        match key {
+            "escape" => {
+                self.gs_end(cx);
+                true
+            }
+            "right" if self.getting_started.step != 3 => {
+                self.gs_next(cx);
+                true
+            }
+            "left" if self.getting_started.step != 3 => {
+                self.gs_back(cx);
+                true
+            }
+            "enter"
+                if !(self.getting_started.step == 3 && crate::design::focus::on_button(window)) =>
+            {
+                self.gs_next(cx);
+                true
+            }
+            "tab" => false,
+            _ => true,
+        }
+    }
+
+    /// The auto-start gate: an unseen device, a note on screen, and no higher layer over it.
+    /// Checked inside the render pass the app already does; no timer exists. In tests it
+    /// never fires on its own (the flow's tests open it explicitly). The check on the tour
+    /// is transitional: both must not stack before the tour comes out.
+    pub(crate) fn gs_maybe_start(&mut self, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        let _ = cx;
+        #[cfg(not(test))]
+        {
+            if self.getting_started.open || prefs().getting_started_seen || self.joyride.open {
+                return;
+            }
+            if self.view != View::Doc || self.current.is_none() || self.editor.is_none() {
+                return;
+            }
+            if crate::delu_consent::is_open(cx, cx.entity_id())
+                || self.guide.is_some()
+                || self.search_open
+                || self.doc_menu
+                || self.confirm.is_some()
+                || self.export_md.is_some()
+                || self.import_apps.is_some()
+                || self.move_dlg.is_some()
+                || self.nav_menu.is_some()
+                || self.outline_sheet
+                || self.mobile.drawer
+            {
+                return;
+            }
+            self.gs_open_at(0, true, cx);
+        }
+    }
+}
+
+/// One card control: a `crate::design` button (tab stop, focus ring, autofocus) inside a
+/// touch-height hit row (48 on a phone, 44 on touch tablets, the button's own height with
+/// a pointer). `variant`: 0 primary, 1 ghost, 2 outline. `live` false draws the outgoing
+/// screen's exit fade: same face, inert, with `-prev` ids and no debug selector.
+#[allow(clippy::too_many_arguments)]
+fn gs_button(
+    cx: &mut Context<Workspace>,
+    id: &'static str,
+    label: &'static str,
+    variant: u8,
+    h: f32,
+    autofocus: bool,
+    selected: bool,
+    small: bool,
+    live: bool,
+    act: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+) -> AnyElement {
+    use crate::design::{Button, ButtonSize};
+    let bid: SharedString = if live {
+        id.into()
+    } else {
+        format!("{id}-prev").into()
+    };
+    let mut btn = match variant {
+        0 => Button::primary(bid.clone()),
+        1 => Button::ghost(bid.clone()),
+        _ => Button::outline(bid.clone()),
+    };
+    btn = btn.label(label).selected(selected).sized(if small {
+        ButtonSize::Sm
+    } else if h >= 44. {
+        ButtonSize::Lg
+    } else {
+        ButtonSize::Default
+    });
+    if autofocus && live {
+        btn = btn.autofocus();
+    }
+    let btn = btn.on_click(cx.listener(move |w, _, window, cx| {
+        cx.stop_propagation();
+        act(w, window, cx);
+    }));
+    let sel = id.to_owned();
+    let hit = div()
+        .id(SharedString::from(format!("{bid}-hit")))
+        .h(px(h))
+        .flex()
+        .items_center()
+        .flex_none()
+        .when(live, |d| d.debug_selector(move || sel.clone()))
+        .on_click(cx.listener(move |w, _, window, cx| act(w, window, cx)))
+        .child(btn);
+    hit.into_any_element()
+}
+
+/// The mono chip the mockup draws for `#`, `/` and `first-note.md`.
+fn mono_chip(text: &str, big: bool) -> Div {
+    div()
+        .flex_none()
+        .font_family(crate::theme::MONO_FONT)
+        .text_size(px(if big { 13. } else { 11. }))
+        .line_height(px(if big { 18. } else { 15. }))
+        .bg(c(Token::Paper3))
+        .border_1()
+        .border_color(c(Token::Rule))
+        .rounded(px(6.))
+        .px(px(8.))
+        .py(px(3.))
+        .text_color(c(Token::Ink2))
+        .child(text.to_string())
+}
+
+/// A sample page's prose face and sizes from the active document theme (as the editor and
+/// Settings' sample draw them).
+fn prose_face() -> (SharedString, f32, f32) {
+    let st = crate::themes::active();
+    (
+        crate::themes::doc_font_in(st, "page.font").into(),
+        crate::themes::doc_len_in(st, st.num("page.size")),
+        crate::themes::doc_len_in(st, st.num("page.line")),
+    )
+}
+
+/// The assumption hue (line, tint, ink) for the samples' dashed underline and kind label.
+fn assume_hue() -> crate::delu_reader::kinds::Hue {
+    crate::delu_reader::kinds::style(delu_annot::Kind::Assumption).hue()
+}
+
+/// A paragraph with one underlined phrase (drawn along the words on arrival) and, where the
+/// sample needs it, one pear-filled phrase of the writer's own. Solid stands in for the
+/// editor's dashed pass at preview size (design-notes §9).
+fn sample_para(
+    text: &'static str,
+    underlined: Option<&'static str>,
+    filled: Option<&'static str>,
+    draw: f32,
+    window: &mut Window,
+) -> Div {
+    let (font, size, line) = prose_face();
+    let mut marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    if let Some(u) = underlined
+        && let Some(i) = text.find(u)
+    {
+        marks.push((
+            i..i + u.len(),
+            HighlightStyle {
+                underline: Some(UnderlineStyle {
+                    thickness: px((2. * draw).max(0.)),
+                    color: Some(assume_hue().line),
+                    wavy: false,
+                }),
+                ..Default::default()
+            },
+        ));
+    }
+    if let Some(f) = filled
+        && let Some(i) = text.find(f)
+    {
+        marks.push((
+            i..i + f.len(),
+            HighlightStyle {
+                background_color: Some(c(Token::HlMark)),
+                ..Default::default()
+            },
+        ));
+    }
+    marks.sort_by_key(|m| m.0.start);
+    let _ = window;
+    div()
+        .font_family(font)
+        .text_size(px(size))
+        .line_height(px(line))
+        .text_color(c(Token::Ink))
+        .child(StyledText::new(text).with_highlights(marks))
+}
+
+impl Workspace {
+    /// The deferred layer (priority 11: under the consent sheet at 12). The scrim takes the
+    /// click; the card is centred on desktop and medium widths and a bottom sheet on a
+    /// phone. Leaving keeps the last screen drawn, inert, for its exit fade.
+    pub(crate) fn getting_started_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        self.gs_maybe_start(cx);
+        let id = cx.entity_id();
+        let shown = self.gs_shown(cx, id);
+        let pres = crate::design::motion::presence("getting-started", id.as_u64(), shown, window);
+        let leaving = pres.leaving();
+        let mut scope = self
+            .getting_started
+            .scope
+            .take()
+            .unwrap_or_else(|| crate::design::focus::Scope::new(cx));
+        scope.sync(shown, window, cx);
+        let handle = scope.handle.clone();
+        self.getting_started.scope = Some(scope);
+        if !pres.shown() {
+            return Vec::new();
+        }
+        // The outgoing screen has faded clean: forget it without a trace.
+        if self.getting_started.prev_step.is_some() && self.getting_started.prev_faded() {
+            self.getting_started.prev_step = None;
+            self.getting_started.prev_at = None;
+        }
+        let layout = crate::delu_mobile::metrics::current();
+        let compact = layout == Layout::Compact;
+        let medium = layout == Layout::Overlay;
+        let btn_h = if compact {
+            48.
+        } else if medium {
+            44.
+        } else {
+            36.
+        };
+        let (vw, vh) = (
+            f32::from(window.viewport_size().width),
+            f32::from(window.viewport_size().height),
+        );
+        let step = self.getting_started.step;
+        let live_screen = self.gs_screen(step, compact, medium, btn_h, true, window, cx);
+        // Screen change, first half: the outgoing content fades out on `--dur-exit`,
+        // painted only (inert), under the incoming screen which already takes the keys.
+        let prev_screen = match (self.getting_started.prev_step, leaving) {
+            (Some(prev), None) if prev != step && crate::design::motion::animating() => {
+                let elapsed = self
+                    .getting_started
+                    .prev_at
+                    .map_or(std::time::Duration::ZERO, crate::design::motion::since);
+                let t = (elapsed.as_secs_f32() / crate::design::motion::EXIT.as_secs_f32())
+                    .clamp(0., 1.);
+                let opacity = 1. - crate::design::motion::ease_in(t);
+                Some(
+                    crate::design::motion::paint_shift(
+                        0.,
+                        0.,
+                        opacity,
+                        self.gs_screen(prev, compact, medium, btn_h, false, window, cx),
+                    )
+                    .into_any_element(),
+                )
+            }
+            _ => None,
+        };
+        let body_inner = div()
+            .relative()
+            .child(live_screen)
+            .children(prev_screen.map(|p| div().absolute().inset_0().child(p)));
+        // Between screens the incoming content slides `--shift-s` along the direction of
+        // travel and fades in on `--dur-short`; the card's height settles once with the new
+        // screen (no per-frame reflow). Arrival (dir 0) is the card's own arrive below.
+        let dir_dx = match self.getting_started.dir {
+            x if x < 0 => -crate::design::motion::SHIFT_S,
+            x if x > 0 => crate::design::motion::SHIFT_S,
+            _ => 0.,
+        };
+        let screen_id = format!("gs-screen-{step}-{}", self.getting_started.seq);
+        let screened = if dir_dx != 0. {
+            crate::design::motion::arrive(screen_id, body_inner)
+                .from(dir_dx, 0.)
+                .over(crate::design::motion::SHORT)
+                .leave_if(leaving)
+                .into_any_element()
+        } else {
+            crate::design::motion::arrive(screen_id, body_inner)
+                .from(0., crate::design::motion::SHIFT_M)
+                .over(if self.getting_started.first_run {
+                    crate::design::motion::LONG
+                } else {
+                    crate::design::motion::MEDIUM
+                })
+                .leave_if(leaving)
+                .into_any_element()
+        };
+        let pad = if compact {
+            18.
+        } else if medium {
+            16.
+        } else {
+            24.
+        };
+        let card_w = if compact {
+            vw
+        } else if medium {
+            640f32.min((vw - 32.).max(280.))
+        } else {
+            720f32.min((vw - 32.).max(280.))
+        };
+        let card_max_h = if compact {
+            (vh * 0.92).max(240.)
+        } else {
+            // Centred in the pane: clear of the 44 px top bar and the 28 px status strip.
+            (vh - 44. - 28. - 32.).max(240.)
+        };
+        let card = div()
+            .debug_selector(|| "gs-card".into())
+            .w(px(card_w))
+            .max_h(px(card_max_h))
+            .bg(c(Token::Raised))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .when(compact, |d| {
+                d.rounded_t(px(22.))
+                    .border_b_0()
+                    .shadow(crate::delu_palette::pop_shadow())
+            })
+            .when(!compact, |d| {
+                d.rounded(px(14.)).shadow(crate::delu_palette::pop_shadow())
+            })
+            .occlude()
+            .font_family(crate::theme::ui_family())
+            .text_color(c(Token::Ink))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .id("gs-scroll")
+                    .max_h(px(card_max_h))
+                    .overflow_y_scroll()
+                    .p(px(pad))
+                    .child(screened),
+            );
+        let card = if compact {
+            // The sheet rises from the bottom edge, like the consent sheet on a phone.
+            crate::design::motion::arrive("gs-arrive", card)
+                .from(0., 320.)
+                .over(crate::design::motion::MEDIUM)
+                .leave_if(leaving)
+                .into_any_element()
+        } else {
+            // The desktop card's own arrival rides on the screen's (dir 0): do not double it.
+            card.into_any_element()
+        };
+        let keys = crate::design::focus::trap(
+            div()
+                .id("gs-keys")
+                .key_context("GettingStarted")
+                .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
+                    let k = &ev.keystroke;
+                    if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
+                        return;
+                    }
+                    match k.key.as_str() {
+                        "escape" => {
+                            w.gs_end(cx);
+                            cx.stop_propagation();
+                        }
+                        "right" if w.getting_started.step != 3 => {
+                            w.gs_next(cx);
+                            cx.stop_propagation();
+                        }
+                        "left" if w.getting_started.step != 3 => {
+                            w.gs_back(cx);
+                            cx.stop_propagation();
+                        }
+                        "enter" if !crate::design::focus::on_button(window) => {
+                            w.gs_next(cx);
+                            cx.stop_propagation();
+                        }
+                        "tab" => {}
+                        _ => cx.stop_propagation(),
+                    }
+                }))
+                .child(card),
+            &handle,
+        );
+        let scrim = div()
+            .id("gs-scrim")
+            .absolute()
+            .inset_0()
+            .bg(crate::delu_palette::scrim_color())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(|w, _, _, cx| w.gs_end(cx)));
+        let body = div()
+            .absolute()
+            .inset_0()
+            .child(
+                crate::design::motion::arrive("gs-scrim-arrive", scrim)
+                    .over(crate::design::motion::SHORT)
+                    .leave_if(leaving),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .when(compact, |d| d.flex_col().justify_end())
+                    .when(!compact, |d| {
+                        d.flex_col()
+                            .items_center()
+                            .justify_center()
+                            .px(px(16.))
+                            .pt(px(60.))
+                            .pb(px(44.))
+                    })
+                    .child(keys),
+            );
+        // On its way out the flow is paint only: the press that closed it and any press
+        // while it fades belong to the page underneath.
+        let body = if leaving.is_some() {
+            crate::design::motion::inert(body).into_any_element()
+        } else {
+            body.into_any_element()
+        };
+        vec![deferred(body).with_priority(11).into_any_element()]
+    }
+
+    /// One screen's content: eyebrow, title, line, preview and the footer controls.
+    fn gs_screen(
+        &self,
+        step: usize,
+        compact: bool,
+        medium: bool,
+        btn_h: f32,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (font_big, font_line) = if compact { (24., 20.) } else { (30., 33.6) };
+        let eyebrow = div()
+            .when(live, |d| d.debug_selector(|| "gs-eyebrow".into()))
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(11.))
+            .line_height(px(15.))
+            .text_color(c(Token::Ink3))
+            .mb(px(12.))
+            .child(format!("{} of 4", step + 1));
+        let title = match step {
+            0 => tr("开始使用", "Getting started"),
+            1 => tr("开始输入", "Start typing"),
+            2 => tr("它问，你答", "It asks, you answer"),
+            _ => tr("界面外观", "How it looks"),
+        };
+        let head = div().relative().child(eyebrow).child(
+            div()
+                .when(live, |d| d.debug_selector(|| "gs-title".into()))
+                .text_size(px(font_big))
+                .line_height(px(font_line))
+                .font_weight(FontWeight(750.))
+                .text_color(c(Token::Ink))
+                .child(title),
+        );
+        let close = div().absolute().top(px(-6.)).right(px(-6.)).child(
+            crate::design::Button::ghost(if live {
+                SharedString::from("gs-close")
+            } else {
+                SharedString::from("gs-close-prev")
+            })
+            .sized(crate::design::ButtonSize::Sm)
+            .icon("x")
+            .when(live, |b| b.debug_selector(|| "gs-close-x".into()))
+            .on_click(cx.listener(|w, _, _, cx| {
+                cx.stop_propagation();
+                w.gs_end(cx);
+            })),
+        );
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .child(div().relative().child(head).when(live, |d| d.child(close)));
+        col = match step {
+            0 => col.child(self.gs_screen1(compact, live, window, cx)),
+            1 => col.child(self.gs_screen2(live, window, cx)),
+            2 => col.child(self.gs_screen3(compact, live, window, cx)),
+            _ => col.child(self.gs_screen4(compact, medium, live, window, cx)),
+        };
+        col.child(self.gs_footer(step, btn_h, live, cx))
+            .into_any_element()
+    }
+
+    /// The footer: progress dots (the active one pops at Playful), Not now, Back, primary.
+    fn gs_footer(&self, step: usize, btn_h: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
+        let mut dots = div().flex().items_center().gap(px(6.)).mr_auto();
+        for i in 0..4 {
+            let dot = div().size(px(8.)).rounded_full().bg(if i == step {
+                c(Token::Ink)
+            } else {
+                c(Token::Rule2)
+            });
+            let dot = if i == step && live {
+                crate::design::motion::arrive(format!("gs-dot-{step}"), dot)
+                    .pop()
+                    .into_any_element()
+            } else {
+                dot.into_any_element()
+            };
+            dots = dots.child(dot);
+        }
+        let primary = match step {
+            0 => tr("开始", "Begin"),
+            3 => tr("开始写作", "Start writing"),
+            _ => tr("继续", "Continue"),
+        };
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .flex_wrap()
+            .mt(px(24.));
+        row = row.child(dots);
+        row = row.child(gs_button(
+            cx,
+            "gs-skip",
+            tr("稍后", "Not now"),
+            1,
+            btn_h,
+            false,
+            false,
+            false,
+            live,
+            |w, _, cx| w.gs_end(cx),
+        ));
+        if step > 0 {
+            row = row.child(gs_button(
+                cx,
+                "gs-back",
+                tr("返回", "Back"),
+                2,
+                btn_h,
+                false,
+                false,
+                false,
+                live,
+                |w, _, cx| w.gs_back(cx),
+            ));
+        }
+        row = row.child(gs_button(
+            cx,
+            "gs-next",
+            primary,
+            0,
+            btn_h,
+            true,
+            false,
+            false,
+            live,
+            |w, _, cx| w.gs_next(cx),
+        ));
+        row.into_any_element()
+    }
+
+    /// Screen 1: Delu's mark beside a small page, then where notes live.
+    fn gs_screen1(
+        &self,
+        compact: bool,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let line = div()
+            .text_size(px(if compact { 15. } else { 16. }))
+            .line_height(px(22.))
+            .text_color(c(Token::Ink2))
+            .mt(px(8.))
+            .child(tr(
+                "你写。Delupad 提问。",
+                "You write. Delupad asks questions.",
+            ));
+        let draw = self.gs_draw(window);
+        let sample = div()
+            .flex_1()
+            .min_w_0()
+            .bg(c(Token::Paper))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .rounded(px(10.))
+            .p(px(if compact { 16. } else { 24. }))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(sample_para(
+                tr(
+                    "大多数配额源于对郊区的抽样调查，却被称为整座城市。",
+                    "Most quotas trace back to surveys that sample suburbs and call it the city.",
+                ),
+                Some(tr(
+                    "对郊区的抽样调查，却被称为整座城市",
+                    "sample suburbs and call it the city",
+                )),
+                None,
+                draw,
+                window,
+            ))
+            .child(sample_para(
+                tr(
+                    "样本虽小，却也是数据。",
+                    "The samples are small, but they are data.",
+                ),
+                None,
+                None,
+                draw,
+                window,
+            ));
+        // The mark wraps the live pad: at Playful it peeks as the flow arrives, at rest it
+        // is four flat layers and asks for nothing.
+        let mark = div()
+            .flex_1()
+            .min_w_0()
+            .bg(c(Token::Paper))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .rounded(px(10.))
+            .p(px(if compact { 16. } else { 24. }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(crate::delu_face::face(110., window));
+        let grid = div()
+            .flex()
+            .when(compact, |d| d.flex_col().gap(px(16.)))
+            .when(!compact, |d| d.flex_row().gap(px(24.)).items_stretch())
+            .mt(px(24.))
+            .child(mark)
+            .child(sample);
+        // Where notes live: one plain line, one link-style button, no gate on Begin.
+        let mut folder = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .mt(px(16.))
+            .pt(px(16.))
+            .border_t_1()
+            .border_color(c(Token::Rule));
+        let path_text = self
+            .getting_started
+            .folder_line
+            .strip_prefix("Your notes are saved in ")
+            .unwrap_or(&self.getting_started.folder_line)
+            .to_string();
+        folder = folder.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(15.))
+                .line_height(px(21.))
+                .text_color(c(Token::Ink))
+                .child(tr("你的笔记保存在", "Your notes are saved in"))
+                .child(mono_chip(&path_text, true)),
+        );
+        if live {
+            folder = folder.child(gs_button(
+                cx,
+                "gs-folder-pick",
+                tr("使用已有文件夹…", "Use a folder I already have…"),
+                2,
+                36.,
+                false,
+                false,
+                true,
+                true,
+                |w, window, cx| w.gs_pick_folder(window, cx),
+            ));
+        }
+        folder = folder.child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .text_color(c(Token::Ink3))
+                .child(tr(
+                    "选择存放 Markdown（.md）笔记的文件夹。Delupad 将原位打开，不复制任何内容。",
+                    "Pick the folder that holds your Markdown (.md) notes. Delupad opens it where it is. Nothing is copied.",
+                )),
+        );
+        if let Some(pending) = &self.getting_started.pending_folder {
+            let name = pending
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| pending.display().to_string());
+            let hue = assume_hue();
+            let mut note = div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .mt(px(8.))
+                .p(px(12.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(c(Token::Rule2))
+                .bg(hue.tint);
+            note = note.child(
+                div()
+                    .text_size(px(13.5))
+                    .line_height(px(19.))
+                    .font_weight(FontWeight(650.))
+                    .text_color(hue.ink)
+                    .child(tr(
+                        "这个文件夹里还没有 Markdown 笔记",
+                        "No Markdown notes in this folder yet",
+                    )),
+            );
+            note = note.child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(c(Token::Ink2))
+                    .child(format!(
+                        "{}: {}",
+                        tr(
+                            "你可以保留这个文件夹，或重新选择。",
+                            "You can keep this folder, or pick again."
+                        ),
+                        name
+                    )),
+            );
+            if live {
+                note = note.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.))
+                        .flex_wrap()
+                        .child(gs_button(
+                            cx,
+                            "gs-folder-keep",
+                            tr("保留这个文件夹", "Keep this folder"),
+                            0,
+                            36.,
+                            false,
+                            false,
+                            true,
+                            true,
+                            |w, window, cx| w.gs_keep_folder(window, cx),
+                        ))
+                        .child(gs_button(
+                            cx,
+                            "gs-folder-again",
+                            tr("重新选择", "Pick again"),
+                            2,
+                            36.,
+                            false,
+                            false,
+                            true,
+                            true,
+                            |w, window, cx| w.gs_pick_again(window, cx),
+                        )),
+                );
+            }
+            folder = folder.child(note);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(line)
+            .child(grid)
+            .child(folder)
+    }
+
+    /// Screen 2: `#` and `/` are the doors. The chips re-draw the sample.
+    fn gs_screen2(&self, live: bool, _window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let line = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.))
+            .text_size(px(16.))
+            .line_height(px(24.))
+            .text_color(c(Token::Ink2))
+            .mt(px(8.))
+            .child(tr("输入", "Type"))
+            .child(mono_chip("#", false))
+            .child(tr("添加标题，或输入", "for a heading, or"))
+            .child(mono_chip("/", false))
+            .child(tr("添加列表、待办等。", "to add a list, a to-do and more."));
+        let mut page = div()
+            .bg(c(Token::Paper))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .rounded(px(10.))
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(10.));
+        if self.getting_started.heading_on {
+            let heading = div()
+                .when(live, |d| d.debug_selector(|| "gs-sample-heading".into()))
+                .font_family(crate::theme::ui_family())
+                .text_size(px(22.))
+                .line_height(px(27.))
+                .font_weight(FontWeight(750.))
+                .text_color(c(Token::Ink))
+                .child(tr("一键生成的标题", "A heading, from one key"));
+            let heading = crate::design::motion::arrive(
+                format!("gs-heading-{}", self.getting_started.heading_seq),
+                heading,
+            )
+            .from(0., crate::design::motion::SHIFT_S)
+            .over(crate::design::motion::SHORT)
+            .into_any_element();
+            page = page.child(heading);
+        }
+        let (font, size, lh) = prose_face();
+        page = page.child(
+            div()
+                .font_family(font.clone())
+                .text_size(px(size))
+                .line_height(px(lh))
+                .text_color(c(Token::Ink))
+                .child(tr(
+                    "在这里输入。页面跟得上。",
+                    "Type here. The page keeps up",
+                )),
+        );
+        page = page.child(
+            div()
+                .font_family(font)
+                .text_size(px(size))
+                .line_height(px(lh))
+                .text_color(c(Token::Ink))
+                .child(tr(
+                    "这是一个示例。你的笔记保持原样。",
+                    "This is a sample. Your notes stay as they are.",
+                )),
+        );
+        if self.getting_started.menu_on {
+            let rows: [(&str, &str); 4] = [
+                ("T", tr("文本", "Text")),
+                ("H1", tr("标题", "Heading")),
+                ("•", tr("项目列表", "Bulleted list")),
+                ("☐", tr("待办", "To-do")),
+            ];
+            let mut menu = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .w(px(240.))
+                .max_w(px(280.))
+                .p(px(6.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(c(Token::Rule2))
+                .bg(c(Token::Raised))
+                .shadow(crate::delu_palette::pop_shadow());
+            for (i, (tile, label)) in rows.iter().enumerate() {
+                let row = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .p(px(6.))
+                    .rounded(px(6.))
+                    .when(i == 0, |d| d.bg(c(Token::Paper3)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(24.))
+                            .h(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(c(Token::Rule2))
+                            .font_family(crate::theme::ui_family())
+                            .text_size(px(11.))
+                            .font_weight(FontWeight(700.))
+                            .text_color(c(Token::Ink))
+                            .child(tile.to_string()),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::ui_family())
+                            .text_size(px(13.))
+                            .text_color(c(Token::Ink))
+                            .when(i == 0, |d| d.font_weight(FontWeight(650.)))
+                            .child(label.to_string()),
+                    );
+                let row = crate::design::motion::arrive(
+                    format!("gs-menu-row-{}-{}", i, self.getting_started.menu_seq),
+                    row,
+                )
+                .from(0., crate::design::motion::SHIFT_S)
+                .over(crate::design::motion::SHORT)
+                .staggered(i)
+                .into_any_element();
+                menu = menu.child(row);
+            }
+            page = page.child(menu);
+        }
+        if live {
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .mt(px(4.))
+                    .child(gs_button(
+                        cx,
+                        "gs-chip-heading",
+                        tr("# 标题", "# heading"),
+                        2,
+                        36.,
+                        false,
+                        self.getting_started.heading_on,
+                        true,
+                        true,
+                        |w, _, cx| w.gs_toggle_heading(cx),
+                    ))
+                    .child(gs_button(
+                        cx,
+                        "gs-chip-menu",
+                        tr("/ 添加更多", "/ add more"),
+                        2,
+                        36.,
+                        false,
+                        self.getting_started.menu_on,
+                        true,
+                        true,
+                        |w, _, cx| w.gs_toggle_menu(cx),
+                    )),
+            );
+        }
+        page = page.child(div().mt(px(6.)).child(mono_chip("first-note.md", false)));
+        div()
+            .flex()
+            .flex_col()
+            .child(line)
+            .child(div().mt(px(24.)).child(page))
+    }
+
+    /// Screen 3: the reader underlines and asks; it never writes.
+    fn gs_screen3(
+        &self,
+        compact: bool,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let line = div()
+            .text_size(px(if compact { 15. } else { 16. }))
+            .line_height(px(22.))
+            .text_color(c(Token::Ink2))
+            .mt(px(8.))
+            .child(tr(
+                "Delupad 就你的文字提问，但绝不替你写。",
+                "Delupad asks questions about your writing. It never writes for you.",
+            ));
+        let draw = self.gs_draw(window);
+        let page = div()
+            .flex_1()
+            .min_w_0()
+            .bg(c(Token::Paper))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .rounded(px(10.))
+            .p(px(if compact { 16. } else { 24. }))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(sample_para(
+                tr(
+                    "废除强制政策，建筑商将供应足够住房；仅靠需求即可承担成本。",
+                    "Scrap the mandates and builders will supply enough homes; if demand alone carries the cost.",
+                ),
+                Some(tr(
+                    "仅靠需求即可承担成本",
+                    "if demand alone carries the cost",
+                )),
+                Some(tr(
+                    "建筑商将供应足够住房",
+                    "builders will supply enough homes",
+                )),
+                draw,
+                window,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(c(Token::HlEdge))
+                            .bg(c(Token::Hl))
+                            .font_family(crate::theme::ui_family())
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight(650.))
+                            .text_color(c(Token::HlInk))
+                            .child(tr("检查我", "Check me")),
+                    ),
+            );
+        let card = match self.getting_started.sample_end {
+            SampleEnd::Dismissed => div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .p(px(12.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(c(Token::Rule))
+                .bg(c(Token::Raised))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(c(Token::Ink3))
+                        .child(tr("已忽略", "Dismissed")),
+                )
+                .into_any_element(),
+            end => {
+                let hue = assume_hue();
+                let fair = end == SampleEnd::Fair;
+                let body_color = if fair { c(Token::Ink3) } else { c(Token::Ink2) };
+                let mut inner = div().flex().flex_col().gap(px(6.));
+                if fair {
+                    let tick = div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(crate::design::icon("check", 14., c(Token::Ink)))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight(650.))
+                                .text_color(c(Token::Ink))
+                                .child(tr("有道理", "Fair point")),
+                        );
+                    let tick = crate::design::motion::arrive("gs-tick", tick)
+                        .pop()
+                        .into_any_element();
+                    inner = inner.child(tick);
+                }
+                inner = inner
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight(650.))
+                            .text_color(hue.ink)
+                            .child(tr("未言明的前提", "Unstated assumption")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight(650.))
+                            .text_color(if fair { c(Token::Ink3) } else { c(Token::Ink) })
+                            .child(tr("由谁承担成本？", "Who carries the cost?")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .text_color(body_color)
+                            .child(tr(
+                                "这只有在开发商承担全部建造成本时才成立。你是否认为路边停车也应收费？",
+                                "This holds only if the developer carries the whole cost of building beyond the mandate. Are you also arguing that kerb parking should be priced?",
+                            )),
+                    );
+                if !fair && live {
+                    inner = inner.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .mt(px(6.))
+                            .child(gs_button(
+                                cx,
+                                "gs-fair",
+                                tr("有道理", "Fair point"),
+                                2,
+                                32.,
+                                false,
+                                false,
+                                true,
+                                true,
+                                |w, _, cx| w.gs_sample_fair(cx),
+                            ))
+                            .child(gs_button(
+                                cx,
+                                "gs-sample-dismiss",
+                                tr("忽略", "Dismiss"),
+                                2,
+                                32.,
+                                false,
+                                false,
+                                true,
+                                true,
+                                |w, _, cx| w.gs_sample_dismiss(cx),
+                            ))
+                            .child(gs_button(
+                                cx,
+                                "gs-argue",
+                                tr("反驳", "Argue back"),
+                                2,
+                                32.,
+                                false,
+                                false,
+                                true,
+                                true,
+                                |_w, _, _| {},
+                            )),
+                    );
+                }
+                let card = div()
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(16.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Raised))
+                    .shadow(crate::design::shadow::sm())
+                    .child(inner);
+                // The card opens out of the margin, on the margin card's own spring.
+                crate::design::motion::arrive("gs-question-card", card)
+                    .from(crate::design::motion::SHIFT_M, 0.)
+                    .over(crate::design::motion::CARD)
+                    .spring(0.7)
+                    .into_any_element()
+            }
+        };
+        let demo = div()
+            .flex()
+            .when(compact, |d| d.flex_col().gap(px(16.)))
+            .when(!compact, |d| d.flex_row().gap(px(24.)).items_start())
+            .mt(px(24.))
+            .child(page)
+            .child(card);
+        div().flex().flex_col().child(line).child(demo)
+    }
+
+    /// Screen 4: Look, Page, Text size and Dim other paragraphs, picked by eye against one
+    /// sample page. Every control writes its Settings key at once.
+    fn gs_screen4(
+        &self,
+        compact: bool,
+        medium: bool,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let line = div()
+            .text_size(px(if compact { 15. } else { 16. }))
+            .line_height(px(22.))
+            .text_color(c(Token::Ink2))
+            .mt(px(8.))
+            .child(tr(
+                "之后可在设置中更改。",
+                "Change any of these later in Settings.",
+            ));
+        let pr = prefs();
+        let label = |t: &'static str| {
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight(650.))
+                .text_color(c(Token::Ink))
+                .mb(px(8.))
+                .child(t)
+        };
+        // Look.
+        let look_sel = match pr.appearance.as_str() {
+            "light" => 1,
+            "dark" => 2,
+            _ => 0,
+        };
+        let look = div()
+            .flex()
+            .flex_col()
+            .child(label(tr("外观", "Look")))
+            .child(crate::settings::segmented(
+                "gs-look",
+                &[
+                    tr("跟随系统", "System"),
+                    tr("浅色", "Light"),
+                    tr("深色", "Dark"),
+                ],
+                look_sel,
+                |w, i, cx| w.gs_set_look(i, cx),
+                cx,
+            ));
+        // Page: the four bundled themes as miniature pages.
+        let current = pr.theme_id();
+        let mut thumbs = div().flex().flex_row().gap(px(8.));
+        for (id, name) in PAGE_THEMES {
+            let st = crate::themes::themes()
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.style);
+            let (bg, ink) = match st {
+                Some(st) => (
+                    st.color("page.bg").unwrap_or_else(|| c(Token::Paper)),
+                    st.color("page.color").unwrap_or_else(|| c(Token::Ink)),
+                ),
+                None => (c(Token::Paper), c(Token::Ink)),
+            };
+            let selected = current == id;
+            let bars = div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .p(px(7.))
+                .rounded(px(4.))
+                .bg(bg)
+                .child(div().h(px(5.)).rounded_full().bg(ink).opacity(0.55))
+                .child(
+                    div()
+                        .w(px(42.))
+                        .h(px(5.))
+                        .rounded_full()
+                        .bg(ink)
+                        .opacity(0.55),
+                )
+                .child(
+                    div()
+                        .w(px(30.))
+                        .h(px(5.))
+                        .rounded_full()
+                        .bg(ink)
+                        .opacity(0.55),
+                );
+            let thumb = div()
+                .id(SharedString::from(format!("gs-thumb-{id}")))
+                .when(live, |d| d.debug_selector(move || format!("gs-thumb-{id}")))
+                .flex_1()
+                .min_w_0()
+                .min_h(px(48.))
+                .p(px(6.))
+                .rounded(px(10.))
+                .bg(c(Token::Raised))
+                .border_1()
+                .border_color(if selected {
+                    c(Token::Ink)
+                } else {
+                    c(Token::Rule2)
+                })
+                .when(selected, |d| d.border_2())
+                .flex()
+                .flex_col()
+                .cursor_default()
+                .on_click(cx.listener(move |w, _, _, cx| w.gs_set_theme(id, cx)))
+                .child(bars)
+                .child(
+                    div()
+                        .mt(px(5.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight(650.))
+                        .text_color(c(Token::Ink))
+                        .text_center()
+                        .child(name),
+                );
+            thumbs = thumbs.child(thumb);
+        }
+        let page_group = div()
+            .flex()
+            .flex_col()
+            .child(label(tr("页面", "Page")))
+            .child(thumbs);
+        // Text size: the three presets, preselected by the size in force.
+        let body = crate::themes::active().num("page.size");
+        let pt = crate::themes::doc_size_pt(&pr.doc_size, body);
+        let size_sel = ["small", "", "large"]
+            .iter()
+            .position(|n| crate::themes::doc_size_pt(n, body) == pt)
+            .unwrap_or(usize::MAX);
+        let size_group = div()
+            .flex()
+            .flex_col()
+            .child(label(tr("正文字号", "Text size")))
+            .child(crate::settings::segmented(
+                "gs-doc-size",
+                &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
+                size_sel,
+                |w, i, cx| w.gs_set_doc_size(i, cx),
+                cx,
+            ));
+        // Dim other paragraphs: the Settings switch.
+        let fog_on = crate::settings::paragraph_focus();
+        let fog_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight(650.))
+                    .text_color(c(Token::Ink))
+                    .child(tr("其他段落变淡", "Dim other paragraphs")),
+            )
+            .child(
+                crate::settings::switch("gs-fog", fog_on)
+                    .on_click(cx.listener(|w, _, _, cx| w.gs_toggle_fog(cx))),
+            );
+        let groups = div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(look)
+            .child(page_group)
+            .child(size_group)
+            .child(fog_row);
+        // The sample page: three paragraphs, the middle at full ink, the others veiled
+        // while the fog is on — the shipped veil, crossfaded once on the flip.
+        let st = crate::themes::active();
+        let page_bg = st.color("page.bg").unwrap_or_else(|| c(Token::Paper));
+        let ink = st.color("page.color").unwrap_or_else(|| c(Token::Ink));
+        let fog = match self.getting_started.fog_from {
+            Some((from, at)) => {
+                let elapsed = crate::design::motion::since(at);
+                if elapsed < crate::design::motion::FOG_FADE && crate::design::motion::animating() {
+                    window.request_animation_frame();
+                }
+                fog_factor_at(from, fog_on, elapsed, crate::design::motion::level())
+            }
+            None => {
+                if fog_on && crate::design::motion::level() != crate::design::motion::Level::Off {
+                    1.
+                } else {
+                    0.
+                }
+            }
+        };
+        let dim = |col: Hsla| mix(col, page_bg, crate::design::motion::FOG_ALPHA * fog);
+        let (font, size, lh) = prose_face();
+        let para = |text: &'static str, current: bool| {
+            div()
+                .font_family(font.clone())
+                .text_size(px(size))
+                .line_height(px(lh))
+                .text_color(if current { ink } else { dim(ink) })
+                .child(text)
+        };
+        let sample = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .when(live, |d| d.debug_selector(|| "gs-sample".into()))
+                    .bg(page_bg)
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .rounded(px(10.))
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .font_family(
+                                crate::themes::doc_font_in(st, "h1.font").to_string(),
+                            )
+                            .text_size(px(crate::themes::doc_len_in(
+                                st,
+                                st.num("h1.size") * 0.62,
+                            )))
+                            .line_height(px(crate::themes::doc_len_in(
+                                st,
+                                st.num("h1.line") * 0.62,
+                            )))
+                            .font_weight(FontWeight(750.))
+                            .text_color(
+                                st.color("h1.color").unwrap_or(ink),
+                            )
+                            .child(tr("重建笔记", "Notes on the rebuild")),
+                    )
+                    .child(para(
+                        tr(
+                            "河流小径在桥前转向水面。",
+                            "The river path turns toward the water before the bridge.",
+                        ),
+                        false,
+                    ))
+                    .child(para(
+                        tr(
+                            "这一段在你写作时保持清晰。其他段落变淡。",
+                            "This paragraph stays clear while you write it. The others fade.",
+                        ),
+                        true,
+                    ))
+                    .child(para(
+                        tr(
+                            "磨坊于春季重新开业，比记忆中更小。",
+                            "The mill reopened in spring, smaller than anyone remembered.",
+                        ),
+                        false,
+                    )),
+            )
+            .child(
+                div()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .text_color(c(Token::Ink3))
+                    .child({
+                        let theme_name = crate::themes::themes()
+                            .iter()
+                            .find(|t| t.id == current)
+                            .map(|t| t.name().to_string())
+                            .unwrap_or_else(|| current.clone());
+                        let size_label = if pr.doc_size.is_empty() || pr.doc_size == "default" {
+                            "default".to_owned()
+                        } else {
+                            format!("{} pt", crate::themes::doc_size_pt(&pr.doc_size, body))
+                        };
+                        format!(
+                            "document theme {theme_name} · text size {size_label} · dim other paragraphs {}",
+                            if fog_on { "on" } else { "off" }
+                        )
+                    }),
+            );
+        let body_row = if compact || medium {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(24.))
+                .child(sample)
+                .child(groups)
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(32.))
+                .items_start()
+                .child(div().w(px(330.)).flex_none().child(groups))
+                .child(div().flex_1().min_w_0().child(sample))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(line)
+            .child(div().mt(px(24.)).child(body_row))
+    }
+
+    /// The underline draw's progress since this screen arrived; asks for frames while it
+    /// runs (never at Off, never once drawn).
+    fn gs_draw(&self, window: &mut Window) -> f32 {
+        let level = crate::design::motion::level();
+        let draw = draw_factor(self.getting_started.age(), level);
+        if draw < 1. && crate::design::motion::animating() {
+            window.request_animation_frame();
+        }
+        draw
+    }
+}
+
+/// Blend `a` toward `b` by `t` (the fog veil over a paragraph: paper at `FOG_ALPHA`).
+fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (a, b): (Rgba, Rgba) = (a.into(), b.into());
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+    .into()
+}

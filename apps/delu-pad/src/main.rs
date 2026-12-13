@@ -177,6 +177,7 @@ mod font_downloads;
 mod fonts;
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
 mod gallery;
+mod getting_started;
 mod hot;
 mod joyride;
 mod loading;
