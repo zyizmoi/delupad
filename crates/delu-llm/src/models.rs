@@ -1,0 +1,378 @@
+//! The live model list (`GET /models`) each provider offers, for the model picker.
+//!
+//! One GET per picker open, to the provider the user already picked, with the key they
+//! already entered: no note text is sent. The picker falls back to the bundled snapshot
+//! (`delu_ai::bundled_catalogue`) when this fails. The ChatGPT subscription has no list
+//! endpoint here and answers [`LlmError::Unsupported`].
+
+use delu_ai::{LlmError, ProviderConfig, ProviderKind};
+use delu_ports::{HttpClient, HttpMethod, HttpRequest};
+use serde_json::Value;
+
+use crate::auth::Auth;
+
+/// How long a model-list call may take.
+const TIMEOUT_MS: u64 = 15_000;
+/// The most ids one picker menu can usefully show from one feed.
+const MAX_MODELS: usize = 200;
+
+/// The models `config`'s provider lists right now, using `auth`'s credential and endpoint
+/// override. `http` is the caller's transport (the app's no-user-content egress).
+///
+/// # Errors
+/// [`LlmError::Auth`] when a keyed provider has no key in `auth`,
+/// [`LlmError::Unsupported`] when the endpoint is refused or the provider has no list
+/// endpoint, [`LlmError::Unavailable`] on a 5xx, [`LlmError::Network`] when the call
+/// itself fails, and [`LlmError::InvalidResponse`] when the reply is not the expected
+/// shape.
+pub async fn list_models(
+    http: &dyn HttpClient,
+    config: &ProviderConfig,
+    auth: &Auth,
+) -> Result<Vec<String>, LlmError> {
+    let provider = &config.provider;
+    if matches!(provider, ProviderKind::OpenAiChatGpt) {
+        return Err(LlmError::Unsupported(
+            "the ChatGPT subscription has no model list endpoint".into(),
+        ));
+    }
+    let base = auth
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map_or_else(|| config.base_url.as_deref(), Some);
+    let keyed = !matches!(
+        provider,
+        ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::OpenAiCompatible { .. }
+    );
+    let key = auth
+        .api_key
+        .as_ref()
+        .or(auth.bearer.as_ref())
+        .map(|s| s.expose().to_owned());
+    if keyed && key.is_none() {
+        return Err(LlmError::Auth);
+    }
+    let (url, parse_google) = list_endpoint(provider, base)?;
+    if let Err(e) = crate::endpoint::check_endpoint(&url) {
+        return Err(LlmError::Unsupported(e.to_string()));
+    }
+    let mut request = HttpRequest::new(HttpMethod::Get, url).timeout_ms(TIMEOUT_MS);
+    match provider {
+        ProviderKind::Anthropic => {
+            if let Some(k) = &key {
+                request = request
+                    .header("x-api-key", k.as_str())
+                    .header("anthropic-version", "2023-06-01");
+            }
+        }
+        ProviderKind::Google => {
+            if let Some(k) = &key {
+                request = request.header("x-goog-api-key", k.as_str());
+            }
+        }
+        _ => {
+            if let Some(k) = &key {
+                request = request.header("authorization", format!("Bearer {k}"));
+            }
+        }
+    }
+    for (name, value) in &auth.extra_headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = http
+        .send(request)
+        .await
+        .map_err(|e| LlmError::Network(e.to_string()))?;
+    if response.status >= 500 {
+        return Err(LlmError::Unavailable {
+            status: response.status,
+        });
+    }
+    if response.status == 401 || response.status == 403 {
+        return Err(LlmError::Auth);
+    }
+    if !response.is_success() {
+        return Err(LlmError::InvalidResponse(format!(
+            "model list failed with status {}",
+            response.status
+        )));
+    }
+    let value: Value = serde_json::from_slice(&response.body)
+        .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
+    let ids = if parse_google {
+        google_ids(&value)
+    } else {
+        data_ids(&value)
+    };
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        if !id.is_empty() && !out.contains(&id) {
+            out.push(id);
+        }
+        if out.len() >= MAX_MODELS {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The list endpoint for `provider`: its URL under `base` (or the provider's default root),
+/// and whether the reply uses Google's shape.
+///
+/// # Errors
+/// [`LlmError::Unsupported`] when the provider has no list endpoint here.
+fn list_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(String, bool), LlmError> {
+    Ok(match provider {
+        ProviderKind::Anthropic => (join(base, "https://api.anthropic.com", "/v1/models"), false),
+        ProviderKind::OpenAi => (join(base, "https://api.openai.com", "/v1/models"), false),
+        ProviderKind::Google => (
+            join(
+                base,
+                "https://generativelanguage.googleapis.com",
+                "/v1beta/models",
+            ),
+            true,
+        ),
+        ProviderKind::OpenRouter => (join(base, "https://openrouter.ai", "/api/v1/models"), false),
+        ProviderKind::OpenCodeGo => (
+            join(
+                base,
+                "https://opencode.ai/inference/go/openai/v1",
+                "/models",
+            ),
+            false,
+        ),
+        ProviderKind::VercelAiGateway => (
+            join(base, "https://ai-gateway.vercel.sh/v1", "/models"),
+            false,
+        ),
+        ProviderKind::Ollama => (join(base, "http://localhost:11434/v1", "/models"), false),
+        ProviderKind::LmStudio => (join(base, "http://localhost:1234/v1", "/models"), false),
+        ProviderKind::OpenAiCompatible { base_url } => {
+            let root = base.unwrap_or(base_url.as_str());
+            (format!("{}/models", root.trim_end_matches('/')), false)
+        }
+        _ => {
+            return Err(LlmError::Unsupported(format!(
+                "no model list for {provider}"
+            )));
+        }
+    })
+}
+
+/// `root` (the override, trimmed) plus `suffix`, or the default base plus the suffix.
+fn join(base: Option<&str>, default_root: &str, suffix: &str) -> String {
+    format!(
+        "{}{suffix}",
+        base.unwrap_or(default_root).trim_end_matches('/')
+    )
+}
+
+fn data_ids(value: &Value) -> Vec<String> {
+    value
+        .get("data")
+        .and_then(Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+}
+
+/// Google's list: `{"models": [{"name": "models/<id>", ...}]}` (chat models only).
+fn google_ids(value: &Value) -> Vec<String> {
+    let Some(items) = value.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter(|m| {
+            m.get("supportedContentGenerationMethods")
+                .and_then(Value::as_array)
+                .is_none_or(|methods| {
+                    methods
+                        .iter()
+                        .any(|x| x.as_str() == Some("generateContent"))
+                })
+        })
+        .filter_map(|m| m.get("name").and_then(Value::as_str))
+        .map(|name| name.strip_prefix("models/").unwrap_or(name).to_owned())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use delu_ports::{HttpResponse, PortError, PortFuture};
+
+    use super::*;
+
+    /// A transport that answers one canned response and records the request.
+    #[derive(Clone, Default)]
+    struct Stub {
+        seen: Arc<Mutex<Option<HttpRequest>>>,
+        status: u16,
+        body: String,
+    }
+
+    impl Stub {
+        fn ok(body: &str) -> Self {
+            Self {
+                status: 200,
+                body: body.to_owned(),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl HttpClient for Stub {
+        fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            *self.seen.lock().expect("lock") = Some(request);
+            let response = HttpResponse {
+                status: self.status,
+                headers: Vec::new(),
+                body: self.body.clone().into_bytes(),
+            };
+            Box::pin(async move { Ok(response) })
+        }
+
+        fn send_with_progress(
+            &self,
+            request: HttpRequest,
+            _reporter: delu_ports::ProgressReporter,
+        ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            self.send(request)
+        }
+    }
+
+    fn config(provider: ProviderKind) -> ProviderConfig {
+        ProviderConfig::new(provider, "m")
+    }
+
+    #[test]
+    fn openai_shape_and_bearer_header() {
+        let stub = Stub::ok(r#"{"data":[{"id":"gpt-x"},{"id":"gpt-y"},{"id":"gpt-x"}]}"#);
+        let out = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::OpenAi),
+            &Auth::api_key("sk-test"),
+        ))
+        .expect("listed");
+        assert_eq!(out, ["gpt-x", "gpt-y"], "deduped, order kept");
+        let sent = stub.seen.lock().expect("lock").clone().expect("sent");
+        assert_eq!(sent.url, "https://api.openai.com/v1/models");
+        assert_eq!(sent.header_value("authorization"), Some("Bearer sk-test"));
+    }
+
+    #[test]
+    fn anthropic_uses_its_key_headers() {
+        let stub = Stub::ok(r#"{"data":[{"id":"claude-x"}]}"#);
+        let out = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::Anthropic),
+            &Auth::api_key("sk-ant"),
+        ))
+        .expect("listed");
+        assert_eq!(out, ["claude-x"]);
+        let sent = stub.seen.lock().expect("lock").clone().expect("sent");
+        assert_eq!(sent.url, "https://api.anthropic.com/v1/models");
+        assert_eq!(sent.header_value("x-api-key"), Some("sk-ant"));
+        assert!(sent.header_value("anthropic-version").is_some());
+    }
+
+    #[test]
+    fn google_strips_the_prefix_and_keeps_chat_models() {
+        let stub = Stub::ok(
+            r#"{"models":[
+                {"name":"models/gemini-x","supportedContentGenerationMethods":["generateContent"]},
+                {"name":"models/embed-y","supportedContentGenerationMethods":["embedContent"]}]}"#,
+        );
+        let out = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::Google),
+            &Auth::api_key("gk"),
+        ))
+        .expect("listed");
+        assert_eq!(out, ["gemini-x"]);
+        let sent = stub.seen.lock().expect("lock").clone().expect("sent");
+        assert_eq!(sent.header_value("x-goog-api-key"), Some("gk"));
+    }
+
+    #[test]
+    fn ollama_needs_no_key_and_lists_locally() {
+        let stub = Stub::ok(r#"{"data":[{"id":"llama3.1:8b"}]}"#);
+        let out = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::Ollama),
+            &Auth::default(),
+        ))
+        .expect("listed");
+        assert_eq!(out, ["llama3.1:8b"]);
+        let sent = stub.seen.lock().expect("lock").clone().expect("sent");
+        assert_eq!(sent.url, "http://localhost:11434/v1/models");
+    }
+
+    #[test]
+    fn a_keyed_provider_without_a_key_is_auth_and_chatgpt_is_unsupported() {
+        let stub = Stub::ok("{}");
+        let err = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::OpenAi),
+            &Auth::default(),
+        ))
+        .expect_err("no key");
+        assert_eq!(err, LlmError::Auth);
+        let err = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::OpenAiChatGpt),
+            &Auth::bearer("tok"),
+        ))
+        .expect_err("no list endpoint");
+        assert!(matches!(err, LlmError::Unsupported(_)), "{err:?}");
+    }
+
+    #[test]
+    fn http_failures_map_to_errors() {
+        let stub = Stub {
+            status: 503,
+            ..Stub::ok("{}")
+        };
+        let err = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::OpenAi),
+            &Auth::api_key("k"),
+        ))
+        .expect_err("5xx");
+        assert_eq!(err, LlmError::Unavailable { status: 503 });
+        let stub = Stub {
+            status: 401,
+            ..Stub::ok("{}")
+        };
+        let err = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::OpenAi),
+            &Auth::api_key("bad"),
+        ))
+        .expect_err("401");
+        assert_eq!(err, LlmError::Auth);
+    }
+
+    #[test]
+    fn a_remote_http_endpoint_is_refused_before_any_call() {
+        let stub = Stub::ok(r#"{"data":[{"id":"x"}]}"#);
+        let mut auth = Auth::api_key("k");
+        auth.base_url = Some("http://api.example.com/v1".to_owned());
+        let err =
+            futures::executor::block_on(list_models(&stub, &config(ProviderKind::OpenAi), &auth))
+                .expect_err("plain http to a remote host");
+        assert!(matches!(err, LlmError::Unsupported(_)), "{err:?}");
+        assert!(
+            stub.seen.lock().expect("lock").is_none(),
+            "nothing was sent"
+        );
+    }
+}

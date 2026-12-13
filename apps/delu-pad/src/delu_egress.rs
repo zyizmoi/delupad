@@ -387,6 +387,13 @@ pub(crate) fn model_http() -> HttpArc {
     )))
 }
 
+/// The HTTP client for the model picker's live list: a model list sends no user content
+/// (a GET with the provider key the user entered, on picker open), so it rides the raw
+/// no-user-content transport like the sign-in flows.
+pub(crate) fn models_http() -> HttpArc {
+    lazy_http()
+}
+
 /// The web debug probe (`__delu.ai`): one rig call with fixed text, through the one egress module.
 #[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) async fn probe(provider: &str, base_url: &str, key: &str) -> String {
