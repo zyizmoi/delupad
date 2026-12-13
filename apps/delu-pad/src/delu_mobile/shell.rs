@@ -2207,10 +2207,10 @@ impl Workspace {
                         // and More never shift when links appear or vanish. Enabled
                         // whenever the panel can render (a note with a path), zero
                         // links included: the panel's empty state ("No connections
-                        // yet. Link with [[, or keep writing.") plus Show in graph is
-                        // useful, and the desktop pill already shows for every open
-                        // note. Inert (--ink-4, no fill, no press) only when no panel
-                        // could render at all: no open note's path.
+                        // yet. Link to a note — type @ or [[ — or keep writing.")
+                        // plus Show in graph is useful, and the desktop pill already
+                        // shows for every open note. Inert (--ink-4, no fill, no press)
+                        // only when no panel could render at all: no open note's path.
                         let links_live = chip.is_some() || self.gx.note_connections;
                         div()
                             .id("phone-conn")
@@ -2234,7 +2234,7 @@ impl Workspace {
                             })
                             .text_color(ink)
                             .when(links_live, |d| d.cursor_pointer())
-                            .tip("Links", None)
+                            .tip("Connections", None)
                             .child(icon(
                                 "dl-graph",
                                 18.,

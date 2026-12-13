@@ -1784,6 +1784,52 @@ fn html_image_line(s: &str) -> Option<(String, String, Option<f32>)> {
     })
 }
 
+/// A callout type's glyph and hue, shared by the file parse and the typed form.
+pub(crate) fn callout_look(ty: &str) -> (&'static str, Option<&'static str>) {
+    match ty.to_ascii_lowercase().as_str() {
+        // The default callout: no colour of its own (the well fill) and the design's monochrome `!` on the pear tile.
+        "note" | "info" | "todo" => ("!", None),
+        "abstract" | "summary" | "tldr" | "example" => ("📝", Some("purple")),
+        "tip" | "hint" => ("💡", Some("green")),
+        "success" | "check" | "done" => ("✅", Some("green")),
+        "important" => ("❗", Some("purple")),
+        "question" | "help" | "faq" => ("❓", Some("yellow")),
+        "warning" | "attention" => ("⚠️", Some("yellow")),
+        "caution" | "danger" | "error" | "failure" | "fail" | "missing" | "bug" => {
+            ("🚫", Some("red"))
+        }
+        "quote" | "cite" => ("💬", Some("gray")),
+        _ => ("💡", Some("orange")),
+    }
+}
+
+/// The typed callout marker as a block kind: the whole `body` is `[!type]`
+/// plus at most a folding sign (`> [!note]-`), exactly as the file parse
+/// reads it. `None` for anything else, so ordinary quote text is untouched.
+pub(crate) fn typed_callout_kind(body: &str) -> Option<crate::model::BlockKind> {
+    let r = body.strip_prefix("[!")?;
+    let (ty, after) = r.split_once(']')?;
+    if ty.is_empty()
+        || ty.ends_with('-')
+        || !ty.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+    {
+        return None;
+    }
+    let sign = match after {
+        "" => "",
+        "+" => "+",
+        "-" => "-",
+        _ => return None,
+    };
+    let (emoji, hue) = callout_look(ty);
+    Some(crate::model::BlockKind::Callout {
+        emoji: emoji.to_string(),
+        bg: hue.map(|h| crate::model::ColorName(format!("light-{h}"))),
+        border: hue.map(|h| crate::model::ColorName(h.into())),
+        text_color: None,
+        md: Some(format!("{ty}{sign}")),
+    })
+}
 /// A quote that is really a callout: GitHub's / Obsidian's `[!NOTE] Title`
 /// first line, or the `💡 text` our own Markdown export writes. Unknown
 /// `[!TYPE]`s still become a callout, with 💡. The type as written and its
@@ -1799,21 +1845,7 @@ fn md_callout(lines: &[&str], off: Off, depth: usize) -> Option<Block> {
         {
             return None;
         }
-        let (emoji, hue) = match ty.to_ascii_lowercase().as_str() {
-            // The default callout: no colour of its own (the well fill) and the design's monochrome `!` on the pear tile.
-            "note" | "info" | "todo" => ("!", None),
-            "abstract" | "summary" | "tldr" | "example" => ("📝", Some("purple")),
-            "tip" | "hint" => ("💡", Some("green")),
-            "success" | "check" | "done" => ("✅", Some("green")),
-            "important" => ("❗", Some("purple")),
-            "question" | "help" | "faq" => ("❓", Some("yellow")),
-            "warning" | "attention" => ("⚠️", Some("yellow")),
-            "caution" | "danger" | "error" | "failure" | "fail" | "missing" | "bug" => {
-                ("🚫", Some("red"))
-            }
-            "quote" | "cite" => ("💬", Some("gray")),
-            _ => ("💡", Some("orange")),
-        };
+        let (emoji, hue) = callout_look(ty);
         let fold = after.chars().next().filter(|c| matches!(c, '+' | '-'));
         let title = after[fold.map_or(0, char::len_utf8)..].trim();
         (

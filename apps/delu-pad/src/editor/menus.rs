@@ -13,6 +13,8 @@ pub enum SlashKind {
     Quote,
     Divider,
     Link,
+    /// "Link to a note": opens the note picker at the caret (no block).
+    NoteLink,
     Todo,
     Image,
     Table,
@@ -201,12 +203,20 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
         keywords: &["divider", "line"],
     },
     SlashItem {
-        kind: SlashKind::Link,
-        label: "Link",
+        kind: SlashKind::NoteLink,
+        label: "Link to a note",
         icon: "link",
         color: BLUE,
         group: 0,
-        keywords: &["link", "url", "hyperlink"],
+        keywords: &["note", "mention", "page", "connect", "link"],
+    },
+    SlashItem {
+        kind: SlashKind::Link,
+        label: "Link to a website",
+        icon: "globe",
+        color: BLUE,
+        group: 0,
+        keywords: &["link", "url", "hyperlink", "website", "web"],
     },
     SlashItem {
         kind: SlashKind::Todo,
@@ -593,7 +603,7 @@ pub struct DeluSlash {
 }
 
 /// The menu's rows, in order. Nothing else is offered: Delupad writes Markdown only.
-pub const DELU_SLASH: [DeluSlash; 10] = [
+pub const DELU_SLASH: [DeluSlash; 12] = [
     DeluSlash {
         kind: SlashKind::Text,
         tile: "T",
@@ -641,6 +651,22 @@ pub const DELU_SLASH: [DeluSlash; 10] = [
         md: ">",
         section: 0,
         keywords: &["blockquote", "cite"],
+    },
+    DeluSlash {
+        kind: SlashKind::NoteLink,
+        tile: "@",
+        label: "Link to a note",
+        md: "@",
+        section: 0,
+        keywords: &["note", "mention", "link", "page"],
+    },
+    DeluSlash {
+        kind: SlashKind::Link,
+        tile: "\u{2197}",
+        label: "Link to a website",
+        md: "",
+        section: 0,
+        keywords: &["website", "web", "url", "link"],
     },
     DeluSlash {
         kind: SlashKind::Callout,

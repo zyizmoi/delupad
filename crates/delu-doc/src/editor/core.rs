@@ -7740,9 +7740,21 @@ impl Core {
             })
         };
         if enter {
+            if in_quote
+                && !in_cell
+                && let Some(kind) = self.typed_callout(id, prefix)
+            {
+                return Some(kind);
+            }
             return prefix.strip_prefix("```").and_then(code);
         }
         let body = prefix.strip_suffix(' ')?;
+        if in_quote
+            && !in_cell
+            && let Some(kind) = self.typed_callout(id, body)
+        {
+            return Some(kind);
+        }
         match body {
             "-" | "*" | "+" => return Some(BlockKind::Bullet),
             "[]" | "[ ]" | "【】" => return Some(BlockKind::Todo { done: false }),
@@ -7781,6 +7793,19 @@ impl Core {
         None
     }
 
+    /// `> [!note]` typed at the start of a quote's first line: the marker
+    /// as a callout kind (the shared file-parse form), or `None`. Only the
+    /// quote's first child converts, as a file's first line does.
+    fn typed_callout(&self, id: BlockId, body: &str) -> Option<BlockKind> {
+        let parent = self.parent_of(id)?;
+        if !matches!(parent.kind, BlockKind::Quote)
+            || !parent.children.first().is_some_and(|c| c.id == id)
+        {
+            return None;
+        }
+        crate::paste::typed_callout_kind(body)
+    }
+
     /// Called right after a space was typed.
     pub fn markdown_block_shortcut(&mut self) -> bool {
         self.markdown_block_trigger(false)
@@ -7816,6 +7841,15 @@ impl Core {
         t.replace(0..p.offset, &RichText::default());
         if matches!(kind, BlockKind::Quote) {
             self.wrap_blocks(&[p.block], kind);
+        } else if matches!(kind, BlockKind::Callout { .. }) {
+            // The quote becomes the callout in place; its children stay.
+            let Some(pid) = self.parent_of(p.block).map(|b| b.id) else {
+                return false;
+            };
+            let Some(pb) = self.block_mut(pid) else {
+                return false;
+            };
+            pb.kind = kind;
         } else {
             if matches!(kind, BlockKind::Code { .. })
                 && let Some(b) = self.block_mut(p.block)
@@ -10028,6 +10062,66 @@ mod tests {
         assert_eq!(xml(&c), "<title>T</title>\n<h2>a<b>b</b></h2>\n");
         c.undo();
         assert_eq!(c.text_of(b).unwrap().text, "a**b**");
+    }
+
+    #[test]
+    fn typed_callout_marker_converts_the_quote() {
+        // `> ` wraps a quote; `[!note] ` then turns that quote into the
+        // callout the file parse of the same line makes, marker stripped.
+        // (`typed` fires the block shortcut on each space, as typing does.)
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "> ");
+        assert!(
+            matches!(c.doc.blocks[0].kind, BlockKind::Quote),
+            "the quote wraps first: {}",
+            xml(&c)
+        );
+        typed(&mut c, "[!note] ");
+        let quote = c.doc.blocks[0].clone();
+        assert!(
+            matches!(&quote.kind, BlockKind::Callout { md: Some(m), .. } if m == "note"),
+            "{:?} {}",
+            quote.kind,
+            xml(&c)
+        );
+        assert_eq!(c.text_of(b).unwrap().text, "", "the marker is gone");
+        typed(&mut c, "body");
+        assert!(xml(&c).contains("<callout"), "{}", xml(&c));
+        // Enter right after the marker converts too, with the fold sign kept.
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "> ");
+        typed(&mut c, "[!tip]-");
+        assert!(c.markdown_enter_shortcut(), "the marker converts on Enter");
+        let quote = c.doc.blocks[0].clone();
+        assert!(
+            matches!(&quote.kind, BlockKind::Callout { md: Some(m), .. } if m == "tip-"),
+            "{:?}",
+            quote.kind
+        );
+        // Outside a quote, or malformed, the marker stays ordinary text.
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "[!note] ");
+        assert!(
+            matches!(c.kind_of(b), Some(BlockKind::Text)),
+            "no quote, no conversion: {}",
+            xml(&c)
+        );
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "> ");
+        typed(&mut c, "[!no te] ");
+        assert!(
+            matches!(c.doc.blocks[0].kind, BlockKind::Quote),
+            "a spaced type is not a marker: {}",
+            xml(&c)
+        );
     }
 
     #[test]

@@ -34,10 +34,23 @@ mod tests {
     #[test]
     fn every_welcome_note_is_valid_and_links_resolve() {
         assert!(FILES.len() >= 4, "{}", FILES.len());
-        let titles: Vec<&str> = FILES.iter().map(|(n, _)| stem(n)).collect();
+        let titles: Vec<&str> = FILES
+            .iter()
+            .map(|(n, _)| *n)
+            .filter(|n| n.ends_with(".md"))
+            .map(stem)
+            .collect();
         for (name, bytes) in FILES {
-            assert!(name.ends_with(".md"), "{name} is not a Markdown note");
             assert!(!name.starts_with('.') && !name.contains("/."), "{name}");
+            let picture = ["png", "jpg", "jpeg", "gif", "webp"]
+                .iter()
+                .any(|ext| name.to_ascii_lowercase().ends_with(&format!(".{ext}")));
+            if picture {
+                // A picture a note embeds: bytes only, no title or links to check.
+                assert!(!bytes.is_empty(), "{name} is an empty picture");
+                continue;
+            }
+            assert!(name.ends_with(".md"), "{name} is not a Markdown note");
             let text = std::str::from_utf8(bytes).unwrap_or_default();
             assert!(!text.trim().is_empty(), "{name} is empty or not UTF-8");
             assert!(!stem(name).trim().is_empty(), "{name} has no title");

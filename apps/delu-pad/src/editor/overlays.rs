@@ -41,7 +41,7 @@ const TABLE_HANDLE_DX: f32 = 44.5;
 const TABLE_HANDLE_DY: f32 = 16.5 + 13.;
 /// The selection toolbar's items (design::toolbar): Highlight, Note, Copy and the
 /// Aa toggle form the primary row; the format group behind Aa adds turn-into,
-/// align (rich documents only), the seven marks, the colour split (rich only)
+/// align (rich documents only), the eight marks (the two link kinds counted among them),
 /// and the grid/more button. Highlight and Note come first because they are what
 /// the app is for (DESIGN.md §7); their widths carry their labels.
 fn toolbar_widths(
@@ -59,7 +59,7 @@ fn toolbar_widths(
         if !md {
             v.extend([w::DROPDOWN, w::SEPARATOR])
         }
-        v.extend([w::TOGGLE; 7]);
+        v.extend([w::TOGGLE; 8]);
         if !md {
             v.push(w::SPLIT)
         }
@@ -69,8 +69,8 @@ fn toolbar_widths(
 }
 
 /// The x of the colour split in the open format group (a Markdown page draws none):
-/// after the primary row, turn-into, align and the seven marks.
-const COLOR_AT: usize = 15;
+/// after the primary row, turn-into, align and the eight marks.
+const COLOR_AT: usize = 16;
 
 fn color_x(at_x: &[f32]) -> f32 {
     at_x.get(COLOR_AT).copied().unwrap_or(0.)
@@ -2442,11 +2442,26 @@ impl Editor {
                     |m| m.underline,
                 ))
                 .child(
-                    // 链接 makes one, so it is never pressed; a toggle for its size
+                    // 链接到笔记 opens the note picker (wrapping the selection as its
+                    // label); it makes one, so it is never pressed: a toggle for its size
                     Toggle::new("tb-link")
                         .debug_name("tb-link")
                         .editor_icon("link")
-                        .tip_above(crate::settings::text("链接"), None)
+                        .tip_above(crate::settings::tr("链接到笔记", "Link to a note"), None)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|e, _, window, cx| {
+                                cx.stop_propagation();
+                                e.open_note_link(window, cx);
+                            }),
+                        ),
+                )
+                .child(
+                    // 链接到网站 makes a web link from the selection, as 链接 did
+                    Toggle::new("tb-web-link")
+                        .debug_name("tb-web-link")
+                        .editor_icon("globe")
+                        .tip_above(crate::settings::tr("链接到网站", "Link to a website"), None)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|e, _, window, cx| {
@@ -3330,8 +3345,8 @@ mod tests {
         assert_eq!(closed, vec![100., 60., 70., 40.]);
         let md = toolbar_widths(true, true, 100., 60., 70., 40.);
         let rich = toolbar_widths(false, true, 100., 60., 70., 40.);
-        assert_eq!(md.len(), 15);
-        assert_eq!(rich.len(), 18);
+        assert_eq!(md.len(), 16);
+        assert_eq!(rich.len(), 19);
         assert_eq!((rich[0], rich[1], rich[2], rich[3]), (100., 60., 70., 40.));
         assert_eq!(rich[5], w::DROPDOWN);
         assert_eq!(rich[6], w::DROPDOWN);

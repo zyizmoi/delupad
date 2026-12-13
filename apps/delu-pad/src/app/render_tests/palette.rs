@@ -63,7 +63,7 @@ fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppCo
                 "Connections of this note",
                 "Open graph",
                 "Open settings",
-                "Add link",
+                "Link to a note",
             ],
             "the frequent-eight tail at {size:?}"
         );
@@ -822,7 +822,8 @@ fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
         "Check me",
         "Find in note",
         "Turn block into to-do",
-        "Add link",
+        "Link to a website",
+        "Link to a note",
     ] {
         assert!(note.contains(&t), "{t} on a note");
     }
@@ -838,7 +839,8 @@ fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
             "Check me",
             "Find in note",
             "Turn block into to-do",
-            "Add link",
+            "Link to a website",
+            "Link to a note",
         ] {
             assert!(!away.contains(&t), "{t} from {page}");
         }

@@ -16,7 +16,7 @@ Write in blocks, and let Delu ask questions about what you wrote. Delu never wri
 
 - Write with blocks for headings, lists, to-dos, quotes, tables, code, pictures, equations and diagrams, saved as plain Markdown.
 - Type `#` for a heading or `/` at the start of a line to add a block.
-- Link notes with `[[note]]` links.
+- Link notes together — type `@` or `[[` and pick a note; the other note shows it under Linked here.
 - Drag selected words and whole blocks to a new place.
 - Press ⌘K or Ctrl+K to jump to a note or run a command, and search inside the open note.
 

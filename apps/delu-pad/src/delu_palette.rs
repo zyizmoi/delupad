@@ -54,8 +54,10 @@ pub(crate) enum Act {
     Inbox,
     /// A new note.
     NewNote,
-    /// Link the selected text.
+    /// Link the selected text to a website.
     Link,
+    /// Link to another note at the caret (or wrap the selection).
+    LinkNote,
     /// Find in the open note.
     Find,
     /// Move the open note to another folder (slice 8; the sidebar row menu keeps it too).
@@ -122,6 +124,7 @@ impl Cmd {
             | Act::CheckFromHere
             | Act::TurnTodo
             | Act::Link
+            | Act::LinkNote
             | Act::Connections
             | Act::Find
             | Act::Move
@@ -144,7 +147,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 43] = [
+pub(crate) const COMMANDS: [Cmd; 44] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -363,7 +366,15 @@ pub(crate) const COMMANDS: [Cmd; 43] = [
         action: None,
     },
     Cmd {
-        title: "Add link",
+        title: "Link to a note",
+        sub: Some("insert a link to another note"),
+        icon: "link-chain",
+        keys: &[],
+        act: Act::LinkNote,
+        action: None,
+    },
+    Cmd {
+        title: "Link to a website",
         sub: Some("to the selected text"),
         icon: "ft-link",
         keys: &[],
@@ -758,7 +769,7 @@ pub(crate) fn frequent_commands(ctx: CmdCtx) -> Vec<usize> {
         "Connections of this note",
         "Open graph",
         "Open settings",
-        "Add link",
+        "Link to a note",
     ];
     TITLES
         .iter()
@@ -1219,6 +1230,11 @@ impl Workspace {
                     // dispatched from there reaches no handler on the Trash or a folder page
                     Act::NewNote => self.new_doc(window, cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
+                    Act::LinkNote => {
+                        if let Some(ed) = self.editor.clone() {
+                            ed.update(cx, |e, cx| e.open_note_link(window, cx));
+                        }
+                    }
                     Act::Find => self.find_in_doc(false, window, cx),
                     // Slice 8: the rows the ⋯ menu lost, each the fn its row called.
                     Act::Move => {
@@ -1482,9 +1498,28 @@ impl Workspace {
                 })
             }
         };
+        // The link chip does not set a query: it closes the palette and
+        // opens the note picker at the caret (the "Link to a note" command).
+        let make_link_press = |t: Entity<Workspace>| {
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                t.update(cx, |w, cx| {
+                    w.close_search(window, cx);
+                    if let Some(ed) = w.editor.clone() {
+                        ed.update(cx, |e, cx| e.open_note_link(window, cx));
+                    }
+                })
+            }) as std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>
+        };
         // on a dialog the prefix chips sit under the input; on the phone they stay over
         // the keyboard (below)
-        let inline_chips = (!pm.compact()).then(|| chips_bar(make_press(cx.entity())));
+        let inline_chips = (!pm.compact()).then(|| {
+            chips_bar(
+                make_press(cx.entity()),
+                make_link_press(cx.entity()),
+                false,
+                false,
+            )
+        });
         let palette = div()
             .id("search-dialog")
             .when_some(pm.width, |d, w| {
@@ -1529,7 +1564,12 @@ impl Workspace {
                 .left_0()
                 .right_0()
                 .bottom(px(kb))
-                .child(chips_bar(make_press(cx.entity())))
+                .child(chips_bar(
+                    make_press(cx.entity()),
+                    make_link_press(cx.entity()),
+                    true,
+                    vw < 385.,
+                ))
         });
 
         use crate::design::motion;
@@ -1915,38 +1955,63 @@ fn chips_bar_h() -> f32 {
     CHIPS_H
 }
 
-fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+fn chips_bar(
+    press: impl Fn(&'static str, &mut Window, &mut App) + 'static,
+    link_press: std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>,
+    compact: bool,
+    narrow: bool,
+) -> Stateful<Div> {
     let press = std::rc::Rc::new(press);
-    let chip = |id: &'static str, sym: &'static str, label: &'static str, prefix: &'static str| {
-        let p = press.clone();
-        div()
+    let chip = |id: &'static str,
+                sym: &'static str,
+                label: &'static str,
+                do_press: std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>| {
+        let p = do_press;
+        let mut d = div()
             .id(id)
             .debug_selector(move || id.to_owned())
             .h(px(36.))
-            .px(px(10.))
+            // Compact (phone): all four chips must sit on the row at 360px —
+            // tighter padding and type, never a clipped or scrolled-off chip.
+            // Narrow (under 385px): the symbol glyphs go too, labels only.
+            .px(px(if narrow {
+                5.
+            } else if compact {
+                6.
+            } else {
+                10.
+            }))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(if compact { 2. } else { 4. }))
             .rounded_full()
             .border_1()
             .border_color(ink(Token::Rule3))
             .bg(ink(Token::Paper))
             .cursor_pointer()
-            .on_click(move |_, window, cx| p(prefix, window, cx))
-            .child(
+            .on_click(move |_, window, cx| p(window, cx));
+        if !narrow {
+            d = d.child(
                 div()
                     .font_family(theme::MONO_FONT)
-                    .text_size(px(12.5))
+                    .text_size(px(if compact { 10.5 } else { 12.5 }))
                     .text_color(ink(Token::Ink3))
                     .child(sym),
-            )
-            .child(
-                div()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight(600.))
-                    .text_color(ink(Token::Ink))
-                    .child(label),
-            )
+            );
+        }
+        d.child(
+            div()
+                .text_size(px(if narrow {
+                    10.5
+                } else if compact {
+                    11.5
+                } else {
+                    13.5
+                }))
+                .font_weight(FontWeight(600.))
+                .text_color(ink(Token::Ink))
+                .child(label),
+        )
     };
     div()
         .id("pal-chips")
@@ -1964,21 +2029,45 @@ fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> S
                 .id("pal-chips-scroll")
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(if compact { 3. } else { 6. }))
                 .flex_1()
                 .min_w_0()
                 .overflow_x_scroll()
-                .px(px(8.))
-                .child(chip("chip-cmd", ">", "Commands", ">"))
-                .child(chip("chip-tag", "#", "Tags", "#"))
-                .child(chip("chip-link", "[[", "Links", "[["))
-                .child(chip("chip-blk", "/", "Blocks", "/")),
+                .px(px(if compact { 2. } else { 8. }))
+                .child(chip(
+                    "chip-cmd",
+                    ">",
+                    "Commands",
+                    std::rc::Rc::new({
+                        let p = press.clone();
+                        move |window: &mut Window, cx: &mut App| p(">", window, cx)
+                    }),
+                ))
+                .child(chip(
+                    "chip-tag",
+                    "#",
+                    "Tags",
+                    std::rc::Rc::new({
+                        let p = press.clone();
+                        move |window: &mut Window, cx: &mut App| p("#", window, cx)
+                    }),
+                ))
+                .child(chip("chip-link", "@", "Link to a note", link_press))
+                .child(chip(
+                    "chip-blk",
+                    "/",
+                    "Blocks",
+                    std::rc::Rc::new({
+                        let p = press.clone();
+                        move |window: &mut Window, cx: &mut App| p("/", window, cx)
+                    }),
+                )),
         )
         .child(
             div()
                 .flex_none()
                 .h_full()
-                .w(px(48.))
+                .w(px(if compact { 44. } else { 48. }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2062,6 +2151,32 @@ mod tests {
                 "Check selection",
                 "Turn block into to-do"
             ]
+        );
+    }
+
+    /// The two link kinds are separate commands, named for their targets:
+    /// "link to a note" finds the note picker command, "website" the other.
+    #[test]
+    fn the_two_link_kinds_are_named_for_their_targets() {
+        let titles = |q: &str| {
+            matching_commands(q)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            titles("link to a note").contains(&"Link to a note"),
+            "finds the note command: {:?}",
+            titles("link to a note")
+        );
+        assert!(
+            titles("website").contains(&"Link to a website"),
+            "finds the website command: {:?}",
+            titles("website")
+        );
+        assert!(
+            !titles("link").contains(&"Add link"),
+            "the ambiguous old name is gone"
         );
     }
 
@@ -2226,7 +2341,8 @@ mod tests {
             "Check from cursor to end",
             "Find in note",
             "Turn block into to-do",
-            "Add link",
+            "Link to a note",
+            "Link to a website",
             "Connections of this note",
             "Write",
             "Read",
@@ -2256,7 +2372,8 @@ mod tests {
             "Check me",
             "Check from cursor to end",
             "Turn block into to-do",
-            "Add link",
+            "Link to a website",
+            "Link to a note",
             "Find in note",
             "Connections of this note",
             "Write",
@@ -2318,7 +2435,7 @@ mod tests {
                 "Connections of this note",
                 "Open graph",
                 "Open settings",
-                "Add link",
+                "Link to a note",
             ]
         );
         // away from a note the note's own commands drop out, the rest stay

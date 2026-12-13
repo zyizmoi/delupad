@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad: Linking notes mockup — name the action, keep [[ as the expert shortcut</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · macrostructure: product mockup board · tone: calm paper pad
+ * theme: Delupad tokens (design/design-notes.md §3) · spec: docs/spec/specs/linking-discoverable.md
+ * ?shot=<id>&theme=dark renders one frame alone (cold-read screenshots).
+ */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --well:oklch(95% 0.010 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
+  --focus:oklch(21% 0.012 70); --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --sel:oklch(86% 0.022 85);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
+  --focus:oklch(88% 0.16 108); --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --sel:oklch(35% 0.018 80);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+body.shotmode .board-head,body.shotmode .shot:not(.on){display:none}
+body.shotmode .board{padding:24px}
+body.shotmode .shot{margin-top:0}
+
+/* ---------- board ---------- */
+.board{max-width:1240px;margin:0 auto;padding:var(--s7) var(--s5) var(--s8)}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s7);align-items:end;padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:52px;line-height:1;letter-spacing:-0.04em;overflow-wrap:anywhere;min-width:0}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .1em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:20px;line-height:1.45;color:var(--ink-2);max-width:46ch;margin-top:var(--s4)}
+.head-side{font-size:14px;color:var(--ink-2)}
+.head-side li{display:flex;justify-content:space-between;gap:var(--s4);padding:6px 0;border-top:1px solid var(--rule)}
+.head-side li:first-child{border-top:0}
+.board-tools{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s5);flex-wrap:wrap}
+.board-tools .hint{color:var(--ink-3);font-size:13px;font-family:var(--font-mono)}
+.seg{display:inline-flex;border:1px solid var(--rule-2);border-radius:var(--r-pill);overflow:hidden;background:var(--raised)}
+.seg button{padding:7px 16px;font-weight:600;font-size:13px;color:var(--ink-2)}
+.seg button.on{background:var(--ink);color:var(--paper)}
+.shot{margin-top:var(--s8)}
+.shot>figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
+.shot h2{overflow-wrap:anywhere;min-width:0;font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot .cap{color:var(--ink-2);font-size:15px}
+.stage{min-width:0}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--s5);align-items:start}
+.frame{position:relative}
+.frame>span.tag{position:absolute;top:10px;right:10px;z-index:5;font-family:var(--font-mono);font-size:11px;font-weight:500;padding:3px 9px;border-radius:var(--r-pill);border:1px solid var(--rule-2);background:var(--raised);color:var(--ink-3)}
+body.shotmode .board-head,body.shotmode .board-tools,body.shotmode .foot,body.shotmode .shot:not(.on),body.shotmode .shot>figcaption,body.shotmode .framecap{display:none}
+.framecap{margin-top:var(--s3);color:var(--ink-2);font-size:14px;max-width:52ch}
+
+/* ---------- app window (desktop) ---------- */
+.win{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden;position:relative}
+.winbar{display:flex;align-items:center;gap:var(--s3);height:44px;padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2)}
+.winbar .dots{display:flex;gap:6px}
+.winbar .dots i{width:11px;height:11px;border-radius:50%;background:var(--ink-4);display:block}
+.winbar .crumb{font-size:13px;color:var(--ink-3);font-family:var(--font-mono)}
+.winbar .pear{margin-left:auto;background:var(--hl);color:var(--hl-ink);font-weight:650;font-size:12.5px;padding:5px 12px;border-radius:var(--r-sm);border:1px solid var(--hl-edge)}
+.winbody{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:430px;position:relative}
+.side{background:var(--paper-2);border-right:1px solid var(--rule);padding:var(--s4) var(--s3);font-size:13px;color:var(--ink-2)}
+.side .lib{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-bottom:var(--s3)}
+.side li{padding:5px 8px;border-radius:var(--r-sm)}
+.side li.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.side .lh{margin-top:var(--s4);font-size:12px;font-weight:600;color:var(--ink-3);padding:0 8px 4px}
+.page{background:var(--paper);padding:var(--s5) 52px;font-family:var(--font-prose);font-size:19px;line-height:1.55;color:var(--ink);position:relative}
+.page h3{font-family:var(--font-ui);font-size:26px;font-weight:750;letter-spacing:-0.02em;margin-bottom:var(--s4)}
+.page p{margin:0 0 var(--s4);max-width:52ch}
+.page .wl{background:var(--paper-3);border-radius:4px;padding:1px 5px;font-family:var(--font-ui);font-size:.82em;font-weight:600;white-space:nowrap}
+.page .sel{background:var(--sel);border-radius:3px;padding:0 2px}
+.caret{display:inline-block;width:2px;height:1em;background:var(--ink);vertical-align:-2px;margin-left:1px}
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border:1px solid var(--rule-2);border-bottom-width:2px;border-radius:4px;background:var(--raised);font-family:var(--font-mono);font-size:11px;color:var(--ink-2);vertical-align:baseline}
+
+/* ---------- popovers: slash menu, picker ---------- */
+.pop{position:absolute;z-index:4;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-pop);padding:6px;width:280px}
+.pop .row{display:flex;align-items:center;gap:var(--s3);padding:7px 9px;border-radius:var(--r-sm);font-family:var(--font-ui);font-size:13.5px;color:var(--ink)}
+.pop .row.on{background:var(--paper-3)}
+.pop .tile{width:28px;height:28px;flex:none;border-radius:7px;display:grid;place-items:center;border:1px solid var(--rule);background:var(--well);color:var(--ink-2)}
+.pop .hint{margin-left:auto;font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.pop .sub{display:block;font-size:11.5px;color:var(--ink-3)}
+.pophead{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s3);padding:6px 10px 8px;border-bottom:1px solid var(--rule);margin-bottom:4px}
+.pophead b{font-size:12.5px;font-weight:650}
+.pophead span{font-family:var(--font-mono);font-size:12.5px;font-weight:500;color:var(--ink-2)}
+.avatar{width:32px;height:32px;flex:none;border-radius:8px;display:grid;place-items:center;background:var(--paper-3);color:var(--ink-2);border:1px solid var(--rule)}
+.pop .meta{display:block;font-size:11px;color:var(--ink-3)}
+
+/* ---------- selection bars ---------- */
+.selbar{position:absolute;z-index:4;display:flex;align-items:center;gap:2px;background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-lg);box-shadow:var(--shadow-pop);padding:4px;font-family:var(--font-ui);font-size:13.5px;font-weight:600}
+.selbar .it{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:8px;color:var(--ink)}
+.selbar .it.icon{width:36px;height:36px;justify-content:center;padding:0}
+.selbar .it.on{background:var(--paper-3)}
+.selbar .sep{width:1px;height:22px;background:var(--rule);margin:0 3px}
+.selbar .marktile{width:24px;height:24px;border-radius:7px;background:var(--hl);display:grid;place-items:center;color:var(--hl-ink)}
+.tip{position:absolute;z-index:6;background:var(--ink);color:var(--paper);font-family:var(--font-ui);font-size:12px;font-weight:600;padding:5px 10px;border-radius:var(--r-sm);white-space:nowrap;box-shadow:var(--shadow-note)}
+
+/* ---------- phone ---------- */
+.phone{width:min(390px,100%);margin:0 auto;border:1px solid var(--rule-2);border-radius:28px;background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden;position:relative}
+.ptop{display:flex;align-items:center;gap:var(--s3);height:52px;padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2);font-size:13px;color:var(--ink-2)}
+.ptop .circ{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--paper-3);color:var(--ink);flex:none}
+.ppage{padding:var(--s4) 28px 12px;font-family:var(--font-prose);font-size:17.5px;line-height:1.52;color:var(--ink);min-height:300px}
+.ppage h3{font-family:var(--font-ui);font-size:23px;font-weight:750;letter-spacing:-0.02em;margin-bottom:var(--s3)}
+.ppage p{margin:0 0 14px}
+.ppage .wl{background:var(--paper-3);border-radius:4px;padding:1px 5px;font-family:var(--font-ui);font-size:.82em;font-weight:600}
+.ppage .sel{background:var(--sel);border-radius:3px;padding:0 2px}
+.kbar{display:flex;align-items:stretch;height:52px;border-top:1px solid var(--rule);background:var(--paper-2);overflow:hidden}
+.kbar .key{width:48px;flex:none;display:grid;place-items:center;font-family:var(--font-ui);font-size:17px;font-weight:700;color:var(--ink);border-right:1px solid var(--rule)}
+.kbar .key.it{font-family:var(--font-prose);font-style:italic;font-weight:600;font-size:20px}
+.kbar .key.mono{font-family:var(--font-mono);font-size:14px;font-weight:500}
+.kbar .key.hot{background:var(--paper-3)}
+.kbar .sp{flex:1}
+.kbar .check{background:var(--hl);color:var(--hl-ink);font-size:12px;font-weight:700;display:grid;place-items:center;padding:0 14px;flex:none}
+.poppin{position:relative;margin:0 14px 10px}
+.poppin .pop{position:static;width:auto}
+.sheet{margin:0 10px 10px;border:1px solid var(--rule-2);border-radius:22px;background:var(--raised);box-shadow:var(--shadow-pop);overflow:hidden}
+.sheethead{display:flex;align-items:center;gap:var(--s2);padding:12px 16px;border-bottom:1px solid var(--rule);font-weight:650;font-size:15px}
+.sheethead .n{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);border:1px solid var(--rule-2);border-radius:var(--r-pill);padding:1px 8px}
+.sheetbody{padding:14px 16px 18px;color:var(--ink-2);font-size:14.5px}
+
+/* ---------- palette ---------- */
+.pal{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--raised);box-shadow:var(--shadow-pop);overflow:hidden}
+.pal .field{display:flex;align-items:center;gap:var(--s3);padding:14px 16px;border-bottom:1px solid var(--rule);color:var(--ink-3);font-size:15px}
+.pal .field b{color:var(--ink);font-weight:500}
+.pal .prow{display:flex;align-items:center;gap:var(--s3);padding:10px 16px;font-size:14px}
+.pal .prow.on{background:var(--paper-3)}
+.pal .prow .sub{color:var(--ink-3);font-size:12.5px}
+.pal .prow .kbd{margin-left:auto}
+.chips{display:flex;gap:6px;align-items:center;padding:8px;border-top:1px solid var(--rule);background:var(--paper-2);overflow:hidden}
+.chip{display:flex;align-items:center;gap:5px;height:36px;padding:0 12px;border:1px solid var(--rule-3);border-radius:var(--r-pill);background:var(--paper);font-size:13.5px;font-weight:600;flex:none}
+.chip .sym{font-family:var(--font-mono);font-size:12.5px;color:var(--ink-3)}
+.chip.live{border-color:var(--ink)}
+
+/* ---------- empty states, loose, welcome ---------- */
+.gwrap{background:var(--paper);min-height:430px;display:grid;place-items:center;padding:var(--s6)}
+.gblock{width:360px;max-width:100%;text-align:center}
+.gblock .tile{width:44px;height:44px;margin:0 auto 14px;border-radius:var(--r-md);background:var(--paper-3);display:grid;place-items:center;color:var(--ink)}
+.gblock h4{font-family:var(--font-ui);font-size:19px;font-weight:700;letter-spacing:-0.02em;margin:0 0 8px}
+.gblock p{font-size:14px;line-height:1.5;color:var(--ink-2);margin:0}
+.conncol{border-left:1px solid var(--rule);background:var(--paper);display:flex;flex-direction:column}
+.connhead{display:flex;align-items:center;gap:8px;height:48px;padding:0 16px;border-bottom:1px solid var(--rule);font-weight:650;font-size:14px}
+.connhead .n{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);border:1px solid var(--rule-2);border-radius:var(--r-pill);padding:1px 8px}
+.connempty{padding:20px 16px 0;font-size:13px;color:var(--ink-2)}
+.connempty b{display:block;font-size:13.5px;font-weight:650;color:var(--ink);margin-bottom:6px}
+.loosehead{padding:12px 16px;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.45;color:var(--ink-2);display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.weltable{width:100%;border-collapse:collapse;font-size:14px}
+.weltable td{padding:7px 10px;border-top:1px solid var(--rule);vertical-align:top}
+.weltable td:first-child{color:var(--ink-2);width:55%}
+.foot{margin-top:var(--s8);border-top:1px solid var(--rule-2);padding-top:var(--s5);color:var(--ink-2);font-size:14px;max-width:70ch}
+.foot h3{color:var(--ink);font-size:19px;margin-bottom:var(--s2)}
+
+@media (max-width:900px){
+  .board-head{grid-template-columns:1fr}
+  .pair{grid-template-columns:1fr}
+  .shot>figcaption{grid-template-columns:1fr}
+  .winbody{grid-template-columns:1fr}
+  .side{display:none}
+  .page{padding:var(--s4) var(--s5)}
+  .pop{width:min(280px,calc(100vw - 48px))}
+}
+</style>
+</head>
+<body>
+<div class="board">
+  <header class="board-head">
+    <div>
+      <div class="wordmark">Linking notes, <mark>without [[</mark></div>
+      <p class="lede">One name everywhere — <b>Link to a note</b> — with <span style="font-family:var(--font-mono)">@</span> first and <span style="font-family:var(--font-mono)">[[</span> kept as the expert shortcut. Before on the left, after on the right, for every surface the audit found.</p>
+    </div>
+    <ul class="head-side">
+      <li><span>Spec</span><span>docs/spec/specs/linking-discoverable.md</span></li>
+      <li><span>Status</span><span>Proposal — no app code changed</span></li>
+      <li><span>Surfaces</span><span>11 frames · desktop + phone</span></li>
+      <li><span>File format</span><span>Unchanged: still saves [[title]]</span></li>
+    </ul>
+  </header>
+  <div class="board-tools">
+    <div class="seg" role="group" aria-label="Board theme">
+      <button type="button" data-board-theme="light" class="on">Light</button>
+      <button type="button" data-board-theme="dark">Dark</button>
+    </div>
+    <span class="hint">?shot=phone-after&amp;theme=dark renders one frame alone</span>
+  </div>
+
+  <!-- 1 · Slash menu (desktop) -->
+  <figure class="shot" id="slash">
+    <figcaption>
+      <h2>1 · Slash menu</h2>
+      <p class="cap">Today the only link row opens a web-address panel. After: <b>Link to a note</b> first (hint <span class="kbd">@</span>), the old row renamed <b>Link to a website</b> so the two can never be confused.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking mandates</span><span class="pear">Check me</span></div>
+          <div class="winbody">
+            <div class="side"><div class="lib">LIBRARY</div><ul><li>Today</li><li class="on">Parking mandates</li><li>Zoning basics</li><li>Housing costs</li></ul></div>
+            <div class="page">
+              <h3>Parking mandates</h3>
+              <p>Scrap the mandates and build homes where people want to live /<span class="caret"></span></p>
+              <div class="pop" style="left:52px;top:150px">
+                <div class="row"><span class="tile"><svg class="i" viewBox="0 0 24 24"><path d="M5 5h14M12 5v14"/></svg></span>Text</div>
+                <div class="row"><span class="tile"><svg class="i" viewBox="0 0 24 24"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg></span>Heading 1</div>
+                <div class="row on"><span class="tile"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg></span>Link</div>
+                <div class="row"><span class="tile"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M10 10v9"/></svg></span>Table</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">“Link” — to what? Picking it asks for a web address.</p>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking mandates</span><span class="pear">Check me</span></div>
+          <div class="winbody">
+            <div class="side"><div class="lib">LIBRARY</div><ul><li>Today</li><li class="on">Parking mandates</li><li>Zoning basics</li><li>Housing costs</li></ul></div>
+            <div class="page">
+              <h3>Parking mandates</h3>
+              <p>Scrap the mandates and build homes where people want to live /<span class="caret"></span></p>
+              <div class="pop" style="left:52px;top:150px">
+                <div class="row"><span class="tile"><svg class="i" viewBox="0 0 24 24"><path d="M5 5h14M12 5v14"/></svg></span>Text</div>
+                <div class="row"><span class="tile"><svg class="i" viewBox="0 0 24 24"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg></span>Heading 1</div>
+                <div class="row on"><span class="tile"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg></span><span>Link to a note<span class="sub">Pick another note to link to</span></span><span class="hint">@</span></div>
+                <div class="row"><span class="tile"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span>Link to a website</div>
+                <div class="row"><span class="tile"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M10 10v9"/></svg></span>Table</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">Both link kinds named. Picking the first opens the note picker at the caret.</p>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 2 · Picker (desktop) -->
+  <figure class="shot" id="picker">
+    <figcaption>
+      <h2>2 · The picker, after typing @</h2>
+      <p class="cap">Typing <b>@</b> already opens this list today — silently. After: the same “Link to a note” header the <b>[[</b> picker already has, plus the other trigger as a hint. Whichever you typed, you learn both.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking mandates</span><span class="pear">Check me</span></div>
+          <div class="winbody">
+            <div class="side"><div class="lib">LIBRARY</div><ul><li class="on">Parking mandates</li><li>Zoning basics</li></ul></div>
+            <div class="page">
+              <h3>Parking mandates</h3>
+              <p>As @<span class="caret"></span> earns more in the suburbs than in the city.</p>
+              <div class="pop" style="left:52px;top:150px">
+                <div class="row on"><span class="avatar"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></span><span>Zoning basics<span class="meta">Last modified: 2 days ago</span></span></div>
+                <div class="row"><span class="avatar"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></span><span>Housing costs<span class="meta">Last modified: last week</span></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">A bare list. Nothing says what just happened or what else works.</p>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking mandates</span><span class="pear">Check me</span></div>
+          <div class="winbody">
+            <div class="side"><div class="lib">LIBRARY</div><ul><li class="on">Parking mandates</li><li>Zoning basics</li></ul></div>
+            <div class="page">
+              <h3>Parking mandates</h3>
+              <p>As @<span class="caret"></span> earns more in the suburbs than in the city.</p>
+              <div class="pop" style="left:52px;top:150px">
+                <div class="pophead"><b>Link to a note</b><span>@ or [[</span></div>
+                <div class="row on"><span class="avatar"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></span><span>Zoning basics<span class="meta">Last modified: 2 days ago</span></span></div>
+                <div class="row"><span class="avatar"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></span><span>Housing costs<span class="meta">Last modified: last week</span></span></div>
+                <div style="padding:7px 10px 5px;border-top:1px solid var(--rule);font-size:11.5px;color:var(--ink-3)">Click a note, or press Enter, to link to it · Esc to cancel</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">Named action first, both triggers hinted. Enter picks; the title lands as a chip in the sentence.</p>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 3 · Desktop selection bar -->
+  <figure class="shot" id="selbar-desktop">
+    <figcaption>
+      <h2>3 · Selection bar (desktop)</h2>
+      <p class="cap">Selected words get two link actions instead of one ambiguous chain icon. The note action keeps the words as the link’s text.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking mandates</span><span class="pear">Check me</span></div>
+          <div class="winbody" style="min-height:300px">
+            <div class="side"><div class="lib">LIBRARY</div><ul><li class="on">Parking mandates</li></ul></div>
+            <div class="page">
+              <h3>Parking mandates</h3>
+              <p>A mandate is a tax <span class="sel">nobody voted for</span> on every renter in the city.</p>
+              <div class="selbar" style="left:120px;top:118px">
+                <span class="it"><span class="marktile"><svg class="i" viewBox="0 0 24 24"><path d="M4 20l4-1L20 7l-3-3L5 16l-1 4z"/></svg></span>Highlight</span>
+                <span class="it"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>Note</span>
+                <span class="sep"></span><span class="it">Copy</span><span class="it">Aa</span>
+                <span class="sep"></span><span class="it icon"><b>B</b></span><span class="it icon"><i style="font-family:var(--font-prose)">I</i></span>
+                <span class="it icon on"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg></span>
+              </div>
+              <div class="tip" style="left:300px;top:164px">Link</div>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">One chain icon, tooltip “Link”, opens a web-address panel.</p>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="win">
+          <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking mandates</span><span class="pear">Check me</span></div>
+          <div class="winbody" style="min-height:300px">
+            <div class="side"><div class="lib">LIBRARY</div><ul><li class="on">Parking mandates</li></ul></div>
+            <div class="page">
+              <h3>Parking mandates</h3>
+              <p>A mandate is a tax <span class="sel">nobody voted for</span> on every renter in the city.</p>
+              <div class="selbar" style="left:96px;top:118px">
+                <span class="it"><span class="marktile"><svg class="i" viewBox="0 0 24 24"><path d="M4 20l4-1L20 7l-3-3L5 16l-1 4z"/></svg></span>Highlight</span>
+                <span class="it"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>Note</span>
+                <span class="sep"></span><span class="it">Copy</span><span class="it">Aa</span>
+                <span class="sep"></span><span class="it icon"><b>B</b></span><span class="it icon"><i style="font-family:var(--font-prose)">I</i></span>
+                <span class="it icon on"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg></span>
+                <span class="it icon"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span>
+              </div>
+              <div class="tip" style="left:252px;top:164px">Link to a note</div>
+              <p style="margin-top:120px">reads as <span class="wl">nobody voted for</span>, linking to <b>Zoning basics</b> — your words stay the text you read.</p>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">Chain = link to a note (picker); globe = link to a website (address panel). Tooltips spell both.</p>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 4 · Phone keyboard toolbar -->
+  <figure class="shot" id="kbar">
+    <figcaption>
+      <h2>4 · Phone keyboard toolbar</h2>
+      <p class="cap">The key between Italic and the to-do list stops asking the writer to read brackets. Same press, same picker — labelled by its icon and tooltip.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="phone">
+          <div class="ptop"><span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span><span>Parking mandates</span></div>
+          <div class="ppage"><h3>Parking mandates</h3><p>Scrap the mandates and build homes where people want to live<span class="caret"></span></p></div>
+          <div class="kbar"><span class="key">＋</span><span class="key">Aa</span><span class="key">B</span><span class="key it">I</span><span class="key mono hot">[[</span><span class="key"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></span><span class="sp"></span><span class="check">Check me</span><span class="key"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M17 14H7"/></svg></span></div>
+        </div>
+        <p class="framecap">A mono “[[" key. Pressing it works — guessing that is the problem.</p>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="phone">
+          <div class="ptop"><span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span><span>Parking mandates</span></div>
+          <div class="ppage"><h3>Parking mandates</h3><p>Scrap the mandates and build homes where people want to live<span class="caret"></span></p></div>
+          <div class="kbar"><span class="key">＋</span><span class="key">Aa</span><span class="key">B</span><span class="key it">I</span><span class="key hot"><span style="display:flex;flex-direction:column;align-items:center;gap:1px"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg><span style="font-size:9px;font-weight:600;line-height:1">Link</span></span></span><span class="key"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></span><span class="sp"></span><span class="check">Check me</span><span class="key"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M17 14H7"/></svg></span></div>
+        </div>
+        <p class="framecap">Chain-link key, tooltip “Link to a note”. It opens the picker in frame 11.</p>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 5 · Phone selection Aa -->
+  <figure class="shot" id="selbar-phone">
+    <figcaption>
+      <h2>5 · Phone selection bar (Aa)</h2>
+      <p class="cap">Today’s Aa group ends in a “[[” glyph that opens a web-address panel. After: the two actions as words, in the same row style as Cut and Paste.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="phone">
+          <div class="ptop"><span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span><span>Parking mandates</span></div>
+          <div class="ppage">
+            <h3>Parking mandates</h3>
+            <p>A mandate is a tax <span class="sel">nobody voted for</span> on every renter.</p>
+            <div class="selbar" style="position:static;margin-top:18px;width:fit-content">
+              <span class="it icon"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span><span class="sep"></span>
+              <span class="it">Cut</span><span class="it">Paste</span><span class="sep"></span>
+              <span class="it icon"><b>B</b></span><span class="it icon"><i style="font-family:var(--font-prose)">I</i></span>
+              <span class="it icon on" style="font-family:var(--font-mono);font-size:13px">[[</span>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">The “[[" button makes a web link — the glyph promises the opposite.</p>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="phone">
+          <div class="ptop"><span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span><span>Parking mandates</span></div>
+          <div class="ppage">
+            <h3>Parking mandates</h3>
+            <p>A mandate is a tax <span class="sel">nobody voted for</span> on every renter.</p>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:18px">
+              <div class="selbar" style="position:static;width:fit-content">
+                <span class="it icon"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span><span class="sep"></span>
+                <span class="it">Link to a note</span><span class="it">Link to a website</span>
+              </div>
+            </div>
+            <p style="margin-top:16px;font-size:15px;color:var(--ink-2)">Picking the note opens the picker; your words stay as the link text: <span class="wl">nobody voted for</span> → Zoning basics</p>
+          </div>
+        </div>
+        <p class="framecap">Aa gains a “Link” step: two labelled rows replace the one glyph. Fit at 390 and 320 is in spec §7.</p>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 6 · Palette -->
+  <figure class="shot" id="palette">
+    <figcaption>
+      <h2>6 · Command palette</h2>
+      <p class="cap">The “[[ Links” chip today sets a query no title can match — an empty palette with a confident label. After: an <b>@</b> chip that runs the new command, and the web command finally says “website”.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="phone">
+          <div class="pal" style="border:0;border-radius:0;box-shadow:none">
+            <div class="field"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><b>[[</b></div>
+            <div class="prow"><span style="color:var(--ink-3)">No matches</span></div>
+            <div class="chips">
+              <span class="chip"><span class="sym">&gt;</span>Commands</span>
+              <span class="chip"><span class="sym">#</span>Tags</span>
+              <span class="chip live"><span class="sym">[[</span>Links</span>
+              <span class="chip"><span class="sym">/</span>Blocks</span>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">Dead end: the chip searches for titles containing “[[”.</p>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="phone">
+          <div class="pal" style="border:0;border-radius:0;box-shadow:none">
+            <div class="field"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>link</span></div>
+            <div class="prow on"><span class="tile" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;border:1px solid var(--rule);background:var(--well)"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg></span><span>Link to a note<span class="sub" style="display:block">insert a link to another note</span></span></div>
+            <div class="prow"><span class="tile" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;border:1px solid var(--rule);background:var(--well)"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span><span>Link to a website<span class="sub" style="display:block">to the selected text</span></span></div>
+            <div class="chips">
+              <div style="display:flex;gap:6px;transform:translateX(-118px)">
+                <span class="chip"><span class="sym">&gt;</span>Commands</span>
+                <span class="chip"><span class="sym">#</span>Tags</span>
+                <span class="chip live"><span class="sym">@</span>Link to a note</span>
+                <span class="chip"><span class="sym">/</span>Blocks</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="framecap">Chip and command do the same thing: close, open the picker at the caret.</p>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 7 · Graph empty -->
+  <figure class="shot" id="graph-empty">
+    <figcaption>
+      <h2>7 · Graph, empty</h2>
+      <p class="cap">The first screen a new writer meets. Action first, triggers second — and the bracket a reader would have to guess at is gone from the sentence.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="win"><div class="gwrap"><div class="gblock">
+          <div class="tile"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="9" r="3"/><circle cx="10" cy="19" r="3"/><path d="M8.5 7.5l7 .8M7 9l2 7M17 12l-4.5 5"/></svg></div>
+          <h4>Nothing to draw yet</h4>
+          <p>None of your 412 notes connect yet. Link two with [[ and the graph starts there.</p>
+        </div></div></div>
+        <p class="framecap">“Link two with [[” — with what, exactly?</p>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="win"><div class="gwrap"><div class="gblock">
+          <div class="tile"><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="9" r="3"/><circle cx="10" cy="19" r="3"/><path d="M8.5 7.5l7 .8M7 9l2 7M17 12l-4.5 5"/></svg></div>
+          <h4>Nothing to draw yet</h4>
+          <p>None of your 412 notes connect yet. Link two together — type @ or [[ in one and pick the other — and the graph starts there.</p>
+        </div></div></div>
+        <p class="framecap">The action is the sentence; the keys are a parenthesis.</p>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 8 · Connections empty -->
+  <figure class="shot" id="connections">
+    <figcaption>
+      <h2>8 · Connections, empty</h2>
+      <p class="cap">Same panel, desktop column and phone sheet. “Or keep writing” stays — it is the reassurance that linking is optional.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame" style="display:grid;grid-template-columns:1fr;gap:14px;align-items:start">
+        <span class="tag">BEFORE</span>
+        <div class="conncol" style="border-left:0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)">
+          <div class="connhead">Connections<span class="n">0</span></div>
+          <div class="connempty"><b>No connections yet</b>Link with [[, or keep writing.</div>
+        </div>
+        <div class="phone" style="border-radius:18px;width:340px;justify-self:center">
+          <div class="sheet" style="margin:12px">
+            <div class="sheethead">Connections<span class="n">0</span></div>
+            <div class="sheetbody"><b style="color:var(--ink)">No connections yet</b><br>Link with [[, or keep writing.</div>
+          </div>
+          <div class="ppage" style="min-height:120px"><p>Scrap the mandates and build homes where people want to live.</p></div>
+        </div>
+      </div>
+      <div class="frame after" style="display:grid;grid-template-columns:1fr;gap:14px;align-items:start">
+        <span class="tag">AFTER</span>
+        <div class="conncol" style="border-left:0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)">
+          <div class="connhead">Connections<span class="n">0</span></div>
+          <div class="connempty"><b>No connections yet</b>Link to a note — type @ or [[ — or keep writing.</div>
+        </div>
+        <div class="phone" style="border-radius:18px;width:340px;justify-self:center">
+          <div class="sheet" style="margin:12px">
+            <div class="sheethead">Connections<span class="n">0</span></div>
+            <div class="sheetbody"><b style="color:var(--ink)">No connections yet</b><br>Link to a note — type @ or [[ — or keep writing.</div>
+          </div>
+          <div class="ppage" style="min-height:120px"><p>Scrap the mandates and build homes where people want to live.</p></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 9 · Loose notes -->
+  <figure class="shot" id="loose">
+    <figcaption>
+      <h2>9 · Loose notes help line</h2>
+      <p class="cap">The one surface that already draws a key cap gets two, with “or” between — the pattern the other empty states reuse in plain text.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="win" style="padding:0">
+          <div class="connhead" style="border-bottom:0">Loose notes<span class="n">405</span></div>
+          <div class="loosehead">Not tied to anything yet. Link one with <span class="kbd">[[</span> and it joins the graph.</div>
+        </div>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="win" style="padding:0">
+          <div class="connhead" style="border-bottom:0">Loose notes<span class="n">405</span></div>
+          <div class="loosehead">Not tied to anything yet. Link to one from another note <span style="white-space:nowrap">(type <span class="kbd">@</span> or <span class="kbd">[[</span>)</span> and it joins the graph.</div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 10 · Welcome notes -->
+  <figure class="shot" id="welcome">
+    <figcaption>
+      <h2>10 · Welcome notes</h2>
+      <p class="cap">The seeded library teaches linking in two notes. The live example chip in Markdown basics stays — it shows the result — but the words around it name the action, and “backlink” goes.</p>
+    </figcaption>
+    <div class="pair">
+      <div class="frame">
+        <span class="tag">BEFORE</span>
+        <div class="win"><div class="page" style="padding:var(--s5)">
+          <h3 style="font-size:22px">Links and tags</h3>
+          <p>Link to another note with two brackets, like <span class="wl">Welcome to Delupad</span>. The note you link to shows the link back as a backlink. Press Cmd+K (Ctrl+K) to find any note.</p>
+          <table class="weltable">
+            <tr><td>Link a note</td><td><span class="kbd">[[</span></td></tr>
+          </table>
+          <p style="margin-top:14px">Link ideas as you go with <span class="wl">double brackets</span>. Backlinks do the filing.</p>
+        </div></div>
+      </div>
+      <div class="frame after">
+        <span class="tag">AFTER</span>
+        <div class="win"><div class="page" style="padding:var(--s5)">
+          <h3 style="font-size:22px">Links and tags</h3>
+          <p>To link to another note, type @ (or [[) and pick its title, like <span class="wl">Welcome to Delupad</span>. The other note lists your link under Linked here. Press Cmd+K (Ctrl+K) to find any note.</p>
+          <table class="weltable">
+            <tr><td>Link to a note</td><td><span class="kbd">@</span> or <span class="kbd">[[</span></td></tr>
+          </table>
+          <p style="margin-top:14px">Link ideas as you go: type @ or [[ and pick a note. The other note shows it under Linked here.</p>
+        </div></div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 11 · Phone after (hero / cold-read frame) -->
+  <figure class="shot" id="phone-after">
+    <figcaption>
+      <h2>11 · Phone: linking, end to end</h2>
+      <p class="cap">The after state on a phone: chain-link key on the keyboard toolbar, picker headed “Link to a note”, another note one tap away. This is the frame the cold read judges.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="phone">
+        <div class="ptop"><span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span><span>Essays</span><span style="margin-left:auto" class="circ"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="9" r="3"/><circle cx="10" cy="19" r="3"/><path d="M8.5 7.5l7 .8M7 9l2 7M17 12l-4.5 5"/></svg></span></div>
+        <div class="ppage" style="min-height:210px">
+          <h3>Parking mandates</h3>
+          <p>As @<span class="caret"></span> showed last month, allowing homes earns more in the suburbs — see <span class="wl">Zoning basics</span>.</p>
+        </div>
+        <div class="poppin">
+          <div class="pop">
+            <div class="pophead"><b>Link to a note</b><span>@ or [[</span></div>
+            <div class="row on"><span class="avatar"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></span><span>Zoning basics<span class="meta">Last modified: 2 days ago</span></span></div>
+            <div class="row"><span class="avatar"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></span><span>Housing costs<span class="meta">Last modified: last week</span></span></div>
+            <div class="row"><span class="avatar"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></span><span>Why I quit tracking habits<span class="meta">Last modified: in November</span></span></div>
+            <div style="padding:8px 10px 4px;border-top:1px solid var(--rule);font-size:12px;color:var(--ink-3)">Tap a note to link to it · tap outside to cancel</div>
+          </div>
+        </div>
+        <div class="kbar"><span class="key">＋</span><span class="key">Aa</span><span class="key">B</span><span class="key it">I</span><span class="key hot"><span style="display:flex;flex-direction:column;align-items:center;gap:1px"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg><span style="font-size:9px;font-weight:600;line-height:1">Link</span></span></span><span class="key"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></span><span class="sp"></span><span class="check">Check me</span><span class="key"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M17 14H7"/></svg></span></div>
+      </div>
+      <p class="framecap" style="max-width:62ch;margin-left:auto;margin-right:auto;text-align:center">Tap the chain-link key (or type @), then tap the note. It lands in the sentence as a chip; the other note shows it under Linked here.</p>
+    </div>
+  </figure>
+
+  <footer class="foot">
+    <h3>What stays the same</h3>
+    <p>Files: links still save as <span class="kbd">[[title]]</span> Markdown, so Obsidian vaults are untouched. Typing <span class="kbd">@</span> or <span class="kbd">[[</span> still opens the same picker. The other note still calls the list <b>Linked here</b>. Only the words, the glyphs and the doors change — every door opens the picker that already exists.</p>
+    <p style="margin-top:var(--s3)">Exact strings: spec §5. Build order: spec §8. Open questions for the owner: spec §9.</p>
+  </footer>
+</div>
+<script>
+(function(){
+  var params = new URLSearchParams(location.search);
+  var theme = params.get('theme');
+  if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+  var shot = params.get('shot');
+  if (shot) {
+    document.body.classList.add('shotmode');
+    var el = document.getElementById(shot);
+    if (el) el.classList.add('on');
+  }
+  document.querySelectorAll('[data-board-theme]').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.documentElement.dataset.theme = b.dataset.boardTheme;
+      document.querySelectorAll('[data-board-theme]').forEach(function(x){ x.classList.toggle('on', x === b); });
+    });
+  });
+})();
+</script>
+</body>
+</html>

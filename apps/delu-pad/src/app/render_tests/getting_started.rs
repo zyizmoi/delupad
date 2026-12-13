@@ -869,7 +869,7 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     // Screen 2: Enter on Back goes back, never forward.
     open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
-    tab_n(cx, 5); // wrap: close, chip, chip, Skip, then Back
+    tab_n(cx, 6); // wrap: close, chip, chip, chip, Skip, then Back
     cx.simulate_keystrokes("enter");
     key_up(cx, "enter");
     cx.run_until_parked();
@@ -1340,8 +1340,8 @@ fn hidden_back_on_screen_1_is_no_tab_stop(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         cycle_tabs(cx),
-        6,
-        "screen 2: close, both chips, Skip, Back, primary"
+        7,
+        "screen 2: close, all three chips, Skip, Back, primary"
     );
     crate::design::motion::set_test_level(None);
 }
