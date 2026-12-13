@@ -140,7 +140,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 40] = [
+pub(crate) const COMMANDS: [Cmd; 41] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
