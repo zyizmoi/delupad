@@ -1973,6 +1973,41 @@ impl Workspace {
         }
         let foot_cell = self.getting_started.foot_bounds.clone();
         let card_cell = self.getting_started.card_bounds.clone();
+        // The close × is card chrome (review L1): painted by the layer, outside the
+        // flying screen, so it never blinks or travels on a step change. It keeps the
+        // opening arrival and the leave fade, rides the phone sheet's own arrive (it is
+        // a card child), and stays first in the tab order.
+        let close_btn = div()
+            .absolute()
+            .top(px(pad - 6.))
+            .right(px(pad - 6.))
+            .child(
+                crate::design::Button::ghost("gs-close")
+                    .sized(crate::design::ButtonSize::Sm)
+                    .icon("x")
+                    .debug_selector(|| "gs-close-x".into())
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        cx.stop_propagation();
+                        w.gs_end(window, cx);
+                    })),
+            )
+            .into_any_element();
+        let close_el: AnyElement = if leaving.is_some() {
+            crate::design::motion::arrive("gs-leave-close", close_btn)
+                .leave_if(leaving)
+                .into_any_element()
+        } else if self.getting_started.dir == 0 {
+            crate::design::motion::arrive("gs-arrive-close", close_btn)
+                .from(0., crate::design::motion::SHIFT_M)
+                .over(if self.getting_started.first_run {
+                    crate::design::motion::LONG
+                } else {
+                    crate::design::motion::MEDIUM
+                })
+                .into_any_element()
+        } else {
+            close_btn
+        };
         let card = div()
             .debug_selector(|| "gs-card".into())
             .w(px(card_w))
@@ -1995,6 +2030,7 @@ impl Workspace {
             .font_family(crate::theme::ui_family())
             .text_color(c(Token::Ink))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(close_el)
             .child(
                 div()
                     .id("gs-scroll")
@@ -2118,8 +2154,9 @@ impl Workspace {
         vec![deferred(body).with_priority(11).into_any_element()]
     }
 
-    /// One screen's body: eyebrow, title, line and preview. The footer is pinned by
-    /// the layer outside the scroll area, so it is not part of a screen.
+    /// One screen's body: eyebrow, title, line and preview. The footer and the close ×
+    /// are pinned by the layer as card chrome, outside the scroll area and the flying
+    /// screen, so neither is part of a screen (review L1).
     fn gs_screen(
         &self,
         step: usize,
@@ -2149,24 +2186,7 @@ impl Workspace {
                 .text_color(c(Token::Ink))
                 .child(title),
         );
-        let close = div().absolute().top(px(-6.)).right(px(-6.)).child(
-            crate::design::Button::ghost(if live {
-                SharedString::from("gs-close")
-            } else {
-                SharedString::from("gs-close-prev")
-            })
-            .sized(crate::design::ButtonSize::Sm)
-            .icon("x")
-            .when(live, |b| b.debug_selector(|| "gs-close-x".into()))
-            .on_click(cx.listener(|w, _, window, cx| {
-                cx.stop_propagation();
-                w.gs_end(window, cx);
-            })),
-        );
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .child(div().relative().child(head).when(live, |d| d.child(close)));
+        let mut col = div().flex().flex_col().child(head);
         // One arm per screen id; a new screen inserts its entry in SCREENS and its
         // arm here, keyed by id so reordering cannot retarget an arm (review H2).
         col = match SCREENS[step].id {
