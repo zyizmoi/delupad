@@ -203,7 +203,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, no-mock, patches, secrets, version, size, screenshots ('just guard brand').
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, no-mock, patches, secrets, version, size, screenshots, english, no-nucleo ('just guard brand').
 guard *args:
     cargo xtask guard "$@"
 
