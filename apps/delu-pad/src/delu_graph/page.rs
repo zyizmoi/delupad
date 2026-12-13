@@ -118,7 +118,11 @@ impl Workspace {
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
         let armed = self.sync.embed_armed;
         let phase = self.sync.embed.clone();
-        let waiting_download = meaning_on && !ready && !desktop_only;
+        // Detail rows live only once the model is usable here: downloaded
+        // and loaded, or armed (the demo's hashing stand-in counts only
+        // after the tap, so master and details never disagree).
+        let usable = ready && (armed || phase == EmbedPhase::Ready);
+        let waiting_download = meaning_on && !usable && !desktop_only;
         let st = self.graph.read(cx).status();
         let (calls, cost) = self.graph.read(cx).library_estimate();
 
@@ -301,7 +305,7 @@ impl Workspace {
                       id: &'static str,
                       on: bool,
                       cx: &mut Context<Self>| {
-            if ready {
+            if usable {
                 row(
                     title,
                     desc(help),
@@ -459,7 +463,7 @@ impl Workspace {
             row("Find notes about the same thing", Some(master_desc.into()), master_control).into_any_element(),
             detail("Similar", "Notes about the same topic, in different words.", "graph-similar", p.similar, cx),
             detail("Same question", "Questions asked again in different words (sentences ending in ?).", "graph-question", p.same_question, cx),
-            if ready {
+            if usable {
                 row("How many similar notes per note", desc("Closest matches shown for each note, 3 to 10."),
                     counter("graph-per-note", p.per_note().to_string(), false, |x| x.graph.step_per_note(-1), |x| x.graph.step_per_note(1), cx)).into_any_element()
             } else {
