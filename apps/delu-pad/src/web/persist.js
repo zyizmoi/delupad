@@ -154,6 +154,7 @@ export async function listSyncStateFiles(prefix) {
     throw e;
   }
   const segs = prefix.split("/").filter((s) => s.length > 0);
+  const base = segs.join("/");
   try {
     const dir = await dirAt(root, segs, false);
     const out = [];
@@ -164,7 +165,7 @@ export async function listSyncStateFiles(prefix) {
         else out.push(child);
       }
     };
-    await walk(dir, prefix);
+    await walk(dir, base);
     return out.sort();
   } catch (e) {
     if (!notFound(e)) throw e;
@@ -172,7 +173,7 @@ export async function listSyncStateFiles(prefix) {
   try {
     const dir = await dirAt(root, segs.slice(0, -1), false);
     await dir.getFileHandle(segs[segs.length - 1]);
-    return [prefix];
+    return [base];
   } catch (e) {
     if (notFound(e)) return [];
     throw e;
@@ -184,6 +185,12 @@ export async function listSyncStateFiles(prefix) {
 // WebCrypto wrapping key that never leaves this browser's IndexedDB.
 // Nothing secret is written to localStorage or stored in plain text; the
 // plaintext exists only in memory while a ceremony or round uses it.
+// Honest limit (review M3): the wrapping key stops only an at-rest copy of
+// the profile. Any script running on this origin can unwrap the seeds
+// (the key name is bound as AES-GCM additionalData, so records cannot be
+// swapped between names, but the names are known). That lasts until the
+// async signer port (§7.8) makes the device keys themselves
+// non-extractable; see sync-protocol section 7.6.
 const SECRET_DB = "delu-sync-secrets";
 function secretDb() {
   return new Promise((resolve, reject) => {
@@ -212,15 +219,26 @@ let wrapKeyPromise = null;
 function wrapKey() {
   if (!wrapKeyPromise) {
     wrapKeyPromise = (async () => {
-      const found = await secretRun("keys", "readonly", (s) => s.get("wrap"));
+      const load = () => secretRun("keys", "readonly", (s) => s.get("wrap"));
+      const found = await load();
       if (found) return found.key;
       const key = await crypto.subtle.generateKey(
         { name: "AES-GCM", length: 256 },
         false,
         ["encrypt", "decrypt"],
       );
-      await secretRun("keys", "readwrite", (s) => s.put({ k: "wrap", key }));
-      return key;
+      try {
+        // `add`, not `put`: a second tab that generated at the same moment
+        // must never overwrite the first tab's key (records wrapped under
+        // it would become unreadable). The loser re-reads the winner's.
+        await secretRun("keys", "readwrite", (s) => s.add({ k: "wrap", key }));
+        return key;
+      } catch (e) {
+        if (!e || e.name !== "ConstraintError") throw e;
+        const winner = await load();
+        if (!winner) throw e;
+        return winner.key;
+      }
     })();
     wrapKeyPromise.catch(() => { wrapKeyPromise = null; });
   }
@@ -236,7 +254,7 @@ export async function syncSecretSet(key, value) {
   const wk = await wrapKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(
-    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wk, new TextEncoder().encode(value)),
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(key) }, wk, new TextEncoder().encode(value)),
   );
   const bytes = new Uint8Array(iv.length + ct.length);
   bytes.set(iv, 0);
@@ -249,7 +267,7 @@ export async function syncSecretGet(key) {
   const wk = await wrapKey();
   const bytes = new Uint8Array(rec.v);
   const plain = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: bytes.subarray(0, 12) },
+    { name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: new TextEncoder().encode(key) },
     wk,
     bytes.subarray(12),
   );
