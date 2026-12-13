@@ -173,13 +173,26 @@ impl GraphData {
             _ => None,
         }
     }
-
     /// The ideas inside one note, in reading order (the order they were added).
+    /// Empty-range tombstones left by [`GraphData::replace_note_ideas`] are skipped.
     pub fn ideas_of(&self, note: NodeId) -> impl Iterator<Item = (NodeId, &IdeaNode)> {
         self.nodes.iter().filter_map(move |n| match &n.data {
-            NodeData::Idea(i) if i.note == note => Some((n.id, i)),
+            NodeData::Idea(i) if i.note == note && !i.bytes.is_empty() => Some((n.id, i)),
             _ => None,
         })
+    }
+
+    /// Every idea slot node of a note, tombstones included: for dropping edges that
+    /// touched a replaced idea, whose slot may now hold another idea or nothing.
+    #[must_use]
+    pub fn idea_slot_ids(&self, note: NodeId) -> Vec<NodeId> {
+        self.nodes
+            .iter()
+            .filter_map(|n| match &n.data {
+                NodeData::Idea(i) if i.note == note => Some(n.id),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Number of idea nodes.
@@ -188,10 +201,10 @@ impl GraphData {
         self.ideas.len()
     }
 
-    /// All idea nodes, in the order they were added.
+    /// All idea nodes (tombstones skipped), in the order they were added.
     pub fn idea_nodes(&self) -> impl Iterator<Item = (NodeId, &IdeaNode)> {
         self.nodes.iter().filter_map(|n| match &n.data {
-            NodeData::Idea(i) => Some((n.id, i)),
+            NodeData::Idea(i) if !i.bytes.is_empty() => Some((n.id, i)),
             _ => None,
         })
     }
@@ -209,13 +222,18 @@ impl GraphData {
                 slots.push(i);
             }
         }
+        // Every old id leaves the index first: removing slot by slot loses entries when
+        // the same ideas come back in a different order (paragraphs swapped), because a
+        // later slot would delete the mapping an earlier slot just wrote (review H2).
+        for &idx in &slots {
+            if let Some(NodeData::Idea(old)) = self.nodes.get(idx).map(|n| &n.data) {
+                self.ideas.remove(&old.id);
+            }
+        }
         let mut out = Vec::with_capacity(ideas.len());
         for (k, idea) in ideas.into_iter().enumerate() {
             if k < slots.len() {
                 let idx = slots[k];
-                if let Some(NodeData::Idea(old)) = self.nodes.get(idx).map(|n| &n.data) {
-                    self.ideas.remove(&old.id);
-                }
                 self.ideas.insert(
                     idea.id.clone(),
                     NodeId(u32::try_from(idx).unwrap_or(u32::MAX)),
@@ -232,7 +250,6 @@ impl GraphData {
             if let Some(node) = self.nodes.get_mut(idx)
                 && let NodeData::Idea(old) = &node.data
             {
-                self.ideas.remove(&old.id);
                 node.data = NodeData::Idea(IdeaNode {
                     id: old.id.clone(),
                     note,

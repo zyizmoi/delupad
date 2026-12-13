@@ -313,3 +313,38 @@ fn layout_data_ignores_idea_nodes_and_edges() {
     assert_eq!(with_ideas, without_ideas);
     assert!(with_ideas.edges.iter().all(|&(a, b, _)| a < 3 && b < 3));
 }
+/// H2 (review round 1): replacing a note's ideas with the same ideas swapped must keep
+/// every index entry; shrinking leaves tombstones that iterators skip.
+#[test]
+fn replace_note_ideas_survives_a_swap_and_a_shrink() {
+    use delu_graph::{IdeaId, IdeaNode};
+    let mut g = GraphData::default();
+    let note = g.add_note(k("a.md"), "A", 10, 1, false);
+    let mk = |hash: u64, start: u32| {
+        IdeaNode::new(
+            IdeaId::derive(&k("a.md"), hash, 0),
+            note,
+            start..start + 10,
+            hash,
+            u32::MAX,
+            false,
+        )
+    };
+    let (i1, i2) = (mk(11, 0), mk(22, 20));
+    let (id1, id2) = (i1.id.clone(), i2.id.clone());
+    g.add_idea(i1.clone());
+    g.add_idea(i2.clone());
+    assert_eq!(g.idea_count(), 2);
+    g.replace_note_ideas(note, vec![i2.clone(), i1.clone()]);
+    assert_eq!(g.idea_count(), 2, "swap lost an index entry");
+    assert!(g.idea_id(&id1).is_some());
+    assert!(g.idea_id(&id2).is_some());
+    let order: Vec<_> = g.ideas_of(note).map(|(_, i)| i.hash).collect();
+    assert_eq!(order, vec![22, 11]);
+    g.replace_note_ideas(note, vec![i1]);
+    assert_eq!(g.idea_count(), 1);
+    assert_eq!(g.idea_id(&id2), None);
+    assert_eq!(g.ideas_of(note).count(), 1);
+    assert_eq!(g.idea_nodes().count(), 1);
+    assert_eq!(g.idea_slot_ids(note).len(), 2, "both slots still exist");
+}
