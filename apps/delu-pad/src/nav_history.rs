@@ -1321,7 +1321,6 @@ impl Workspace {
         let on_note = self.view == crate::app::View::Doc;
         let on_graph = self.view == crate::app::View::Graph;
         (include_search && self.search_open)
-            || self.joyride.open
             || self.getting_started.open
             || self.guide.is_some()
             || self.confirm.is_some()
@@ -1393,11 +1392,6 @@ impl Workspace {
         } else if self.gs_shown(cx, cx.entity_id()) {
             // The getting-started card: one Back closes it (writing seen, like Not now).
             self.gs_end(cx);
-        } else if self.joyride_shown(cx, cx.entity_id()) {
-            // The tour card: one Back closes it (writing seen, like Skip),
-            // below the shortcuts drawer and above the guide in the ladder;
-            // hidden under consent/guide/palette/menus, it is not top then.
-            self.joyride_end(cx);
         } else if self.mobile.drawer {
             self.mobile.drawer = false;
         } else if self.close_connections_sheet(window, cx) {

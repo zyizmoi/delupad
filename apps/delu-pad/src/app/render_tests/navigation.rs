@@ -516,18 +516,18 @@ fn palette_go_back_steps_after_a_chip_open_with_the_tour_up(cx: &mut TestAppCont
         (find("Parking"), find("Newsletter"))
     });
     // a window that opened on Parking (one place, nothing behind it) with the
-    // tour up, as on first launch
+    // getting-started flow up, as on first launch
     ws.update_in(cx, |w, window, cx| {
         w.open(&parking, window, cx);
         w.nav = Default::default();
         w.nav_here(cx);
-        w.set_pref(|p| p.joyride_seen = false, cx);
-        w.joyride_start(cx);
+        w.set_pref(|p| p.getting_started_seen = false, cx);
+        w.gs_open_at(0, false, cx);
     });
     draw(cx, &ws, (1440., 900.));
     assert!(
-        ws.read_with(cx, |w, _| w.joyride.open),
-        "the tour is up before the chip opens its note"
+        ws.read_with(cx, |w, _| w.getting_started.open),
+        "the flow is up before the chip opens its note"
     );
     // the chip's own handler (the mouse routing to the chip is covered by
     // back_after_a_wikilink_chip_click_returns_on_desktop)

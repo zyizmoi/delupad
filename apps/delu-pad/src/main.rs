@@ -179,7 +179,6 @@ mod fonts;
 mod gallery;
 mod getting_started;
 mod hot;
-mod joyride;
 mod loading;
 mod local_files;
 mod local_folders;

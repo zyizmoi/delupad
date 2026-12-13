@@ -497,14 +497,13 @@ impl Workspace {
 
     /// The auto-start gate: an unseen device, a note on screen, and no higher layer over it.
     /// Checked inside the render pass the app already does; no timer exists. In tests it
-    /// never fires on its own (the flow's tests open it explicitly). The check on the tour
-    /// is transitional: both must not stack before the tour comes out.
+    /// never fires on its own (the flow's tests open it explicitly).
     pub(crate) fn gs_maybe_start(&mut self, cx: &mut Context<Self>) {
         #[cfg(test)]
         let _ = cx;
         #[cfg(not(test))]
         {
-            if self.getting_started.open || prefs().getting_started_seen || self.joyride.open {
+            if self.getting_started.open || prefs().getting_started_seen {
                 return;
             }
             if self.view != View::Doc || self.current.is_none() || self.editor.is_none() {
