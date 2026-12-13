@@ -2773,8 +2773,8 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(line)
-            .children(hint)
             .child(div().mt(px(24.)).child(page))
+            .children(hint)
     }
 
     /// Screen 3: the reader underlines and asks; it never writes.

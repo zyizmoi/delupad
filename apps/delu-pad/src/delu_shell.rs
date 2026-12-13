@@ -2158,8 +2158,7 @@ impl Workspace {
             Extras {
                 mic_icon: mic_icon + gap,
                 mic_label: mic_full - mic_icon,
-                palette_field: 0.,
-                palette_icon: 0.,
+                ..Default::default()
             }
         } else {
             Extras::default()

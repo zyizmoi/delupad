@@ -53,7 +53,7 @@ pub(crate) fn palette_trigger(cx: &mut Context<Workspace>) -> AnyElement {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(tr("搜索或跳转…", "Search or do anything…")),
+                .child(tr("搜索或做任何事…", "Search or do anything…")),
         )
         .when(chip, |d| {
             d.child(
@@ -139,7 +139,7 @@ impl Workspace {
                         .has_popup()
                         .debug_name("palette-trigger-icon")
                         .tip(
-                            tr("搜索或跳转…", "Search or do anything…"),
+                            tr("搜索或做任何事…", "Search or do anything…"),
                             Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘ + K")),
                         )
                         .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
