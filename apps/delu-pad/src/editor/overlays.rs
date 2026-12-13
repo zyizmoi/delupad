@@ -362,12 +362,6 @@ impl Editor {
         self.probed(Probe::Block(id))
     }
 
-    /// The block's last painted bounds, for overlays outside the editor
-    /// (the joyride card): a read, never a fresh probe registration.
-    pub fn painted_block_bounds(&self, id: BlockId) -> Option<Bounds<Pixels>> {
-        self.block_bounds.borrow().get(&id).copied()
-    }
-
     /// Handle bounds (window coords) for a block: centered on its first line.
     pub(super) fn handle_rect(&self, id: BlockId, add: bool) -> Option<Bounds<Pixels>> {
         let b = self.block_rect(id)?;

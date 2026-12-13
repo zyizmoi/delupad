@@ -30,8 +30,6 @@ mod history_scrub;
 
 mod history_pick;
 
-mod joyride;
-
 mod navigation;
 
 mod palette;

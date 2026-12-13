@@ -2427,9 +2427,6 @@ impl Workspace {
                                         .bg(ink),
                                 )
                             })
-                            .child(crate::joyride::anchor_marker(
-                                self.joyride.anchor_cell(crate::joyride::Anchor::Links),
-                            ))
                             .when(links_live, |d| {
                                 d.on_click(
                                     cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)),
@@ -2563,8 +2560,6 @@ impl Workspace {
             }),
             listening: self.voice.listening(),
             troubled: self.reader.troubled(),
-            joyride_check: self.joyride.anchor_cell(crate::joyride::Anchor::CheckMe),
-            joyride_search: self.joyride.anchor_cell(crate::joyride::Anchor::Search),
         };
         phone_bottom_bar(
             count,

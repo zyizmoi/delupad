@@ -1003,8 +1003,6 @@ pub struct Workspace {
     /// The built-in "Network and privacy" guide, read-only, when the library has no such note (the
     /// viewer never imports one; owner decision, 5 Dec 2026).
     pub(crate) guide: Option<std::rc::Rc<Vec<crate::model::Block>>>,
-    /// The joyride tour's per-window state (joyride.rs); the seen flag itself is a preference.
-    pub(crate) joyride: crate::joyride::Tour,
     /// The getting-started flow's per-window state (getting_started.rs); the seen flag itself
     /// is a preference.
     pub(crate) getting_started: crate::getting_started::Flow,
@@ -1571,7 +1569,6 @@ impl Workspace {
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
             guide: None,
-            joyride: Default::default(),
             getting_started: Default::default(),
             _subs: subs,
         };
@@ -4973,7 +4970,6 @@ impl Workspace {
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
         page_menus.extend(self.getting_started_layer(window, cx));
-        page_menus.extend(self.joyride_layer(window, cx));
         let theme_menu = self.render_theme_menu(window, cx);
         let pref_menu = self.render_pref_menu(window, cx);
         let font_menu = self.render_font_menu(window, cx);
@@ -5862,19 +5858,6 @@ impl Workspace {
                 // Getting started's keys (consent above it, handled just above).
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.gs_key(k.key.as_str(), window, cx)
-                {
-                    if k.key == "escape" {
-                        w.esc_spend();
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
-                // The tour's keys (consent above it, handled just above), except
-                // Esc while the shortcuts drawer is open: the drawer is the
-                // higher layer there and closes first (one layer per press).
-                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
-                    && !(k.key == "escape" && w.shortcuts && w.view == View::Doc)
-                    && w.joyride_key(k.key.as_str(), window, cx)
                 {
                     if k.key == "escape" {
                         w.esc_spend();

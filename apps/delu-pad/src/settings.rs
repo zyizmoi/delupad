@@ -452,12 +452,8 @@ pub struct Preferences {
     pub appearance: String,
     /// The last version that opened this library (changelog.rs).
     pub seen_version: String,
-    /// The joyride tour was finished or skipped on this device (joyride.rs). Per device and
-    /// local only: never in a note or `.delu/`, so a library moved to a new device tours again.
-    #[serde(default)]
-    pub joyride_seen: bool,
     /// Getting started was finished or skipped on this device (getting_started.rs). Per device
-    /// and local only, like the tour's flag was.
+    /// and local only.
     #[serde(default)]
     pub getting_started_seen: bool,
     /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
@@ -612,7 +608,6 @@ impl Default for Preferences {
             quick_hotkey: true,
             appearance: String::new(),
             seen_version: String::new(),
-            joyride_seen: false,
             getting_started_seen: false,
             motion: String::new(),
             paper: String::new(),
@@ -3735,8 +3730,6 @@ impl Workspace {
                 }).into_any_element(),
                 row(tr("开始使用", "Getting started"), desc(tr("再看一遍简短介绍。", "See the short introduction again.")),
                     button("getting-started", tr("打开", "Open")).on_click(cx.listener(|w, _, window, cx| w.gs_reopen(window, cx)))).into_any_element(),
-                row(tr("开始导览", "Take the tour"), desc(tr("再看一遍简短导览。", "Watch the short tour again.")),
-                    button("take-tour", tr("开始", "Start")).on_click(cx.listener(|w, _, window, cx| w.joyride_replay(window, cx)))).into_any_element(),
             ]))
             .child(group("group-links", Some(tr("链接与搜索", "Links and search")), links.into_iter().chain([
                 // 网页搜索 opens the selection in the browser; which site is the

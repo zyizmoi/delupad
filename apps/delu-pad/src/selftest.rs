@@ -531,24 +531,24 @@ impl Run {
         // Draw that frame and wait for the editor to hold the keys — state,
         // not a fixed delay. (The render-test platform routes at once.)
         self.draw();
-        // The first-launch tour holds the keys while it is shown (`joyride_key`
-        // swallows plain keys by design, and its layer takes the focus): a user
-        // creating a note has dismissed it first, so dismiss it the same way —
-        // Esc — before typing, then refocus the new editor (P2).
-        if self.ws(|w, _, _| w.joyride.current().is_some())? {
-            // Esc must reach the tour, not the editor behind it (the editor's
-            // own Esc action would spend it there): put the keys on the tour's
-            // scope first, as its autofocus button would hold them.
+        // Getting started holds the keys while it is shown (`gs_key` swallows plain keys
+        // by design, and its layer takes the focus): a user creating a note has dismissed
+        // it first, so dismiss it the same way — Esc — before typing, then refocus the new
+        // editor (P2).
+        if self.ws(|w, _, _| w.getting_started.open)? {
+            // Esc must reach the flow, not the editor behind it (the editor's own Esc
+            // action would spend it there): put the keys on the flow's scope first, as its
+            // autofocus button would hold them.
             self.ws(|w, window, cx| {
-                if let Some(s) = &w.joyride.scope {
+                if let Some(s) = &w.getting_started.scope {
                     let h = s.handle.clone();
                     window.focus(&h, cx);
                 }
             })?;
             self.draw();
             self.key("escape")?;
-            self.until("the tour to be dismissed", 5, |w, _, _| {
-                w.joyride.current().is_none()
+            self.until("getting started to be dismissed", 5, |w, _, _| {
+                !w.getting_started.open
             })
             .await?;
             self.ws(|w, window, cx| {
@@ -574,13 +574,13 @@ impl Run {
                         .is_some_and(|ed| ed.read(cx).focus.is_focused(window));
                     let still_loading = w.still_loading(cx);
                     format!(
-                        "view={:?} current={:?} editor={} editor_focused={} window_focused={} tour={:?} still_loading={} entries={}",
+                        "view={:?} current={:?} editor={} editor_focused={} window_focused={} getting_started={:?} still_loading={} entries={}",
                         w.view,
                         w.current,
                         w.editor.is_some(),
                         ed_focused,
                         window.focused(cx).is_some(),
-                        w.joyride.current(),
+                        w.getting_started.open,
                         still_loading,
                         w.entries.len()
                     )
