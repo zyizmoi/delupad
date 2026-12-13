@@ -1,7 +1,7 @@
 #!/bin/sh
 # Delupad closed-beta installer for macOS.
 #
-#   curl -fsSL https://beta.example.com/install.sh | sh
+#   curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh
 #
 # Downloads the current beta disk image for this Mac's chip, checks it
 # against SHA256SUMS from the same host, mounts it, checks the app
