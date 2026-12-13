@@ -156,6 +156,10 @@ steps:
     description: the Android IME edit helpers' unit tests on the host (vendor/gpui android/ime_edit.rs via plain rustc, about 2 s; no NDK, no device), including the check that window.rs logs no note text
     run: 'scripts/test-android-ime.sh'
 
+  - name: android-picker-host
+    description: the Android SAF picker initial-URI unit tests on the host (vendor/gpui android/picker_initial.rs via plain rustc, about 2 s; no NDK, no device)
+    run: 'scripts/test-android-picker.sh'
+
   - name: deny
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
     run: 'cargo deny check bans licenses sources'

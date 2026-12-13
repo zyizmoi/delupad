@@ -165,6 +165,10 @@ test-scripts:
 test-android-ime:
     scripts/test-android-ime.sh
 
+# The Android SAF picker initial-URI helpers' unit tests on the host, plain rustc, no NDK or device (CI's android-picker-host step).
+test-android-picker:
+    scripts/test-android-picker.sh
+
 # The build stamp's rules: untracked files are clean, tracked changes are -dirty, the versionCode only grows (scripts/test-version.sh).
 test-version:
     scripts/test-version.sh
