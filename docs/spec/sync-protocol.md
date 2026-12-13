@@ -429,7 +429,7 @@ These numbers are the abuse floor, not product limits, and they do bind one real
 
 Deletion by a malicious or compromised server cannot be forced; the guarantee is: an honest server purges on this schedule, and the client copy (7.7) never says more than that.
 
-**Do not double up:** if the app detects another sync working on the same folder (built-in git sync on, or Syncthing/Dropbox conflict copies appearing — `detect_conflict_copy`, section 4), Settings and the status line warn and offer to pause Delu Sync for that folder (7.6). Two engines writing one folder is how notes get hurt; the warning is a feature, not a nag.
+**Do not double up:** if the app detects another sync working on the same folder (built-in git sync on, or Syncthing/Dropbox conflict copies appearing — `detect_conflict_copy`, section 4), Settings warns and offers to pause Delu Sync for that folder (7.6). Two engines writing one folder is how notes get hurt; the warning is a feature, not a nag.
 
 ### 7.6 Client in the app
 One Rust client path on desktop, Android and web, per the brief: merge planning is pure (`delu-sync` manifest fold and path planner + sections 3–4 merges, `delu-crypt` envelopes), IO goes through existing ports (`Vault`, `HttpClient`, `SecretStore`, `Clock`, `IdGen`, plus the new `RandomSource`, a signer port for the web build's WebCrypto adapter (§7.6 web build), and a `SyncStateStore` port for the §7.4 state — native adapter: app-data files; web adapter: OPFS). The app glue is a new module beside the git sync UI (`apps/delu-pad/src/delu_sync/`), reusing its `Status` line, conflict banner and merge view verbatim: a Delu Sync conflict is the same `Item`/`MergeOutcome` shape, so the person sees one sync story, not two.
