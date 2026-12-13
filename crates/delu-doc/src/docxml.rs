@@ -452,8 +452,13 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
                         .attr("width-ratio")
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(0.5);
-                    Block::new(BlockKind::Column { ratio }, RichText::default())
-                        .with_children(non_empty(parse_blocks(&c.children)))
+                    let mut col = Block::new(BlockKind::Column { ratio }, RichText::default())
+                        .with_children(non_empty(parse_blocks(&c.children)));
+                    col.md_id = c
+                        .attr("md-id")
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string);
+                    col
                 })
                 .collect();
             Block::new(BlockKind::Grid, RichText::default()).with_children(cols)
@@ -495,6 +500,10 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
         block.align = Align::Center;
     }
     block.folded = e.attr("folded") == Some("true");
+    block.md_id = e
+        .attr("md-id")
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
     block.bg = parse_bg(e, &block.kind);
     out.push(block);
 }
@@ -525,6 +534,10 @@ fn parse_li(li: &Element, ordered: bool) -> Block {
     let mut b = Block::new(kind, text);
     b.align = parse_align(li);
     b.folded = li.attr("folded") == Some("true");
+    b.md_id = li
+        .attr("md-id")
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
     b.bg = parse_bg(li, &b.kind);
     b.children = nested;
     b
@@ -1080,10 +1093,11 @@ fn write_blocks(blocks: &[Block], s: &mut String, depth: usize) {
                         _ => String::new(),
                     };
                     s.push_str(&format!(
-                        "<li{seq}{}{}{}>",
+                        "<li{seq}{}{}{}{}>",
                         align_attr(li.align),
                         bg_attr(li),
-                        folded_attr(li.folded)
+                        folded_attr(li.folded),
+                        md_id_attr(li)
                     ));
                     write_inline(&li.text, s);
                     // An empty item's first child paragraph would be read
@@ -1119,6 +1133,14 @@ fn folded_attr(folded: bool) -> &'static str {
     if folded { " folded=\"true\"" } else { "" }
 }
 
+/// The block's on-disk id, so a docxml round trip (file history, export) keeps it and
+/// `#^id` links keep resolving after a restore.
+fn md_id_attr(b: &Block) -> String {
+    b.md_id
+        .as_ref()
+        .map_or_else(String::new, |id| format!(" md-id=\"{}\"", esc_attr(id)))
+}
+
 /// Inline content, then nested children, then the closing tag.
 fn write_text_with_children(b: &Block, close: &str, s: &mut String, depth: usize) {
     write_inline(&b.text, s);
@@ -1135,18 +1157,19 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
     indent(s, depth);
     let al = format!("{}{}", align_attr(b.align), bg_attr(b));
     let fo = folded_attr(b.folded && b.kind.has_text());
+    let md = md_id_attr(b);
     match &b.kind {
         BlockKind::Text => {
-            s.push_str(&format!("<p{al}{fo}>"));
+            s.push_str(&format!("<p{al}{fo}{md}>"));
             write_text_with_children(b, "</p>", s, depth);
         }
         BlockKind::Heading { level, seq_auto } => {
             let seq = if *seq_auto { " seq=\"auto\"" } else { "" };
-            s.push_str(&format!("<h{level}{seq}{al}{fo}>"));
+            s.push_str(&format!("<h{level}{seq}{al}{fo}{md}>"));
             write_text_with_children(b, &format!("</h{level}>"), s, depth);
         }
         BlockKind::Todo { done } => {
-            s.push_str(&format!("<checkbox done=\"{done}\"{al}{fo}>"));
+            s.push_str(&format!("<checkbox done=\"{done}\"{al}{fo}{md}>"));
             write_inline(&b.text, s);
             if !b.children.is_empty() {
                 s.push('\n');
@@ -1176,12 +1199,13 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
                 s.push_str(" view=\"code\"");
             }
             s.push_str(fo);
+            s.push_str(&md);
             s.push_str("><code>");
             s.push_str(&esc(&b.text.text));
             s.push_str("</code></pre>\n");
         }
         BlockKind::Quote => {
-            s.push_str(&format!("<blockquote{}>\n", bg_attr(b)));
+            s.push_str(&format!("<blockquote{}{}>\n", bg_attr(b), md));
             write_blocks(&b.children, s, depth + 1);
             indent(s, depth);
             s.push_str("</blockquote>\n");
@@ -1206,6 +1230,7 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             if let Some(t) = md {
                 s.push_str(&format!(" md-type=\"{}\"", esc_attr(t)));
             }
+            s.push_str(&md_id_attr(b));
             s.push_str(">\n");
             write_blocks(&b.children, s, depth + 1);
             indent(s, depth);
@@ -1235,6 +1260,7 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
                     esc_attr(&c.time)
                 ));
             }
+            s.push_str(&md);
             s.push_str("/>\n");
         }
         BlockKind::File(f) => {
@@ -1244,7 +1270,7 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
                 "Card"
             };
             s.push_str(&format!(
-                "<figure view-type=\"{view}\"{al}>{}</figure>\n",
+                "<figure view-type=\"{view}\"{al}{md}>{}</figure>\n",
                 source_xml(f)
             ));
         }
@@ -1279,11 +1305,12 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
                 Align::Center => " align=\"center\"",
                 Align::Right => " align=\"right\"",
             });
+            s.push_str(&md);
             s.push_str("/>\n");
         }
-        BlockKind::Table(t) => write_table(t, s, depth),
+        BlockKind::Table(t) => write_table(t, s, depth, &md),
         BlockKind::Grid => {
-            s.push_str("<grid>\n");
+            s.push_str(&format!("<grid{md}>\n"));
             for col in &b.children {
                 let ratio = if let BlockKind::Column { ratio } = col.kind {
                     ratio
@@ -1291,7 +1318,11 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
                     0.5
                 };
                 indent(s, depth + 1);
-                s.push_str(&format!("<column width-ratio=\"{}\">\n", fmt_num(ratio)));
+                s.push_str(&format!(
+                    "<column width-ratio=\"{}\"{}>\n",
+                    fmt_num(ratio),
+                    md_id_attr(col)
+                ));
                 write_blocks(&col.children, s, depth + 2);
                 indent(s, depth + 1);
                 s.push_str("</column>\n");
@@ -1300,7 +1331,10 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             s.push_str("</grid>\n");
         }
         BlockKind::Column { ratio } => {
-            s.push_str(&format!("<column width-ratio=\"{}\">\n", fmt_num(*ratio)));
+            s.push_str(&format!(
+                "<column width-ratio=\"{}\"{md}>\n",
+                fmt_num(*ratio)
+            ));
             write_blocks(&b.children, s, depth + 1);
             indent(s, depth);
             s.push_str("</column>\n");
@@ -1332,11 +1366,12 @@ fn fmt_num(v: f32) -> String {
     }
 }
 
-fn write_table(t: &Table, s: &mut String, depth: usize) {
+fn write_table(t: &Table, s: &mut String, depth: usize, md: &str) {
     s.push_str("<table");
     if let Some(c) = &t.caption {
         s.push_str(&format!(" caption=\"{}\"", esc_attr(c)));
     }
+    s.push_str(md);
     s.push_str(">\n");
     indent(s, depth + 1);
     s.push_str("<colgroup>");
@@ -1580,6 +1615,33 @@ mod tests {
                 || xml.contains("<p folded=\"true\">p<p>child</p></p>"),
             "{xml}"
         );
+        assert_eq!(serialize(&parse(&xml).unwrap()), xml);
+    }
+
+    #[test]
+    fn block_ids_round_trip_through_docxml() {
+        // A version restore serializes docxml (file_history), so the on-disk id must ride
+        // along as an attribute or every #^ link into a restored version breaks.
+        let src = "<title>T</title><p md-id=\"a1\">p</p><h2 md-id=\"h1\">h</h2><ul><li md-id=\"i1\">a</li></ul><checkbox done=\"false\" md-id=\"t1\">t</checkbox><pre lang=\"Rust\" md-id=\"c1\"><code>code</code></pre><blockquote md-id=\"q1\"><p>q</p></blockquote><callout emoji=\"!\" md-id=\"k1\"><p>c</p></callout><table md-id=\"tb1\"><colgroup><col width=\"100\"/></colgroup><tr><td>x</td></tr></table><grid md-id=\"g1\"><column width-ratio=\"0.5\" md-id=\"col1\"><p>c</p></column></grid>";
+        let doc = parse(src).unwrap();
+        let ids = |d: &Document| {
+            let mut v = vec![];
+            d.for_each_block(|b| {
+                if let Some(id) = &b.md_id {
+                    v.push(id.clone());
+                }
+            });
+            v
+        };
+        assert_eq!(
+            ids(&doc),
+            vec![
+                "a1", "h1", "i1", "t1", "c1", "q1", "k1", "tb1", "g1", "col1"
+            ]
+        );
+        let xml = serialize(&doc);
+        assert!(xml.contains("md-id=\"a1\""), "{xml}");
+        assert_eq!(ids(&parse(&xml).unwrap()), ids(&doc));
         assert_eq!(serialize(&parse(&xml).unwrap()), xml);
     }
 
