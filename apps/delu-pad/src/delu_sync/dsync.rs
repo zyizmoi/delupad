@@ -854,7 +854,9 @@ impl HistoryHook for AppHistory {
         if !path.ends_with(".md") {
             return;
         }
-        let Some(store) = &self.store else { return };
+        let HistoryStore::Ready(store) = &self.store else {
+            return;
+        };
         let Ok(store) = store.lock() else { return };
         snapshot_clash_pair(
             &store,
@@ -1688,7 +1690,7 @@ mod tests {
         // copy a sync deletes stays recoverable from History.
         let dir = std::env::temp_dir().join(format!("delu-sidecar-pin-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join(delu_doc::store::INTERNAL)).expect("library");
-        let history = AppHistory::open(&dir);
+        let history = AppHistory::open(&dir, "test".into());
         let sidecar = ".delu/annotations/abc.jsonl";
         let bytes: &[u8] = b"{\"event\":1}\n{\"event\":2}\n";
         history
@@ -1728,10 +1730,10 @@ mod tests {
         // either, library or not.
         let bare = std::env::temp_dir().join(format!("delu-sidecar-bare-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&bare).expect("bare dir");
-        AppHistory::open(&bare)
+        AppHistory::open(&bare, "test".into())
             .snapshot_presync_path(sidecar, bytes)
             .expect("no library by design: proceed without a snapshot");
-        AppHistory::open(&bare)
+        AppHistory::open(&bare, "test".into())
             .snapshot_presync_path(sidecar, b"")
             .expect("empty bytes: nothing to lose");
         std::fs::remove_dir_all(&bare).expect("cleanup");
@@ -1742,7 +1744,8 @@ mod tests {
         let hist_dir = broken.join(delu_doc::store::INTERNAL).join("history");
         std::fs::create_dir_all(&hist_dir).expect("history dir");
         std::fs::write(hist_dir.join(derived_id(sidecar)), b"not a dir").expect("sabotage");
-        let refusal = AppHistory::open(&broken).snapshot_presync_path(sidecar, bytes);
+        let refusal =
+            AppHistory::open(&broken, "test".into()).snapshot_presync_path(sidecar, bytes);
         let refusal = refusal.expect_err("broken History folder refuses the sync write");
         assert!(refusal.contains(sidecar), "{refusal}");
         assert!(refusal.contains("then sync again"), "{refusal}");
@@ -1767,7 +1770,7 @@ mod tests {
                 .next()
                 .expect("indexed note id")
         };
-        let mut history = AppHistory::open(&dir);
+        let mut history = AppHistory::open(&dir, "test".into());
         history
             .before_remove("Plan.md", b"# Plan\n\nMine.\n")
             .expect("snapshot the sync-deleted note");
@@ -1839,7 +1842,7 @@ mod tests {
             let _ = store.list();
             store.ids_at("Plan.md").into_iter().next().expect("note id")
         };
-        let mut history = AppHistory::open(&dir);
+        let mut history = AppHistory::open(&dir, "test".into());
         history
             .before_remove("Plan.md", b"# Plan\n\nMine.\n")
             .expect("snapshot only");
@@ -1885,7 +1888,7 @@ mod tests {
                 let _ = store.list();
                 store.ids_at("Plan.md").into_iter().next().expect("note id")
             };
-            let mut history = AppHistory::open(&dir);
+            let mut history = AppHistory::open(&dir, "test".into());
             history.before_remove("Plan.md", bytes).expect("snapshot");
             // The rename/move lands: new path written, old path gone.
             if let Some(parent) = dir.join(new_path).parent() {
@@ -1939,7 +1942,7 @@ mod tests {
             let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
             let _ = store.list();
         }
-        let mut history = AppHistory::open(&dir);
+        let mut history = AppHistory::open(&dir, "test".into());
         history.before_remove("Plan.md", bytes).expect("snapshot");
         std::fs::remove_file(dir.join("Plan.md")).expect("delete landed");
         // The write lock lives under the test state root, which is

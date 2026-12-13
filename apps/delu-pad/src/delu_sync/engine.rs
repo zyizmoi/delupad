@@ -38,7 +38,7 @@ pub(crate) fn sync_once(
     // One library store for the whole round (L1): clash snapshots and
     // pre-sync snapshots resolve note ids through the same
     // `AppHistory` instead of opening the library twice.
-    let history = super::dsync::AppHistory::open(&t.root);
+    let history = super::dsync::AppHistory::open(&t.root, t.device.clone());
     let clash_history = history.clone();
     let on_clash = move |path: &str, our: &str, local: &[u8], their: &str, remote: &[u8]| {
         clash_history.snapshot_clash_pair(path, our, local, their, remote);
