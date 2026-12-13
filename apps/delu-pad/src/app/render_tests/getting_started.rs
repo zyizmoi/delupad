@@ -408,7 +408,7 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
     // The appearance screen on the phone: still inside, thumbs at touch height.
     // Walk to the appearance screen (the Graph screen is step 3).
     ws.update_in(cx, |w, window, cx| {
-        for _ in 0..4 {
+        for _ in 0..5 {
             w.gs_next(window, cx);
         }
     });
@@ -1071,4 +1071,134 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     );
     let _ = std::fs::remove_dir_all(&parent);
     crate::design::motion::set_test_level(None);
+}
+
+/// Connects OpenAI on the AI screen by pasting the sample key (spec §8 test 12's path).
+fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
+    click(cx, "OpenAI");
+    draw(cx, ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-key").is_some(),
+        "the OpenAI key control opens in place"
+    );
+    assert!(
+        cx.debug_bounds("reader-test").is_none(),
+        "no Test key on the AI screen"
+    );
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-sample-0000000001".to_string(),
+    ));
+    click(cx, "reader-paste");
+    draw(cx, ws, (1440., 900.));
+}
+
+/// Spec §8.12: picking OpenAI on screen 4 and pasting the sample key saves it to the
+/// (test) secret store and sets `reader.provider`; zero reader calls and zero consent
+/// prompts; Continue reaches screen 5.
+#[gpui::test]
+fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1360., 900.));
+    ai_step_paste_openai_key(&ws, cx);
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        crate::delu_settings::Provider::OpenAi,
+        "the pick sets the provider"
+    );
+    let saved = cx.update(|_, app| {
+        let secrets = crate::delu_settings::secrets(app);
+        crate::delu_settings::has_key(&secrets, crate::delu_settings::Provider::OpenAi)
+    });
+    assert!(saved, "the pasted key reached the secret store");
+    assert_eq!(mock.calls(), 0, "connecting made no AI call");
+    assert!(http.seen().is_empty(), "connecting sent nothing over HTTP");
+    assert!(!consent_open(&ws, cx), "no consent sheet over the flow");
+    click(cx, "gs-next");
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        4,
+        "Continue reaches How it looks"
+    );
+}
+
+/// Spec §8.13: Skip on screen 4 lands on screen 5 with the provider still the mock,
+/// no key saved, and `getting_started_seen` still false until a finish control.
+#[gpui::test]
+fn ai_step_skip_advances_without_connecting(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 4);
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        crate::delu_settings::Provider::Mock,
+        "Skip connects nothing"
+    );
+    assert!(!seen(), "seen is still false until a finish control");
+}
+
+/// Spec §8.14: the AI screen's rows follow the platform rule — the same listed set
+/// as Settings (ChatGPT absent on web), OpenCode's field present where it can run.
+#[gpui::test]
+fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("OpenAI").is_some(), "the OpenAI row");
+    #[cfg(target_family = "wasm")]
+    assert!(
+        cx.debug_bounds("ChatGPT").is_none(),
+        "no ChatGPT row on web"
+    );
+    #[cfg(not(target_family = "wasm"))]
+    {
+        assert!(
+            cx.debug_bounds("ChatGPT").is_some(),
+            "the ChatGPT row on desktop"
+        );
+        assert!(cx.debug_bounds("OpenCode").is_some(), "the OpenCode row");
+        click(cx, "OpenCode");
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("reader-key").is_some(),
+            "the OpenCode key field opens in place"
+        );
+        assert!(
+            cx.debug_bounds("reader-test").is_none(),
+            "no Test key on the AI screen"
+        );
+    }
+}
+
+/// Spec §8.15: after connecting on screen 4 and finishing, the first automatic read
+/// is held and Check me opens the consent sheet instead of sending.
+#[gpui::test]
+fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1360., 900.));
+    ai_step_paste_openai_key(&ws, cx);
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    click(cx, "gs-next");
+    draw(cx, &ws, (1360., 900.));
+    click(cx, "gs-next");
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "the flow finished"
+    );
+    assert!(seen(), "finishing wrote seen");
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "Check me opens the consent sheet");
+    assert_eq!(mock.calls(), 0, "nothing was sent while held");
+    assert!(http.seen().is_empty(), "nothing left the device while held");
 }

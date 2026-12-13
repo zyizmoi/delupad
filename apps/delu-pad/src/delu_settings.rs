@@ -987,6 +987,14 @@ pub(crate) fn provider_ready(cx: &mut App, p: Provider) -> bool {
         || p.is_dev_proxy()
 }
 
+/// Whether the user themselves connected `p`: a saved key of theirs or a ChatGPT
+/// sign-in — never a key the build provides. Getting started's AI screen skips on
+/// this (an alpha build's built-in key still shows the screen, connected, instead).
+pub(crate) fn user_connected(cx: &mut App, p: Provider) -> bool {
+    let secrets = secrets(cx);
+    has_key(&secrets, p) || (p.caps().auth == Auth::SignIn && signin_account(&secrets).is_some())
+}
+
 /// True when the development options (the local fake provider) are on: `?debug` in the page address
 /// on the web, the `dev` setting on desktop. Never an environment variable.
 #[must_use]
@@ -1653,7 +1661,7 @@ fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
-fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
+pub(crate) fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
     secret_of(secrets, p).is_some()
 }
 
@@ -1880,6 +1888,7 @@ fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<
     let label: SharedString = label.into();
     div()
         .id(id)
+        .debug_selector(move || id.to_owned())
         .flex_none()
         .h(px(if t { 48. } else { h }))
         .px(px(if t { 16. } else { 10. }))
@@ -1949,6 +1958,7 @@ fn glyph(name: &'static str, size: f32, c: Hsla) -> Svg {
 fn input_face(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(move || id.to_owned())
         .flex_1()
         .min_w_0()
         .overflow_hidden()
@@ -2633,7 +2643,7 @@ impl Workspace {
         let daily_line = self.daily_line(&prefs, cx);
         let advanced_row = self.advanced_row(cx);
         let key = self.key_field(
-            p, &prefs, &secrets, editing, test, removing, &field, window, cx,
+            p, &prefs, &secrets, editing, test, removing, &field, window, cx, false,
         );
         let model = self.model_field(&prefs, model_open, cx);
         let keyed = has_key(&secrets, p)
@@ -2895,7 +2905,7 @@ impl Workspace {
         block.into_any_element()
     }
 
-    fn provider_row(
+    pub(crate) fn provider_row(
         &self,
         q: Provider,
         prefs: &ReaderPrefs,
@@ -3058,6 +3068,54 @@ impl Workspace {
         .into_any_element()
     }
 
+    /// Getting started's Add AI screen rows (spec §5.4): the same listed rows and
+    /// saved-hidden extra row as Settings, through the same `provider_row`. The
+    /// caller wraps them in its roving group.
+    pub(crate) fn gs_connect_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        ensure_ui(cx);
+        let prefs = crate::settings::prefs().reader;
+        let (secrets, signed_in) = {
+            let ui = cx.global::<ReaderUi>();
+            (ui.secrets.clone(), ui.account.is_some())
+        };
+        let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
+        if let Some(hidden) = Provider::saved_hidden_row(&prefs, &order) {
+            order.push(hidden);
+        }
+        if td() {
+            order.sort_by_key(|q| {
+                matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy()
+            });
+        }
+        order
+            .into_iter()
+            .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, cx))
+            .collect()
+    }
+
+    /// Getting started's connection control for the effective provider: the Settings
+    /// `key_field` with no model field and no Test key (`bare`). Saving goes through
+    /// the same paths and stores; the consent sheet never opens over the flow
+    /// (`delu_consent::key_saved` stands down while it is up).
+    pub(crate) fn gs_connect_detail(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        ensure_ui(cx);
+        let prefs = crate::settings::prefs().reader;
+        let p = effective_provider(&prefs);
+        let (secrets, editing, test, removing, field) = {
+            let ui = cx.global::<ReaderUi>();
+            (
+                ui.secrets.clone(),
+                ui.editing,
+                ui.test,
+                ui.removing,
+                ui.field.clone(),
+            )
+        };
+        self.key_field(
+            p, &prefs, &secrets, editing, test, removing, &field, window, cx, true,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn key_field(
         &self,
@@ -3070,6 +3128,7 @@ impl Workspace {
         field: &Entity<TextField>,
         window: &Window,
         cx: &mut Context<Self>,
+        bare: bool,
     ) -> AnyElement {
         let caps = p.caps();
         let alpha_builtin = opencode_builtin_form(p, builtin::present(p)) && !has_key(secrets, p);
@@ -3572,7 +3631,7 @@ impl Workspace {
                 },
             )));
         }
-        if !alpha_builtin {
+        if !alpha_builtin && !bare {
             row = row.child(button("reader-test", "Test key", 34.).on_click(cx.listener(
                 move |_, _, _, cx| {
                     let secrets = cx.global::<ReaderUi>().secrets.clone();
@@ -3591,7 +3650,7 @@ impl Workspace {
                 },
             )));
         }
-        if keyed && !p.is_local() && !from_builtin {
+        if keyed && !p.is_local() && !from_builtin && !bare {
             row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
                 |_, _, _, cx| {
                     cx.global_mut::<ReaderUi>().removing = true;
