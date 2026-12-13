@@ -576,6 +576,93 @@ mod tests {
         assert!(!one.system.contains("A rule is a tax"));
     }
 
+    /// The offline stand-in for relation checks in tests (restored after main removed
+    /// the provider Mock, review round 5): quotes each passage's first sentence.
+    #[derive(Debug, Default)]
+    pub(crate) struct RelationMock;
+
+    fn first_sentence(s: &str) -> String {
+        let end = s
+            .char_indices()
+            .find(|(_, c)| matches!(c, '.' | '?' | '!'))
+            .map_or(s.len(), |(i, c)| i + c.len_utf8());
+        s.get(..end)
+            .unwrap_or(s)
+            .chars()
+            .take(MAX_QUOTE_CHARS)
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    }
+
+    impl LlmClient for RelationMock {
+        fn complete(
+            &self,
+            req: CompletionRequest,
+        ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+            let tail = req
+                .messages
+                .last()
+                .and_then(|m| m.content.last())
+                .map(|p| p.text.clone())
+                .unwrap_or_default();
+            let negations = [" not ", " never ", " no longer ", " however ", " but "];
+            let pairs: Vec<serde_json::Value> = passages_of(&tail)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (a, b))| {
+                    let neg = |s: &str| {
+                        negations
+                            .iter()
+                            .any(|n| format!(" {} ", s.to_lowercase()).contains(n))
+                    };
+                    let relation = if a.trim_end().ends_with('?') || b.trim_end().ends_with('?') {
+                        "same_question"
+                    } else if neg(&a) != neg(&b) {
+                        "pulls_against"
+                    } else if a.len() >= b.len() {
+                        "expands_on"
+                    } else {
+                        "supports"
+                    };
+                    let reason = match relation {
+                        "same_question" => {
+                            "Both circle the same question. Is one an answer to the other?"
+                        }
+                        "pulls_against" => {
+                            "These two seem to pull in opposite directions. Which one do you hold?"
+                        }
+                        "expands_on" => "This reads like a longer version of that one. Is it?",
+                        _ => "Does this passage lean on that one for its claim?",
+                    };
+                    serde_json::json!({
+                        "pair": i + 1, "relation": relation, "from": "a",
+                        "quote_a": first_sentence(&a), "quote_b": first_sentence(&b),
+                        "reason": reason, "confidence": "medium"
+                    })
+                })
+                .collect();
+            let text = serde_json::json!({ "pairs": pairs }).to_string();
+            let input_chars = req.system.len()
+                + req
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.content)
+                    .map(|p| p.text.len())
+                    .sum::<usize>();
+            let tokens = |c: usize| u32::try_from(c / 4).unwrap_or(u32::MAX);
+            let usage = Usage {
+                input: tokens(input_chars),
+                output: tokens(text.len()),
+                ..Usage::default()
+            };
+            Box::pin(futures::future::ready(Ok(CompletionResponse {
+                text,
+                usage,
+            })))
+        }
+    }
+
     fn unescape(s: &str) -> String {
         s.replace("&lt;", "<")
     }
