@@ -569,6 +569,23 @@ fn adding_one_note_keeps_existing_places_warm(cx: &mut TestAppContext) {
     );
     let _ = std::fs::remove_dir_all(lib);
 }
+/// W1 (review round 4): with default preferences (meaning search off, so no
+/// embedder ever arrives) and similar on, the first layout must still land —
+/// the embedder deferral must not stall it forever.
+#[gpui::test]
+fn first_layout_lands_with_no_embedder_at_default_prefs(cx: &mut TestAppContext) {
+    let lib = demo_copy();
+    let (ws, cx) = open(cx, &lib);
+    ws.update(cx, |w, cx| {
+        // The startup wiring with meaning search off: no embedder, ever.
+        w.graph.update(cx, |g, cx| g.set_embedder(None, cx));
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+    });
+    run(cx, &ws, 20_000, |_| {});
+    let laid = ws.update(cx, |w, cx| !w.graph.read(cx).positions().is_empty());
+    assert!(laid, "positions land without an embedder");
+    let _ = std::fs::remove_dir_all(lib);
+}
 
 /// Everything the window shows of the graph that is not a person's choice: the figures, the lines, the rings round
 /// the areas (what is open as a disc follows from their size) and where every note sits.

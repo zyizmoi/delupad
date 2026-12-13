@@ -173,6 +173,9 @@ pub(crate) struct GraphModel {
     layout_hot: bool,
     /// The Graph asked for a layout before the index was there: it runs when the build lands.
     layout_pending: bool,
+    /// Generation of the installed graph; a layout task made for an older one must
+    /// not write its places (or saved) over the new graph's (review W1/B1 race).
+    build_gen: u64,
     /// The shape (notes and visible lines) the last finished layout was made for: the same shape needs no
     /// new layout, so the notes stay where they are between visits.
     layout_shape: Option<u64>,
@@ -290,6 +293,7 @@ impl GraphModel {
             layout_task: None,
             layout_hot: false,
             layout_pending: false,
+            build_gen: 0,
             layout_shape: None,
             kept: None,
             layout_unsaved: false,
@@ -616,6 +620,14 @@ impl GraphModel {
             self.force_next |= force;
             return;
         }
+        // A layout still running was made for the graph before this build: drop it
+        // (and its task) so it can never write places or saved over the new graph.
+        if self.layout_task.is_some() {
+            self.layout_task = None;
+            self.layout_hot = false;
+            self.layout_holds_scene = false;
+            self.layout_pending = true;
+        }
         let first = !core.ready();
         if saving && !force && !first {
             self.stale = true;
@@ -716,6 +728,7 @@ impl GraphModel {
     }
 
     fn finish_update(&mut self, out: UpdateOutcome, cx: &mut Context<Self>) {
+        self.build_gen += 1;
         self.building = false;
         let Some(core) = self.core.as_mut() else {
             return;
@@ -731,6 +744,7 @@ impl GraphModel {
     }
 
     fn finish_build(&mut self, built: Built, cx: &mut Context<Self>) {
+        self.build_gen += 1;
         self.building = false;
         let Some(core) = self.core.as_mut() else {
             return;
@@ -784,6 +798,13 @@ impl GraphModel {
             c.write_state("usage.jsonl", &self.usage.to_text());
         }
     }
+    /// A deferred layout asks again (the scene asks each frame while one is pending):
+    /// cheap when it must defer again, and it lands the moment the blocker clears.
+    pub(crate) fn retry_pending_layout(&mut self, cx: &mut Context<Self>) {
+        if self.layout_pending {
+            self.request_layout(false, cx);
+        }
+    }
 
     // ---- layout
 
@@ -800,8 +821,9 @@ impl GraphModel {
         // yet: a layout made for a partial graph, then warmed into the full one,
         // lands somewhere a fresh load never goes. The install that follows
         // re-asks (`after_install`), so deferring only waits for the complete graph.
-        let embedder_pending = self.embedder.is_none() && self.prefs.similar;
-        if !tidy && (self.building || self.links_only_engine || embedder_pending) {
+        // (An embedder still to land does not defer: its rebuild installs through
+        // the same path, and the warm start carries the places over.)
+        if !tidy && (self.building || self.links_only_engine) {
             self.layout_pending = true;
             return;
         }
@@ -889,6 +911,7 @@ impl GraphModel {
             _ => return,
         };
         self.layout_hot = true;
+        let task_gen = self.build_gen;
         self.layout_holds_scene = !tidy;
         cx.notify();
         #[cfg(not(target_family = "wasm"))]
@@ -902,7 +925,9 @@ impl GraphModel {
                         layout
                     })
                     .await;
-                let _ = this.update(cx, |m, cx| m.finish_layout(&notes, done.positions(), cx));
+                let _ = this.update(cx, |m, cx| {
+                    m.finish_layout(&notes, done.positions(), task_gen, cx)
+                });
             }));
         }
         #[cfg(target_family = "wasm")]
@@ -916,15 +941,25 @@ impl GraphModel {
                     if settled {
                         layout.pack();
                     }
-                    let _ = this.update(cx, |m, cx| {
-                        if settled {
-                            m.finish_layout(&notes, layout.positions(), cx);
-                        } else {
-                            m.positions = Self::collect(&notes, layout.positions());
-                            cx.emit(GraphEvent::Changed);
-                        }
-                    });
-                    if settled {
+                    let stale = this
+                        .update(cx, |m, cx| {
+                            if task_gen != m.build_gen {
+                                // Superseded by a newer build: stop without writing.
+                                m.layout_hot = false;
+                                m.layout_holds_scene = false;
+                                m.layout_task = None;
+                                return true;
+                            }
+                            if settled {
+                                m.finish_layout(&notes, layout.positions(), task_gen, cx);
+                            } else {
+                                m.positions = Self::collect(&notes, layout.positions());
+                                cx.emit(GraphEvent::Changed);
+                            }
+                            settled
+                        })
+                        .unwrap_or(true);
+                    if settled || stale {
                         break;
                     }
                     cx.background_executor().timer(WEB_PAUSE).await;
@@ -954,7 +989,19 @@ impl GraphModel {
         self.layout_unsaved = false;
     }
 
-    fn finish_layout(&mut self, notes: &[(usize, NoteKey)], pos: &[Point], cx: &mut Context<Self>) {
+    fn finish_layout(
+        &mut self,
+        notes: &[(usize, NoteKey)],
+        pos: &[Point],
+        task_gen: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if task_gen != self.build_gen {
+            self.layout_hot = false;
+            self.layout_holds_scene = false;
+            self.layout_task = None;
+            return;
+        }
         self.positions = Self::collect(notes, pos);
         self.saved = self.positions.iter().cloned().collect();
         self.layout_hot = false;
