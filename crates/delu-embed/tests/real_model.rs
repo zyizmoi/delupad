@@ -1,8 +1,10 @@
 //! Checks against the real `minishlab/potion-base-8M` files. Ignored by default: the files are
-//! 30 MB and tests never download anything.
+//! 30 MB (f32) and tests never download anything.
 //!
 //! To run: put `model.safetensors` and `vocab.txt` in `crates/delu-embed/models/potion-base-8M/`
 //! (the folder is git-ignored), then `cargo test -p delu-embed -- --ignored --nocapture`.
+//! The int8-converted file (`tools/convert_potion_int8.py`) loads too; the reference-vector
+//! test's 1e-4 tolerance is f32-only (int8 components drift by ~6e-4, checked 14 Dec 2026).
 
 // Reason: this ignored test measures wall-clock speed and only ever runs natively.
 #![allow(clippy::disallowed_methods)]
