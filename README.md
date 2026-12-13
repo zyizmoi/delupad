@@ -10,7 +10,7 @@ Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumpti
 
 Delupad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
 
-**Status: in development (0.1.0 on main).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default until you connect a provider in Settings › Delu (for example a ChatGPT sign-in, an OpenAI key or OpenCode Go). A closed beta for macOS and Linux is hosted at beta.example.com with no key in the build and the one-line installer in [docs/beta/tester-guide.md](docs/beta/tester-guide.md). The beta builds are unsigned and not notarized yet. The owner's alpha builds carry the owner's key and stay local only. Channels are in [docs/spec/VERSIONING.md](docs/spec/VERSIONING.md). First runs open Getting started instead of a tour, and a new desktop install defaults to `Documents/Delupad/notes`. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
+**Status: in development (0.1.0 on main).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default until you connect a provider in Settings › Delu AI (for example a ChatGPT sign-in, an OpenAI key or OpenCode Go). A closed beta for macOS and Linux is hosted at beta.example.com with no key in the build and the one-line installer in [docs/beta/tester-guide.md](docs/beta/tester-guide.md). The beta builds are unsigned and not notarized yet. The owner's alpha builds carry the owner's key and stay local only. Channels are in [docs/spec/VERSIONING.md](docs/spec/VERSIONING.md). First runs open Getting started instead of a tour, and a new desktop install defaults to `Documents/Delupad/notes`. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
 ## Features
 
@@ -24,9 +24,9 @@ Write in blocks, and let Delu ask questions about what you wrote. Delu never wri
 - Drag selected words and whole blocks to a new place.
 - Press ⌘K or Ctrl+K to jump to a note or run a command, and search inside the open note.
 
-### Delu in the margin
+### Questions about your writing
 
-- Delu reads the open note and leaves margin notes that point out counterpoints, unstated assumptions, fallacies and lines that disagree with earlier notes.
+- Delu reads the open note and leaves margin notes beside your text. A margin note points out a counterpoint, an unstated assumption, a fallacy, or a line that disagrees with an earlier note.
 - Ask for a read with Check me, or let Delu read after each paragraph, every five minutes, or only when you ask.
 - Answer a margin note with Fair point, Argue back, Dismiss or Pin. Highlight your own words and add your own margin note.
 - Delu can suggest that two notes are related. You choose whether to confirm the suggestion.
@@ -56,7 +56,7 @@ Delupad has no account, no telemetry, no crash reporting, no update check and no
 - **Voice** runs on the device where the browser can; cloud speech sends audio to Google or Apple only after a sheet names the maker. Groq is planned, not in this build.
 - **Links and web search** open in your browser and send the address or the selected text to the site you chose.
 
-The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch. Delu never writes your text.
+The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch.
 
 ## Platforms
 
