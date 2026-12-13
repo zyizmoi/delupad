@@ -59,6 +59,32 @@ fn dim(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
+/// A muted paragraph with bold lead-ins (mockup-epoch-raise `.lede2 b` and
+/// `.backupbox b`): each segment is (text, bold); bold takes ink at weight
+/// 650, plain stays ink-3. Used only by the epoch prompt, which is rare.
+fn rich_dim(segments: &[(&str, bool)], size: f32, line: f32, window: &Window) -> AnyElement {
+    let mut base = window.text_style();
+    base.font_family = crate::theme::ui_family().into();
+    base.font_size = px(size).into();
+    base.line_height = px(line).into();
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for (seg, bold) in segments {
+        let mut style = base.clone();
+        if *bold {
+            style.font_weight = FontWeight(650.);
+            style.color = delu::color(Token::Ink);
+        } else {
+            style.color = delu::color(Token::Ink3);
+        }
+        runs.push(style.to_run(seg.len()));
+        text.push_str(seg);
+    }
+    div()
+        .child(StyledText::new(text).with_runs(runs))
+        .into_any_element()
+}
+
 /// The mockup's tinted display box (code, fingerprint, recovery key): a muted
 /// rounded panel with centred mono text.
 fn tinted_box(child: AnyElement) -> AnyElement {
@@ -936,19 +962,17 @@ impl Workspace {
         }
         let (_root, from, to, asked_ms) = self.epoch_prompt.clone()?;
         let body = format!(
-            "This folder uses format version {from}. This Delu Pad writes version {to}, \
-             and this folder syncs to your other devices \u{2014} they will need Delu Pad {} \
+            "This folder uses format version {from}. Delupad {} writes version {to}, \
+             and this folder syncs to your other devices \u{2014} they will need Delupad {} \
              or later to edit its margin notes. Older versions will open it read-only.",
+            env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION")
         );
-        let backup_words = "First, a backup on this device. Delu copies the folder\u{2019}s \
-            sidecars (annotations and graph notes) into this device\u{2019}s app data, kept \
-            for 30 days. Your notes do not change.";
         let backup_path = format!("format-backups/before-format-{from}-{asked_ms}");
         let compact =
             f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
         if compact {
-            return Some(self.epoch_prompt_sheet(&body, backup_words, &backup_path, window, cx));
+            return Some(self.epoch_prompt_sheet(from, env!("CARGO_PKG_VERSION"), window, cx));
         }
         let ws = cx.entity().downgrade();
         let dialog = crate::design::Dialog::new("epoch-raise-dialog")
@@ -973,7 +997,20 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(dim(backup_words))
+                    .child(rich_dim(
+                        &[
+                            ("First, a backup on this device.", true),
+                            (
+                                " Delu copies the folder\u{2019}s sidecars (annotations and \
+                                 graph notes) into this device\u{2019}s app data, kept for 30 \
+                                 days. Your notes do not change.",
+                                false,
+                            ),
+                        ],
+                        12.5,
+                        17.,
+                        window,
+                    ))
                     .child(mono_small(backup_path)),
             )
             .footer(
@@ -1012,23 +1049,28 @@ impl Workspace {
         )
     }
 
-    /// The phone placement: the same words as a bottom sheet with stacked
-    /// full-width buttons (mockup-epoch-raise frame 2).
+    /// The phone placement (mockup-epoch-raise frame 2): frame 2's shorter
+    /// words as a bottom sheet, grab handle and title at the mockup's sizes,
+    /// stacked full-width 48px buttons, primary first.
     fn epoch_prompt_sheet(
         &self,
-        body: &str,
-        backup_words: &str,
-        backup_path: &str,
+        from: delu_annot::Epoch,
+        ver: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let vh = f32::from(window.viewport_size().height);
         let vw = f32::from(window.viewport_size().width);
         let safe_b = crate::delu_mobile::env(cx).safe.bottom;
+        // Frame 2's shorter words: no path, no sidecar list (the desktop box
+        // keeps both). Key phrases bold, as the mockup's `.lede2 b`.
+        let from_words = format!("format version {from}");
+        let ver_words = format!("Delupad {ver} or later");
         let inner = div()
             .id("epoch-raise-sheet")
             .debug_selector(|| "epoch-raise-dialog".into())
             .relative()
+            .pt(px(10.))
             .w(px(vw))
             .flex()
             .flex_col()
@@ -1043,41 +1085,57 @@ impl Workspace {
             .child(
                 div()
                     .w(px(36.))
-                    .h(px(5.))
-                    .rounded(px(3.))
-                    .bg(crate::design::color::border())
+                    .h(px(4.))
+                    .rounded(px(2.))
+                    .bg(delu::color(Token::Rule2))
                     .mx_auto()
-                    .mt(px(8.))
-                    .mb(px(2.)),
+                    .mt(px(4.))
+                    .mb(px(14.)),
             )
             .child(
                 div()
                     .px(px(20.))
-                    .pt(px(10.))
-                    .text_size(px(16.))
-                    .line_height(px(20.))
+                    .text_size(px(19.))
+                    .line_height(px(23.))
+                    .font_weight(FontWeight(700.))
                     .child("Update this folder\u{2019}s format?"),
             )
             .child(
                 div()
                     .px(px(20.))
-                    .pt(px(8.))
+                    .pt(px(10.))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(dim(body.to_string()))
+                    .gap(px(12.))
+                    .child(rich_dim(
+                        &[
+                            ("This folder uses ", false),
+                            (&from_words, true),
+                            (". It syncs to your other devices, which will need ", false),
+                            (&ver_words, true),
+                            (" to edit its margin notes.", false),
+                        ],
+                        14.,
+                        21.7,
+                        window,
+                    ))
                     .child(
                         div()
                             .bg(delu::color(Token::Well))
                             .border_1()
                             .border_color(delu::color(Token::Rule))
                             .rounded(px(10.))
-                            .p(px(14.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(dim(backup_words.to_string()))
-                            .child(mono_small(backup_path.to_string())),
+                            .px(px(14.))
+                            .py(px(12.))
+                            .child(rich_dim(
+                                &[
+                                    ("First, a backup on this device", true),
+                                    (", kept for 30 days. Your notes do not change.", false),
+                                ],
+                                13.,
+                                20.,
+                                window,
+                            )),
                     ),
             )
             .child(
@@ -1086,10 +1144,11 @@ impl Workspace {
                     .flex_col()
                     .gap(px(8.))
                     .px(px(20.))
-                    .pt(px(16.))
-                    .pb(px(safe_b + 12.))
+                    .pt(px(18.))
+                    .pb(px(safe_b + 20.))
                     .child(
                         Button::primary("epoch-raise-update")
+                            .sized(ButtonSize::Touch)
                             .label("Update format")
                             .w_full()
                             .debug_name("epoch-raise-update")
@@ -1097,6 +1156,7 @@ impl Workspace {
                     )
                     .child(
                         Button::outline("epoch-raise-not-now")
+                            .sized(ButtonSize::Touch)
                             .label("Not now")
                             .w_full()
                             .debug_name("epoch-raise-not-now")
