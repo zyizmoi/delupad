@@ -6,6 +6,7 @@ import {
 	dataPointFor,
 	parseSingleRange,
 	routeForPath,
+	serveBetaDownload,
 	versionFromFileName,
 } from "../src/index.ts";
 import config from "../cloudflare.config.ts";
@@ -193,6 +194,7 @@ describe("dataPointFor", () => {
 			route,
 			"curl/8.7.1 from 203.0.113.9 with a long user agent string",
 			"DE",
+			1,
 			1000,
 		);
 		expect(point).toEqual({
@@ -200,6 +202,8 @@ describe("dataPointFor", () => {
 			doubles: [1, 1000],
 			indexes: [DMG_PATH],
 		});
+		const resumed = dataPointFor(DMG_PATH, route, "curl/8.7.1", "DE", 0, 100);
+		expect(resumed.doubles).toEqual([0, 100]);
 		const text = JSON.stringify(point);
 		expect(text).not.toContain("203.0.113.9");
 		expect(text).not.toContain("user agent string");
@@ -285,5 +289,54 @@ describe("fetch (simulated bucket)", () => {
 		expect(res.status).toBe(405);
 		expect(res.headers.get("allow")).toContain("GET");
 		expect(res.headers.get("allow")).toContain("HEAD");
+	});
+});
+
+describe("counting (spy dataset)", () => {
+	function spy() {
+		const points: AnalyticsEngineDataPoint[] = [];
+		const dataset: AnalyticsEngineDataset = {
+			writeDataPoint(point: AnalyticsEngineDataPoint) {
+				points.push(point);
+			},
+		};
+		return { points, dataset };
+	}
+
+	it("counts a full GET once with all its bytes", async () => {
+		const { points, dataset } = spy();
+		const res = await serveBetaDownload(new Request(`https://beta.example.com${DMG_PATH}`), {
+			BETA_BUCKET: env.BETA_BUCKET,
+			DOWNLOADS: dataset,
+		});
+		expect(res.status).toBe(200);
+		expect(points).toHaveLength(1);
+		expect(points[0]?.doubles).toEqual([1, 1000]);
+	});
+
+	it("counts a range starting at byte 0 as the download", async () => {
+		const { points, dataset } = spy();
+		const res = await serveBetaDownload(
+			new Request(`https://beta.example.com${DMG_PATH}`, {
+				headers: { range: "bytes=0-99" },
+			}),
+			{ BETA_BUCKET: env.BETA_BUCKET, DOWNLOADS: dataset },
+		);
+		expect(res.status).toBe(206);
+		expect(points).toHaveLength(1);
+		expect(points[0]?.doubles).toEqual([1, 100]);
+	});
+
+	it("records a resumed chunk's bytes without counting a download", async () => {
+		const { points, dataset } = spy();
+		const res = await serveBetaDownload(
+			new Request(`https://beta.example.com${DMG_PATH}`, {
+				headers: { range: "bytes=100-199" },
+			}),
+			{ BETA_BUCKET: env.BETA_BUCKET, DOWNLOADS: dataset },
+		);
+		expect(res.status).toBe(206);
+		expect(points).toHaveLength(1);
+		expect(points[0]?.doubles).toEqual([0, 100]);
 	});
 });

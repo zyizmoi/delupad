@@ -12,11 +12,14 @@ import { env } from "cloudflare:workers";
 //   blobs[1]   version parsed from the file name ("" for the small files)
 //   blobs[2]   client class: "curl", "browser" or "other" (see clientClass)
 //   blobs[3]   country code from request.cf ("" when Cloudflare has none)
-//   doubles[0] 1 (one download; weighted by _sample_interval when queried)
+//   doubles[0] 1 for a download, 0 for a resumed chunk (see below)
 //   doubles[1] bytes served (the range length for a 206)
 //   indexes[0] request path
 // Nothing else is stored: no IP address, no full User-Agent, no identifier.
-// HEAD, 304, 404, 405 and 416 responses are not counted.
+// HEAD, 304, 404, 405 and 416 responses write no point. A download counts
+// once: doubles[0] is 1 only for a full GET (200) or a range starting at
+// byte 0; a resumed chunk (206 with offset > 0) still records its bytes
+// with doubles[0] 0, so one install is one download however it was fetched.
 //
 // Binding names must match cloudflare.config.ts.
 
@@ -192,11 +195,12 @@ export function dataPointFor(
 	route: BetaRoute,
 	userAgent: string | null,
 	country: unknown,
+	downloads: number,
 	bytesServed: number,
 ): AnalyticsEngineDataPoint {
 	return {
 		blobs: [pathname, route.version, clientClass(userAgent), countryCode(country)],
-		doubles: [1, bytesServed],
+		doubles: [downloads, bytesServed],
 		indexes: [pathname],
 	};
 }
@@ -316,6 +320,7 @@ export async function serveBetaDownload(
 
 	let status = 200;
 	let served = object.size;
+	let rangeOffset: number | undefined;
 	const range = object.range;
 	if (
 		range &&
@@ -331,17 +336,23 @@ export async function serveBetaDownload(
 		);
 		status = 206;
 		served = range.length;
+		rangeOffset = range.offset;
 	}
 	headers.set("content-length", String(served));
 
-	// Count the download before streaming the body back. writeDataPoint
-	// returns at once; the runtime writes in the background.
+	// Count the download once (see the header): a full GET or a range
+	// starting at byte 0 is the download; a resumed chunk still records
+	// its bytes with a zero count. Record before streaming the body
+	// back; writeDataPoint returns at once and the runtime writes in
+	// the background.
+	const downloads = status === 200 || rangeOffset === 0 ? 1 : 0;
 	bindings.DOWNLOADS.writeDataPoint(
 		dataPointFor(
 			url.pathname,
 			route,
 			request.headers.get("user-agent"),
 			request.cf?.country,
+			downloads,
 			served,
 		),
 	);
