@@ -45,7 +45,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new(key(), ToggleFocus, None)]);
 }
 
-/// The menu row's glyph: the four corners of a page filling its frame (Nucleo expand).
+/// The menu row's glyph: the four corners of a page filling its frame (Lucide `expand`, pinned).
 pub const ICON: &str = "expand";
 /// How long the pointer may be off the strip before its controls fade: crossing it on the
 /// way to the menu bar, or overshooting the button, leaves them.
