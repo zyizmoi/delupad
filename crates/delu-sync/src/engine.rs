@@ -450,7 +450,14 @@ pub struct RoundReport {
     pub pending_push: bool,
     /// Head after the round.
     pub head: Option<BlobId>,
+    /// Device name that published the remote head this round (H3: the
+    /// aggregated deleted-notes notice names it).
+    pub their_device: String,
+    /// Paths a remote delete removed locally this round (H3: the app moved
+    /// them to the Trash and says so in one aggregated notice).
+    pub remote_deletes: Vec<String>,
 }
+
 
 /// The §1 synced set: everything except the never-synced rows. Paths are
 /// vault-relative with `/` separators.
@@ -628,6 +635,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
     pub fn session(&self) -> &VaultSession {
         &self.session
     }
+
 
     fn client(&mut self) -> Result<Client<'_, R>, EngineError> {
         Ok(Client::try_new(
@@ -2116,6 +2124,48 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
 }
 
 impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// H2 restore: writes back every synced copy in the base that is missing
+    /// locally (the deletions a paused round refused), discarding those local
+    /// deletions. Returns how many files came back. A path that reappeared
+    /// meanwhile is left alone.
+    ///
+    /// # Errors
+    /// [`EngineError`] on a port, transport or blob failure.
+    pub async fn restore_from_base(&mut self) -> Result<usize, EngineError> {
+        let state = self.load_state().await?;
+        if state.snapshot.is_empty() {
+            return Ok(0);
+        }
+        let mut present: BTreeSet<String> = BTreeSet::new();
+        for path in self.vault.list("").await? {
+            let text = path.as_str().to_string();
+            if is_synced(&text) {
+                present.insert(text);
+            }
+        }
+        let mut restored = 0usize;
+        for (path, entry) in &state.snapshot {
+            if !is_synced(path) || present.contains(path) {
+                continue;
+            }
+            let bytes = match self.base_text(&entry.h).await? {
+                Some(bytes) => bytes,
+                None => match self.fetch_entry_text(path, entry).await {
+                    Ok(bytes) => bytes,
+                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => continue,
+                    Err(error) => return Err(error),
+                },
+            };
+            let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
+            match self.vault.write_if_unchanged(&vault_path, "", &bytes).await {
+                Ok(()) => restored += 1,
+                Err(PortError::Changed(_)) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(restored)
+    }
+
     /// One sync round: resend pending, pull, merge, apply, pull commit,
     /// push, push commit (§7.4 round transaction revision).
     ///
@@ -2577,6 +2627,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 their_sides.insert(plan.path.clone(), (their_device.clone(), text.clone()));
             }
         }
+        report.their_device = their_device.clone();
         // No header precheck (RC7): an unknown data version is met when
         // the path is fetched at apply time — the path is skipped whole
         // (previous base kept), the push stops, the rest commits.
@@ -2846,6 +2897,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
                             .await?;
                     } else if let Some(old) = working.remove(&plan.path) {
+                        report.remote_deletes.push(plan.path.clone());
                         self.delete_base_text_unref(&old.h, &working, None).await?;
                     }
                 }

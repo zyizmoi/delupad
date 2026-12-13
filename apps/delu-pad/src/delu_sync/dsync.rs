@@ -1118,6 +1118,9 @@ pub(crate) enum DeluFailure {
         /// Server-provided wait in seconds, when sent.
         retry_after_secs: Option<u64>,
     },
+    /// H2: the round paused on a mass delete (empty-looking folder). No
+    /// retry until the person restores or confirms the deletions.
+    MassDeletePaused,
     /// Anything else, with a sentence safe to show.
     Other(String),
 }
@@ -1157,6 +1160,9 @@ impl DeluFailure {
             }
             Self::RateLimited { .. } => {
                 "The server is busy. Wait a moment, then try again.".to_owned()
+            }
+            Self::MassDeletePaused => {
+                "Delu Sync paused: this folder looks empty or mostly deleted".to_owned()
             }
             Self::Other(why) => why.clone(),
         }
@@ -1220,6 +1226,7 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::Rollback => DeluFailure::Other(
             "The server history no longer contains what this device last synced, so nothing was applied. Check the server, then sync again.".into(),
         ),
+        EngineError::MassDeletePaused { .. } => DeluFailure::MassDeletePaused,
         other => DeluFailure::Other(other.to_string()),
     }
 }
@@ -1238,9 +1245,10 @@ pub(crate) fn retry_edit_at(
 ) -> (Option<u64>, u32) {
     const IDLE_MS: u64 = 120_000;
     match failure {
-        DeluFailure::Revoked | DeluFailure::VaultGone | DeluFailure::AlreadyActive => {
-            (None, failures_before)
-        }
+        DeluFailure::Revoked
+        | DeluFailure::VaultGone
+        | DeluFailure::AlreadyActive
+        | DeluFailure::MassDeletePaused => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
             let wait_ms = retry_after_secs
                 .map(|s| (s * 1000).min(60_000))
@@ -1309,6 +1317,7 @@ pub(crate) async fn run_round(
     prefs: &prefs::SyncPrefs,
     root: &Path,
     vault_id: VaultId,
+    allow_mass_deletes: bool,
 ) -> Result<RoundReport, delu_sync::engine::EngineError> {
     let mut rng = platform_random();
     let config = client_config(prefs, None);
@@ -1347,6 +1356,7 @@ pub(crate) async fn run_round(
         session,
         false,
     );
+    engine.set_allow_mass_delete(allow_mass_deletes);
     let result = engine.sync_round().await;
     // Post-round pass (sync-removed-notes §2.3, R3-B1): only when the
     // round landed. An errored or paused round (MassDeletePaused,
@@ -1367,6 +1377,56 @@ pub(crate) async fn run_round(
     }
     history.fit_budget();
     result
+}
+
+/// H2 restore over the library at `root`: writes the base copies back over
+/// the local deletions a paused round refused, discarding them. Same ports
+/// and vault as [`run_round`]; returns how many files came back.
+pub(crate) async fn restore_base_copy(
+    ports: &Ports,
+    secrets: &(dyn SecretStore + Send + Sync),
+    prefs: &prefs::SyncPrefs,
+    root: &Path,
+    vault_id: VaultId,
+) -> Result<usize, delu_sync::engine::EngineError> {
+    let mut rng = platform_random();
+    let config = client_config(prefs, None);
+    let mut client = Client::try_new(
+        ports.http.as_ref(),
+        secrets,
+        &ports.clock,
+        config.clone(),
+        &mut rng,
+    )?;
+    let session = client
+        .load_session(vault_id)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(delu_sync::engine::EngineError::BadState)?;
+    #[cfg(not(target_family = "wasm"))]
+    let vault = EditorLockedVault::new(
+        FsVault::open(root)
+            .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?,
+        root.to_path_buf(),
+    );
+    #[cfg(target_family = "wasm")]
+    let vault = VfsVault::new(root.to_path_buf());
+    let state = platform_state_store();
+    let history = AppHistory::open(root);
+    let mut engine = SyncEngine::new(
+        ports.http.as_ref(),
+        secrets,
+        &vault,
+        &state,
+        &ports.clock,
+        &mut rng,
+        history,
+        config,
+        session,
+        false,
+    );
+    engine.restore_from_base().await
 }
 
 // ---------------------------------------------------------------------------

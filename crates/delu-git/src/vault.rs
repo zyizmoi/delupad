@@ -150,7 +150,10 @@ impl GitVault {
         // Link entries from a remote are checked out as small plain files holding the target,
         // never as links: a shared or compromised remote cannot point a note outside the library.
         repo.config()?.set_bool("core.symlinks", false)?;
-        let vault = Self { repo, config };
+        let vault = Self {
+            repo,
+            config,
+        };
         vault.clear_stale_locks(STALE_LOCK);
         Self::ensure_attributes(root)?;
         Ok(vault)
@@ -231,6 +234,7 @@ impl GitVault {
     pub fn config(&self) -> &GitConfig {
         &self.config
     }
+
 
     /// Points the remote at `url` (an HTTPS or SSH address, or a local path), creating it if
     /// needed. A remote that is already set to another address is replaced: the app asks first
@@ -636,6 +640,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), "typed\n");
         assert_eq!(head_commit(&v.repo).unwrap().unwrap().id(), head.id());
     }
+
 
     #[test]
     fn a_retried_merge_keeps_the_conflicts_an_earlier_attempt_found() {

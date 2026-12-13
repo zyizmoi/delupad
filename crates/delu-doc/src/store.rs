@@ -6111,11 +6111,17 @@ impl Store {
     /// the newest adds nothing. Best-effort, as every snapshot. `budget`: the library's history
     /// is put back under its budget now, else by the caller once after many (`versions::fit_budget`).
     pub(crate) fn keep_version(&self, id: &str, previous: &str, force: bool, budget: bool) {
-        // As a save keeps them: not a 本机文件's.
-        if self.index.get(id).is_none_or(Meta::local) {
+        // As a save keeps them: not a 本机文件's. A note no longer in the index
+        // (deleted elsewhere while open, M5) still keeps its versions under its
+        // id: discarded edits would otherwise vanish with no copy anywhere.
+        if self.index.get(id).is_some_and(Meta::local) {
             return;
         }
-        let ext = if self.is_markdown(id) { "md" } else { "xml" };
+        let xml = !self.is_markdown(id)
+            && (self.index.contains_key(id)
+                || crate::docxml::parse(previous)
+                    .is_ok_and(|d| crate::docxml::serialize(&d) == previous));
+        let ext = if xml { "xml" } else { "md" };
         let base = self.history_base();
         let _ = crate::versions::snapshot_unbudgeted(
             &base,
@@ -8942,6 +8948,35 @@ mod tests {
             "refusal is ChangedOnDisk: {err:?}"
         );
         assert_eq!(crate::vfs::read_to_string(&file).unwrap(), later);
+    }
+
+    /// M5: the note is deleted elsewhere while open (the listing drops its
+    /// id), then the failed save is discarded: the given-up edits are still
+    /// kept as a version, readable back as the note they came from.
+    #[test]
+    fn discarded_edits_survive_the_note_leaving_the_index() {
+        let lib = Lib::new("discarded-kept");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        crate::vfs::remove_file(s.path(&id)).unwrap();
+        s.list();
+        assert!(s.file_path(&id).is_none(), "the listing dropped the id");
+        let editor = crate::markdown::parse_file("Typed before it vanished.\n", "Note", None);
+        s.keep_unsaved(&id, &editor);
+        let kept = kept(&s, &id);
+        assert!(
+            kept.iter().any(|t| t.contains("Typed before it vanished.")),
+            "{kept:?}"
+        );
+        let v = &s.versions(&id)[0];
+        assert!(
+            s.version_document(&id, &v.name)
+                .unwrap()
+                .plain_text()
+                .contains("Typed before it vanished.")
+        );
     }
 
     /// C04-06: a save replaces the note's file but keeps the mode the user gave it.
