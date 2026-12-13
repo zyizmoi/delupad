@@ -627,6 +627,155 @@ pub fn u32_range(range: &Range<usize>) -> Option<Range<u32>> {
     Some(u32::try_from(range.start).ok()?..u32::try_from(range.end).ok()?)
 }
 
+/// What matching old idea refs against a new extraction did, per old idea.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IdeaMatchReport {
+    /// Old ideas whose id a new draft kept (same text, or located by anchor).
+    pub kept: usize,
+    /// Old ideas that split across two new drafts; both children mint new ids.
+    pub split: usize,
+    /// Old ideas that merged into one new draft; the draft mints a new id.
+    pub merged: usize,
+    /// Old ideas not found (or only unsurely found); they leave the graph, log events stay.
+    pub detached: usize,
+}
+
+/// Char range of a byte range in `text` (drafts are few and notes are small; the count is
+/// linear per draft boundary).
+fn char_range(text: &str, bytes: &Range<usize>) -> (usize, usize) {
+    let start = text.get(..bytes.start).map_or(0, |s| s.chars().count());
+    let len = text.get(bytes.clone()).map_or(0, |s| s.chars().count());
+    (start, start + len)
+}
+
+/// Matches previous idea refs against new drafts of the same note (`docs/plans/
+/// graph-idea-nodes.md` 3.2): same-hash pairing first, then anchor location for the rest.
+/// Returns one durable id per draft, in draft order, plus the match report. Deterministic:
+/// the same inputs always give the same ids, on every device.
+#[must_use]
+pub fn match_idea_ids(
+    note: &crate::NoteKey,
+    old: &[crate::IdeaRef],
+    new_text: &str,
+    drafts: &[IdeaDraft],
+) -> (Vec<crate::IdeaId>, IdeaMatchReport) {
+    use std::collections::HashMap;
+    let mut report = IdeaMatchReport::default();
+    let mut ids: Vec<Option<crate::IdeaId>> = vec![None; drafts.len()];
+    // Step 2: same text hash pairs up, in reading order on both sides.
+    let mut old_by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (oi, r) in old.iter().enumerate() {
+        old_by_hash.entry(r.hash).or_default().push(oi);
+    }
+    let mut paired_old = vec![false; old.len()];
+    let mut taken: HashMap<u64, usize> = HashMap::new();
+    for (di, d) in drafts.iter().enumerate() {
+        let k = taken.get(&d.hash).copied().unwrap_or(0);
+        taken.insert(d.hash, k + 1);
+        if let Some(list) = old_by_hash.get(&d.hash)
+            && let Some(&oi) = list.get(k)
+        {
+            ids[di] = Some(old[oi].id.clone());
+            paired_old[oi] = true;
+            report.kept += 1;
+        }
+    }
+    // Steps 3-7: locate each unmatched old anchor in the new text.
+    let draft_chars: Vec<(usize, usize)> = drafts
+        .iter()
+        .map(|d| char_range(new_text, &d.bytes))
+        .collect();
+    let mut located_in: HashMap<usize, Vec<usize>> = HashMap::new(); // draft -> old idxs
+    for (oi, r) in old.iter().enumerate() {
+        if paired_old[oi] {
+            continue;
+        }
+        // Stricter than the annotation default: an idea kept by anchor must still be
+        // recognisably the same point, not a lookalike paragraph (spec 3.2 step 3).
+        let located = delu_annot::locate_with(new_text, &r.anchor, 0.85);
+        let Some((ls, le)) = located.range() else {
+            report.detached += 1;
+            continue;
+        };
+        if matches!(located, delu_annot::Located::Uncertain { .. }) {
+            report.detached += 1;
+            continue;
+        }
+        // Split: the located range starts in one draft and ends in the next.
+        let start_draft = draft_chars.iter().position(|&(s, e)| s <= ls && ls < e);
+        let end_draft = if le > ls {
+            draft_chars.iter().position(|&(s, e)| s < le && le <= e)
+        } else {
+            start_draft
+        };
+        match (start_draft, end_draft) {
+            (Some(a), Some(b)) if a != b => {
+                report.split += 1;
+            }
+            (Some(a), _) => {
+                located_in.entry(a).or_default().push(oi);
+            }
+            _ => {
+                report.detached += 1;
+            }
+        }
+    }
+    for (di, olds) in located_in {
+        if ids[di].is_some() {
+            // Merged into a draft that step 2 already paired: the paired id stays, these
+            // old ideas retire as merged.
+            report.merged += olds.len();
+        } else if olds.len() == 1 {
+            let oi = olds[0];
+            ids[di] = Some(old[oi].id.clone());
+            report.kept += 1;
+        } else {
+            report.merged += olds.len();
+        }
+    }
+    // Everything still unassigned mints its id from its own text.
+    let out = drafts
+        .iter()
+        .zip(ids)
+        .map(|(d, id)| id.unwrap_or_else(|| crate::IdeaId::derive(note, d.hash, d.occurrence)))
+        .collect();
+    (out, report)
+}
+
+/// Builds the durable ref of one idea as the decision log stores it: the anchor's `exact` is
+/// the first 200 chars of the range's plain text, `start`/`end` are char offsets in the note,
+/// prefix/suffix are 32 chars of source context. The heading text is copied verbatim.
+#[must_use]
+pub fn idea_ref(
+    note: &crate::NoteKey,
+    id: crate::IdeaId,
+    draft: &IdeaDraft,
+    text: &str,
+    heading: &str,
+) -> crate::IdeaRef {
+    let (start, end) = char_range(text, &draft.bytes);
+    let plain = text
+        .get(draft.bytes.clone())
+        .map_or_else(String::new, plain_text);
+    let exact: String = plain.chars().take(200).collect();
+    let chars: Vec<char> = text.chars().collect();
+    let collect =
+        |a: usize, b: usize| -> String { chars.get(a..b).unwrap_or_default().iter().collect() };
+    crate::IdeaRef {
+        note: note.clone(),
+        id,
+        hash: draft.hash,
+        anchor: delu_annot::Anchor {
+            exact,
+            prefix: collect(start.saturating_sub(32), start),
+            suffix: collect(end, (end + 32).min(chars.len())),
+            start,
+            end,
+            block_hash: None,
+        },
+        heading: heading.to_owned(),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -804,5 +953,161 @@ mod tests {
         assert_eq!(ideas("").len(), 0);
         assert_eq!(ideas("![alt](pic.png)\n").len(), 0);
         assert_eq!(ideas("| a | b |\n|---|---|\n| 1 | 2 |\n").len(), 0);
+    }
+
+    fn key() -> crate::NoteKey {
+        crate::NoteKey::new("Essays/Parking.md").expect("key")
+    }
+
+    fn refs_of(text: &str) -> Vec<crate::IdeaRef> {
+        let drafts = ideas(text);
+        drafts
+            .iter()
+            .map(|d| {
+                let id = crate::IdeaId::derive(&key(), d.hash, d.occurrence);
+                idea_ref(&key(), id, d, text, "")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unchanged_note_keeps_ids() {
+        let text = "First idea paragraph has enough words to count here now.\n\nSecond idea paragraph also has enough words to count.\n";
+        let old = refs_of(text);
+        let drafts = ideas(text);
+        let (ids, report) = match_idea_ids(&key(), &old, text, &drafts);
+        assert_eq!(report.kept, 2);
+        assert_eq!(ids[0], old[0].id);
+        assert_eq!(ids[1], old[1].id);
+    }
+
+    #[test]
+    fn insert_above_shifts_ranges_and_keeps_ids() {
+        let old_text = "First idea paragraph has enough words to count here now.\n\nSecond idea paragraph also has enough words to count.\n";
+        let old = refs_of(old_text);
+        let new_text =
+            format!("Inserted opening paragraph with enough words to count too.\n\n{old_text}");
+        let drafts = ideas(&new_text);
+        let (ids, report) = match_idea_ids(&key(), &old, &new_text, &drafts);
+        assert_eq!(report.kept, 2);
+        assert_eq!(ids[1], old[0].id);
+        assert_eq!(ids[2], old[1].id);
+        assert_ne!(ids[0], old[0].id);
+    }
+
+    #[test]
+    fn word_edit_inside_idea_keeps_id_by_anchor() {
+        let old_text =
+            "The bill arrives monthly and it arrives whether the car moved or not at all.\n";
+        let old = refs_of(old_text);
+        let new_text =
+            "The bill arrives monthly and it arrives whether the car travelled or not at all.\n";
+        let drafts = ideas(new_text);
+        assert_eq!(drafts.len(), 1);
+        let (ids, report) = match_idea_ids(&key(), &old, new_text, &drafts);
+        assert_eq!(report.kept, 1, "{report:?}");
+        assert_eq!(ids[0], old[0].id);
+    }
+
+    #[test]
+    fn tie_is_uncertain_not_guessed() {
+        let old_text =
+            "Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima.\n";
+        let old = refs_of(old_text);
+        let copy = "Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima!\n";
+        // The old paragraph, edited one word, now appears twice identically: no safe guess
+        // beyond hash pairing (hashes differ after the ! edit? plain keeps !, so hashes
+        // differ from old and step 2 cannot pair; anchor candidates tie).
+        let new_text = format!("{copy}\n{copy}");
+        let drafts = ideas(&new_text);
+        let (_ids, report) = match_idea_ids(&key(), &old, &new_text, &drafts);
+        assert_eq!(report.kept, 0, "{report:?}");
+        assert_eq!(report.detached, 1, "{report:?}");
+    }
+
+    #[test]
+    fn split_mints_two_new_ids_and_retires_parent() {
+        // Hand-built drafts: the old idea's text now spans two drafts.
+        let new_text = "Sentence one is here now. Sentence two follows right after it.\n";
+        let old = vec![crate::IdeaRef {
+            note: key(),
+            id: crate::IdeaId::derive(&key(), 111, 0),
+            hash: 111,
+            anchor: delu_annot::Anchor::from_range(new_text, 0, 55),
+            heading: String::new(),
+        }];
+        let mid = new_text.find("Sentence two").unwrap_or(0);
+        let mut drafts = vec![
+            IdeaDraft {
+                block: 0,
+                bytes: 0..mid,
+                hash: 222,
+                heading_block: u32::MAX,
+                list_item: false,
+                occurrence: 0,
+            },
+            IdeaDraft {
+                block: 0,
+                bytes: mid..new_text.len(),
+                hash: 333,
+                heading_block: u32::MAX,
+                list_item: false,
+                occurrence: 0,
+            },
+        ];
+        finish_drafts(new_text, &mut drafts);
+        let (ids, report) = match_idea_ids(&key(), &old, new_text, &drafts);
+        assert_eq!(report.split, 1, "{report:?}");
+        assert_ne!(ids[0], old[0].id);
+        assert_ne!(ids[1], old[0].id);
+        assert_ne!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn merge_retires_both_parents() {
+        let old_text = "First paragraph has enough words to count as one idea here.\n\nSecond paragraph also has enough words to count here.\n";
+        let old = refs_of(old_text);
+        let new_text = "First paragraph has enough words to count as one idea here. Second paragraph also has enough words to count here.\n";
+        let drafts = ideas(new_text);
+        assert_eq!(drafts.len(), 1);
+        let (ids, report) = match_idea_ids(&key(), &old, new_text, &drafts);
+        assert_eq!(report.merged, 2, "{report:?}");
+        assert_ne!(ids[0], old[0].id);
+        assert_ne!(ids[0], old[1].id);
+    }
+
+    #[test]
+    fn deleted_text_detaches() {
+        let old_text = "First idea paragraph has enough words to count here now.\n\nSecond idea paragraph also has enough words to count.\n";
+        let old = refs_of(old_text);
+        let new_text = "First idea paragraph has enough words to count here now.\n";
+        let drafts = ideas(new_text);
+        let (_ids, report) = match_idea_ids(&key(), &old, new_text, &drafts);
+        assert_eq!(report.detached, 1, "{report:?}");
+        assert_eq!(report.kept, 1);
+    }
+
+    #[test]
+    fn matching_is_deterministic() {
+        let old_text = "First idea paragraph has enough words to count here now.\n\nSecond idea paragraph also has enough words to count.\n";
+        let old = refs_of(old_text);
+        let new_text = "Inserted opening paragraph with enough words to count too.\n\nFirst idea paragraph has enough words to count here now. Extra tail sentence follows.\n";
+        let drafts = ideas(new_text);
+        let a = match_idea_ids(&key(), &old, new_text, &drafts);
+        let b = match_idea_ids(&key(), &old, new_text, &drafts);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn duplicate_occurrence_stability() {
+        let p = "Same paragraph repeated with enough words to count.\n";
+        let old_text = format!("{p}\n{p}");
+        let old = refs_of(&old_text);
+        let new_text = format!("{p}\n{p}\n{p}");
+        let drafts = ideas(&new_text);
+        let (ids, _report) = match_idea_ids(&key(), &old, &new_text, &drafts);
+        assert_eq!(ids[0], old[0].id);
+        assert_eq!(ids[1], old[1].id);
+        assert_ne!(ids[2], old[0].id);
     }
 }

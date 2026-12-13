@@ -15,10 +15,11 @@ use std::sync::Arc;
 use delu_annot::{Annotation, NoteId};
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, NodeId,
-    NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
+    AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, IdeaRef,
+    NodeId, NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
     Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status, StemResolver, TextIndex,
-    add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, ingest,
+    add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, idea_ref,
+    ingest_with_previous, u32_range,
 };
 
 use super::library::read_note;
@@ -51,6 +52,8 @@ pub(crate) struct BuildSpec {
     pub(crate) annotation_keys: HashMap<String, NoteKey>,
     /// Vectors from the cache or the last build; reused for notes whose text did not change.
     pub(crate) previous: HashMap<NoteKey, EmbeddedNote>,
+    /// Previous build's idea refs per note, beside `previous` vectors (graph-idea-nodes slice 2).
+    pub(crate) previous_ideas: HashMap<NoteKey, Vec<IdeaRef>>,
     /// Now, Unix ms, for new edges.
     pub(crate) now: i64,
 }
@@ -67,6 +70,8 @@ pub(crate) struct Built {
     pub(crate) vectors_changed: bool,
     /// Where the notes are now; the caller saves it when it differs from what it had.
     pub(crate) places: Places,
+    /// This build's idea refs per note, kept beside the vectors for the next build.
+    pub(crate) idea_refs: HashMap<NoteKey, Vec<IdeaRef>>,
 }
 
 /// What a step did.
@@ -146,6 +151,22 @@ pub(crate) fn passage_basis(a: u64, b: u64) -> String {
 /// True for a basis minted by [`passage_basis`].
 pub(crate) fn is_passage_basis(b: &str) -> bool {
     b.starts_with("p:")
+}
+
+/// The refs of one parsed note's ideas, from the idea nodes ingest just added: kept beside
+/// the previous vectors so the next build can match ids across an edit (slice 2).
+fn idea_refs_for(p: &ParsedNote, text: &str, data: &GraphData) -> Vec<IdeaRef> {
+    let mut out = Vec::with_capacity(p.ideas.len());
+    for d in &p.ideas {
+        let Some(bytes) = u32_range(&d.bytes) else {
+            continue;
+        };
+        let Some((_, node)) = data.ideas_of(p.node).find(|(_, i)| i.bytes == bytes) else {
+            continue;
+        };
+        out.push(idea_ref(&p.key, node.id.clone(), d, text, ""));
+    }
+    out
 }
 
 /// Drops the decisions whose passages have changed since: a proposal made from text that is gone
@@ -354,13 +375,18 @@ impl BuildJob {
                         )
                     })
                     .collect();
-                let mut parsed = ingest(
+                let mut parsed = ingest_with_previous(
                     &sources,
                     &self.resolver,
                     &self.spec.cfg.extract,
                     self.spec.now,
                     &mut self.data,
+                    &self.spec.previous_ideas,
                 );
+                for (p, s) in parsed.iter().zip(&sources) {
+                    let refs = idea_refs_for(p, &s.text, &self.data);
+                    self.spec.previous_ideas.insert(p.key.clone(), refs);
+                }
                 if let Some(emb) = self.embedder() {
                     if !self.dim_checked {
                         // Vectors from another model (a different size) are not reused.
@@ -590,6 +616,7 @@ impl BuildJob {
             embedded,
             vectors_changed,
             places: std::mem::take(&mut self.places),
+            idea_refs: std::mem::take(&mut self.spec.previous_ideas),
         }
     }
 }
@@ -617,6 +644,9 @@ pub(crate) struct UpdateSpec {
     pub(crate) annotation_notes: HashSet<NoteKey>,
     /// Where notes have moved: the names their links may still use.
     pub(crate) places: Places,
+    /// Previous idea refs per note (slice 2), cloned from the retained map; refreshed for
+    /// the edited notes and handed back in `Updated`.
+    pub(crate) previous_ideas: HashMap<NoteKey, Vec<IdeaRef>>,
     /// Edge changes since the areas were last found.
     pub(crate) churn: usize,
     /// Now, Unix ms, for new edges.
@@ -658,6 +688,8 @@ pub(crate) struct Updated {
     pub(crate) areas_refreshed: bool,
     /// True if a vector changed, so the cache is due a write.
     pub(crate) vectors_changed: bool,
+    /// Idea refs per note after this update (edited notes refreshed).
+    pub(crate) idea_refs: HashMap<NoteKey, Vec<IdeaRef>>,
 }
 
 /// How an update ended.
@@ -797,17 +829,32 @@ impl UpdateJob {
             .iter()
             .map(|(k, _, t)| NoteSource::new(k.clone(), t.clone()))
             .collect();
+        let mut refreshed_ideas: Vec<(NodeId, Vec<delu_graph::IdeaNode>)> = Vec::new();
+        let mut refreshed_refs: HashMap<NoteKey, Vec<IdeaRef>> = HashMap::new();
         let vectors = if edits.is_empty() {
             Vec::new()
         } else {
             let mut scratch = GraphData::default();
-            let parsed = ingest(
+            let parsed = ingest_with_previous(
                 &sources,
                 &resolver,
                 &spec.cfg.extract,
                 spec.now,
                 &mut scratch,
+                &spec.previous_ideas,
             );
+            for ((key, real_node, text), p) in edits.iter().zip(&parsed) {
+                let payloads: Vec<delu_graph::IdeaNode> = scratch
+                    .ideas_of(p.node)
+                    .map(|(_, i)| {
+                        let mut c = i.clone();
+                        c.note = *real_node;
+                        c
+                    })
+                    .collect();
+                refreshed_ideas.push((*real_node, payloads));
+                refreshed_refs.insert(key.clone(), idea_refs_for(p, text, &scratch));
+            }
             if spec.same_question && emb.is_some() {
                 let asks = parsed.iter().any(|p| !p.questions.is_empty());
                 let had: HashSet<NodeId> = engine
@@ -871,6 +918,9 @@ impl UpdateJob {
                 content_hash(text),
                 is_source,
             );
+            if let Some((_, payloads)) = refreshed_ideas.iter().find(|(n, _)| n == node) {
+                parts.data.replace_note_ideas(*node, payloads.clone());
+            }
         }
         parts.data.retain_edges(|e| {
             !(owned_by(e, &edited)
@@ -881,12 +931,13 @@ impl UpdateJob {
             read_note(&spec.root, k.as_str()).map(|t| NoteSource::new(k.clone(), t))
         }));
         if !again.is_empty() {
-            let _ = ingest(
+            let _ = ingest_with_previous(
                 &again,
                 &resolver,
                 &spec.cfg.extract,
                 spec.now,
                 &mut parts.data,
+                &spec.previous_ideas,
             );
         }
         let after = authored(&parts.data);
@@ -947,6 +998,11 @@ impl UpdateJob {
             churn: if due { 0 } else { total_churn },
             areas_refreshed: due,
             vectors_changed: !vectors.is_empty(),
+            idea_refs: {
+                let mut all = spec.previous_ideas.clone();
+                all.extend(refreshed_refs);
+                all
+            },
         }))
     }
 }
@@ -978,6 +1034,7 @@ pub(crate) mod tests {
             annotations: Vec::new(),
             annotation_keys: HashMap::new(),
             previous: HashMap::new(),
+            previous_ideas: HashMap::new(),
             now: 1,
         }
     }
@@ -999,6 +1056,7 @@ pub(crate) mod tests {
             embedder: emb,
             decisions: Decisions::default(),
             annotation_notes: HashSet::new(),
+            previous_ideas: HashMap::new(),
             churn,
             now: 2,
         }
