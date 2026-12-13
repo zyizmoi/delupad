@@ -27,11 +27,11 @@ command -v worker-build >/dev/null 2>&1 || {
 }
 
 # Wrangler is a repo-local pinned dev dependency (owner decision):
-# always the copy in this crate's node_modules, never a global or
-# npx-fetched one. The cf CLI stays for everything else.
-WRANGLER="$crate/node_modules/.bin/wrangler"
-[ -x "$WRANGLER" ] || {
-  echo "local wrangler missing: cd crates/delu-sync-server && npm ci" >&2
+# installed here with `bun install` and run via `bunx wrangler`, which
+# resolves this crate's node_modules copy, never a global or fetched
+# one. The cf CLI stays for everything else.
+[ -x "$crate/node_modules/.bin/wrangler" ] || {
+  echo "local wrangler missing: cd crates/delu-sync-server && bun install" >&2
   exit 2
 }
 # The [build] command in wrangler.toml runs worker-build; run it here
@@ -54,14 +54,13 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# shellcheck disable=SC2086
-$WRANGLER dev --local --port "$PORT" --ip 127.0.0.1 --persist-to "$PERSIST_DIR" >"$LOG_FILE" 2>&1 &
+bunx wrangler dev --local --port "$PORT" --ip 127.0.0.1 --persist-to "$PERSIST_DIR" >"$LOG_FILE" 2>&1 &
 WPID=$!
 
 # Wait (bounded) for the local server to answer.
 ready=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-  if node -e "fetch('http://127.0.0.1:$PORT/nope').then(async (r) => process.exit((await r.json()).error?.code === 'not_found' ? 0 : 1)).catch(() => process.exit(1))" 2>/dev/null; then
+  if bun -e "fetch('http://127.0.0.1:$PORT/nope').then(async (r) => process.exit((await r.json()).error?.code === 'not_found' ? 0 : 1)).catch(() => process.exit(1))" 2>/dev/null; then
     ready=1
     break
   fi
@@ -94,4 +93,4 @@ case "$slot_headers" in
 esac
 echo "workerd CORS: preflight + DO response carry allow-origin"
 
-SYNC_PORT="$PORT" SYNC_ORIGIN="http://127.0.0.1:$PORT" node tests/workerd_conformance.mjs
+SYNC_PORT="$PORT" SYNC_ORIGIN="http://127.0.0.1:$PORT" bun run tests/workerd_conformance.mjs
