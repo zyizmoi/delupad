@@ -21,17 +21,35 @@ every bug report.
 
 Beta builds are numbered releases on the beta channel — the closed-beta
 channel in the versioning scheme (`0.2.0-beta.1`, `0.2.0-beta.2`, and so
-on) — hosted through the release feed once a build is posted there. There
-is no in-app updater in this beta, so until a build appears on the feed,
-the person running the beta sends it directly, by the same message or
-shared folder as this one. Builds made straight from the tree, like the
-ad-hoc packages behind this guide, carry a `beta` marker in the stamp
-(for example `0.1.0-beta+20261213T0602Z.<commit>`). To update: check the
-stamp in **Settings → About**, then replace the app in Applications with
-the new one (Mac), or replace the AppImage file and make it executable
-again (Linux).
+on). Mac builds are hosted at beta.example.com: to update, quit
+Delupad and run the one-line installer again (next section). There is
+no in-app updater in this beta. Linux builds are sent directly by the
+person running the beta, by the same message or shared folder as this
+one.
+Builds made straight from the tree, like the ad-hoc packages behind
+this guide, carry a `beta` marker in the stamp (for example
+`0.1.0-beta+20261213T0602Z.<commit>`). To update by hand: check the
+stamp in **Settings → About**, then replace the app in Applications
+with the new one (Mac), or replace the AppImage file and make it
+executable again (Linux).
 
-## Install on macOS (unsigned .dmg)
+## Install on macOS (one line, recommended)
+
+Quit Delupad if it is open, then run this in Terminal:
+
+```sh
+curl -fsSL https://beta.example.com/install.sh | sh
+```
+
+It downloads the current beta for your Mac's chip, checks the download
+against the published SHA256SUMS file, refuses to run while Delupad is
+open, and puts Delupad in your Applications folder. It stops and
+installs nothing if any check fails. Because curl downloads carry no
+quarantine flag, macOS does not block the first launch with the
+"cannot verify" message below; the build is still ad-hoc signed and
+not notarized by Apple, which is expected for a tester build.
+
+## Install on macOS by hand (manual .dmg fallback)
 
 1. Open the `.dmg` and drag **Delupad** into **Applications**. The
    download's file name says which arch it is: `macos-arm64` for Apple
