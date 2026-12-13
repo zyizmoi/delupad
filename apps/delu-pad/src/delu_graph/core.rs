@@ -813,6 +813,25 @@ impl GraphCore {
         }
     }
 
+    /// The idea refs of the latest scoped event for an edge, when a proposal named
+    /// ideas: confirm and dismiss carry them through so the decision stays scoped
+    /// to the pair it was about (review M2). Note-level events have none.
+    fn proposal_refs(
+        &mut self,
+        edge: &EdgeId,
+    ) -> (Option<delu_graph::IdeaRef>, Option<delu_graph::IdeaRef>) {
+        let decisions = self.followed_decisions();
+        decisions
+            .events()
+            .iter()
+            .rev()
+            .find_map(|e| {
+                (e.edge() == edge && (e.a_idea().is_some() || e.b_idea().is_some()))
+                    .then(|| (e.a_idea().cloned(), e.b_idea().cloned()))
+            })
+            .unwrap_or((None, None))
+    }
+
     /// Confirm: writes the key to one note's frontmatter, as the person's action, logs it, and keeps
     /// what undo needs. `from_note` is the note confirmed from (it gets the key for undirected relations).
     /// Nothing is logged unless the write succeeded.
@@ -863,6 +882,7 @@ impl GraphCore {
         let from = from_note
             .and_then(|f| NoteKey::new(f).ok())
             .unwrap_or_else(|| a.clone());
+        let (a_idea, b_idea) = self.proposal_refs(edge);
         let req = ConfirmRequest {
             edge: edge.clone(),
             ty,
@@ -870,8 +890,8 @@ impl GraphCore {
             b,
             from_note: from,
             eid: self.ids.new_id(),
-            a_idea: None,
-            b_idea: None,
+            a_idea,
+            b_idea,
             now,
         };
         let done = drive(confirm_relation(
@@ -927,15 +947,20 @@ impl GraphCore {
                 .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?,
         };
         let (ha, hb) = self.hashes_of(&a, &b);
+        let (a_idea, b_idea) = self.proposal_refs(edge);
+        let basis = match (&a_idea, &b_idea) {
+            (Some(ra), Some(rb)) => format!("p:{:016x}{:016x}", ra.hash, rb.hash),
+            _ => basis(ha, hb),
+        };
         let ev = RelationEvent::Dismissed {
             eid: self.ids.new_id(),
             edge: edge.clone(),
             ty,
             a,
             b,
-            a_idea: None,
-            b_idea: None,
-            basis: basis(ha, hb),
+            a_idea,
+            b_idea,
+            basis,
             by: delu_graph::Actor::User,
             at: now,
         };

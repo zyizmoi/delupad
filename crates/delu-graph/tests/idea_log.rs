@@ -318,3 +318,109 @@ fn decision_found_by_rebuilt_ids_after_rename() {
         "decision found by the ids the rebuild produces"
     );
 }
+
+/// M2 (review round 1): the note-level projection is explicit — a confirmation wins
+/// over a later scoped proposal, so `get(edge)` keeps `written` for take-back.
+#[test]
+fn confirmed_wins_over_a_later_scoped_proposal() {
+    let (ra, rb) = (idea_ref("a.md", 11), idea_ref("b.md", 22));
+    let events = vec![
+        RelationEvent::Confirmed {
+            eid: "e1".into(),
+            edge: edge(),
+            ty: EdgeType::Supports,
+            a: k("a.md"),
+            b: k("b.md"),
+            a_idea: None,
+            b_idea: None,
+            wrote: Wrote {
+                note: k("a.md"),
+                key: "supports".into(),
+                target: "b".into(),
+            },
+            by: Actor::User,
+            at: 1,
+        },
+        proposed("e2", 2, "p:bbb", ra.clone(), rb.clone()),
+    ];
+    let d = Decisions::fold(&events);
+    let cur = d.get(&edge()).expect("projection");
+    assert_eq!(cur.status, Status::Confirmed);
+    assert!(cur.written.is_some(), "take-back keeps the written record");
+    assert_eq!(
+        d.get_idea(&edge(), &ra.id, &rb.id).map(|x| x.status),
+        Some(Status::Proposed),
+        "scoped record still visible"
+    );
+    let mut events2 = events.clone();
+    events2.push(RelationEvent::Removed {
+        eid: "e3".into(),
+        edge: edge(),
+        ty: EdgeType::Supports,
+        a: k("a.md"),
+        b: k("b.md"),
+        a_idea: None,
+        b_idea: None,
+        by: Actor::User,
+        undo: false,
+        at: 3,
+    });
+    let d2 = Decisions::fold(&events2);
+    assert_eq!(
+        d2.get(&edge()).map(|x| x.status),
+        Some(Status::Removed),
+        "same-record removal wins over the stale confirmation"
+    );
+}
+
+/// M2: a scoped dismissal lapses only when its basis changes; the same basis
+/// re-proposed stays dismissed. A split's child pair is a new record, proposed once.
+#[test]
+fn scoped_dismissal_lapses_only_on_basis_change() {
+    let (ra, rb) = (idea_ref("a.md", 11), idea_ref("b.md", 22));
+    let dismissed = RelationEvent::Dismissed {
+        eid: "e2".into(),
+        edge: edge(),
+        ty: EdgeType::Supports,
+        a: k("a.md"),
+        b: k("b.md"),
+        a_idea: Some(ra.clone()),
+        b_idea: Some(rb.clone()),
+        basis: "p:aaa".into(),
+        by: Actor::User,
+        at: 2,
+    };
+    let base = vec![
+        proposed("e1", 1, "p:aaa", ra.clone(), rb.clone()),
+        dismissed,
+    ];
+    let mut same = base.clone();
+    same.push(proposed("e3", 3, "p:aaa", ra.clone(), rb.clone()));
+    let d = Decisions::fold(&same);
+    assert_eq!(
+        d.get_idea(&edge(), &ra.id, &rb.id).map(|x| x.status),
+        Some(Status::Dismissed),
+        "same-basis re-proposal stays dismissed"
+    );
+    let mut changed = base.clone();
+    changed.push(proposed("e4", 3, "p:bbb", ra.clone(), rb.clone()));
+    let d = Decisions::fold(&changed);
+    assert_eq!(
+        d.get_idea(&edge(), &ra.id, &rb.id).map(|x| x.status),
+        Some(Status::Proposed),
+        "changed basis lapses the dismissal"
+    );
+    let (ca, cb) = (idea_ref("a.md", 111), idea_ref("b.md", 222));
+    let mut child = base;
+    child.push(proposed("e5", 4, "p:ccc", ca.clone(), cb.clone()));
+    let d = Decisions::fold(&child);
+    assert_eq!(d.for_edge(&edge()).len(), 2);
+    assert_eq!(
+        d.get_idea(&edge(), &ca.id, &cb.id).map(|x| x.status),
+        Some(Status::Proposed)
+    );
+    assert_eq!(
+        d.get_idea(&edge(), &ra.id, &rb.id).map(|x| x.status),
+        Some(Status::Dismissed)
+    );
+}
