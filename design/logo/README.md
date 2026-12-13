@@ -1,11 +1,11 @@
-# Delu Pad logo
+# Delupad logo
 
 The logo is a dreaming pad: the pear tile the app already uses, fast asleep, with its eyes shut, a small round mouth and one corner turned down.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="png/delu-pad-horizontal-on-dark-1600.png">
   <source media="(prefers-color-scheme: light)" srcset="png/delu-pad-horizontal-color-1600.png">
-  <img src="png/delu-pad-horizontal-color-1600.png" alt="Delu Pad logo">
+  <img src="png/delu-pad-horizontal-color-1600.png" alt="Delupad logo">
 </picture></p>
 
 ## 1. The idea
@@ -40,7 +40,7 @@ The SVG files are the masters. The name is set in Bricolage Grotesque Bold (SIL 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="png/delu-pad-horizontal-on-dark-1600.png">
   <source media="(prefers-color-scheme: light)" srcset="png/delu-pad-horizontal-color-1600.png">
-  <img src="png/delu-pad-horizontal-color-1600.png" alt="Delu Pad" width="320">
+  <img src="png/delu-pad-horizontal-color-1600.png" alt="Delupad" width="320">
 </picture>
 ```
 

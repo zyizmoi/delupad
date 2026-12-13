@@ -16,7 +16,7 @@
 <meta name="theme-color" content="#15120f" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <script>
-  // No service worker is part of a Delu Pad build: the page, its JS glue and the content-hashed
+  // No service worker is part of a Delupad build: the page, its JS glue and the content-hashed
   // wasm always come from the network (platforms/web/README.md, "No service worker"). A stale
   // worker left on an origin can serve an old index.html next to a newer wasm, which fails with a
   // WebAssembly LinkError (QA 57). One found here is unregistered and its Cache Storage dropped,
@@ -97,14 +97,14 @@
   // beside it is the stamp platforms/web/build.sh wrote, with the UTC build time in it.
   (function () {
     var meta = document.querySelector('meta[name="delu-version"]');
-    if (meta) console.info("Delu Pad " + meta.content);
+    if (meta) console.info("Delupad " + meta.content);
   })();
 </script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Delu Pad">
+<meta name="apple-mobile-web-app-title" content="Delupad">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <!-- Tab icons from design/logo (scripts/brand-assets.sh): SVG first, .ico for old browsers and /favicon.ico fetches. -->
 <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
@@ -113,12 +113,12 @@
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="mask-icon" href="icons/mask-icon.svg" color="#1c1712">
 <meta name="description" content="A writing app where Delu reads your drafts and asks questions, but never writes a word.">
-<meta property="og:title" content="Delu Pad">
+<meta property="og:title" content="Delupad">
 <meta property="og:description" content="A writing app where Delu reads your drafts and asks questions, but never writes a word.">
 <meta property="og:image" content="icons/og-image.png">
-<meta property="og:image:alt" content="A paper pad with one highlighter. Delu Pad is a writing app where Delu questions your drafts but never writes a word.">
+<meta property="og:image:alt" content="A paper pad with one highlighter. Delupad is a writing app where Delu questions your drafts but never writes a word.">
 <meta name="twitter:card" content="summary_large_image">
-<title>Delu Pad web preview</title>
+<title>Delupad web preview</title>
 <script>
   // The look the app last drew with (src/settings.rs writes "delu.look" on wasm): a paint
   // hint for the loader, never a setting. Without it the OS look is the hint.
@@ -241,7 +241,7 @@
   compileWasm()
     .then((module) => { window.__deluMark("wasm:compiled"); return init({ module_or_path: module }); })
     .then(() => window.__deluMark("wasm:ready"))
-    .catch(e => { document.getElementById("status").textContent = "Delu Pad could not start in this browser (" + e + ")."; console.error(e); });
+    .catch(e => { document.getElementById("status").textContent = "Delupad could not start in this browser (" + e + ")."; console.error(e); });
 </script>
 </body>
 </html>

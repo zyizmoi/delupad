@@ -659,7 +659,7 @@ impl Editor {
             }
             l
         });
-        // Delu Pad: the page does not open a gap for the blocks (design/mockup.html): the source
+        // Delupad: the page does not open a gap for the blocks (design/mockup.html): the source
         // stays where it is, dimmed, and a drop line shows where they land.
         let _ = land;
         if let Some(d) = &mut self.block_drag {
@@ -1387,7 +1387,7 @@ impl Editor {
             .bg(crate::delu_palette::ink(crate::delu_theme::Token::Raised))
             .shadow(crate::delu_palette::pop_shadow())
             .child(col);
-        // Delu Pad: the lifted card is the block alone, no handle on it (design/mockup.html).
+        // Delupad: the lifted card is the block alone, no handle on it (design/mockup.html).
         Some(div().absolute().w(b.width).h(h).child(card))
     }
 }

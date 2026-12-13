@@ -1,4 +1,4 @@
-//! Fonts that are not in the binary (docs/architecture/FONTS.md). Delu Pad fetches nothing: the catalog
+//! Fonts that are not in the binary (docs/architecture/FONTS.md). Delupad fetches nothing: the catalog
 //! `packaging/fonts.json` is empty, so no document font is offered for download. The fork's
 //! download site (delu) and its curl fetch were removed (docs/architecture/network.md).
 //!
@@ -100,14 +100,14 @@ pub fn by_family(family: &str) -> Option<&'static Entry> {
 }
 
 /// Whether the trial fonts are listed: `TRIAL_FONTS`, `DELU_TRIAL_FONTS=1`,
-/// or a preview build (platforms/macos/preview.sh's `Delu Pad Preview….app`).
+/// or a preview build (platforms/macos/preview.sh's `Delupad Preview….app`).
 pub fn trials_shown() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
     *T.get_or_init(|| {
         TRIAL_FONTS
             || std::env::var("DELU_TRIAL_FONTS").is_ok_and(|v| v == "1")
             || std::env::current_exe()
-                .is_ok_and(|p| p.to_string_lossy().contains("Delu Pad Preview"))
+                .is_ok_and(|p| p.to_string_lossy().contains("Delupad Preview"))
     })
 }
 
@@ -356,7 +356,7 @@ mod tests {
         }
     }
 
-    /// Delu Pad fetches no font: the catalog is empty and offers nothing to download.
+    /// Delupad fetches no font: the catalog is empty and offers nothing to download.
     #[test]
     fn the_catalog_is_empty_so_nothing_is_fetched() {
         assert!(catalog().is_empty());

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local API keys for Delu Pad: add each key once, use it in debug builds, live tests and evals.
+# Local API keys for Delupad: add each key once, use it in debug builds, live tests and evals.
 #
 #   scripts/keys.sh set <name>    add or replace a key (the value is prompted for, hidden)
 #   scripts/keys.sh list          names and the last 4 characters of each key
@@ -76,7 +76,7 @@ case "$os" in
       *login.keychain*) ;;
       *) echo "keys.sh: note: the default keychain is not the login keychain ($kc_default)" >&2 ;;
     esac
-    b_set()    { "$SEC" add-generic-password -U -s "$SERVICE" -a "$1" -l "Delu Pad dev key: $1" -w; }
+    b_set()    { "$SEC" add-generic-password -U -s "$SERVICE" -a "$1" -l "Delupad dev key: $1" -w; }
     b_exists() { "$SEC" find-generic-password -s "$SERVICE" -a "$1" >/dev/null 2>&1; }
     b_get()    { "$SEC" find-generic-password -s "$SERVICE" -a "$1" -w 2>/dev/null; }
     b_rm()     { "$SEC" delete-generic-password -s "$SERVICE" -a "$1" >/dev/null 2>&1; }
@@ -99,7 +99,7 @@ case "$os" in
       [ -n "$v" ] || die "empty key, nothing saved"
       [ "$v" = "$v2" ] || die "the two entries differ, nothing saved"
       # printf is a shell builtin, so the key is never in a process's arguments.
-      printf '%s' "$v" | secret-tool store --label="Delu Pad dev key: $1" service "$SERVICE" account "$1"
+      printf '%s' "$v" | secret-tool store --label="Delupad dev key: $1" service "$SERVICE" account "$1"
     }
     b_exists() { [ -n "$(secret-tool lookup service "$SERVICE" account "$1" 2>/dev/null)" ]; }
     b_get()    { secret-tool lookup service "$SERVICE" account "$1" 2>/dev/null; }

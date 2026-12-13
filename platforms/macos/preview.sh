@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Replace the running hand-test build (dist-preview) with target/release. It
-# runs as dist-preview/Delu Pad Preview.app (so it is never mistaken for the installed app) on the
-# saved preview library, or the default one (~/Documents/Delu Pad if it is there, else
+# runs as dist-preview/Delupad Preview.app (so it is never mistaken for the installed app) on the
+# saved preview library, or the default one (the old default name in Documents if it is there, else
 # ~/Documents/Delu Notes, as the app picks). The app initializes the
 # bundled welcome notes on first launch, just like an installed build.
 # When that library is the one an installed build opens (the default place, or where
@@ -15,7 +15,8 @@
 # pkill matches this checkout's absolute path. Log: /tmp/delu-pad-preview.log
 set -e
 cd "$(dirname "$0")/../.."
-default_library="$HOME/Documents/Delu Notes"; [ -d "$HOME/Documents/Delu Pad" ] && default_library="$HOME/Documents/Delu Pad"
+old_default="$HOME/Documents/Delu"" Pad"  # the pre-rename default folder, as it is on disk
+default_library="$HOME/Documents/Delu Notes"; [ -d "$old_default" ] && default_library="$old_default"
 preview_library="${DELU_HOME:-$(cat dist-preview/library-path 2>/dev/null || printf '%s' "$default_library")}"
 # An empty path would put the library in the current directory.
 [ -n "$preview_library" ] || { echo "preview.sh: no preview library" >&2; exit 1; }
@@ -25,13 +26,13 @@ located=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("p
 installed="${located:-$default_library}"
 as_installed=
 # the old default still named after a rename: library.json says where it went
-if [ -z "${DELU_HOME:-}" ] && { [ "$preview_library" = "$installed" ] || { [ -n "$located" ] && [ "$preview_library" = "$HOME/Documents/Delu Pad" ]; }; }; then as_installed=1; fi
+if [ -z "${DELU_HOME:-}" ] && { [ "$preview_library" = "$installed" ] || { [ -n "$located" ] && [ "$preview_library" = "$old_default" ]; }; }; then as_installed=1; fi
 if [ -n "$as_installed" ]; then unset DELU_HOME; echo "preview.sh: the installed app's library ($installed), found as installed"; else export DELU_HOME="$preview_library"; fi
-app="$PWD/dist-preview/Delu Pad Preview.app"
+app="$PWD/dist-preview/Delupad Preview.app"
 bin="$app/Contents/MacOS/delu-pad"
 pkill -f "^$bin" || true
 # The bundle's earlier name, from before it said Preview.
-old="$PWD/dist-preview/Delu Pad.app"
+old="$PWD/dist-preview/Delu"" Pad.app"
 pkill -f "^$old/Contents/MacOS/delu-pad" || true
 sleep 1
 rm -rf "$old"
@@ -55,8 +56,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Delu Pad Preview</string>
-  <key>CFBundleDisplayName</key><string>Delu Pad Preview</string>
+  <key>CFBundleName</key><string>Delupad Preview</string>
+  <key>CFBundleDisplayName</key><string>Delupad Preview</string>
   <key>CFBundleIdentifier</key><string>local.delupad.preview</string>
   <key>CFBundleExecutable</key><string>delu-pad</string>
   <key>CFBundleIconFile</key><string>app-icon.icns</string>
@@ -64,7 +65,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>Delu Pad 把文档库放在「文稿」里的 Delu Notes 文件夹。</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Delupad 把文档库放在「文稿」里的 Delu Notes 文件夹。</string>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Markdown</string>
     <key>CFBundleTypeRole</key><string>Editor</string>
@@ -79,7 +80,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   </dict></array>
 </dict></plist>
 PLIST
-# No CFBundleURLTypes: delu:// links (`delu open`) go to the installed Delu Pad only, never to
+# No CFBundleURLTypes: delu:// links (`delu open`) go to the installed Delupad only, never to
 # this preview. To try them against a build, see the retired design notes (测试 URL scheme).
 codesign --force --sign - "$app" >/dev/null 2>&1 || true
 # The Dock and Finder cache a bundle's icon by path: tell them it changed.

@@ -618,14 +618,14 @@ F35 also finds that the title path does not refuse `CON`, `NUL`, `PRN`, `AUX`, `
 
 ### 8.1 The guide page
 
-New file: `apps/delu-pad/welcome/Learn/Network and privacy.md`. It is an ordinary welcome note, embedded by `crates/delu-doc/build.rs` and importable from Settings › About (the first launch opens the Demo library now, not the welcome notes). It links only to existing notes: `[[Welcome to Delu Pad]]`, `[[Delu in the margin]]`, `[[Your files]]`. The audit names `apps/delu-pad/shared-mock/guides/`; that directory is not on this tree. The welcome notes under `apps/delu-pad/welcome/` are what the build embeds.
+New file: `apps/delu-pad/welcome/Learn/Network and privacy.md`. It is an ordinary welcome note, embedded by `crates/delu-doc/build.rs` and importable from Settings › About (the first launch opens the Demo library now, not the welcome notes). It links only to existing notes: `[[Welcome to Delupad]]`, `[[Delu in the margin]]`, `[[Your files]]`. The audit names `apps/delu-pad/shared-mock/guides/`; that directory is not on this tree. The welcome notes under `apps/delu-pad/welcome/` are what the build embeds.
 
 The page sits in the library beside the other guides, and the same note is what Settings opens:
 
 ```
 Sidebar                         Settings › Delu
-Delu Pad Welcome                 ...
-  Welcome to Delu Pad            [ Network and privacy ]  ← opens this note
+Delupad Welcome                 ...
+  Welcome to Delupad            [ Network and privacy ]  ← opens this note
   Learn                          ...
     Delu in the margin
     Markdown basics
@@ -639,7 +639,7 @@ Draft:
 ```markdown
 # Network and privacy
 
-Delu Pad has no account, no telemetry and no server of its own. Your notes are plain Markdown files in a folder you own. This page lists every way something can leave your device, what it sends, and the switch that turns it on. If a path is not on this page, the app does not make it.
+Delupad has no account, no telemetry and no server of its own. Your notes are plain Markdown files in a folder you own. This page lists every way something can leave your device, what it sends, and the switch that turns it on. If a path is not on this page, the app does not make it.
 
 ## The short version
 
@@ -716,14 +716,14 @@ No account, analytics, crash reports, update check, remote fonts or third-party 
 
 Settings › General › Network and privacy repeats the switches. The repository file `docs/architecture/network.md` lists every host, what it sends and the switch that turns it on; `cargo xtask guard network` fails if a shipped source names a host that is not on the allowlist.
 
-Back to [[Welcome to Delu Pad]]. See also [[Delu in the margin]] and [[Your files]].
+Back to [[Welcome to Delupad]]. See also [[Delu in the margin]] and [[Your files]].
 ```
 
 Adapt the Markdown to the repo's guide voice and keep it under the 32 KB welcome budget. The exact prose can be edited; the facts and the table must stay.
 
 ### 8.2 The other guide edits
 
-- `apps/delu-pad/welcome/Welcome to Delu Pad.md`: add to `## Start here`: `- Open [[Network and privacy]] to see every way something can leave your device, and the switch for each one.`
+- `apps/delu-pad/welcome/Welcome to Delupad.md`: add to `## Start here`: `- Open [[Network and privacy]] to see every way something can leave your device, and the switch for each one.`
 - `apps/delu-pad/welcome/Learn/Delu in the margin.md`: after the paragraph about reading on its own, add: `Before the first read, Delu names the provider and the host and asks when it should read. Until you choose, nothing is sent. When it looks for contradictions, up to five short passages from earlier notes go with the draft.`
 - `apps/delu-pad/welcome/Learn/Your files.md`: in the web note, add the F24 sentence: `Browser storage is not encrypted; anything on the same site can read it. Keep real work in a folder.` This is the guide sentence the audit assigns to B8.
 
@@ -734,7 +734,7 @@ Add a `## Privacy and network` section after the status paragraph, before `## Pl
 ```markdown
 ## Privacy and network
 
-Delu Pad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
+Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
 
 - **Delu** sends the paragraphs it reads, and up to five short passages from earlier notes when it looks for contradictions, to the provider you pick. A one-time sheet names the host before the first read.
 - **Sync** sends this folder, including `.delu/`, to the git remote you name.
@@ -799,7 +799,7 @@ B8 (F6, F7, F14, F27, F36):
 | `apps/delu-pad/src/delu_reader/state.rs` | Held state/field if the existing `held: &'static str` is not enough; disclosure lookup |
 | `apps/delu-pad/src/delu_shell.rs` | Top-bar chip, status bar, phone dock and cadence menu held copy |
 | `apps/delu-pad/welcome/Learn/Network and privacy.md` | New guide page (§8.1) |
-| `apps/delu-pad/welcome/Welcome to Delu Pad.md` | Link to the new guide |
+| `apps/delu-pad/welcome/Welcome to Delupad.md` | Link to the new guide |
 | `apps/delu-pad/welcome/Learn/Delu in the margin.md` | One disclosure paragraph |
 | `apps/delu-pad/welcome/Learn/Your files.md` | Web storage sentence (F24) |
 | `README.md` | Privacy and network section; `?debug` row marked dev-only |

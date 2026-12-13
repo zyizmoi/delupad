@@ -4,7 +4,7 @@
   scripts/size-gate.py web DIR            release web build: folder, first load, wasm, compressed folder
   scripts/size-gate.py apk FILE           Android release APK
   scripts/size-gate.py apk-payload FILE   dead space inside an APK (file at most 1.3 times its payload)
-  scripts/size-gate.py macos --app Delu Pad.app [--dmg FILE]
+  scripts/size-gate.py macos --app Delupad.app [--dmg FILE]
   add --json FILE to write the numbers; --budgets FILE to use another budget file.
   scripts/size-gate.py binary FILE        macOS release binary (target/release/delu-pad)
   scripts/size-gate.py wasm FILE          FAST (no wasm-opt) wasm from the app-web CI step

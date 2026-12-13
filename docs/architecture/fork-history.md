@@ -1,23 +1,23 @@
 # Fork history
 
-Delu Pad's desktop app began as a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (MIT), imported with git subtree (squashed) at upstream commit `3b1f4a33`. Quiet's licence and copyright are in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and the third-party list is [THIRD_PARTY.md](../../THIRD_PARTY.md). The licence does not cover the name "Quiet" or its icon. We own the code now: it is not merged from upstream and departs from upstream conventions freely.
+Delupad's desktop app began as a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (MIT), imported with git subtree (squashed) at upstream commit `3b1f4a33`. Quiet's licence and copyright are in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and the third-party list is [THIRD_PARTY.md](../../THIRD_PARTY.md). The licence does not cover the name "Quiet" or its icon. We own the code now: it is not merged from upstream and departs from upstream conventions freely.
 
 ## Names
 
-Delu Pad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delu Pad Dev" (`scripts/dev-bundle.sh` wraps the debug binary in `target/dev/Delu Pad Dev.app`). The library's hidden store folder is `.delu/library/`; libraries made by pre-rename dev builds are no longer migrated. `cargo xtask guard brand` fails when the old name returns outside our own docs. Only the README credit, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY.md` and our docs name the upstream project.
+Delupad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delupad Dev" (`scripts/dev-bundle.sh` wraps the debug binary in `target/dev/Delupad Dev.app`). The library's hidden store folder is `.delu/library/`; libraries made by pre-rename dev builds are no longer migrated. `cargo xtask guard brand` fails when the old name returns outside our own docs. Only the README credit, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY.md` and our docs name the upstream project.
 
 ## What the fork changed
 
 - **Telemetry removed.** `src/usage.rs` (app) and `apps/delu-cli/src/usage.rs` never count or send anything.
 - **Updates hard-disabled.** `update::NETWORK_ENABLED = false`: no update check, no policy poll, no downloads. Nothing touches the network at startup. The update settings rows and the About update row are removed from the UI.
 - **Markdown-only.** `src/delu.rs` flag (`XML_DOCS`, false) hides New document (.xml) and Import DocxXML; every new document is a Markdown file. The code stays compiled for now. Existing .xml files are still opened if present. The databases (.sqlite tables) were removed outright (feat!: remove databases). Boards (.excalidraw) were removed outright afterwards.
-- **Rebrand.** User-visible "Quiet" is now "Delu Pad" (window title, menus, About, settings text, all locale tables), default library folder "Delu Notes", macOS bundle id `app.delu.pad` (scripts/release.sh), placeholder icon (pear-yellow rounded square with a dark "d", generated into assets/branding/). The CLI is `delu`, the data folder is `.delu/`, and Quiet's icon art and marketing site are removed.
+- **Rebrand.** User-visible "Quiet" is now "Delupad" (window title, menus, About, settings text, all locale tables), default library folder "Delu Notes", macOS bundle id `app.delu.pad` (scripts/release.sh), placeholder icon (pear-yellow rounded square with a dark "d", generated into assets/branding/). The CLI is `delu`, the data folder is `.delu/`, and Quiet's icon art and marketing site are removed.
 - **Licence.** `THIRD_PARTY_NOTICES.md` keeps Quiet's MIT text verbatim; credited in `THIRD_PARTY.md`; upstream commit above.
 
 ## Known gaps
 
 - Port 8787 can be taken by another dev server (wrangler), so `scripts/web-dev.sh` defaults to 8791; override with `PORT=<n>`.
-- The translated READMEs were removed: Delu Pad launches English-only. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
+- The translated READMEs were removed: Delupad launches English-only. `skills/` and `packaging/` keep Quiet's names. The README is rewritten and English-only.
 - The first native build needs Xcode's Metal toolchain (about 840 MB download).
 
 ## Upstream performance work

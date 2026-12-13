@@ -1,6 +1,6 @@
 [package]
 name = "delu-git"
-description = "Built-in git sync for Delu Pad: commit on idle, pull with Delu's merge rules, push (native only)"
+description = "Built-in git sync for Delupad: commit on idle, pull with Delu's merge rules, push (native only)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

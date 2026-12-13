@@ -11,7 +11,7 @@
 
 ## 0. The rule, in one line
 
-**Delu Pad never decodes, lossy-decodes or writes a file that is not UTF-8; it shows the
+**Delupad never decodes, lossy-decodes or writes a file that is not UTF-8; it shows the
 file and says why in the reader's own voice: factual, quiet, and impossible to miss.**
 
 Four surfaces carry it, and no fifth is added:
@@ -213,7 +213,7 @@ returns to where it was.
 | Part | Copy and treatment |
 |---|---|
 | Title | `Not UTF-8 — left untouched`; 14 / 650, `--ink` |
-| Description | `Delu Pad did not open this file and did not change it.`; 14 / 1.43, `--ink-2` |
+| Description | `Delupad did not open this file and did not change it.`; 14 / 1.43, `--ink-2` |
 | Path | The library-relative path in mono 12.5 / 1.65 on `--well`, 1 px `--rule-2`, radius 6, padding 8 10. It wraps; if a single segment is longer than the box it ends in an ellipsis and `Copy path` still has the whole value. |
 | Facts | `{size} · modified {when}`, mono 11, `--ink-3`; the app's existing size and `ago` helpers. |
 | Help | `A file has to be UTF-8 text to open here. Convert it to UTF-8 in another editor and it will appear in the library. Until then it stays on disk exactly as it is.` 13 / 1.42, `--ink-2` |
@@ -240,7 +240,7 @@ would rewrite the file with UTF-8 and destroy the other side.
   (`Store::keep_unsaved`, the same path as a failed save,
   `apps/delu-pad/src/app.rs:3250`), then `unsaved` is cleared. Nothing on disk changes.
 - One toast, `Info`, title `Not UTF-8 — left untouched`, description `This note was
-  changed outside Delu Pad and is no longer UTF-8. Editing is off; your unsaved text is
+  changed outside Delupad and is no longer UTF-8. Editing is off; your unsaved text is
   in version history.`, action `Show file` → the dialog.
 - The row in the group appears at the next list; the dialog's facts show the file.
 - A save (`⌘S`, autosave, quit) is refused for this id until the file is UTF-8 again.
@@ -316,7 +316,7 @@ the one in the owner decision, with spaces around it.
 | Toast, one | `“{name}” was not opened or changed.` |
 | Toast, several | `{n} files were not opened or changed.` |
 | Toast action | `Show` |
-| Dialog description | `Delu Pad did not open this file and did not change it.` |
+| Dialog description | `Delupad did not open this file and did not change it.` |
 | Dialog facts | `{size} · modified {when}` |
 | Dialog help | `A file has to be UTF-8 text to open here. Convert it to UTF-8 in another editor and it will appear in the library. Until then it stays on disk exactly as it is.` |
 | Dialog buttons | `Copy path`, `Close` |
@@ -324,9 +324,9 @@ the one in the owner decision, with spaces around it.
 | Settings row description, several | `{n} files in the library were not opened or changed.` |
 | Settings row button | `Show` |
 | Sync line suffix | `· {n} not UTF-8` |
-| Open-note toast description | `This note was changed outside Delu Pad and is no longer UTF-8. Editing is off; your unsaved text is in version history.` |
+| Open-note toast description | `This note was changed outside Delupad and is no longer UTF-8. Editing is off; your unsaved text is in version history.` |
 | Open-note toast action | `Show file` |
-| Sync card, refused | `This file is not UTF-8. Delu Pad left it untouched; the other device's version is beside it as a copy.` |
+| Sync card, refused | `This file is not UTF-8. Delupad left it untouched; the other device's version is beside it as a copy.` |
 
 `{name}` is the file's name (not the path). Curly quotes around a name follow the app's
 existing “{name}” pattern. The copy never says "error", "damaged" or "corrupt": the file

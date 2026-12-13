@@ -1,10 +1,10 @@
-# Delu Pad constitution
+# Delupad constitution
 
-The non-negotiable engineering principles of Delu Pad. Last amended 8 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
+The non-negotiable engineering principles of Delupad. Last amended 8 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
 
 ## Preamble
 
-Delu Pad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Five things make that possible. They are core values:
+Delupad is a fun, whimsical writing app that stays open all day on laptops, phones and in a browser tab. Five things make that possible. They are core values:
 
 1. **Memory footprint**
 2. **Power consumption efficiency**
@@ -249,9 +249,9 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 
 ## Article 6. Privacy and security
 
-**Why it matters.** People write the things they tell no one else in a notes app: diaries, drafts, health, money, work they have not shipped. Delu Pad is local-first so that those words stay theirs. A leak cannot be undone by a later fix, and one unasked-for request to a third party breaks the promise for every user. Security is how the promise holds against a hostile note, a hostile web page or a hostile dependency.
+**Why it matters.** People write the things they tell no one else in a notes app: diaries, drafts, health, money, work they have not shipped. Delupad is local-first so that those words stay theirs. A leak cannot be undone by a later fix, and one unasked-for request to a third party breaks the promise for every user. Security is how the promise holds against a hostile note, a hostile web page or a hostile dependency.
 
-**Principles.** These are what Delu Pad already promises. A change may make them stricter, never looser.
+**Principles.** These are what Delupad already promises. A change may make them stricter, never looser.
 
 1. **Local-first, files the user owns.** Notes are plain Markdown files in a folder the user picked. Derived data lives beside them in `.delu/` and can be deleted and rebuilt. No feature needs a server of ours.
 2. **No account, no telemetry.** No sign-up, no analytics, no crash reporting, no update ping, no remote fonts. Logs stay on the device and hold no note text.

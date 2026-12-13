@@ -1,4 +1,4 @@
-# Delu Pad (app)
+# Delupad (app)
 
 The GPUI app for desktop, web and Android. The product, platforms, build and run commands (`just mac`, `just web`, `just android`) are in the [root README](../../README.md); contributing and release packaging are in [CONTRIBUTING.md](../../CONTRIBUTING.md); the spec is [docs/spec/BRIEF.md](../../docs/spec/BRIEF.md).
 

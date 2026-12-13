@@ -29,4 +29,4 @@ A note you dismiss does not come back unless you change the text under it. Dismi
 
 ## Your words stay yours
 
-Delu's notes are stored beside your notes, in a hidden `.delu` folder. Your `.md` files hold only what you wrote. Back to [[Welcome to Delu Pad]].
+Delu's notes are stored beside your notes, in a hidden `.delu` folder. Your `.md` files hold only what you wrote. Back to [[Welcome to Delupad]].

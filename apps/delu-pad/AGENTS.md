@@ -1,4 +1,4 @@
-# Delu Pad app: working rules
+# Delupad app: working rules
 
 The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI, visual checks, user data, commits); read it and [CONSTITUTION.md](../../CONSTITUTION.md) first. This file only adds what is specific to the GPUI app in `apps/delu-pad/`, which began as a fork of Quiet.md (docs/architecture/fork-history.md); we own it now and depart from upstream conventions freely.
 

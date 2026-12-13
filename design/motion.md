@@ -1,6 +1,6 @@
-# Delu Pad motion
+# Delupad motion
 
-Read [CONSTITUTION.md](../CONSTITUTION.md) first. Delu Pad is a fun, whimsical writing app, and motion is where a lot of that fun lives. The constitution asks that it be built lean: every move here is finite, starts from an event and stops by itself, so the fun costs nothing at rest.
+Read [CONSTITUTION.md](../CONSTITUTION.md) first. Delupad is a fun, whimsical writing app, and motion is where a lot of that fun lives. The constitution asks that it be built lean: every move here is finite, starts from an event and stops by itself, so the fun costs nothing at rest.
 
 This file is the motion system: principles, tokens, what each surface does, and Delu's own small moments. [DESIGN.md §9](../DESIGN.md) is the summary. [mockup-motion.html](mockup-motion.html) is the prototype to feel it in. Code: `crate::design::motion` (`apps/delu-pad/src/design/motion.rs`).
 
@@ -10,7 +10,7 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Motion says where a thing came from.** A card comes out of the margin, a sheet rises from the bottom edge, a menu drops from its button, an underline is drawn along the words it marks. If a move does not explain an origin or a result, it is not here.
 
-**Dreamy, with a little bounce.** Delu Pad is "delulu": soft, a little in its own head, pleased with itself. Big surfaces move like paper settling: quick to start, slow to land. Small things have bounce: a pin drops and wobbles, a tick pops, a switch thumb overshoots a hair, the pear button springs back. The words you write never bounce.
+**Dreamy, with a little bounce.** Delupad is "delulu": soft, a little in its own head, pleased with itself. Big surfaces move like paper settling: quick to start, slow to land. Small things have bounce: a pin drops and wobbles, a tick pops, a switch thumb overshoots a hair, the pear button springs back. The words you write never bounce.
 
 **Delu is the character.** The pad with the eyes and the small round mouth reacts to what you do: it peeks at a new note, hops when you ask it to read, nods at "Fair point", looks sheepish when you dismiss it, perks up when you argue back, and naps while you focus. Its moments are short and rate-limited so they stay a delight and never become noise (§5).
 

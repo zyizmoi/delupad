@@ -1,4 +1,4 @@
-# Delu Pad Design System
+# Delupad Design System
 
 Status: **final as of 2026-11-22** (decided by the user). It landed on the data table first and is now being rolled out to the whole app (progress in [COMPONENTS.md](COMPONENTS.md)). When this file and the code disagree, the code wins: tokens are in `src/design/mod.rs`, components are in the files of `src/design/`, and the viewer panel for all components is in `src/gallery/`.
 
@@ -40,7 +40,7 @@ There are four groups: `color`, `chip`, `geo()`, `shadow`, plus a base radius `R
 
 ### Colors `color`
 
-Semantic colors keep shadcn's names, but the values are Delu Pad's paper and ink (`design::color` reads `delu_theme::Token`, values in section 3 of design/design-notes.md). There is one light set and one dark set, chosen with `theme::dark()`. Changing the theme only swaps this table.
+Semantic colors keep shadcn's names, but the values are Delupad's paper and ink (`design::color` reads `delu_theme::Token`, values in section 3 of design/design-notes.md). There is one light set and one dark set, chosen with `theme::dark()`. Changing the theme only swaps this table.
 
 | token | taken from | light | dark | used for |
 |---|---|---|---|---|

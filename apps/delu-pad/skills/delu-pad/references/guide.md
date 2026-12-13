@@ -1,6 +1,6 @@
-# delu: the Delu Pad library for agents
+# delu: the Delupad library for agents
 
-`delu` reads, searches and edits a Delu Pad library: a folder of documents
+`delu` reads, searches and edits a Delupad library: a folder of documents
 (`.xml` DocxXML and `.md` Markdown). `delu guide` prints this guide as the installed `delu` knows
 it; `delu help COMMAND` shows one command in detail.
 
@@ -52,7 +52,7 @@ delu outline DOC                              headings with refs and section siz
 delu read DOC[#REF] [--section|--no-heading] [--as md|text|xml|json] [--max-chars N]   the body (the title is the document's name); 40000 chars by default, 0: all
 delu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
 delu links DOC                                @mentions out of DOC and into it
-delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's Copy path copies); every command takes it back as DOC
+delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delupad's Copy path copies); every command takes it back as DOC
 delu check                                    unreadable files, broken links, empty pages, unused assets
 
 delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md]
@@ -95,7 +95,7 @@ delu import PATH… [--in FOLDER]   .md/.txt, .xml; a folder of notes
                              (Obsidian, Typora…) with its folders
 delu settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
 delu assets | delu assets clean [NAME…]   pictures and files no document uses
-delu guide import [--in FOLDER]   Delu Pad's welcome notes as a new folder
+delu guide import [--in FOLDER]   Delupad's welcome notes as a new folder
 
 delu run [FILE|-] [-e CODE] [--timeout SECS]
 delu call OP [JSON]         any operation by name, as run's lib calls it
@@ -121,9 +121,9 @@ them by path and id: write the id, `[[id]]`, or the full path).
 Reading as Markdown writes mentions back as `[[path]]`, or as `[[id]]` when
 the path would find another document from here, so copied sections keep
 their links.
-**Where the library is.** Every folder the user has open in Delu Pad on
+**Where the library is.** Every folder the user has open in Delupad on
 this computer: its top folders. Paths start with one of them: the
-first part is the top folder's name (any case), e.g. `Delu Pad/Work/Weekly`;
+first part is the top folder's name (any case), e.g. `Delupad/Work/Weekly`;
 `delu ls` lists the top folders, where each is on disk, and why one is
 unavailable. Every path the CLI prints is such a path. A path or title only
 one document has works without the top folder; one that several have is

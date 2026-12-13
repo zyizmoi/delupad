@@ -63,7 +63,7 @@ lipo "$cli" -verify_arch "$arch"
 [ -x "${CARGO_TARGET_DIR:-target}/debug/xtask" ] || cargo build -p xtask --locked
 scripts/xtask.sh guard no-dev-keys --no-build "$binary" "$cli"
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")
-app="$out/Delu Pad.app"
+app="$out/Delupad.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$cli" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
@@ -85,8 +85,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Delu Pad</string>
-<key>CFBundleDisplayName</key><string>Delu Pad</string>
+<key>CFBundleName</key><string>Delupad</string>
+<key>CFBundleDisplayName</key><string>Delupad</string>
 <key>CFBundleIdentifier</key><string>app.delu.pad</string>
 <key>CFBundleExecutable</key><string>delu-pad</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -95,9 +95,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build_number</string>
 <key>DeluVersion</key><string>$stamp</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>NSMicrophoneUsageDescription</key><string>Delu Pad records a voice note when you press the microphone button.</string>
+<key>NSMicrophoneUsageDescription</key><string>Delupad records a voice note when you press the microphone button.</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDocumentsFolderUsageDescription</key><string>Delu Pad keeps your notes in the Delu Notes folder in Documents.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Delupad keeps your notes in the Delu Notes folder in Documents.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Markdown</string>
     <key>CFBundleTypeRole</key><string>Editor</string>
@@ -135,7 +135,7 @@ if codesign -d --entitlements - "$app/Contents/MacOS/delu" 2>/dev/null | grep -q
 fi
 # The seal must carry the sandbox: a package without it would pass every other check.
 codesign -d --entitlements - "$app" 2>/dev/null | grep -q 'com.apple.security.app-sandbox' \
-  || { echo "Delu Pad.app is not signed with the App Sandbox entitlement" >&2; exit 1; }
+  || { echo "Delupad.app is not signed with the App Sandbox entitlement" >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$app"
 if [ "$SIGNING_IDENTITY" = - ]; then
   echo "CI package only: ad-hoc signed, without notarization; do not publish."
@@ -163,7 +163,7 @@ fi
 # No extended attributes: ditto stores them as `._*` entries, which unzip and
 # other tools unpack as real files inside the bundle, breaking its signature
 # ("damaged and can't be opened", #407). The bundle goes in under its own name.
-legacy="$out/zip-root/Delu Pad.app"
+legacy="$out/zip-root/Delupad.app"
 mkdir "$out/zip-root"
 ditto --norsrc --noextattr --noqtn "$app" "$legacy"
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$legacy" "$archive"
@@ -196,7 +196,7 @@ hdiutil verify "$dmg"
 mount=$(mktemp -d)
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
 check=0
-codesign --verify --deep --strict "$mount/Delu Pad.app" && [ -L "$mount/Applications" ] || check=1
+codesign --verify --deep --strict "$mount/Delupad.app" && [ -L "$mount/Applications" ] || check=1
 hdiutil detach "$mount"; rmdir "$mount"
 [ $check = 0 ] || { echo "$dmg: the app inside does not verify" >&2; exit 1; }
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")

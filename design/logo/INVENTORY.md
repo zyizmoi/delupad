@@ -1,6 +1,6 @@
 # Brand asset inventory
 
-Every place the Delu Pad logo is used, its source and how to regenerate it. One command rebuilds the files below from the SVG masters in `design/logo/svg/` and `design/logo/icons/`:
+Every place the Delupad logo is used, its source and how to regenerate it. One command rebuilds the files below from the SVG masters in `design/logo/svg/` and `design/logo/icons/`:
 
 ```sh
 scripts/brand-assets.sh     # needs ImageMagick and python3 with Pillow; no network

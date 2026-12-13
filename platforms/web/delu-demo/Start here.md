@@ -1,4 +1,4 @@
-A sample library for looking around Delu Pad. Somebody is thinking, over one autumn and into winter, about cities, sleep, learning to draw, a friend in Lisbon and an app that delivers messages slowly. The notes agree, repeat themselves and argue with each other, as real notes do.
+A sample library for looking around Delupad. Somebody is thinking, over one autumn and into winter, about cities, sleep, learning to draw, a friend in Lisbon and an app that delivers messages slowly. The notes agree, repeat themselves and argue with each other, as real notes do.
 
 ## Where to look
 

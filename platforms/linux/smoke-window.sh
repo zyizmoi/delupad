@@ -42,7 +42,7 @@ app_pid=$!
 
 window=0
 for _ in $(seq 1 40); do
-  if xwininfo -root -tree 2>/dev/null | grep -q 'Delu Pad'; then window=1; break; fi
+  if xwininfo -root -tree 2>/dev/null | grep -q 'Delupad'; then window=1; break; fi
   if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
   sleep 0.5
 done
@@ -52,7 +52,7 @@ wait "$app_pid" 2>/dev/null || true
 app_pid=
 
 if [ "$window" -ne 1 ]; then
-  echo "smoke-window: $label mapped no Delu Pad window" >&2
+  echo "smoke-window: $label mapped no Delupad window" >&2
   tail -n 40 "$log" >&2
   exit 1
 fi
@@ -61,4 +61,4 @@ if grep -qiE 'panicked at|PANIC ' "$log"; then
   tail -n 40 "$log" >&2
   exit 1
 fi
-echo "smoke-window: $label mapped a Delu Pad window and logged no panic"
+echo "smoke-window: $label mapped a Delupad window and logged no panic"

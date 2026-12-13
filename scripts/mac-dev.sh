@@ -37,9 +37,9 @@ else
   profile_args=(--profile desktop-dev --config 'profile.desktop-dev.strip=false' --target "$host")
   built=$root/target/$host/desktop-dev/delu-pad
 fi
-# The binary runs from inside a minimal "Delu Pad Dev.app" (scripts/dev-bundle.sh) so macOS names the app
-# "Delu Pad Dev" in the menu bar, Dock and Cmd-Tab. It is launched directly, not with open: the pid and logs stay ours.
-bin=$root/target/dev/"Delu Pad Dev.app"/Contents/MacOS/delu-pad
+# The binary runs from inside a minimal "Delupad Dev.app" (scripts/dev-bundle.sh) so macOS names the app
+# "Delupad Dev" in the menu bar, Dock and Cmd-Tab. It is launched directly, not with open: the pid and logs stay ours.
+bin=$root/target/dev/"Delupad Dev.app"/Contents/MacOS/delu-pad
 run=${RUN_NAME:-mac-dev}
 case "$run" in (*[!A-Za-z0-9_-]*|'') echo "RUN_NAME must be letters, digits, - or _" >&2; exit 2;; esac
 pidfile=$root/target/$run.pid

@@ -48,7 +48,7 @@ ARTICLE = """# 阅读字体样张 Reading Sample
 
 ## 二、中英混排
 
-Delu Pad 是一款**安静的本地笔记应用**，*Notes live as plain files* on your disk。它支持 `Markdown` 和飞书 DocxXML；“引号”‘单引号’（括号）《书名号》——破折号……省略号。
+Delupad 是一款**安静的本地笔记应用**，*Notes live as plain files* on your disk。它支持 `Markdown` 和飞书 DocxXML；“引号”‘单引号’（括号）《书名号》——破折号……省略号。
 
 The quick brown fox jumps over the lazy dog. **Bold text** and *italic text* sit beside 0123456789.
 

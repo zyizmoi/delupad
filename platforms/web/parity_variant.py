@@ -71,7 +71,7 @@ try:
         t = open(path, encoding="utf-8").read().replace(a, b)
         open(path, "w", encoding="utf-8").write(t)
     sub(note, "spaces attached", "spaces included")
-    sub(lib + "/Welcome to Delu Pad.md", "Check me", "Ask")
+    sub(lib + "/Welcome to Delupad.md", "Check me", "Ask")
     sub(lib + "/Parking, March notes.md", "land was cheap", "land was low-priced")
     sub(lib + "/Reading notes/Shoup \u2014 The High Cost of Free Parking.md", "to check against", "to test against")
     sub(lib + "/Life admin/Flat hunt \u2014 shortlist.md", "Not doing the permit lottery again.\n", "Not doing the permit lottery again. Check the Meyer St flat on Saturday.\n")

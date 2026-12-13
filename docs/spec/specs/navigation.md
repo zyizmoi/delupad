@@ -263,7 +263,7 @@ Hash routes, so the static web folder needs no server rewrites, and the existing
 | Trash | `#/trash` |
 | Settings | `#/settings/<page>` (`general`, `editor`, `appearance`, `delu`, `library`, `graph`, `shortcuts`, `about`) |
 
-The id is the library's opaque note id, never the title or path: browser history is often synced to a browser account, and note titles are private (§14 Q2). `document.title` stays "Delu Pad" for the same reason.
+The id is the library's opaque note id, never the title or path: browser history is often synced to a browser account, and note titles are private (§14 Q2). `document.title` stays "Delupad" for the same reason.
 
 ### 8.3 Opening from a URL
 
@@ -494,7 +494,7 @@ The four questions this spec left open were answered by the owner on 4 Dec 2026.
 | # | Question | Decision |
 |---|---|---|
 | Q1 | Do sidebar clicks count as moves? | **Yes.** A click on a note, a folder, Today, Inbox, Unfiled or Pinned in the sidebar is a move like any other (§3). Back never skips a place you saw |
-| Q2 | What goes in the web URL? | **The hidden note id** (`#/n/<id>`), never the title or the path. The tab title is always "Delu Pad" (§8) |
+| Q2 | What goes in the web URL? | **The hidden note id** (`#/n/<id>`), never the title or the path. The tab title is always "Delupad" (§8) |
 | Q3 | What does the settings exit say? | **Where you will return**: the destination's name ("‹ Parking reform", "‹ Graph"), and "‹ Notes" when there is nothing before (§9.2) |
 | Q4 | Should ⌘W close Settings, the Graph and Trash before it closes the window? | **Yes.** In Settings, the Graph or Trash, ⌘W closes the view and goes back; a second ⌘W closes the window. In a note it closes the window as now (§9) |
 

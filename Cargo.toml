@@ -1,4 +1,4 @@
-# Delu Pad: one workspace, one Cargo.lock, one toolchain (rust-toolchain.toml).
+# Delupad: one workspace, one Cargo.lock, one toolchain (rust-toolchain.toml).
 #
 # crates/   libraries (the strict lint tier unless a crate says otherwise)
 # apps/     shipped binaries: delu-pad (the GPUI app) and delu-cli (bin `delu`)
@@ -19,7 +19,7 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.100"
 publish = false
-authors = ["Delu Pad contributors"]
+authors = ["Delupad contributors"]
 
 [workspace.metadata.delu]
 # Crates that must build and lint for wasm32-unknown-unknown (cargo xtask core-wasm). They take time and ids as

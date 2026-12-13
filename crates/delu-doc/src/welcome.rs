@@ -6,7 +6,7 @@
 include!(concat!(env!("OUT_DIR"), "/welcome.rs"));
 
 /// The folder an import makes.
-pub const FOLDER: &str = "Delu Pad Welcome";
+pub const FOLDER: &str = "Delupad Welcome";
 
 #[cfg(test)]
 mod tests {
@@ -49,7 +49,7 @@ mod tests {
                 assert!(titles.contains(&target), "{name}: link to {target} is dead");
             }
         }
-        assert!(titles.contains(&"Welcome to Delu Pad"));
+        assert!(titles.contains(&"Welcome to Delupad"));
         let total: usize = FILES.iter().map(|(_, b)| b.len()).sum();
         assert!(total < 32 * 1024, "the welcome notes grew to {total} bytes");
     }

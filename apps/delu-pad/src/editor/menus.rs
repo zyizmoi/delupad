@@ -580,7 +580,7 @@ pub fn filter_languages(q: &str) -> Vec<&'static str> {
     prefix
 }
 
-/// One row of Delu Pad's slash menu (design/mockup.html, "Slash menu and block drag"): the block,
+/// One row of Delupad's slash menu (design/mockup.html, "Slash menu and block drag"): the block,
 /// the tile's glyph, its name, and the Markdown it writes to the file.
 pub struct DeluSlash {
     pub kind: SlashKind,
@@ -592,7 +592,7 @@ pub struct DeluSlash {
     pub keywords: &'static [&'static str],
 }
 
-/// The menu's rows, in order. Nothing else is offered: Delu Pad writes Markdown only.
+/// The menu's rows, in order. Nothing else is offered: Delupad writes Markdown only.
 pub const DELU_SLASH: [DeluSlash; 10] = [
     DeluSlash {
         kind: SlashKind::Text,

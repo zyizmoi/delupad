@@ -2,7 +2,7 @@
 # x86_64 install+launch proof for the personal Flatpak bundle: installs it
 # with flatpak --user in a privileged linux/amd64 container (Rosetta on this
 # Mac), then launches the installed binary under Xvfb and requires a mapped
-# Delu Pad window and a panic-free log. (flatpak run itself cannot create
+# Delupad window and a panic-free log. (flatpak run itself cannot create
 # its sandbox in this nested container — the seccomp wall from packing — so
 # the launch runs the installed binary directly; install+metadata are
 # proved by flatpak itself.) This proves the x86_64 bundle installs and its
@@ -74,7 +74,7 @@ docker run --rm --platform linux/amd64 --privileged \
     app_pid=$!
     window=0
     for _ in $(seq 1 40); do
-      if xwininfo -root -tree 2>/dev/null | grep -q "Delu Pad"; then window=1; break; fi
+      if xwininfo -root -tree 2>/dev/null | grep -q "Delupad"; then window=1; break; fi
       kill -0 "$app_pid" 2>/dev/null || break
       sleep 1
     done
@@ -82,7 +82,7 @@ docker run --rm --platform linux/amd64 --privileged \
     import -window root /out/shot-x86-launch.png 2>/dev/null || true
     kill "$app_pid" 2>/dev/null || true
     wait "$app_pid" 2>/dev/null || true
-    if [ "$window" != 1 ]; then echo "PROOF-FAIL no Delu Pad window"; tail -30 /out/app.log; exit 1; fi
+    if [ "$window" != 1 ]; then echo "PROOF-FAIL no Delupad window"; tail -30 /out/app.log; exit 1; fi
     if grep -qiE "panicked at|PANIC " /out/app.log; then echo "PROOF-FAIL panic in app log"; tail -30 /out/app.log; exit 1; fi
     echo "PROOF-OK x86_64 bundle installed, launched under Xvfb, window mapped, no panic"
   ' 2>&1 | tee "$outdir/proof.log"

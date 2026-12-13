@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The App Sandbox for Delu Pad.app (docs/architecture/SANDBOX.md). Each key is there for one feature. -->
+<!-- The App Sandbox for Delupad.app (docs/architecture/SANDBOX.md). Each key is there for one feature. -->
 <plist version="1.0"><dict>
   <key>com.apple.security.app-sandbox</key><true/>
   <!-- Open and Add Folder panels, drag and drop, Finder's Open With -->

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>app.delu.pad</id>
-  <name>Delu Pad</name>
+  <name>Delupad</name>
   <summary>A writing app with an AI that questions your drafts but never writes a word</summary>
   <description>
-    <p>Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along and leaves notes in the margin: a counterpoint, an assumption you did not state, a line that contradicts something you wrote last month. It never writes your text.</p>
+    <p>Delupad is a writing app for people who think by writing. As you draft, an AI reads along and leaves notes in the margin: a counterpoint, an assumption you did not state, a line that contradicts something you wrote last month. It never writes your text.</p>
     <p>Your notes stay plain Markdown files in a folder you own, picked through the file-chooser portal. Annotations live in sidecar files beside the notes, and the idea graph is rebuilt from the notes themselves, so any sync tool or editor can read everything.</p>
   </description>
   <launchable type="desktop-id">app.delu.pad.desktop</launchable>
@@ -16,7 +16,7 @@
     <category>TextEditor</category>
   </categories>
   <developer>
-    <name>Delu Pad contributors</name>
+    <name>Delupad contributors</name>
   </developer>
   <url type="homepage">https://github.com/zyizmoi/delu-pad</url>
   <content_rating type="oars-1.1"/>

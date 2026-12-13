@@ -1,4 +1,4 @@
-//! Native adapters for the Delu Pad ports.
+//! Native adapters for the Delupad ports.
 //!
 //! - [`FsVault`]: a [`Vault`](delu_ports::Vault) over a folder on disk. Writes are atomic,
 //!   and links that leave the folder are never followed.

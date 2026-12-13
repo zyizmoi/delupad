@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What each Delu version tells people who update to it: the "What's new" lines of that version's
 /// `docs/releases/X.Y.Z.md`, copied here at release time (English only, no network). The test below
-/// fails when a version's lines differ from its file. Delu Pad's notes from before the fork never show:
+/// fails when a version's lines differ from its file. Delupad's notes from before the fork never show:
 /// a version with no entry shows no card. 0.1.0 is the first Delu version, so nobody updates to it.
 const NOTES: &[(&str, &[&str])] = &[];
 
@@ -74,7 +74,7 @@ mod tests {
         for (version, lines) in NOTES {
             assert!(
                 !["0.1.5", "0.1.14", "0.2.0"].contains(version),
-                "{version} is a Delu Pad version"
+                "{version} is a Delupad version"
             );
             let md = std::fs::read_to_string(dir.join(format!("{version}.md")))
                 .unwrap_or_else(|e| panic!("docs/releases/{version}.md: {e}"));

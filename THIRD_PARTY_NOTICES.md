@@ -1,4 +1,4 @@
-Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md). Its
+Delupad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md). Its
 upstream MIT licence follows, kept verbatim.
 
 MIT License

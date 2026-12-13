@@ -1,6 +1,6 @@
 //! The command palette (design/mockup.html, "Command palette"): one box for commands and notes,
 //! grouped, with the keys shown on every command and a footer that teaches the keyboard. It is
-//! the dialog Delu Pad called search, restyled; its rows share `Workspace::search_sel` with the keys.
+//! the dialog Delupad called search, restyled; its rows share `Workspace::search_sel` with the keys.
 
 use std::ops::Range;
 

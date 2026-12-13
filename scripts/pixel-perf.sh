@@ -22,7 +22,7 @@
 #      android.energy_* budgets as a WARNING only. It never fails this step until the
 #      owner accepts a binding number.
 #
-# Phone rules honored: no settings changed outside Delu Pad (no rotation,
+# Phone rules honored: no settings changed outside Delupad (no rotation,
 # no screen timeout), no uninstall, no pm clear, demo library only, the
 # only keyevent ever sent is KEYCODE_WAKEUP, and the app is force-stopped
 # at the end (the probe force-stops too). A locked phone is a skip, never

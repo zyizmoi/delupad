@@ -1,6 +1,6 @@
 # Versioning and build artefacts
 
-One number names every Delu Pad build: the version, the UTC build time, the commit and whether the
+One number names every Delupad build: the version, the UTC build time, the commit and whether the
 tree was clean. Every file name and every bundle manifest is derived from it by one helper, so
 nothing is typed twice. The scheme itself (SemVer 0.x, lockstep crates, data-format epoch) is
 [docs/spec/VERSIONING.md](../spec/VERSIONING.md); this page is the build side: the stamp, the names,
@@ -112,7 +112,7 @@ At the tag `v0.1.0` the same names drop the commit but keep the time: for a buil
 and are never published ([personal builds](personal-builds.md)). `-unsigned` marks the macOS CI
 package and the unsigned Android APK, neither of which is installable or publishable.
 
-The macOS **bundle** keeps the stable folder name `Delu Pad.app` (Finder, the DMG drag target, the
+The macOS **bundle** keeps the stable folder name `Delupad.app` (Finder, the DMG drag target, the
 updater and notarization all expect it); its `Info.plist` carries the stamp instead. The zip, the
 DMG and the dSYM zip beside it carry it in the file name.
 
@@ -142,7 +142,7 @@ A failed build removes its link with the file, so the link never names a broken 
 | macOS `DeluVersion` | the stamp, time included, for About and any cask or launcher |
 | Linux `.desktop` | `X-Delu-Version=<stamp>` in the tarball's entry |
 | Linux AppImage | `X-AppImage-Version=<stamp>` (linuxdeploy's `VERSION`) |
-| Web page | `<meta name="delu-version" content="<stamp>">`, `version.json`, and one console line `Delu Pad <stamp>` |
+| Web page | `<meta name="delu-version" content="<stamp>">`, `version.json`, and one console line `Delupad <stamp>` |
 | Settings › About | `buildinfo::display()`: the raw stamp, copyable; beneath it `Built 2026-12-07 04:12 UTC` |
 | `delu version` | `delu <stamp>` in a packaged build; `delu 0.1.0` from a plain `cargo run` |
 

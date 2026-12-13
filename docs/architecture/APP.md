@@ -1,4 +1,4 @@
-# Delu Pad app notes
+# Delupad app notes
 
 How the GPUI app in `apps/delu-pad/` is put together beyond [ARCHITECTURE.md](ARCHITECTURE.md): web download size, theme and fonts, the palette and settings, Delu's margin, sync and the AI providers. Build steps are in [CONTRIBUTING.md](../../CONTRIBUTING.md#platform-builds); where the code came from is in [fork-history.md](fork-history.md).
 

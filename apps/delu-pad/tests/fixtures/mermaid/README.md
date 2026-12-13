@@ -1,8 +1,8 @@
 # Mermaid conformance cases
 
-One folder per diagram type Delu Pad draws (`src/mermaid.rs`), 15–30 `.mmd` files each: common syntax, styles and `classDef`, comments, Chinese and emoji text, long labels, subgraphs, directions, arrows and shapes, and syntax errors.
+One folder per diagram type Delupad draws (`src/mermaid.rs`), 15–30 `.mmd` files each: common syntax, styles and `classDef`, comments, Chinese and emoji text, long labels, subgraphs, directions, arrows and shapes, and syntax errors.
 
-- A name starting with `NN-error-` is a source mermaid.js 12.2 rejects; Delu Pad must show an error for it (with a line and column when it has one), never a blank or a panic.
+- A name starting with `NN-error-` is a source mermaid.js 12.2 rejects; Delupad must show an error for it (with a line and column when it has one), never a blank or a panic.
 - A name ending in `-empty-body` may either draw or show an error.
 - Every other case must draw, in both looks, within 5 s.
 

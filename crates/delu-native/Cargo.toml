@@ -1,6 +1,6 @@
 [package]
 name = "delu-native"
-description = "Native platform adapters for Delu Pad: folder vault, system clock and ULID ids"
+description = "Native platform adapters for Delupad: folder vault, system clock and ULID ids"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -148,7 +148,7 @@ pub(crate) enum Pending {
         outline: Option<bool>,
         info: Option<delu_doc::store::InfoRow>,
     },
-    /// Convert to Markdown (`markdown`) / Convert to Delu Pad document.
+    /// Convert to Markdown (`markdown`) / Convert to Delupad document.
     Convert {
         id: String,
         markdown: bool,
@@ -270,7 +270,7 @@ pub(crate) fn open_top(e: &TopFolderEntry) -> anyhow::Result<Store> {
     anyhow::ensure!(e.path.is_dir(), "the folder is not there");
     anyhow::ensure!(
         !Store::flat_at(&e.path),
-        "it still has the old layout: open it in Delu Pad once"
+        "it still has the old layout: open it in Delupad once"
     );
     Store::open_for_tools_as(e.path.clone(), &e.key)
 }
@@ -395,16 +395,16 @@ impl Session {
         let tops = match library {
             Some(dir) => {
                 let dir = PathBuf::from(dir);
-                // A `.delu/library` folder without its format file is a library Delu Pad
+                // A `.delu/library` folder without its format file is a library Delupad
                 // began and never wrote into (an earlier version stopped at its
                 // first-launch pages): the app opens it, so does the CLI. A plain
                 // folder is no library, and the CLI never makes one of it.
                 if !Store::is_library(&dir) && !dir.join(delu_doc::store::INTERNAL).is_dir() {
-                    return Err(fail("no_library", format!("{} is not a Delu Pad library", dir.display())).hint("pass a folder Delu Pad has open, or leave out --library to use every folder it has open"));
+                    return Err(fail("no_library", format!("{} is not a Delupad library", dir.display())).hint("pass a folder Delupad has open, or leave out --library to use every folder it has open"));
                 }
                 if Store::flat_at(&dir) {
                     return Err(fail("old_library", "this library still has the old layout")
-                        .hint("open it in Delu Pad once to move it to real folders"));
+                        .hint("open it in Delupad once to move it to real folders"));
                 }
                 TopFolders::open_with(
                     vec![TopFolderEntry {
@@ -421,7 +421,7 @@ impl Session {
             None => TopFolders::open_with(TopFolders::entries().0, true, open_top),
         };
         if tops.folders.is_empty() {
-            return Err(fail("no_library", "Delu Pad has no folders open on this computer")).map_err(|f| f.hint("`delu folders add PATH` adds the folder your notes are in (as Add folder in Delu Pad does), or pass --library DIR"));
+            return Err(fail("no_library", "Delupad has no folders open on this computer")).map_err(|f| f.hint("`delu folders add PATH` adds the folder your notes are in (as Add folder in Delupad does), or pass --library DIR"));
         }
         let mut s = Session {
             tops,
@@ -613,7 +613,7 @@ impl Session {
         }
         let key = self.tops.first().map(|r| r.key.clone());
         Ok((
-            key.ok_or_else(|| fail("no_library", "none of Delu Pad's folders opens"))
+            key.ok_or_else(|| fail("no_library", "none of Delupad's folders opens"))
                 .map_err(|f| f.hint("`delu ls` says why; or pass --library DIR"))?,
             None,
         ))
@@ -1085,7 +1085,7 @@ impl Session {
         }
     }
 
-    /// `delu path`: where a document, folder or top-level folder is on disk, as Delu Pad's
+    /// `delu path`: where a document, folder or top-level folder is on disk, as Delupad's
     /// Copy path copies it (#549): a document's own file (a folder with a own document: that file),
     /// a folder itself; and its path from its top-level folder (Copy relative path).
     fn disk_path(&mut self, a: &Value) -> R<Value> {
@@ -1872,7 +1872,7 @@ impl Session {
             Some(_) if kind != "doc" => {
                 return Err(fail(
                     "bad_args",
-                    "a child page is a Delu Pad document (not --kind md)",
+                    "a child page is a Delupad document (not --kind md)",
                 ));
             }
             Some(p) => Some(self.child_parent(p)?),
@@ -2490,7 +2490,7 @@ impl Session {
                         .convert(&id, markdown)
                         .map_err(|e| fail("io", format!("{from}: {e:#}")))?;
                     self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": if markdown { "converted to Markdown" } else { "converted to a Delu Pad document" }, "from": from }));
+                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": if markdown { "converted to Markdown" } else { "converted to a Delupad document" }, "from": from }));
                 }
             }
         }
@@ -2581,7 +2581,7 @@ impl Session {
                 json!({ "path": rel(id), "action": "would save settings" })
             }
             Pending::Convert { id, markdown } => {
-                json!({ "path": rel(id), "action": if *markdown { "would convert to Markdown" } else { "would convert to a Delu Pad document" } })
+                json!({ "path": rel(id), "action": if *markdown { "would convert to Markdown" } else { "would convert to a Delupad document" } })
             }
             Pending::CleanAssets { top, names } => {
                 json!({ "path": self.full_path(top, delu_doc::store::ASSETS), "action": format!("would move {} unused file(s) out", names.len()), "changes": names })

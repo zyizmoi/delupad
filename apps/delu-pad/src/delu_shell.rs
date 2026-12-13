@@ -1,5 +1,5 @@
-//! Delu Pad's window shell: the sidebar, the top bar and the status bar of design/mockup.html
-//! ("Desktop, writing"), drawn from Delu tokens over Delu Pad's workspace state.
+//! Delupad's window shell: the sidebar, the top bar and the status bar of design/mockup.html
+//! ("Desktop, writing"), drawn from Delu tokens over Delupad's workspace state.
 
 use crate::app::{RowMenu, View, Workspace};
 use crate::delu_theme::{self as delu, Token};

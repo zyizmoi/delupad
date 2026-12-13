@@ -1,20 +1,20 @@
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/logo/png/delu-pad-horizontal-on-dark-1600.png">
   <source media="(prefers-color-scheme: light)" srcset="design/logo/png/delu-pad-horizontal-color-1600.png">
-  <img src="design/logo/png/delu-pad-horizontal-color-1600.png" alt="Delu Pad" width="320">
+  <img src="design/logo/png/delu-pad-horizontal-color-1600.png" alt="Delupad" width="320">
 </picture></p>
 
-# Delu Pad
+# Delupad
 
 Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
 
-Delu Pad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
+Delupad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
 
 **Status: pre-alpha (0.1.0, internal).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default. Live AI works only through the dev keychain. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
 ## Privacy and network
 
-Delu Pad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
+Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
 
 - **Delu** sends the paragraphs it reads, and up to five short passages from earlier notes when it looks for contradictions, to the provider you pick. A one-time sheet names the host before the first read.
 - **Sync** sends this folder, including `.delu/`, to the git remote you name.
@@ -73,7 +73,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just mac` | Debug run of the mac app: the show-off demo library (`platforms/web/delu-demo`: 152 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `LIB=target/dev-library` opens the old scratch library instead. Never your own notes | `scripts/mac-dev.sh` |
 | `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
 | `just dev-demo` | Alias for the default of `just dev` (the demo library in `target/demo-home`). `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
-| `just app` | Release build bundled as `target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
+| `just app` | Release build bundled as `target/delu-mac/Delupad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
 | `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands. The dev server sends `Cache-Control: no-cache` on every file, and the wasm URL carries its content hash, so a reload never gets an older build (QA 56 E1) | `scripts/web-dev.sh` with `WATCH=1` |
 | `just web-demo` | The show-off library as the default library of the quick web build, on `http://127.0.0.1:8792` (`PORT` changes it). Shares `target/web-dev` with `just web` and skips its own build while that one watches; `SKIP_BUILD=1` only serves. The browser keeps its copy of the library: `/reset` starts it again | `scripts/web-demo.sh` |
 | `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |

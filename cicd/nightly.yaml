@@ -67,7 +67,7 @@ steps:
     run: 'python3 scripts/size-gate.py web dist/delu-nightly-web --json dist/size-web-nightly.json'
 
   - name: macos-bundle
-    description: ad-hoc signed Delu Pad Nightly.app (bundle id app.delu.pad.nightly)
+    description: ad-hoc signed Delupad Nightly.app (bundle id app.delu.pad.nightly)
     depends: [gates, advisories]
     timeout_sec: 5400
     run: |

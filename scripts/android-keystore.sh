@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Android release keystore of Delu Pad, kept in the macOS keychain, never in the repo or a file.
+# The Android release keystore of Delupad, kept in the macOS keychain, never in the repo or a file.
 # Same pattern as scripts/keys.sh: Apple's /usr/bin/security against the default (login) keychain.
 #
 #   scripts/android-keystore.sh setup      show the one-time command the owner runs
@@ -56,7 +56,7 @@ private_dir() { umask 077; tmp="$(mktemp -d "${TMPDIR:-/tmp}/delu-keystore.XXXXX
 
 kc_exists() { "$SEC" find-generic-password -s "$SERVICE" -a "$1" >/dev/null 2>&1; }
 kc_get() { "$SEC" find-generic-password -s "$SERVICE" -a "$1" -w 2>/dev/null; }
-kc_put() { printf 'add-generic-password -U -s %s -a %s -l "Delu Pad Android release key: %s" -w %s\n' "$SERVICE" "$1" "$1" "$2" | "$SEC" -i >/dev/null; }
+kc_put() { printf 'add-generic-password -U -s %s -a %s -l "Delupad Android release key: %s" -w %s\n' "$SERVICE" "$1" "$1" "$2" | "$SEC" -i >/dev/null; }
 kc_rm() { "$SEC" delete-generic-password -s "$SERVICE" -a "$1" >/dev/null 2>&1 || true; }
 kc_clear_pieces() { local i=0; while kc_exists "keystore-$i"; do kc_rm "keystore-$i"; i=$((i + 1)); done; }
 
@@ -94,7 +94,7 @@ case "$cmd" in
   setup)
     [ $# -eq 0 ] || usage
     cat <<EOF
-Delu Pad needs one Android release key before any public APK or AAB. It is made on your Mac and kept
+Delupad needs one Android release key before any public APK or AAB. It is made on your Mac and kept
 in your login keychain (service $SERVICE). Nothing goes in the repo, a file or an environment variable.
 
 Run this once, on the Mac that builds releases:
@@ -123,7 +123,7 @@ EOF
     [ "${#pw}" -eq 32 ] || die "could not make a password (openssl rand)"
     printf '%s' "$pw" > "$tmp/pw"
     "$KEYTOOL" -genkeypair -storetype PKCS12 -keystore "$tmp/release.p12" -alias "$ALIAS" \
-      -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Delu Pad, O=Delu Pad" \
+      -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Delupad, O=Delupad" \
       -storepass:file "$tmp/pw" -keypass:file "$tmp/pw" >/dev/null 2>&1 || die "keytool could not generate the key"
     b64="$(base64 < "$tmp/release.p12" | tr -d '\n')"
     # Clear the old pieces first: a shorter new keystore must not leave a stale tail.

@@ -1,4 +1,4 @@
-# Delu Pad: working rules
+# Delupad: working rules
 
 Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
 
