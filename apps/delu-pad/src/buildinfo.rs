@@ -69,6 +69,17 @@ pub(crate) fn format_channel() -> delu_annot::Channel {
     delu_annot::Channel::of_version(&version())
 }
 
+/// Whether this build is a beta (the hosted closed-beta channel): its version names it
+/// (`0.2.0-beta.1`). Alpha and nightly builds are not beta.
+pub(crate) fn is_beta() -> bool {
+    is_beta_version(&version())
+}
+
+fn is_beta_version(version: &str) -> bool {
+    let core = version.split('+').next().unwrap_or(version);
+    core.contains("-beta")
+}
+
 /// The stamp this build shows: the page's (the build actually served), else the compile-time stamp,
 /// else the commit. A stamp of another version is not this build's.
 fn shown(version: &str, stamp: Option<&str>, build: Option<&str>, page: Option<&str>) -> String {
@@ -221,5 +232,14 @@ mod tests {
             delu_annot::Channel::of_version("0.1.0-nightly.20261204"),
             delu_annot::Channel::Prerelease
         );
+    }
+
+    #[test]
+    fn beta_versions_only() {
+        assert!(is_beta_version("0.2.0-beta.1"));
+        assert!(is_beta_version("0.2.0-beta.12+20261213T1200Z.abc1234"));
+        assert!(!is_beta_version("0.2.0-alpha.1"));
+        assert!(!is_beta_version("0.1.0-nightly.20261204"));
+        assert!(!is_beta_version("0.1.0"));
     }
 }

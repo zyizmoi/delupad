@@ -117,7 +117,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSMicrophoneUsageDescription</key><string>Delupad records a voice note when you press the microphone button.</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDocumentsFolderUsageDescription</key><string>Delupad keeps your notes in the Delu Notes folder in Documents.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Delupad keeps your notes as plain files in a folder in Documents.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Markdown</string>
     <key>CFBundleTypeRole</key><string>Editor</string>

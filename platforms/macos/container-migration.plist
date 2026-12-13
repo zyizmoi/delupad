@@ -4,7 +4,7 @@
      the first time the sandboxed app starts, the system MOVES these from the old unsandboxed
      places into the app's container. It runs once, only when the container is made; Apple has no
      copy option. Only the app's own data goes: folders.json (the folder list), settings and the
-     downloaded models. The user's notes (~/Documents/Delu Notes and every folder they added)
+     downloaded models. The user's notes (~/Documents/Delupad/notes and every folder they added)
      are never moved; the app asks for each folder once (docs/architecture/SANDBOX.md). -->
 <plist version="1.0"><array>
   <string>${ApplicationSupport}/delu-pad</string>

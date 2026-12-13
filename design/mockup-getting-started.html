@@ -126,6 +126,12 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .welcome-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s6);align-items:center;margin-top:var(--s5)}
 .mark-wrap{display:grid;place-items:center;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s6) var(--s4)}
 .mark-wrap svg{width:120px;height:120px;color:var(--ink)}
+.gs-folder{margin-top:var(--s4);border-top:1px solid var(--rule);padding-top:var(--s4)}
+.folder-line{font-size:15px}
+.folder-line .mono{font-family:var(--font-mono);font-size:13px;background:var(--paper-3);border:1px solid var(--rule);border-radius:var(--r-sm);padding:2px 7px}
+.folder-help{color:var(--ink-3);font-size:13px;margin-top:var(--s2);max-width:52ch}
+.folder-note{color:var(--k-assume-ink);background:var(--k-assume-tint);border:1px solid var(--rule-2);border-radius:var(--r-md);padding:var(--s3) var(--s4);font-size:13.5px;margin-top:var(--s3)}
+.folder-btn{margin-top:var(--s2)}
 .mini-page{background:var(--paper);border:1px solid var(--rule);border-radius:var(--r-md);padding:var(--s5);font-family:var(--font-prose);font-size:17px;line-height:1.55;position:relative}
 .mini-page p{margin:0 0 var(--s3)}
 .mini-page p:last-child{margin-bottom:0}
@@ -345,6 +351,17 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                   <p>The samples are small, but they are data.</p>
                 </div>
               </div>
+              <div class="gs-folder">
+                <p class="folder-line">Your notes will be saved in <span class="mono" id="demoFolderPath">Documents/Delupad/notes</span></p>
+                <button type="button" class="btn btn-outline folder-btn" id="demoPlaceBtn">Choose another place…</button>
+                <button type="button" class="btn btn-outline folder-btn" id="demoFolderBtn">Use a folder I already have…</button>
+                <p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p>
+                <p class="folder-note" id="demoFolderNote" hidden>No Markdown notes in this folder yet. You can keep this folder, or pick again.</p>
+                <div class="try-row" id="demoFolderActs" hidden>
+                  <button type="button" class="btn btn-primary" id="demoFolderKeep">Keep this folder</button>
+                  <button type="button" class="btn btn-outline" id="demoFolderAgain">Pick again</button>
+                </div>
+              </div>
               <div class="gs-foot">
                 <span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
@@ -540,6 +557,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -672,6 +690,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -899,6 +918,14 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   /* screen 3 Fair point */
   var note=document.getElementById("heroNote"), fair=document.getElementById("fairBtn");
   fair.addEventListener("click",function(){ note.classList.toggle("accepted"); });
+  /* screen 1 folder step: a folder with no Markdown notes yet */
+  var fBtn=document.getElementById("demoFolderBtn"), fNote=document.getElementById("demoFolderNote"), fActs=document.getElementById("demoFolderActs");
+  if(fBtn) fBtn.addEventListener("click",function(){ fNote.hidden=false; fActs.hidden=false; });
+  var fKeep=document.getElementById("demoFolderKeep"), fAgain=document.getElementById("demoFolderAgain"), fPath=document.getElementById("demoFolderPath");
+  if(fKeep) fKeep.addEventListener("click",function(){ fNote.hidden=true; fActs.hidden=true; fPath.textContent="Documents/Existing notes"; });
+  if(fAgain) fAgain.addEventListener("click",function(){ fNote.hidden=true; fActs.hidden=true; });
+  var fPlace=document.getElementById("demoPlaceBtn");
+  if(fPlace) fPlace.addEventListener("click",function(){ fNote.hidden=true; fActs.hidden=true; fPath.textContent="Documents/Existing notes"; });
 
   /* screen 5 appearance */
   var sample=document.getElementById("heroSample"), cap=document.getElementById("heroCap"), wrap=document.getElementById("heroSampleWrap");

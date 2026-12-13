@@ -59,10 +59,6 @@ pub(crate) struct BottomBarActions {
     pub(crate) listening: bool,
     /// The reader's status is a failure: the pill's Delu mark is the worried one.
     pub(crate) troubled: bool,
-    /// The joyride tour's painted-bounds cells for the dock Check me and
-    /// search buttons (joyride.rs `anchor_marker`).
-    pub(crate) joyride_check: crate::joyride::AnchorCell,
-    pub(crate) joyride_search: crate::joyride::AnchorCell,
 }
 
 /// The bar. `safe_bottom` the bottom inset.
@@ -110,8 +106,7 @@ pub(crate) fn phone_bottom_bar(
                 .justify_center()
                 .cursor_pointer()
                 .on_click(move |_, w, cx| s(w, cx))
-                .child(crate::design::icon("search", 20., delu::color(Token::Ink)))
-                .child(crate::joyride::anchor_marker(a.joyride_search.clone())),
+                .child(crate::design::icon("search", 20., delu::color(Token::Ink))),
         )
         .child(
             div()
@@ -241,8 +236,7 @@ pub(crate) fn phone_bottom_bar(
                     canvas(move |b, _, _| check_bounds.set(Some(b)), |_, _, _, _| {})
                         .absolute()
                         .inset_0(),
-                )
-                .child(crate::joyride::anchor_marker(a.joyride_check.clone())),
+                ),
         )
 }
 

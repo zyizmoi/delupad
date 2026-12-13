@@ -1,11 +1,12 @@
 # Getting started: a first-run pop-up flow
 
-Status: spec for owner approval, 13 Dec 2026. Five screens: the AI
-step (screen 4) added 13 Dec 2026 by owner decision, reusing the
-four connect choices in [`delu-ai-settings.md`](delu-ai-settings.md).
-Replaces the joyride tour (`docs/plans/joyride.md`,
-`apps/delu-pad/src/joyride.rs`) once approved; the joyride stays in
-the tree until the dev step. Mockup:
+Status: built 13 Dec 2026 (four screens; the AI step at screen 4 is
+specced below and in [`delu-ai-settings.md`](delu-ai-settings.md) and
+not built yet). Five screens in the spec: the AI step (screen 4)
+added 13 Dec 2026 by owner decision, reusing the four connect
+choices in `delu-ai-settings.md`. The joyride tour
+(`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) is removed
+entirely by this dev step. Mockup:
 [`design/mockup-getting-started.html`](../../../design/mockup-getting-started.html).
 
 Owner, 13 Dec 2026: scrap the joyride; a full pop-up "getting started" flow
@@ -138,6 +139,11 @@ What each preview shows, and why no more words are needed:
    phrase dashed-underlined, one glyph in the margin. No feature list.
    The cover's job is a rate, not a syllabus: this is calm, start when
    ready.
+   Under the sample, one plain line shows where notes live
+   ("Your notes will be saved in Documents/Delupad/notes" on a beta
+   first run, "Your notes are saved in …" once a library exists)
+   with two link-style buttons ("Choose another place…" and "Use a
+   folder I already have…") — §11.1. It never gates Begin.
 2. **Start typing.** A live sample page. Two chips sit in the sample itself —
    `#` and `/` — and pressing one re-draws the sample (a heading
    appears; the block menu opens a thumb's height). A mono file chip,
@@ -285,7 +291,8 @@ closed/open), one renderer.
   build. The owner confirmed 13 Dec 2026 that no one saw the joyride
   (it never reached users), so there is no population to skip: the
   mark-and-skip migration first drafted here is dropped, and a
-  stored `joyride_seen` changes nothing (§10 item 4, test 2).
+  stored `joyride_seen` changes nothing — its field is deleted with
+  the tour, so the stored value is simply unread (§10 item 4, test 2).
 
 ### 5.3 Phone and desktop
 
@@ -424,23 +431,24 @@ pub getting_started_seen: bool,
   itself goes to the secret store (service `pad.delu.reader`)
   through the same `put_key` and sign-in paths Settings uses. It
   sets no consent answer (see `delu-ai-settings.md` §6).
-- No migration (§5.2): `joyride_seen` is not read. It is removed with
-  the tour in the dev step; nothing new writes it, and a stored
-  value never marks `getting_started_seen`.
+- No migration (§5.2): `joyride_seen` is not read; its field is deleted
+  with the tour in the dev step, and a stored value never marks
+  `getting_started_seen` — the flow shows to everyone once.
 
 ## 8. Tests (replacing the joyride render tests)
 
-Written next to the code (`#[cfg(test)]` in `getting_started.rs`) and
-in `app/render_tests/`, following the consent patterns the joyride
-tests used (`draw`, `debug_bounds`, `assert_inside`). The joyride
-render-test file is deleted with the tour; the consent and
-selection-bar suites must stay green untouched.
+Written in `app/render_tests/getting_started.rs` (pure tests for the
+folder line, the Markdown look and the settles included), following
+the consent patterns the joyride tests used (`draw`, `debug_bounds`,
+`assert_inside`). The joyride render-test file is deleted with the
+tour; the consent and selection-bar suites must stay green untouched.
 
 1. `getting_started_seen_defaults_false_and_round_trips` — fresh
    preferences are unseen; the flag survives a save/load.
-2. `joyride_seen_does_not_skip_flow` — a stored `joyride_seen = true`
-   leaves `getting_started_seen` false and the flow still opens once
-   (owner decision: no one saw the joyride, §10 item 4).
+2. `a_stored_tour_seen_is_unread_and_the_flow_still_shows` — a stored
+   `joyride_seen = true` leaves `getting_started_seen` false and the
+   flow still opens once (owner decision: no one saw the joyride,
+   §10 item 4).
 3. `flow_makes_no_ai_call` — start, advance, connect on screen 4
    (a key save; sign-in's OAuth trip is faked and is not a reader
    call), pick on screen 5, skip and finish record zero reader
@@ -534,3 +542,91 @@ this section is still open.
    Esc and system Back leave the whole flow early (§5.2).
 7. Decided 13 Dec 2026: reopening with a provider already
    connected skips the AI screen (§5.4).
+
+## 11. Where notes live (owner, 13 Dec 2026)
+
+### 11.1 A light folder step on screen 1
+
+Under the sample on screen 1, one plain line shows where notes live,
+with two link-style buttons. The mockup
+(`design/mockup-getting-started.html`, screen 1, desktop and phone)
+was updated first and is the shape to build.
+
+- Once a library exists, the line reads "Your notes are saved in …"
+  from the folder the app is actually using, and one button is
+  offered: "Use a folder I already have…". Picking a folder opens it
+  in place as a top-level folder through the existing add-folder path
+  (`add_folders` / `TopFolders::add`, which also makes the macOS
+  sandbox security bookmark). Nothing is copied.
+- On a beta first run there is no library yet (beta builds ship no
+  demo, §11.2): the line reads in the future tense — "Your notes
+  will be saved in Documents/Delupad/notes" — and both buttons show:
+  "Choose another place…" picks a parent folder (its own picker
+  message: "Choose where your notes folder will be created") and
+  Delupad then creates its notes folder inside it; "Use a folder I
+  already have…" works as above. The folder is created only when
+  the user continues past screen 1, picks a folder, or closes the
+  flow (close, Esc, system Back) — never silently at launch before
+  they have seen the choice; Skip past screen 1 creates it too.
+  After a folder is added the line names the new folder in the past
+  tense.
+- It must be clear, in plain English, that an existing folder should
+  hold Markdown notes: the helper line ("Pick the folder that holds
+  your Markdown (.md) notes. Delupad opens it where it is. Nothing
+  is copied." — on a beta first run: "Delupad creates the notes
+  folder when you continue. Or pick a folder that already holds your
+  Markdown (.md) notes; it opens where it is and nothing is
+  copied.") and the picker's own message ("Choose a folder with
+  Markdown (.md) notes") both say so.
+- If the picked existing folder has no `.md` files in its top two
+  levels (looked at cheaply, first match wins, hidden folders
+  skipped), the card says "No Markdown notes in this folder yet" and
+  offers **Keep this folder** or **Pick again**. Nothing is added
+  until the user keeps it (or it has notes and is added at once).
+- Skipping keeps the default. There is no gate: Begin works without
+  choosing, exactly as §5.1 promises.
+
+### 11.2 The default folder for new installs: Documents/Delupad/notes
+
+Owner decision, 13 Dec 2026 (replacing the interim general-name
+choice below): the default for new installs is exactly
+`Documents/Delupad/notes`. What similar apps do (checked 13 Dec 2026)
+still informs it — none brands a default folder the way the old
+defaults did:
+
+| App | Default | Source |
+|---|---|---|
+| Obsidian | No branded default: the user names the vault ("In Vault name, enter the name of your vault") or opens an existing folder as one | [Manage vaults](https://help.obsidian.md/manage-vaults) |
+| iA Writer | The default location is iCloud (or "On My Mac"); extra folders are added as Locations. No app-named folder | [Organize](https://ia.net/writer/support/library/organize) |
+| Logseq | A graph is a folder the user picks or creates; inside it sit generic `pages/` and `journals/` folders and a `.logseq/` config folder | [Logseq docs](https://github.com/logseq/docs) |
+| Bear | No user folder at all: notes live in a SQLite database in the app's container | [Where are Bear's notes located](https://bear.app/faq/where-are-bears-notes-located) |
+| Ulysses-style / Apple Notes-adjacent | App-owned library under a generic name (Notes); the user's files are not plain Markdown in a folder of their own | — |
+
+Delupad is the odd one out in the useful way: notes are plain `.md`
+files in a folder the user owns (BRIEF Promise 2), inside the app's
+own `Delupad` folder in Documents, in a folder simply named `notes`.
+Beta builds ship no demo library at all (dev and alpha keep the
+first-launch Demo; the web demo is its own path), so a beta first run
+reaches §11.1's choice with nothing created yet.
+
+Rules:
+
+- Existing libraries keep working untouched. A folder under the
+  previous default name ("Delu Notes") or the older one
+  (`OLD_DEFAULT_NAME`, the pre-rename two-word name) that is a
+  Delupad library stays the default, exactly as today;
+  `library.json` still wins over every default.
+- Never silently adopt or write into a pre-existing folder Delupad
+  did not create: if `Documents/Delupad/notes` exists and is not
+  ours (no `.delu/`), the next free name inside `Delupad` is used
+  ("notes 2", "notes 3", …); if `Delupad` itself is taken by a file,
+  the next free parent ("Delupad 2") holds the notes. `Store::notes_in`
+  is that rule for any parent, default or chosen (§11.1).
+- Tests in `delu-doc` cover: a fresh install (gets
+  `Delupad/notes`), a stranger folder at that path (gets
+  `Delupad/notes 2`, then 3), ours at that path, an existing
+  "Delu Notes" library, an existing library under the older default
+  name, a chosen parent, and the parent name taken by a file;
+  render tests cover create-on-continue, choose-another-place,
+  create-on-close, and beta builds opening no demo. Docs naming the
+  default folder follow the same path.
