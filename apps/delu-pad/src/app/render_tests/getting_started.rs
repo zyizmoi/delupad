@@ -77,7 +77,7 @@ fn a_stored_tour_seen_is_unread_and_the_flow_still_shows() {
 }
 
 #[test]
-fn the_flow_walks_four_screens_and_back() {
+fn the_flow_walks_five_screens_and_back() {
     let mut f = crate::getting_started::Flow::default();
     f.start(0, true);
     assert!(f.open && f.step == 0);
@@ -85,11 +85,12 @@ fn the_flow_walks_four_screens_and_back() {
     assert!(f.next() && f.step == 1);
     assert!(f.next() && f.step == 2);
     assert!(f.next() && f.step == 3);
+    assert!(f.next() && f.step == 4);
     assert!(
         !f.next(),
-        "the primary on screen 4 ends the flow, not advances"
+        "the primary on screen 5 ends the flow, not advances"
     );
-    assert!(f.back() && f.step == 2);
+    assert!(f.back() && f.step == 3);
     f.end();
     assert!(!f.open && !f.next(), "a closed flow stays closed");
 }
@@ -167,11 +168,11 @@ fn flow_makes_no_ai_call(cx: &mut TestAppContext) {
     let mock = fake_bridge_http(&ws, cx).0;
     open_flow(&ws, cx, 0);
     draw(cx, &ws, (1360., 900.));
-    for _ in 0..3 {
+    for _ in 0..4 {
         ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
         draw(cx, &ws, (1360., 900.));
     }
-    // Screen 4 picks, each through its Settings write.
+    // The appearance picks, each through its Settings write.
     ws.update(cx, |w, cx| {
         w.gs_set_look(2, cx);
         w.gs_set_theme("craft", cx);
@@ -234,8 +235,8 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(seen(), "Back writes seen");
     assert!(cx.debug_bounds("gs-card").is_none());
 
-    // Start writing, screen 4's primary.
-    open_flow(&ws, cx, 3);
+    // Start writing, the last screen's primary.
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-next");
     draw(cx, &ws, (1440., 900.));
@@ -243,11 +244,11 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gs-card").is_none());
 
     // Skip on the last screen finishes, like Start writing.
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
-    assert!(seen(), "Skip on screen 4 writes seen");
+    assert!(seen(), "Skip on the last screen writes seen");
     assert!(cx.debug_bounds("gs-card").is_none());
     crate::design::motion::set_test_level(None);
 }
@@ -256,7 +257,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
 fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gs-sample").is_some(),
@@ -373,7 +374,7 @@ fn consent_hides_the_flow_and_it_resumes_on_the_same_screen(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn card_stays_inside_the_pane_at_1440_1024_and_390(cx: &mut TestAppContext) {
+fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     open_flow(&ws, cx, 0);
@@ -404,11 +405,12 @@ fn card_stays_inside_the_pane_at_1440_1024_and_390(cx: &mut TestAppContext) {
             );
         }
     }
-    // Screen 4 on the phone: still inside, thumbs at touch height.
+    // The appearance screen on the phone: still inside, thumbs at touch height.
+    // Walk to the appearance screen (the Graph screen is step 3).
     ws.update_in(cx, |w, window, cx| {
-        w.gs_next(window, cx);
-        w.gs_next(window, cx);
-        w.gs_next(window, cx);
+        for _ in 0..4 {
+            w.gs_next(window, cx);
+        }
     });
     draw(cx, &ws, (390., 844.));
     let card = card(cx);
@@ -451,9 +453,9 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
         "the primary control is there"
     );
     // Real key dispatch, as the browser sends it: Enter on the focused primary walks
-    // the screens (no folder choice gates Begin on screen 1), and on screen 4 the
+    // the screens (no folder choice gates Begin on screen 1), and on the last screen the
     // focused Start writing button takes Enter itself.
-    for expected in [1usize, 2, 3] {
+    for expected in [1usize, 2, 3, 4] {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), expected);
@@ -467,9 +469,9 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
     );
     assert!(seen(), "keyboard completion writes seen");
 
-    // Screen 4's controls from the keyboard: arrows move and pick in the segmented
+    // The appearance screen's controls from the keyboard: arrows move and pick in the segmented
     // groups, Space works the switch, all with real key dispatch.
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
     // Clicking a segment picks it but (by design, `focus::control`) does not take the
     // focus; Tab does. Probe with Tab + Right until the arrow lands in the group:
@@ -539,7 +541,7 @@ fn getting_started_no_frames_at_motion_off(cx: &mut TestAppContext) {
         .unwrap_or(0);
 
     open_flow(&ws, cx, 0);
-    for step in 0..4 {
+    for step in 0..5 {
         plain_frame(cx);
         let card = card(cx);
         assert!(
@@ -565,7 +567,7 @@ fn getting_started_no_frames_at_motion_off(cx: &mut TestAppContext) {
             drain_frames(cx) <= baseline + 2,
             "Motion Off asked for animation frames on screen {step}"
         );
-        if step < 3 {
+        if step < 4 {
             ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
         }
     }
@@ -602,13 +604,13 @@ fn getting_started_idle_after_arrival_requests_no_frames(cx: &mut TestAppContext
         false
     };
     open_flow(&ws, cx, 0);
-    for step in 0..4 {
+    for step in 0..5 {
         assert!(
             settled(cx),
             "screen {step} never settled to the window's own frame count (baseline {baseline})"
         );
         assert!(cx.debug_bounds("gs-card").is_some());
-        if step < 3 {
+        if step < 4 {
             ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
         }
     }
@@ -907,10 +909,10 @@ fn wheel(cx: &mut VisualTestContext, at: gpui::Point<Pixels>, dy: f32) {
 }
 
 #[gpui::test]
-fn phone_screen4_body_scrolls_to_every_control(cx: &mut TestAppContext) {
+fn phone_appearance_body_scrolls_to_every_control(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     for h in [844., 667.] {
         draw(cx, &ws, (390., h));
         let card = card(cx);
@@ -952,6 +954,63 @@ fn phone_screen4_body_scrolls_to_every_control(cx: &mut TestAppContext) {
             "the pinned footer is inside the viewport at 390x{h}: {next:?}"
         );
     }
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn graph_preview_draws_the_sample_and_writes_nothing(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 3);
+    for (w, h) in [(1440., 900.), (390., 844.), (390., 667.)] {
+        draw(cx, &ws, (w, h));
+        let card = card(cx);
+        let canvas = cx
+            .debug_bounds("gs-graph-canvas")
+            .expect("the Graph canvas");
+        assert!(
+            canvas.origin.x >= card.origin.x
+                && canvas.origin.y >= card.origin.y
+                && canvas.right() <= card.right()
+                && canvas.bottom() <= card.bottom(),
+            "the Graph canvas stays inside the card at {w}x{h}: {canvas:?} in {card:?}"
+        );
+    }
+    let before = serde_json::to_string(&crate::settings::prefs()).expect("serializes");
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, _, cx| w.gs_back(cx));
+    draw(cx, &ws, (1440., 900.));
+    let after = serde_json::to_string(&crate::settings::prefs()).expect("serializes");
+    assert_eq!(before, after, "the Graph screen wrote no preference");
+    assert!(!seen(), "passing the Graph screen does not finish the flow");
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn graph_settles_once_then_still(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    plain_frame(cx);
+    let baseline = (0..6)
+        .map(|_| {
+            let n = drain_frames(cx);
+            plain_frame(cx);
+            n
+        })
+        .max()
+        .unwrap_or(0);
+    open_flow(&ws, cx, 3);
+    plain_frame(cx);
+    assert!(
+        cx.debug_bounds("gs-graph-canvas").is_some(),
+        "the canvas is drawn settled at Off"
+    );
+    assert!(
+        drain_frames(cx) <= baseline + 2,
+        "Motion Off asked for frames on the Graph screen"
+    );
     crate::design::motion::set_test_level(None);
 }
 
