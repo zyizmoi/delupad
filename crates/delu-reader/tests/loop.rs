@@ -11,7 +11,7 @@ use delu_ai::{
 };
 use delu_core::{Author, Kind as StoredKind, NewAnnotation, State, Workspace};
 use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
-use delu_reader::{BlockRef, ReaderError, ReaderSession, RunOutcome};
+use delu_reader::{BlockRef, ReaderError, ReaderSession, RunOutcome, ScopeWindow};
 use futures::FutureExt;
 use futures::executor::block_on;
 use serde_json::json;
@@ -37,7 +37,7 @@ fn p(s: &str) -> VaultPath {
 
 fn model() -> ModelRef {
     ModelRef {
-        provider: ProviderKind::Ollama,
+        provider: ProviderKind::Anthropic,
         model: "mock".into(),
     }
 }
@@ -149,7 +149,7 @@ fn full_loop_anchors_notes_on_the_exact_quoted_text() {
             assert_eq!(
                 a.author,
                 Author::Ai {
-                    model: "ollama/mock".into()
+                    model: "anthropic/mock".into()
                 }
             );
             assert_eq!(a.state, State::Open);
@@ -168,6 +168,108 @@ fn full_loop_anchors_notes_on_the_exact_quoted_text() {
         assert!(ws.note(&path).unwrap().id.is_some());
         // The blocks are reviewed now: nothing more to do.
         assert!(r.tick(&ws, 500_000, ENV).is_empty());
+    });
+}
+
+/// BRIEF §5.6 tier 1 through the whole session: with a local (Ollama) model config, even
+/// the mock's fallacy readings never reach the margin — only tier-1 kinds do.
+#[test]
+fn a_local_model_session_never_shows_a_fallacy() {
+    block_on(async {
+        let (mut ws, llm, mut r, _path) = essay().await;
+        r.set_llm(
+            Arc::clone(&llm),
+            ModelRef {
+                provider: ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+        );
+        let outcome = first_run(&mut ws, &mut r, 2_000).await;
+        let created = outcome.created();
+        assert!(!created.is_empty(), "tier-1 readings still show");
+        for a in created {
+            assert!(
+                matches!(
+                    a.kind,
+                    StoredKind::Question
+                        | StoredKind::Assumption
+                        | StoredKind::EvidenceGap
+                        | StoredKind::Ambiguity
+                ),
+                "a local model showed {:?}",
+                a.kind
+            );
+            assert!(a.fallacy_name.is_none());
+        }
+    });
+}
+
+/// F11: a scoped check reviews only its blocks (here the middle paragraph, index 2).
+#[test]
+fn a_scoped_check_reads_only_its_blocks() {
+    block_on(async {
+        let (mut ws, _llm, mut r, path) = essay().await;
+        let run = r
+            .check_scoped(
+                &ws,
+                &path,
+                &[ScopeWindow {
+                    block: BlockRef::Index(2),
+                    inside: None,
+                }],
+                2_000,
+            )
+            .unwrap();
+        assert_eq!(
+            run.plan().blocks.len(),
+            1,
+            "only the windowed block is read"
+        );
+        let outcome = r.run(&mut ws, run, 2_000).await.unwrap();
+        let created = outcome.created();
+        assert_eq!(created.len(), 1);
+        assert!(P2.contains(&created[0].anchor.exact));
+    });
+}
+
+/// F11: inside a scoped block, only quotes overlapping the selected text are kept.
+#[test]
+fn a_scoped_check_keeps_only_quotes_overlapping_the_selection() {
+    block_on(async {
+        let (mut ws, _llm, mut r, path) = essay().await;
+        let early = "Nobody ever rides the bus by choice";
+        let late = "routes that empty buses drive around all day";
+        let run = r
+            .check_scoped(
+                &ws,
+                &path,
+                &[ScopeWindow {
+                    block: BlockRef::Index(2),
+                    inside: Some(late.to_owned()),
+                }],
+                2_000,
+            )
+            .unwrap();
+        let block_id = run.plan().blocks[0].block_id.as_str().to_owned();
+        let ann = |quote: &str| {
+            json!({
+                "block_id": block_id, "quote": quote, "kind": "fallacy",
+                "fallacy_name": "hasty_generalisation", "severity": "high",
+                "confidence": "high", "title": "Sweeping claim",
+                "body": "Who rides the bus, then?", "question_for_author": "",
+                "sources": []
+            })
+        };
+        let reply = json!({
+            "annotations": [ann(early), ann(late)],
+            "nothing_to_flag": false
+        })
+        .to_string();
+        r.set_llm(Arc::new(MockLlm::with_results([Ok(reply)])), model());
+        let outcome = r.run(&mut ws, run, 2_000).await.unwrap();
+        let created = outcome.created();
+        assert_eq!(created.len(), 1, "the early quote is outside the selection");
+        assert_eq!(created[0].anchor.exact, late);
     });
 }
 

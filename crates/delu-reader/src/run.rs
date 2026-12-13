@@ -24,6 +24,10 @@ pub struct PendingRun {
     pub(crate) request: CompletionRequest,
     pub(crate) snapshot: Vec<BlockText>,
     pub(crate) earlier: Vec<Earlier>,
+    /// For a scoped check ("Check selection" / "Check from here"): the byte range of each
+    /// reviewed block a margin note may quote from. Empty on a whole-note run (any quote
+    /// in a reviewed block may show). Filtered in `finish`, after post-processing.
+    pub(crate) allowed: Vec<(delu_ai::BlockId, std::ops::Range<usize>)>,
 }
 
 impl PendingRun {
@@ -67,6 +71,15 @@ impl PendingRun {
 
     pub(crate) fn earlier_blocks(&self) -> Vec<EarlierBlock> {
         self.earlier.iter().map(|e| e.block.clone()).collect()
+    }
+
+    /// Whether `v`'s quote lies in the range this run was scoped to (always true when the
+    /// run was not scoped).
+    pub(crate) fn within_scope(&self, v: &ValidatedAnnotation) -> bool {
+        self.allowed.is_empty()
+            || self.allowed.iter().any(|(id, range)| {
+                id == &v.block_id && v.range.start() < range.end && range.start < v.range.end()
+            })
     }
 }
 

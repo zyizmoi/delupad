@@ -198,8 +198,20 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
     let (a, z) = find_quote(text, quote_raw)?;
     let range = ByteRange::new(a, z)?;
     let quote = range.slice(text)?.to_owned();
+    if !ctx.plan.allowed.is_empty()
+        && !ctx.plan.allowed.iter().any(|(id, span)| {
+            id == &plan_block.block_id && range.start() < span.end && span.start < range.end()
+        })
+    {
+        return None;
+    }
 
     let mut kind = Kind::parse(str_field(item, "kind")?)?;
+    // A local tier never names a fallacy and never relabels one: checked on the kind as
+    // written, before the unknown-fallacy downgrade below can turn it into an assumption.
+    if ctx.plan.local_limit && !crate::LOCAL_TIER_KINDS.contains(&kind) {
+        return None;
+    }
     let mut fallacy_name = None;
     if kind == Kind::Fallacy {
         fallacy_name = str_field(item, "fallacy_name").and_then(FallacyName::parse);
@@ -279,6 +291,8 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
 ///     blocks: vec![BlockText::new("b1", "Everyone always agrees with me.")],
 ///     manual: false, kinds: Kind::ALL.to_vec(), max_per_run: 3, max_per_block: 1,
 ///     min_confidence_auto: Confidence::Medium, min_severity_auto: Severity::Minor, started_at_ms: 0,
+///     local_limit: false,
+///     allowed: Vec::new(),
 /// };
 /// let json = r#"{"annotations":[{"block_id":"b1","quote":"Everyone always agrees",
 ///   "kind":"fallacy","fallacy_name":"hasty_generalisation","severity":"moderate",
@@ -387,12 +401,58 @@ mod tests {
             ],
             manual: false,
             kinds: Kind::ALL.to_vec(),
+            local_limit: false,
+            allowed: Vec::new(),
             max_per_run: 3,
             max_per_block: 1,
             min_confidence_auto: Confidence::Medium,
             min_severity_auto: Severity::Minor,
             started_at_ms: 0,
         }
+    }
+
+    #[test]
+    fn a_local_limit_drops_other_kinds_without_relabelling() {
+        let mut p = plan();
+        p.local_limit = true;
+        let reply = |kind: &str, name: &str| {
+            format!(
+                r#"{{"annotations":[{{"block_id":"b1","quote":"Everyone always agrees",
+                   "kind":"{kind}","fallacy_name":"{name}","severity":"moderate",
+                   "confidence":"high","title":"A title","body":"A body.",
+                   "question_for_author":"","sources":[]}}],"nothing_to_flag":false}}"#
+            )
+        };
+        // A named fallacy is dropped outright, and an unnamed one is not demoted to an
+        // assumption for a local model.
+        for (kind, name) in [
+            ("fallacy", "hasty_generalisation"),
+            ("fallacy", ""),
+            ("counterpoint", ""),
+        ] {
+            let out = process_response(
+                &p,
+                &reply(kind, name),
+                &p.blocks,
+                &[],
+                &Feedback::default(),
+                10,
+            );
+            assert!(
+                out.is_empty(),
+                "{kind}/{name} survived a local limit: {out:?}"
+            );
+        }
+        let out = process_response(
+            &p,
+            &reply("assumption", ""),
+            &p.blocks,
+            &[],
+            &Feedback::default(),
+            10,
+        );
+        assert_eq!(out.len(), 1, "a tier-1 kind still shows");
+        assert_eq!(out[0].kind, Kind::Assumption);
     }
 
     fn ann(block: &str, quote: &str, kind: &str, sev: &str, conf: &str) -> Value {

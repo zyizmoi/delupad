@@ -24,7 +24,7 @@ fn long(text: &str) -> String {
 fn prompt_for(plan: &delu_ai::RunPlan, earlier: Vec<EarlierBlock>) -> PromptInput {
     PromptInput {
         model: ModelRef {
-            provider: ProviderKind::Ollama,
+            provider: ProviderKind::Anthropic,
             model: "mock".into(),
         },
         enabled_kinds: plan.kinds.clone(),

@@ -143,6 +143,8 @@ pub async fn run_notes<C: LlmClient + ?Sized>(
                     min_confidence_auto: delu_ai::Confidence::Low,
                     min_severity_auto: delu_ai::Severity::Minor,
                     started_at_ms: 0,
+                    local_limit: config.model.provider.is_local(),
+                    allowed: Vec::new(),
                 };
                 let valid =
                     try_process_response(&plan, &reply.text, &blocks, &[], &Feedback::default(), 0);

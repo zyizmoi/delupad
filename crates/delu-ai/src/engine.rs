@@ -54,6 +54,11 @@ pub struct ReaderSettings {
     pub enabled_kinds: Vec<Kind>,
     /// Lowest confidence shown from automatic runs.
     pub min_confidence_auto: Confidence,
+    /// Also read on an explicit save (the host calls
+    /// [`ReaderEngine::on_save_request`] after a save lands). Additive to `mode`: it fires
+    /// in every mode, under the same automatic gates and dirty threshold as a settled run.
+    /// Default off (BRIEF §5.2).
+    pub on_save: bool,
 }
 
 impl Default for ReaderSettings {
@@ -67,6 +72,7 @@ impl Default for ReaderSettings {
             on_battery_manual_only: true,
             enabled_kinds: Kind::ALL.to_vec(),
             min_confidence_auto: Confidence::Medium,
+            on_save: false,
         }
     }
 }
@@ -96,6 +102,15 @@ pub struct RunPlan {
     /// Kinds allowed in the reply: the enabled kinds narrowed by the gate (all enabled kinds on
     /// a manual run).
     pub kinds: Vec<Kind>,
+    /// The answering model is local (see [`ProviderKind::is_local`](crate::ProviderKind::is_local)):
+    /// only [`LOCAL_TIER_KINDS`](crate::LOCAL_TIER_KINDS) may be shown, whatever `kinds` asks for.
+    /// Set by the host, which knows the model; the engine itself never picks a provider.
+    pub local_limit: bool,
+    /// A scoped check's quote ranges ("Check selection" / "Check from here"): per reviewed
+    /// block, the byte range a margin note's quote must overlap to be kept. Empty on an
+    /// unscoped run. Set by the host, which knows the selection; checked in
+    /// post-processing before the caps, so an out-of-scope quote uses no slot.
+    pub allowed: Vec<(BlockId, std::ops::Range<usize>)>,
     /// Cap per run.
     pub max_per_run: usize,
     /// Cap per block.
@@ -122,6 +137,8 @@ impl RunPlan {
     /// let mut plan = RunPlan {
     ///     run_id: 1, note_id: NoteId::new("n"), blocks: vec![BlockText::new("b", "Text.")],
     ///     manual: false, kinds: vec![Kind::Fallacy], max_per_run: 3, max_per_block: 1,
+    ///     local_limit: false,
+    ///     allowed: Vec::new(),
     ///     min_confidence_auto: Confidence::Medium, min_severity_auto: Severity::Minor,
     ///     started_at_ms: 0,
     /// };
@@ -131,6 +148,7 @@ impl RunPlan {
     pub fn request_contradiction(&mut self, enabled: &[Kind], found_earlier: bool) {
         if !found_earlier
             || self.manual
+            || self.local_limit
             || !enabled.contains(&Kind::Contradiction)
             || self.kinds.contains(&Kind::Contradiction)
         {
@@ -432,8 +450,12 @@ impl ReaderEngine {
     }
 
     fn gates_open(&self, now_ms: u64, env: EnvState) -> bool {
+        self.gates_open_inner(now_ms, env, true)
+    }
+
+    fn gates_open_inner(&self, now_ms: u64, env: EnvState, manual_mode_blocks: bool) -> bool {
         let s = &self.settings;
-        if s.mode == Mode::Manual || !env.focused || env.low_power {
+        if (manual_mode_blocks && s.mode == Mode::Manual) || !env.focused || env.low_power {
             return false;
         }
         if env.on_battery && s.on_battery_manual_only {
@@ -551,6 +573,42 @@ impl ReaderEngine {
         };
         // Gate verdicts are not reader runs: they use neither the cooldown nor the hourly cap.
         let (ids, kinds) = self.apply_gate(ids);
+        if ids.is_empty() {
+            return None;
+        }
+        self.run_starts
+            .retain(|&t| now_ms.saturating_sub(t) < HOUR_MS);
+        self.run_starts.push(now_ms);
+        self.sweep_anchor = Some(now_ms);
+        Some(self.start(&ids, now_ms, false, kinds))
+    }
+
+    /// An explicit save landed (BRIEF §5.2 "On save", default off): read every dirty block
+    /// now, settled or not. Additive to the mode — it fires in `Manual` mode too, because
+    /// the user turned this trigger on itself — under the same automatic gates (focus,
+    /// battery, low power, cooldown, hourly cap) and the same dirty threshold as a settled
+    /// run. The host calls this from its save path only; an autosave is not a save here.
+    ///
+    /// ```
+    /// use delu_ai::{BlockId, EnvState, NoteId, ReaderEngine, ReaderSettings};
+    /// let env = EnvState { focused: true, on_battery: false, low_power: false };
+    /// let mut settings = ReaderSettings::default();
+    /// let mut e = ReaderEngine::new(NoteId::new("n"), settings.clone());
+    /// let b = BlockId::new("b");
+    /// e.on_block_edited(&b, &"word ".repeat(30), 1_000);
+    /// assert!(e.on_save_request(2_000, env).is_none(), "off by default");
+    /// settings.on_save = true;
+    /// e.set_settings(settings);
+    /// assert!(e.on_save_request(2_000, env).is_some(), "the save reads the dirty block");
+    /// ```
+    pub fn on_save_request(&mut self, now_ms: u64, env: EnvState) -> Option<RunPlan> {
+        if !self.settings.on_save
+            || self.in_flight.is_some()
+            || !self.gates_open_inner(now_ms, env, false)
+        {
+            return None;
+        }
+        let (ids, kinds) = self.apply_gate(self.collect(|id, st| self.is_dirty(id, st)));
         if ids.is_empty() {
             return None;
         }
@@ -737,6 +795,8 @@ impl ReaderEngine {
             blocks,
             manual,
             kinds,
+            local_limit: false,
+            allowed: Vec::new(),
             max_per_run: self.settings.max_per_run,
             max_per_block: self.settings.max_per_block,
             min_confidence_auto: self.settings.min_confidence_auto,
@@ -1033,6 +1093,55 @@ mod tests {
         e.on_block_edited(&b("a"), &words(30, "w"), 0);
         e.on_cursor_left_block(&b("a"), 0);
         assert!(e.tick(1_000_000, ENV).is_none());
+    }
+
+    #[test]
+    fn on_save_reads_dirty_blocks_under_the_automatic_gates() {
+        // Off by default, and in manual mode tick never fires but on-save does.
+        let mut e = engine();
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        assert!(e.on_save_request(1_000, ENV).is_none(), "off by default");
+        let mut s = e.settings().clone();
+        s.on_save = true;
+        s.mode = Mode::Manual;
+        e.set_settings(s);
+        assert!(
+            e.on_save_request(1_000, ENV).is_some(),
+            "additive: manual mode does not block an explicit save"
+        );
+        // Battery blocks it like a settled run.
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.on_save = true;
+        e.set_settings(s);
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        let batt = EnvState {
+            focused: true,
+            on_battery: true,
+            low_power: false,
+        };
+        assert!(e.on_save_request(1_000, batt).is_none(), "on battery");
+        // The dirty threshold applies: a short block is not read on save either.
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.on_save = true;
+        e.set_settings(s);
+        e.on_block_edited(&b("a"), &words(10, "w"), 0);
+        assert!(e.on_save_request(1_000, ENV).is_none(), "under 25 words");
+        // And the 90 s spacing: a save right after a run waits.
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.on_save = true;
+        e.set_settings(s);
+        e.on_block_edited(&b("a"), &words(30, "w"), 0);
+        e.on_block_edited(&b("b"), &words(30, "v"), 0);
+        let p = e.on_save_request(1_000, ENV).unwrap();
+        e.run_completed(p.run_id);
+        e.on_block_edited(&b("c"), &words(30, "u"), 1_500);
+        assert!(
+            e.on_save_request(2_000, ENV).is_none(),
+            "inside the cooldown"
+        );
     }
 
     #[test]

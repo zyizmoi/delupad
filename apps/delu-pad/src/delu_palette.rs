@@ -19,6 +19,10 @@ use crate::theme;
 pub(crate) enum Act {
     /// Delu reads the note now.
     CheckMe,
+    /// Delu reads only the selected text.
+    CheckSelection,
+    /// Delu reads from the caret to the end of the note.
+    CheckFromHere,
     /// Delu reads only when the writer asks (the schedule's palette commands; Settings › Delu
     /// is the schedule's one home, and these set the same choice from the keyboard).
     CadenceParagraph,
@@ -110,6 +114,8 @@ impl Cmd {
     pub(crate) fn ctx(&self) -> CmdCtx {
         match self.act {
             Act::CheckMe
+            | Act::CheckSelection
+            | Act::CheckFromHere
             | Act::TurnTodo
             | Act::Link
             | Act::Connections
@@ -134,7 +140,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 40] = [
+pub(crate) const COMMANDS: [Cmd; 41] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -173,7 +179,15 @@ pub(crate) const COMMANDS: [Cmd; 40] = [
         sub: None,
         icon: "delu-mark",
         keys: &[],
-        act: Act::CheckMe,
+        act: Act::CheckFromHere,
+        action: None,
+    },
+    Cmd {
+        title: "Check selection",
+        sub: None,
+        icon: "delu-mark",
+        keys: &[],
+        act: Act::CheckSelection,
         action: None,
     },
     Cmd {
@@ -1144,6 +1158,8 @@ impl Workspace {
                     Act::CheckMe => {
                         window.dispatch_action(Box::new(crate::delu_reader::CheckMe), cx)
                     }
+                    Act::CheckSelection => self.reader_check_selection(cx),
+                    Act::CheckFromHere => self.reader_check_from_here(cx),
                     Act::CadenceParagraph => self.pick_cadence(Cadence::Paragraph, cx),
                     Act::CadenceFive => self.pick_cadence(Cadence::FiveMinutes, cx),
                     Act::CadenceOnAsk => self.pick_cadence(Cadence::OnAsk, cx),
@@ -2007,7 +2023,7 @@ mod tests {
     }
 
     #[test]
-    fn che_finds_the_three_commands_of_the_mockup() {
+    fn che_finds_the_check_commands_and_turn_todo() {
         let found: Vec<&str> = matching_commands("che")
             .into_iter()
             .map(|i| COMMANDS[i].title)
@@ -2017,6 +2033,7 @@ mod tests {
             [
                 "Check me",
                 "Check from cursor to end",
+                "Check selection",
                 "Turn block into to-do"
             ]
         );

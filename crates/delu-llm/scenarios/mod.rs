@@ -533,6 +533,12 @@ pub fn scenarios() -> Vec<Scenario> {
                 o.seen
                     .as_ref()
                     .is_some_and(|s| s.header("authorization").is_none())
+            })
+            .check("POST .../api/chat (native wire)", |o| {
+                path_ends(o, "/api/chat")
+            })
+            .check("options.num_ctx and keep_alive on the wire", |o| {
+                body(o)["options"]["num_ctx"] == 8192 && body(o)["keep_alive"] == "5m"
             }),
     );
 

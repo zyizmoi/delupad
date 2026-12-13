@@ -37,4 +37,4 @@ mod session;
 pub use blocks::BlockRef;
 pub use error::{ReaderError, friendly_llm};
 pub use run::{PendingRun, RunOutcome};
-pub use session::{PendingReply, ReaderSession, ReplyOutcome, SharedLlm};
+pub use session::{PendingReply, ReaderSession, ReplyOutcome, ScopeWindow, SharedLlm};

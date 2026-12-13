@@ -113,6 +113,98 @@ fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
     });
 }
 
+/// B1: Check me reads the whole note even with a selection open, and its label never
+/// changes (the scoped reads are the palette's explicit commands). The essay gives
+/// the mock cards on more than one paragraph; a selection-scoped read stops at one.
+#[gpui::test]
+fn check_me_reads_the_whole_note_even_with_a_selection(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    select_words(&ws, cx, "folklore, copied from one city");
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        if ws.read_with(cx, |w, _| w.reader.cards.len() >= 2) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
+    assert!(
+        cards >= 2,
+        "the whole note was read, not only the selection: {cards} cards"
+    );
+}
+
+/// H1: "Also check when I save" fires on an explicit save (⌘S) only — never on the
+/// shared `flush` that sync rounds, note switches and quit use. F10 hung the trigger
+/// on `flush`, so leaving a note started a read nobody asked for.
+#[gpui::test]
+fn check_on_save_fires_only_on_an_explicit_save(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    // a paragraph the engine will read (25+ words), so an edit makes it dirty
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.on_save_check = true, cx);
+        // the test platform reports its window inactive; the focus gate needs it true
+        w.reader.window_active = true;
+    });
+    // make the one paragraph dirty, as typing would
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text(" Every city, always.");
+        });
+        w.schedule_save(window, cx);
+        assert!(w.flush(cx), "the flush saves");
+        assert!(
+            !w.reader.reading(),
+            "a flush that is not an explicit save starts no check"
+        );
+    });
+    // the explicit save: cmd-s with the caret in the note (no clock advance and no
+    // park first: a settled tick in between would read the block itself and start
+    // the cooldown, which is exactly the automatic path this test keeps out)
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                window.focus(&ed.read(cx).focus.clone(), cx);
+            }
+        })
+    });
+    cx.simulate_keystrokes("cmd-s");
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.reading()),
+        "an explicit save starts the on-save check"
+    );
+    cx.run_until_parked();
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.troubled()),
+        "the on-save check ran clean"
+    );
+}
+
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
 #[gpui::test]
 fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {
