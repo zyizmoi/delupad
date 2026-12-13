@@ -276,6 +276,9 @@ impl Workspace {
 
     /// The folder that is synced, when sync is on and set up.
     fn sync_root(&self) -> Option<PathBuf> {
+        if super::gate::sync_off() {
+            return None;
+        }
         let p = prefs::get();
         (p.enabled && !p.root.is_empty())
             .then(|| PathBuf::from(p.root))

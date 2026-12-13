@@ -704,6 +704,7 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
             (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
                 && (c.act != Act::OnTop || crate::on_top::SUPPORTED)
                 && (c.act != Act::Print || crate::printing::SUPPORTED)
+                && (c.act != Act::ReviewMerge || !crate::delu_sync::gate::sync_off())
                 && (c.act != Act::Window || crate::quick_note::NEW_WINDOWS)
                 && (q.is_empty()
                     || c.title.to_lowercase().contains(&q)

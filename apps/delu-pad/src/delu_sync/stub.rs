@@ -524,7 +524,7 @@ impl Workspace {
         let row = crate::settings::row_named(
             "Sync with a remote",
             Some(
-                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab. A library in the browser is synced by Delu Sync below."
+                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab."
                     .into(),
             ),
             div()
