@@ -4395,6 +4395,108 @@ impl Workspace {
                         "document theme {sel_name} · text size {size_label}"
                     )),
             );
+        // Row previews (connections-settings spec §7): a static miniature
+        // that follows its switch, so an effect you cannot see on this
+        // page is visible here. Drawn once per draw, no frames at rest.
+        let dim_color = if crate::settings::paragraph_focus() {
+            crate::delu_theme::color(crate::delu_theme::Token::Ink3)
+        } else {
+            crate::delu_theme::color(crate::delu_theme::Token::Ink2)
+        };
+        let dim_preview = div()
+            .debug_selector(|| "pref-fog-preview".into())
+            .flex_none()
+            .w(px(150.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+            .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+            .px(px(10.))
+            .py(px(7.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(11.))
+                    .text_color(dim_color)
+                    .child(tr("其他段落变淡…", "Others fade…")),
+            )
+            .child(
+                div()
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(11.))
+                    .font_weight(FontWeight(700.0))
+                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink))
+                    .child(tr("这一段不变。", "This one stays.")),
+            )
+            .child(
+                div()
+                    .font_family(crate::theme::PROSE_FONT)
+                    .text_size(px(11.))
+                    .text_color(dim_color)
+                    .child(tr("……你写字时。", "…while you write here.")),
+            );
+        let outline_preview = div()
+            .debug_selector(|| "pref-outline-preview".into())
+            .flex_none()
+            .w(px(168.))
+            .h(px(64.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+            .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+            .overflow_hidden()
+            .flex()
+            .when(!pr.hide_outline, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w(px(52.))
+                        .border_r_1()
+                        .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule))
+                        .px(px(8.))
+                        .py(px(7.))
+                        .text_size(px(10.5))
+                        .line_height(px(15.))
+                        .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink2))
+                        .child(
+                            div()
+                                .font_weight(FontWeight(700.0))
+                                .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink))
+                                .child(tr("计划", "Plan")),
+                        )
+                        .child(div().child(tr("费用", "Costs"))),
+                )
+            })
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(7.))
+                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink))
+                    .child(
+                        div()
+                            .font_family(crate::theme::UI_FONT)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight(750.0))
+                            .child(tr("计划", "Plan")),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::PROSE_FONT)
+                            .text_size(px(11.))
+                            .child(tr("正文……", "Body text…")),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::UI_FONT)
+                            .text_size(px(11.))
+                            .font_weight(FontWeight(700.0))
+                            .pt(px(3.))
+                            .child(tr("费用", "Costs")),
+                    ),
+            );
         let rows = div()
             .w_full()
             .flex()
@@ -4475,10 +4577,11 @@ impl Workspace {
                 self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
                     tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
                 row(tr("其他段落变淡", "Dim other paragraphs"), None,
+                    div().flex().items_center().gap(px(12.)).child(dim_preview).child(
                     switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
                         let on = !crate::settings::paragraph_focus();
                         w.set_paragraph_focus(on, false, cx);
-                    }))).into_any_element(),
+                    })))) .into_any_element(),
                 row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
                 row_wrapped(tr("正文字号", "Text size"), None, {
                     let body = themes::active().num("page.size");
@@ -4502,8 +4605,9 @@ impl Workspace {
                             .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{pt} pt")))
                             .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
                 }).into_any_element(),
-                row(tr("文档大纲", "Outline"), None,
-                    switch("pref-outline", !pr.hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+                row(tr("文档大纲", "Outline"), Some(tr("标题会列在页面旁边。没有标题的笔记没有可列的东西。", "Headings listed beside the page. A note without headings has nothing to list.").into()),
+                    div().flex().items_center().gap(px(12.)).child(outline_preview).child(
+                    switch("pref-outline", !pr.hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx))))).into_any_element(),
             ].into_iter().chain(THEME_CSS.then(|| {
                 row(tr("主题 CSS", "Theme CSS"), Some(where_),
                     div().flex().items_center().gap(px(8.))
