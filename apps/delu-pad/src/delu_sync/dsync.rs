@@ -656,18 +656,26 @@ impl AppHistory {
 
     /// Snapshot `path`'s current bytes into History as a protected
     /// pre-sync version (the sync round must not apply its change when
-    /// this fails). Notes with a store id go under that id, so the
-    /// per-note History shows them; every other file — a note the store
-    /// has not indexed yet, a `.delu/` sidecar, an attachment — goes
-    /// under an id derived from its path, in the same History store.
+    /// this fails), returning the note's store id when the path has
+    /// one (so a deletion can follow the note into the Trash, H1).
+    /// Notes with a store id go under that id, so the per-note History
+    /// shows them; every other file — a note the store has not
+    /// indexed yet, a `.delu/` sidecar, an attachment — goes under an
+    /// id derived from its path, in the same History store, with the
+    /// path recorded beside the snapshots so the folder stays
+    /// reachable (`versions::path_snapshots` / `restore_origin_snapshot`).
     /// Content-equal bytes dedupe inside `snapshot_presync`. Empty
     /// bytes never block (nothing to lose), and a folder that is not a
     /// Delu library proceeds without a snapshot, surfaced in the log
     /// (see the rule on [`AppHistory`]).
     #[allow(clippy::print_stderr)]
-    pub(crate) fn snapshot_presync_path(&self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
+    pub(crate) fn snapshot_presync_path(
+        &self,
+        path: &str,
+        old_bytes: &[u8],
+    ) -> Result<Option<String>, String> {
         if old_bytes.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let store = match &self.store {
             HistoryStore::Ready(store) => store,
@@ -676,7 +684,7 @@ impl AppHistory {
                     "[delu-sync] no Delu library at this folder: applying the change to {path} \
                      without a History snapshot (History is unavailable by design here)"
                 );
-                return Ok(());
+                return Ok(None);
             }
             HistoryStore::Broken(detail) => {
                 let msg = format!(
@@ -691,25 +699,75 @@ impl AppHistory {
             .lock()
             .map_err(|_| format!("the library store is locked for {path}"))?;
         let limit = store.settings().history_limit();
-        let (id, ext) = if path.ends_with(".md") {
-            match store.ids_at(path).into_iter().next() {
-                Some(id) => (id, "md".to_owned()),
-                None => (derived_id(path), "md".to_owned()),
-            }
-        } else {
-            (derived_id(path), ext_of(path))
-        };
+        let note_id = store.ids_at(path).into_iter().next();
+        let derived = note_id.is_none();
+        let id = note_id.clone().unwrap_or_else(|| derived_id(path));
+        let ext = ext_of(path);
         let now = delu_doc::time::now_ms();
-        delu_doc::versions::snapshot_presync(&self.internal, &id, &ext, old_bytes, now, limit)
-            .map(|_| ())
-            .map_err(|e| {
-                let msg = format!(
-                    "couldn't save a backup copy of {path} to History ({e}); \
-                     free disk space or fix the History folder, then sync again"
-                );
-                eprintln!("[delu-sync] pre-sync snapshot refused for {path}: {msg}");
-                msg
-            })
+        let snapped =
+            delu_doc::versions::snapshot_presync(&self.internal, &id, &ext, old_bytes, now, limit)
+                .and_then(|_| {
+                    if derived {
+                        delu_doc::versions::set_origin_path(&self.internal, &id, path)
+                    } else {
+                        Ok(())
+                    }
+                });
+        snapped.map_err(|e| {
+            let msg = format!(
+                "couldn't save a backup copy of {path} to History ({e}); \
+                 free disk space or fix the History folder, then sync again"
+            );
+            eprintln!("[delu-sync] pre-sync snapshot refused for {path}: {msg}");
+            msg
+        })?;
+        Ok(note_id)
+    }
+
+    /// Move the note `id` into the Trash from its pre-sync snapshot
+    /// (H1; see `Store::trash_sync_deleted`). Used when a sync delete
+    /// has landed (git pull) as well as from `before_remove` below.
+    pub(crate) fn trash_sync_deleted(&self, id: &str) -> Result<bool, String> {
+        match &self.store {
+            HistoryStore::Ready(store) => store
+                .lock()
+                .map_err(|_| format!("the library store is locked for {id}"))?
+                .trash_sync_deleted(id)
+                .map_err(|e| {
+                    format!("couldn't move {id} to the Trash ({e}); fix the library folder, then sync again")
+                }),
+            HistoryStore::NoLibrary => Ok(false),
+            HistoryStore::Broken(detail) => Err(format!(
+                "couldn't open the library store for {id} ({detail}); \
+                 fix the library folder, then sync again"
+            )),
+        }
+    }
+
+    /// [`Self::trash_sync_deleted`] by path: the note at `path`, when
+    /// the store knows one.
+    pub(crate) fn trash_sync_deleted_path(&self, path: &str) -> Result<bool, String> {
+        match &self.store {
+            HistoryStore::Ready(store) => {
+                let mut store = store
+                    .lock()
+                    .map_err(|_| format!("the library store is locked for {path}"))?;
+                match store.ids_at(path).into_iter().next() {
+                    Some(id) => store.trash_sync_deleted(&id).map_err(|e| {
+                        format!(
+                            "couldn't move {path} to the Trash ({e}); \
+                             fix the library folder, then sync again"
+                        )
+                    }),
+                    None => Ok(false),
+                }
+            }
+            HistoryStore::NoLibrary => Ok(false),
+            HistoryStore::Broken(detail) => Err(format!(
+                "couldn't open the library store for {path} ({detail}); \
+                 fix the library folder, then sync again"
+            )),
+        }
     }
 
     /// Bring the library's History back under its budget once, after a
@@ -728,11 +786,18 @@ impl HistoryHook for AppHistory {
             self.clash_local_done = None;
             return Ok(());
         }
-        self.snapshot_presync_path(path, old_bytes)
+        self.snapshot_presync_path(path, old_bytes).map(|_| ())
     }
 
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
-        self.snapshot_presync_path(path, old_bytes)
+        // Snapshot first, then follow a deleted note into the Trash
+        // (H1): the engine deletes the file next, and without the
+        // Trash entry its History would be unreachable.
+        let note_id = self.snapshot_presync_path(path, old_bytes)?;
+        if let Some(id) = &note_id {
+            self.trash_sync_deleted(id).map(|_| ())?;
+        }
+        Ok(())
     }
 
     fn on_clash(
@@ -1529,6 +1594,18 @@ mod tests {
             .snapshot_presync_path(sidecar, bytes)
             .expect("pin again");
         assert_eq!(delu_doc::versions::list(&internal, &id, false).len(), 1);
+        // H1: the folder records the path it belongs to, and the
+        // snapshot restores byte-exact to that path.
+        assert_eq!(
+            delu_doc::versions::origin_path(&internal, &id, false).as_deref(),
+            Some(sidecar)
+        );
+        let listed = delu_doc::versions::path_snapshots(&internal);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, sidecar);
+        let dest = delu_doc::versions::restore_origin_snapshot(&internal, &id, false, None, &dir)
+            .expect("restore the sidecar snapshot");
+        assert_eq!(std::fs::read(&dest).expect("restored sidecar"), bytes);
         std::fs::remove_dir_all(&dir).expect("cleanup");
         // B1 rule: a folder that is not a Delu library at all has no
         // History by design — the snapshot proceeds without one
@@ -1556,6 +1633,62 @@ mod tests {
         assert!(refusal.contains(sidecar), "{refusal}");
         assert!(refusal.contains("then sync again"), "{refusal}");
         std::fs::remove_dir_all(&broken).expect("cleanup");
+    }
+
+    #[test]
+    fn sync_deleted_note_lands_in_the_trash_with_its_history() {
+        // H1: a note a sync round deletes follows its pre-sync
+        // snapshot into the Trash, so restoring from the Trash brings
+        // the note (and its History) back instead of the copy sitting
+        // unreachable in `history/<id>/`.
+        let dir = std::env::temp_dir().join(format!("delu-sync-trash-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("Plan.md"), "# Plan\n\nMine.\n").expect("note");
+        let plan_id = {
+            let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
+            let _ = store.list();
+            store
+                .ids_at("Plan.md")
+                .into_iter()
+                .next()
+                .expect("indexed note id")
+        };
+        let mut history = AppHistory::open(&dir);
+        history
+            .before_remove("Plan.md", b"# Plan\n\nMine.\n")
+            .expect("snapshot and trash the sync-deleted note");
+        // The engine deletes the file next; the rescan must not lose it.
+        std::fs::remove_file(dir.join("Plan.md")).expect("engine delete");
+        let internal = dir.join(delu_doc::store::INTERNAL);
+        let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
+        let trash = store.list_trash();
+        assert!(
+            trash.iter().any(|t| t.id == plan_id),
+            "the sync-deleted note is in the Trash: {trash:?}"
+        );
+        assert!(
+            delu_doc::versions::list(&internal, &plan_id, false).is_empty(),
+            "its History followed it into history-trash"
+        );
+        assert_eq!(
+            delu_doc::versions::list(&internal, &plan_id, true).len(),
+            1,
+            "the pre-sync snapshot is kept with the trashed note"
+        );
+        assert!(
+            !store.list().iter().any(|e| e.id == plan_id),
+            "not resurrected as a live note by the rescan"
+        );
+        store.restore(&plan_id).expect("restore from the Trash");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Plan.md")).expect("restored note file"),
+            "# Plan\n\nMine.\n"
+        );
+        assert_eq!(
+            delu_doc::versions::list(&internal, &plan_id, false).len(),
+            1
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]

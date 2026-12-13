@@ -6911,6 +6911,75 @@ impl Store {
         }
     }
 
+    /// Put a note into the 回收站 from its pre-sync History snapshot
+    /// (H1): a sync round deleted the note's file, so the store would
+    /// otherwise drop it from the index on the next scan and leave its
+    /// History unreachable — not listed, not in the Trash. The newest
+    /// pre-sync-pinned snapshot becomes the trashed file and the whole
+    /// History follows it into `history-trash`, so restoring from the
+    /// Trash brings the note and its History back together. Callers
+    /// run this right after taking the pre-sync snapshot (the sync
+    /// hook, or just after a pull that deleted the file). Returns
+    /// whether the note went to the Trash; a note with no pre-sync
+    /// copy, a folder, a 本机文件, or one already trashed stays put.
+    pub fn trash_sync_deleted(&mut self, id: &str) -> Result<bool> {
+        if !safe_entry_id(id) || self.trash.contains_key(id) {
+            return Ok(false);
+        }
+        let Some(meta) = self.index.get(id).cloned() else {
+            return Ok(false);
+        };
+        if meta.folder.is_some() || meta.local() {
+            return Ok(false);
+        }
+        let base = self.history_base();
+        let dir = base.join("history").join(id);
+        let rescued = crate::versions::list(&base, id, false)
+            .iter()
+            .find(|v| {
+                crate::vfs::read(dir.join(format!("{}.pin", v.name)))
+                    .is_ok_and(|b| b.trim_ascii() == b"presync")
+            })
+            .and_then(|v| crate::versions::read_bytes(&base, id, &v.name, false).ok());
+        let Some(bytes) = rescued else {
+            return Ok(false);
+        };
+        let target = self.trash_path(id);
+        if target.fs_try_exists()? {
+            return Ok(false);
+        }
+        // Persist the Trash record before the file lands, as
+        // `trash_many` does: an interrupted move leaves a record, never
+        // an unindexed trashed file.
+        let mut trash = self.trash.clone();
+        trash.insert(
+            id.to_string(),
+            Trashed {
+                meta,
+                deleted: now(),
+                root: None,
+            },
+        );
+        crate::vfs::create_dir_all(self.trash_dir())?;
+        self.write_trash(&trash)?;
+        self.trash = trash;
+        if let Err(e) = write_atomic(&target, &bytes) {
+            self.trash.remove(id);
+            let _ = self.save_trash();
+            return Err(e.into());
+        }
+        crate::versions::move_to_trash(&base, id);
+        self.index.remove(id);
+        self.loaded.borrow_mut().remove(id);
+        self.parsed.remove(id);
+        if let Err(e) = self.save_index() {
+            self.warnings.push(format!(
+                "Note moved to Trash, but the note index could not be cleaned up: {e}"
+            ));
+        }
+        Ok(true)
+    }
+
     pub fn trash_dir(&self) -> PathBuf {
         let d = self.internal().join("trash");
         let _ = crate::vfs::create_dir_all(&d);
