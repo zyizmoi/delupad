@@ -630,10 +630,14 @@ impl AppHistory {
         }
     }
 
-    fn snapshot(&self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
-        if !path.ends_with(".md") {
-            return Ok(());
-        }
+    /// Snapshot `path`'s current bytes into History as a protected
+    /// pre-sync version (the sync round must not apply its change when
+    /// this fails). Notes with a store id go under that id, so the
+    /// per-note History shows them; every other file — a note the store
+    /// has not indexed yet, a `.delu/` sidecar, an attachment — goes
+    /// under an id derived from its path, in the same History store.
+    /// Content-equal bytes dedupe inside `snapshot_presync`.
+    pub(crate) fn snapshot_presync_path(&self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         let Some(store) = &self.store else {
             return Err(format!("no library store for {path}"));
         };

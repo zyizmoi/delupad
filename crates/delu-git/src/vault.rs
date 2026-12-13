@@ -642,4 +642,73 @@ mod tests {
         assert_eq!(report.conflicts, vec![first]);
         assert_eq!(report.merged, ["Plan.md"]);
     }
+
+    #[test]
+    fn presync_hook_runs_before_the_checkout_with_the_current_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = dir.path().join("Plan.md");
+        let gone = dir.path().join("Gone.md");
+        std::fs::write(&plan, "ours\n").unwrap();
+        std::fs::write(&gone, "to be deleted\n").unwrap();
+        let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+        v.commit_pending(1_796_000_000).unwrap();
+        let head = head_commit(&v.repo).unwrap().unwrap();
+        // Their version: Plan changed, Gone deleted.
+        let blob = v.repo.blob(b"theirs\n").unwrap();
+        let mut tb = v.repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+        tb.insert("Plan.md", blob, 0o100_644).unwrap();
+        tb.remove("Gone.md").unwrap();
+        let tree = v.repo.find_tree(tb.write().unwrap()).unwrap();
+        let sig = v.signature(1_796_000_010).unwrap();
+        let theirs = v
+            .repo
+            .commit(None, &sig, &sig, "theirs", &tree, &[&head])
+            .unwrap();
+        let seen = std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new());
+        let hook = |path: &str, bytes: &[u8]| -> Result<(), String> {
+            seen.lock().unwrap().push((path.to_owned(), bytes.to_vec()));
+            Ok(())
+        };
+        v.checkout_and_move(&tree, theirs, "fast-forward", Some(&hook))
+            .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                ("Gone.md".to_owned(), b"to be deleted\n".to_vec()),
+                ("Plan.md".to_owned(), b"ours\n".to_vec()),
+            ],
+            "the deleted and the overwritten file are both snapshotted first"
+        );
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), "theirs\n");
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_failed_presync_snapshot_blocks_the_apply_and_the_branch_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = dir.path().join("Plan.md");
+        std::fs::write(&plan, "ours\n").unwrap();
+        let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+        v.commit_pending(1_796_000_000).unwrap();
+        let head = head_commit(&v.repo).unwrap().unwrap();
+        let blob = v.repo.blob(b"theirs\n").unwrap();
+        let mut tb = v.repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+        tb.insert("Plan.md", blob, 0o100_644).unwrap();
+        let tree = v.repo.find_tree(tb.write().unwrap()).unwrap();
+        let sig = v.signature(1_796_000_010).unwrap();
+        let theirs = v
+            .repo
+            .commit(None, &sig, &sig, "theirs", &tree, &[&head])
+            .unwrap();
+        let hook = |_: &str, _: &[u8]| -> Result<(), String> { Err("no room".to_owned()) };
+        let err = v
+            .checkout_and_move(&tree, theirs, "fast-forward", Some(&hook))
+            .unwrap_err();
+        assert!(
+            matches!(&err, Error::History(p) if p == "Plan.md"),
+            "{err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), "ours\n");
+        assert_eq!(head_commit(&v.repo).unwrap().unwrap().id(), head.id());
+    }
 }
