@@ -304,3 +304,53 @@ fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     budget(cx, &ws, "section 8 removed panel at phone width");
 }
+
+/// The format-version raise prompt (mockup-epoch-raise): behind the real
+/// gate (a stable build writing a higher epoch than the vault, in a synced
+/// vault), exercised with the test-only epoch-2 Support override — no
+/// release ships epoch 2 yet, so the shipped table never prompts.
+#[gpui::test]
+fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    std::fs::create_dir_all(root.join(".delu")).unwrap();
+    std::fs::write(root.join(".delu/format.json"), "{\"epoch\":1}\n").unwrap();
+    delu_prefs(true, &root);
+    draw(cx, &ws, (1100., 820.));
+    assert!(
+        cx.debug_bounds("epoch-raise-dialog").is_none(),
+        "no prompt while this build writes the vault's epoch"
+    );
+    let support2 = delu_annot::Support::new(
+        delu_annot::Epoch::new(2).unwrap(),
+        delu_annot::Epoch::new(2).unwrap(),
+        delu_annot::Epoch::FIRST,
+    )
+    .unwrap();
+    crate::delu_reader::vault::set_support_for_test(Some(support2));
+    ws.update(cx, |w: &mut Workspace, cx| {
+        w.epoch_prompt = None;
+        cx.notify();
+    });
+    draw(cx, &ws, (1100., 820.));
+    assert!(
+        cx.debug_bounds("epoch-raise-dialog").is_some(),
+        "the prompt stands behind the gate"
+    );
+    // "Not now" puts it off for this launch.
+    let b = cx
+        .debug_bounds("epoch-raise-not-now")
+        .expect("the Not now button is drawn");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1100., 820.));
+    assert!(
+        cx.debug_bounds("epoch-raise-dialog").is_none(),
+        "dismissed for this launch"
+    );
+    crate::delu_reader::vault::set_support_for_test(None);
+}

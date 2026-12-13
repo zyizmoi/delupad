@@ -410,10 +410,13 @@ impl Workspace {
     pub(crate) fn sync_top_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = prefs::get();
         let n = self.sync_items().len();
-        let line = self
-            .sync
-            .status
-            .line(now_secs(), p.last_sync_secs, n, self.refused.len());
+        let line = self.sync.status.line(
+            now_secs(),
+            p.last_sync_secs,
+            n,
+            self.refused.len(),
+            !self.delu_external_signals().is_empty(),
+        );
         if line.is_empty() {
             return None;
         }

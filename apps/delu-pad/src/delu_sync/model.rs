@@ -43,6 +43,7 @@ impl Status {
         last_sync: u64,
         needs_look: usize,
         not_utf8: usize,
+        shared_elsewhere: bool,
     ) -> String {
         let base = match self {
             Self::Off => return String::new(),
@@ -62,11 +63,13 @@ impl Status {
         });
         // Files the library could not read: a fact about the library, not the sync's failure.
         let refused = (not_utf8 > 0).then(|| format!(" \u{b7} {not_utf8} not UTF-8"));
+        let shared = shared_elsewhere.then_some(" \u{b7} folder also synced elsewhere");
         format!(
-            "{base}{}{}{}",
+            "{base}{}{}{}{}",
             last.unwrap_or_default(),
             look.unwrap_or_default(),
-            refused.unwrap_or_default()
+            refused.unwrap_or_default(),
+            shared.unwrap_or_default()
         )
     }
 }
@@ -192,23 +195,26 @@ mod tests {
 
     #[test]
     fn the_status_line_reads_plainly() {
-        assert_eq!(Status::Off.line(100, 0, 0, 0), "");
-        assert_eq!(Status::Syncing.line(100, 0, 0, 0), "syncing\u{2026}");
-        assert_eq!(Status::Synced(40).line(220, 40, 0, 0), "synced 3 min ago");
+        assert_eq!(Status::Off.line(100, 0, 0, 0, false), "");
+        assert_eq!(Status::Syncing.line(100, 0, 0, 0, false), "syncing\u{2026}");
         assert_eq!(
-            Status::Waiting.line(1000, 700, 0, 0),
+            Status::Synced(40).line(220, 40, 0, 0, false),
+            "synced 3 min ago"
+        );
+        assert_eq!(
+            Status::Waiting.line(1000, 700, 0, 0, false),
             "changes waiting \u{b7} last synced 5 min ago"
         );
         assert_eq!(
-            Status::Synced(100).line(100, 100, 2, 0),
+            Status::Synced(100).line(100, 100, 2, 0, false),
             "synced just now \u{b7} 2 notes to look at"
         );
         assert_eq!(
-            Status::Failed("Could not reach the sync server.".into()).line(1, 1, 3, 2),
+            Status::Failed("Could not reach the sync server.".into()).line(1, 1, 3, 2, false),
             "Could not reach the sync server."
         );
         assert_eq!(
-            Status::NeedsRemote.line(1, 0, 1, 0),
+            Status::NeedsRemote.line(1, 0, 1, 0, false),
             "needs an address \u{b7} 1 note to look at"
         );
     }
@@ -219,21 +225,30 @@ mod tests {
     #[test]
     fn the_status_line_counts_refused_files() {
         assert_eq!(
-            Status::Synced(40).line(220, 40, 0, 2),
+            Status::Synced(40).line(220, 40, 0, 2, false),
             "synced 3 min ago \u{b7} 2 not UTF-8"
         );
         assert_eq!(
-            Status::Synced(40).line(220, 40, 1, 2),
+            Status::Synced(40).line(220, 40, 1, 2, false),
             "synced 3 min ago \u{b7} 1 note to look at \u{b7} 2 not UTF-8"
         );
         assert_eq!(
-            Status::Synced(40).line(220, 40, 0, 1),
+            Status::Synced(40).line(220, 40, 0, 1, false),
             "synced 3 min ago \u{b7} 1 not UTF-8"
         );
         assert_eq!(
-            Status::Failed("Offline.".into()).line(1, 1, 1, 2),
+            Status::Failed("Offline.".into()).line(1, 1, 1, 2, false),
             "Offline."
         );
+    }
+
+    #[test]
+    fn the_status_line_names_a_shared_folder() {
+        assert_eq!(
+            Status::Synced(40).line(220, 40, 0, 0, true),
+            "synced 3 min ago \u{b7} folder also synced elsewhere"
+        );
+        assert_eq!(Status::Off.line(100, 0, 0, 0, true), "");
     }
 
     #[test]

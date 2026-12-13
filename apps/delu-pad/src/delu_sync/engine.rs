@@ -45,7 +45,7 @@ pub(crate) fn sync_once(
         .flatten();
     let on_clash = move |path: &str, our: &str, local: &[u8], their: &str, remote: &[u8]| {
         if let Some(store) = &store {
-            snapshot_clash_pair(store, &internal, path, our, local, their, remote);
+            super::dsync::snapshot_clash_pair(store, &internal, path, our, local, their, remote);
         }
     };
     vault.sync(
@@ -56,85 +56,6 @@ pub(crate) fn sync_once(
             on_clash: Some(&on_clash),
         },
     )
-}
-
-/// Snapshots both sides of one clash into the note's version history before
-/// the write, at the library's own history limit, and records the pair in a
-/// sidecar (`clash-pairs.jsonl` beside the snapshots) so History can offer
-/// exactly this pair later. Clash snapshots are plain versions: no named-
-/// version labels, so they neither trim the user's named versions nor enjoy
-/// the named-version budget exemption (review M1/M5).
-/// Best-effort: failures are logged and never fail the sync — the clash pair
-/// itself is already in the note.
-#[allow(clippy::print_stderr)]
-fn snapshot_clash_pair(
-    store: &delu_doc::store::Store,
-    internal: &std::path::Path,
-    path: &str,
-    our: &str,
-    local: &[u8],
-    their: &str,
-    remote: &[u8],
-) {
-    let Some(id) = store.ids_at(path).into_iter().next() else {
-        eprintln!("[delu-sync] clash snapshot skipped (no note id yet): {path}");
-        return;
-    };
-    let limit = store.settings().history_limit();
-    let now = delu_doc::time::now_ms();
-    let mut written: Vec<(String, String)> = Vec::new();
-    for (bytes, device) in [(local, our), (remote, their)] {
-        let before: std::collections::HashSet<String> =
-            delu_doc::versions::list(internal, &id, false)
-                .iter()
-                .map(|v| v.name.clone())
-                .collect();
-        match delu_doc::versions::snapshot_bytes(internal, &id, "md", bytes, now, limit, true) {
-            Ok(_) => {}
-            Err(e) => {
-                eprintln!("[delu-sync] clash snapshot failed for {path}: {e}");
-                continue;
-            }
-        }
-        let after = delu_doc::versions::list(internal, &id, false);
-        let name = after
-            .iter()
-            .find(|v| !before.contains(&v.name))
-            .or_else(|| after.first())
-            .map(|v| v.name.clone());
-        if let Some(name) = name {
-            written.push((device.to_string(), name));
-        }
-    }
-    if written.len() == 2 {
-        let line = serde_json::json!({
-            "ts": now,
-            "local_device": written[0].0,
-            "local": written[0].1,
-            "other_device": written[1].0,
-            "other": written[1].1,
-        })
-        .to_string();
-        let sidecar = internal.join("history").join(&id).join("clash-pairs.jsonl");
-        match std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&sidecar)
-        {
-            Ok(mut f) => {
-                use std::io::Write as _;
-                if let Err(e) = writeln!(f, "{line}") {
-                    eprintln!("[delu-sync] clash pair record failed for {path}: {e}");
-                }
-            }
-            Err(e) => eprintln!("[delu-sync] clash pair record failed for {path}: {e}"),
-        }
-    } else {
-        eprintln!(
-            "[delu-sync] clash snapshot incomplete for {path}: {} of 2 sides written",
-            written.len()
-        );
-    }
 }
 
 #[cfg(test)]

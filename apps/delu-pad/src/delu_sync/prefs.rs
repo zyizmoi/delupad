@@ -54,6 +54,8 @@ pub(crate) struct SyncPrefs {
     pub(crate) delu_paused: bool,
     /// The person chose "Keep both on" at the git-on warning (mockup section 8).
     pub(crate) delu_keep_both: bool,
+    /// The person chose "Keep both on" at the other-sync-tool warning.
+    pub(crate) delu_keep_external: bool,
     /// When the last Delu Sync round worked, Unix seconds (0: never).
     pub(crate) delu_last_sync_secs: u64,
     /// The vault on the server is soft-deleting (7-day grace; mockup section 4b).
