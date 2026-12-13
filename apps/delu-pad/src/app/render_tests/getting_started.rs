@@ -134,8 +134,8 @@ fn markdown_in_the_top_two_levels_counts_deeper_does_not() {
 }
 
 #[test]
-fn fog_and_draw_settle_by_level() {
-    use crate::design::motion::{FOG_FADE, Level, MEDIUM};
+fn fog_settles_by_level() {
+    use crate::design::motion::{FOG_FADE, Level};
     assert_eq!(
         crate::getting_started::fog_factor_at(true, true, FOG_FADE, Level::Off),
         0.,
@@ -153,16 +153,8 @@ fn fog_and_draw_settle_by_level() {
     );
     let mid = crate::getting_started::fog_factor_at(false, true, FOG_FADE / 2, Level::Playful);
     assert!(mid > 0. && mid < 1., "Playful crossfades: {mid}");
-    assert_eq!(
-        crate::getting_started::draw_factor(MEDIUM, Level::Off),
-        1.,
-        "Off draws at once"
-    );
-    assert_eq!(
-        crate::getting_started::draw_factor(MEDIUM, Level::Playful),
-        1.
-    );
-    assert!(crate::getting_started::draw_factor(std::time::Duration::ZERO, Level::Playful) < 1.);
+    // The underline's arrival is marks::arrival's own (tested in delu_reader::marks):
+    // Playful draws, Gentle fades whole, Off is there.
 }
 
 #[cfg(not(target_family = "wasm"))]

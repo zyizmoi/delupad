@@ -278,14 +278,10 @@ pub(crate) fn fog_factor_at(
     start + (target - start) * crate::design::motion::ease_out(t)
 }
 
-/// How far the dashed underline has been drawn along its words since the screen arrived:
-/// 1 at rest and at Off, eased over `--dur-medium` while arriving. Pure.
-pub(crate) fn draw_factor(age: std::time::Duration, level: crate::design::motion::Level) -> f32 {
-    if level == crate::design::motion::Level::Off {
-        return 1.;
-    }
-    let t = (age.as_secs_f32() / crate::design::motion::MEDIUM.as_secs_f32()).clamp(0., 1.);
-    crate::design::motion::ease_out(t)
+/// How the sample underline arrives, clocked from screen entry: the editor marks'
+/// own arrival (Playful draws along the words, Gentle fades whole, Off is there).
+fn arrival_pair(age: std::time::Duration, level: crate::design::motion::Level) -> (f32, f32) {
+    crate::delu_reader::marks::arrival(age.as_millis() as i64, 0, level)
 }
 
 impl Workspace {
@@ -754,33 +750,17 @@ fn assume_hue() -> crate::delu_reader::kinds::Hue {
     crate::delu_reader::kinds::style(delu_annot::Kind::Assumption).hue()
 }
 
-/// A paragraph with one underlined phrase (drawn along the words on arrival) and, where the
-/// sample needs it, one pear-filled phrase of the writer's own. Solid stands in for the
-/// editor's dashed pass at preview size (design-notes §9).
+/// A paragraph with one underlined phrase and, where the sample needs it, one
+/// pear-filled phrase of the writer's own. The underline is the editor's dashed
+/// quad pass (`delu_reader::marks`), drawn along the words as it arrives.
 fn sample_para(
     text: &'static str,
     underlined: Option<&'static str>,
     filled: Option<&'static str>,
-    draw: f32,
-    window: &mut Window,
+    arrival: (f32, f32),
 ) -> Div {
     let (font, size, line) = prose_face();
     let mut marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
-    if let Some(u) = underlined
-        && let Some(i) = text.find(u)
-    {
-        marks.push((
-            i..i + u.len(),
-            HighlightStyle {
-                underline: Some(UnderlineStyle {
-                    thickness: px((2. * draw).max(0.)),
-                    color: Some(assume_hue().line),
-                    wavy: false,
-                }),
-                ..Default::default()
-            },
-        ));
-    }
     if let Some(f) = filled
         && let Some(i) = text.find(f)
     {
@@ -793,13 +773,127 @@ fn sample_para(
         ));
     }
     marks.sort_by_key(|m| m.0.start);
-    let _ = window;
-    div()
-        .font_family(font)
+    let body = div()
+        .font_family(font.clone())
         .text_size(px(size))
         .line_height(px(line))
         .text_color(c(Token::Ink))
-        .child(StyledText::new(text).with_highlights(marks))
+        .child(StyledText::new(text).with_highlights(marks));
+    let Some(u) = underlined else {
+        return body;
+    };
+    let Some(i) = text.find(u) else {
+        return body;
+    };
+    let range = i..i + u.len();
+    let (fade, drawn) = arrival;
+    let overlay = canvas(
+        |_, _, _| {},
+        move |bounds, _state, window, _cx| {
+            let rects = phrase_rects(
+                text,
+                range.clone(),
+                bounds,
+                font.clone(),
+                size,
+                line,
+                window,
+            );
+            crate::delu_reader::marks::paint_mark_drawn(
+                &rects,
+                delu_annot::Kind::Assumption,
+                false,
+                fade,
+                drawn,
+                px(line),
+                size,
+                window,
+            );
+        },
+    )
+    .absolute()
+    .inset_0();
+    div().relative().child(body).child(overlay)
+}
+
+/// The per-line rects of `phrase` inside `text` wrapped to `bounds` width, shaped
+/// with the same text system the paragraph itself is painted with.
+fn phrase_rects(
+    text: &str,
+    phrase: std::ops::Range<usize>,
+    bounds: Bounds<Pixels>,
+    family: SharedString,
+    font_size: f32,
+    lh: f32,
+    window: &mut Window,
+) -> Vec<Bounds<Pixels>> {
+    let font = gpui::font(family);
+    let run = |len: usize| TextRun {
+        len,
+        font: font.clone(),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let Ok(lines) = window.text_system().shape_text(
+        SharedString::from(text.to_owned()),
+        px(font_size),
+        &[run(text.len())],
+        Some(bounds.size.width),
+        None,
+    ) else {
+        return Vec::new();
+    };
+    let mut rects = Vec::new();
+    let mut row = 0usize;
+    for line in &lines {
+        let glyphs: Vec<usize> = line
+            .runs()
+            .iter()
+            .flat_map(|r| r.glyphs.iter().map(|g| g.index))
+            .collect();
+        let mut starts: Vec<usize> = vec![0];
+        for b in line.wrap_boundaries() {
+            starts.push(b.glyph_ix + 1);
+        }
+        for (li, &gs) in starts.iter().enumerate() {
+            let ge = starts.get(li + 1).copied().unwrap_or(glyphs.len());
+            if gs < glyphs.len() && ge > gs {
+                let ls = glyphs[gs];
+                let le = glyphs.get(ge).copied().unwrap_or(text.len());
+                let s = phrase.start.max(ls);
+                let e = phrase.end.min(le);
+                if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
+                    let width_of = |seg: &str, window: &Window| -> f32 {
+                        if seg.is_empty() {
+                            0.
+                        } else {
+                            f32::from(
+                                window
+                                    .text_system()
+                                    .shape_line(
+                                        SharedString::from(seg.to_owned()),
+                                        px(font_size),
+                                        &[run(seg.len())],
+                                        None,
+                                    )
+                                    .width,
+                            )
+                        }
+                    };
+                    let x0 = width_of(&text[ls..s], window);
+                    let w = width_of(&text[s..e], window);
+                    rects.push(Bounds::new(
+                        point(bounds.left() + px(x0), bounds.top() + px(row as f32 * lh)),
+                        size(px(w), px(lh)),
+                    ));
+                }
+            }
+            row += 1;
+        }
+    }
+    rects
 }
 
 impl Workspace {
@@ -1206,7 +1300,7 @@ impl Workspace {
                 "你写。Delupad 提问。",
                 "You write. Delupad asks questions.",
             ));
-        let draw = self.gs_draw(window);
+        let arrival = self.gs_arrival(window);
         let sample = div()
             .flex_1()
             .min_w_0()
@@ -1228,8 +1322,7 @@ impl Workspace {
                     "sample suburbs and call it the city",
                 )),
                 None,
-                draw,
-                window,
+                arrival,
             ))
             .child(sample_para(
                 tr(
@@ -1238,8 +1331,7 @@ impl Workspace {
                 ),
                 None,
                 None,
-                draw,
-                window,
+                arrival,
             ));
         // The mark wraps the live pad: at Playful it peeks as the flow arrives, at rest it
         // is four flat layers and asks for nothing.
@@ -1612,7 +1704,7 @@ impl Workspace {
                 "Delupad 就你的文字提问，但绝不替你写。",
                 "Delupad asks questions about your writing. It never writes for you.",
             ));
-        let draw = self.gs_draw(window);
+        let arrival = self.gs_arrival(window);
         let page = div()
             .flex_1()
             .min_w_0()
@@ -1637,8 +1729,7 @@ impl Workspace {
                     "建筑商将供应足够住房",
                     "builders will supply enough homes",
                 )),
-                draw,
-                window,
+                arrival,
             ))
             .child(
                 div()
@@ -2133,15 +2224,15 @@ impl Workspace {
             .child(div().mt(px(24.)).child(body_row))
     }
 
-    /// The underline draw's progress since this screen arrived; asks for frames while it
-    /// runs (never at Off, never once drawn).
-    fn gs_draw(&self, window: &mut Window) -> f32 {
+    /// The sample underline's arrival since this screen arrived (the editor marks'
+    /// arrival); asks for frames while it runs (never at Off, never once drawn).
+    fn gs_arrival(&self, window: &mut Window) -> (f32, f32) {
         let level = crate::design::motion::level();
-        let draw = draw_factor(self.getting_started.age(), level);
-        if draw < 1. && crate::design::motion::animating() {
+        let pair = arrival_pair(self.getting_started.age(), level);
+        if (pair.0 < 1. || pair.1 < 1.) && crate::design::motion::animating() {
             window.request_animation_frame();
         }
-        draw
+        pair
     }
 }
 
