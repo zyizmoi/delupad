@@ -100,8 +100,9 @@ linux-flatpak *args:
 linux-personal *args:
     scripts/linux-personal.sh "$@"
 
-# Closed-beta desktop packages (one build each): Mac ad-hoc signed unsigned .dmg (scripts/beta-mac.sh)
-# and Linux AppImage (scripts/beta-linux.sh), both with the beta feature (sync greyed out, "Coming soon").
+# Closed-beta desktop packages (one build each, one queued heavy task labelled beta-mac/beta-linux
+# <version>): Mac ad-hoc signed unsigned .dmg (scripts/beta-mac.sh) and Linux AppImage
+# (scripts/beta-linux.sh), both with the beta feature (sync greyed out, "Coming soon").
 beta-mac:
     scripts/beta-mac.sh
 

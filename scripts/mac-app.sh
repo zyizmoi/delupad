@@ -7,8 +7,18 @@
 #                                  library). scripts/lib/dev-library.sh holds the check.
 # The bundle matches the one scripts/release.sh writes, minus the delu CLI, the document types,
 # notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delupad stay up.
+# The whole build+bundle is one queued heavy task (docs/development/build-queue.md), like the web
+# and release builds; DELU_NO_QUEUE=1 runs it directly here.
 set -e
 root=${0:A:h:h}
+# One queued heavy task for the whole build; inside it DELU_QUEUED=1 runs cargo direct through
+# the shim cargo-cache.sh puts first, so nothing queues twice.
+if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
+  if [ -z "${DELU_QUEUE_LABEL:-}" ]; then
+    export DELU_QUEUE_LABEL="mac-app $("$root/scripts/version.sh" print)"
+  fi
+  exec "$root/scripts/queue.sh" "$root/scripts/mac-app.sh" "$@"
+fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 app=$root/apps/delu-pad
