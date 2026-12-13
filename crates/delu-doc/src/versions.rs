@@ -194,6 +194,120 @@ pub fn set_label(
     }
 }
 
+/// The file recording which library path a derived-id (`p-<hash>`)
+/// snapshot folder belongs to: `path.txt`, beside the snapshots.
+/// It is not a snapshot (`safe_name` refuses it), and it moves and
+/// dies with the folder like a label or a pin.
+const ORIGIN_NAME: &str = "path.txt";
+
+fn is_origin(name: &str) -> bool {
+    name == ORIGIN_NAME
+}
+
+/// A library-relative path a snapshot folder may restore to: non-empty,
+/// relative, and with no empty or `..` segment, so a recorded (or
+/// tampered-with) origin can never escape the library root.
+fn safe_origin_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && path
+            .split('/')
+            .all(|seg| !seg.is_empty() && seg != ".." && seg != ".")
+}
+
+/// Record the library path `path` for the snapshots kept under `id`
+/// (the derived `p-<hash>` ids of sidecars, attachments and notes no
+/// store id names, H1): without it the folder is unreachable — nothing
+/// says which file its snapshots belong to.
+pub fn set_origin_path(internal_dir: &Path, id: &str, path: &str) -> Result<()> {
+    anyhow::ensure!(safe_origin_path(path), "Not a library-relative path");
+    let dir = history_dir(internal_dir).join(id);
+    crate::vfs::create_dir_all(&dir)?;
+    crate::store::write_atomic(&dir.join(ORIGIN_NAME), path.as_bytes())
+}
+
+/// The library path recorded for `id`'s snapshots, when one is.
+pub fn origin_path(internal_dir: &Path, id: &str, trashed: bool) -> Option<String> {
+    let text =
+        crate::vfs::read_to_string(base(internal_dir, trashed).join(id).join(ORIGIN_NAME)).ok()?;
+    let path = text.lines().next().unwrap_or("").trim().to_string();
+    safe_origin_path(&path).then_some(path)
+}
+
+/// One derived-id snapshot folder and the path it belongs to (H1):
+/// reachable History for a file no document id names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathSnapshot {
+    pub id: String,
+    pub path: String,
+    pub trashed: bool,
+    pub versions: Vec<Version>,
+}
+
+/// Every snapshot folder with a recorded origin path, newest versions
+/// first within each. Folders without snapshots are left out.
+pub fn path_snapshots(internal_dir: &Path) -> Vec<PathSnapshot> {
+    let mut out = vec![];
+    for trashed in [false, true] {
+        let root = base(internal_dir, trashed);
+        let Ok(dirs) = crate::vfs::read_dir(&root) else {
+            continue;
+        };
+        for d in dirs.flatten() {
+            let Some(id) = d.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Some(path) = origin_path(internal_dir, &id, trashed) else {
+                continue;
+            };
+            let versions = list_with(internal_dir, &id, trashed, false);
+            if !versions.is_empty() {
+                out.push(PathSnapshot {
+                    id,
+                    path,
+                    trashed,
+                    versions,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// Restore one snapshot of a derived-id folder to the path it belongs
+/// to under `root` (its recorded origin; the newest snapshot, or
+/// `name` when given), creating parent folders. Restore is through
+/// History and the Trash only (owner decision) — this is the History
+/// side for files no document History can show. The origin is
+/// re-validated, so it can never write outside `root`.
+pub fn restore_origin_snapshot(
+    internal_dir: &Path,
+    id: &str,
+    trashed: bool,
+    name: Option<&str>,
+    root: &Path,
+) -> Result<PathBuf> {
+    let origin =
+        origin_path(internal_dir, id, trashed).context("This snapshot folder has no path")?;
+    let versions = list_with(internal_dir, id, trashed, false);
+    let version = match name {
+        Some(name) => versions
+            .iter()
+            .find(|v| v.name == name)
+            .context("No such version")?,
+        None => versions.first().context("No versions to restore")?,
+    };
+    let bytes = read_bytes(internal_dir, id, &version.name, trashed)?;
+    let dest = root.join(&origin);
+    if let Some(parent) = dest.parent() {
+        crate::vfs::create_dir_all(parent)?;
+    }
+    crate::store::write_atomic(&dest, &bytes)?;
+    Ok(dest)
+}
+
 /// `<13-digit ms>-<8 hex>.<ext>`; the fixed-width stamp sorts by time. The extension is any short lowercase one (`md`, `xml`, `jsonl`, …) but never a sidecar suffix, so label and marker files are not snapshots.
 pub fn stamp(name: &str) -> Option<u64> {
     name.split_once('-')?.0.parse().ok()
@@ -649,7 +763,7 @@ fn move_dir(src: &Path, dst: &Path) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if safe_name(&name) || is_label(&name) || is_pin(&name) {
+        if safe_name(&name) || is_label(&name) || is_pin(&name) || is_origin(&name) {
             let _ = crate::vfs::rename(e.path(), dst.join(name.as_ref()));
         }
     }
@@ -678,7 +792,7 @@ pub fn purge(internal_dir: &Path, id: &str) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if safe_name(&name) || is_label(&name) || is_pin(&name) {
+        if safe_name(&name) || is_label(&name) || is_pin(&name) || is_origin(&name) {
             let _ = crate::vfs::remove_file(e.path());
         }
     }
@@ -980,6 +1094,63 @@ mod tests {
         assert!(!safe_name("1700000000000-abcd1234.md.pin"));
         assert!(!safe_name("../index.json"));
         crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn derived_id_snapshots_record_their_path_and_restore_to_it() {
+        let internal_dir = lib();
+        let root = crate::vfs::temp_dir().join(format!("delu-origin-{}", uuid::Uuid::new_v4()));
+        crate::vfs::create_dir_all(&root).unwrap();
+        let id = "p-0123456789abcdef";
+        let origin = ".delu/annotations/abc.jsonl";
+        snapshot_presync(
+            &internal_dir,
+            id,
+            "jsonl",
+            b"{\"event\":1}\n",
+            1_700_000_000_000,
+            20,
+        )
+        .unwrap();
+        set_origin_path(&internal_dir, id, origin).unwrap();
+        // The origin file is not a version of its own.
+        assert_eq!(list(&internal_dir, id, false).len(), 1);
+        assert_eq!(
+            origin_path(&internal_dir, id, false).as_deref(),
+            Some(origin)
+        );
+        let listed = path_snapshots(&internal_dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, origin);
+        assert_eq!(listed[0].versions.len(), 1);
+        // Restore writes the newest snapshot back at its path.
+        let dest = restore_origin_snapshot(&internal_dir, id, false, None, &root).unwrap();
+        assert_eq!(dest, root.join(origin));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"{\"event\":1}\n");
+        // The origin follows the folder into the Trash and back.
+        move_to_trash(&internal_dir, id);
+        assert_eq!(
+            origin_path(&internal_dir, id, true).as_deref(),
+            Some(origin)
+        );
+        assert_eq!(path_snapshots(&internal_dir)[0].trashed, true);
+        restore_from_trash(&internal_dir, id);
+        assert_eq!(
+            origin_path(&internal_dir, id, false).as_deref(),
+            Some(origin)
+        );
+        // An origin that escapes the library is refused, on write and
+        // on restore (a tampered path.txt reads as no origin).
+        assert!(set_origin_path(&internal_dir, id, "../escape.jsonl").is_err());
+        std::fs::write(
+            history_dir(&internal_dir).join(id).join(ORIGIN_NAME),
+            "../escape.jsonl",
+        )
+        .unwrap();
+        assert_eq!(origin_path(&internal_dir, id, false), None);
+        assert!(restore_origin_snapshot(&internal_dir, id, false, None, &root).is_err());
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

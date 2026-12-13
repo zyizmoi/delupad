@@ -2,6 +2,7 @@
 //! calls it on a background thread. Time and the device name come in as arguments.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use delu_git::{Credentials, Error, GitConfig, GitVault, SyncBackend, SyncContext, SyncReport};
 
@@ -25,6 +26,7 @@ pub(crate) fn commit_only(t: &Target, now_secs: i64) -> Result<Option<String>, E
 }
 
 /// Commits, pulls (merging with Delu's rules) and pushes.
+#[allow(clippy::print_stderr)]
 pub(crate) fn sync_once(
     t: &Target,
     creds: &Credentials,
@@ -51,8 +53,18 @@ pub(crate) fn sync_once(
     // Before the checkout overwrites or deletes any file, its current
     // bytes go to History as a protected pre-sync snapshot; a refusal
     // stops the sync before anything is applied (branch unmoved).
+    // The affected paths are recorded so a note this pull deleted can
+    // follow its snapshot into the Trash afterwards (H1).
     let history = super::dsync::AppHistory::open(&t.root);
-    let on_presync = move |path: &str, bytes: &[u8]| history.snapshot_presync_path(path, bytes);
+    let affected = Arc::new(Mutex::new(Vec::<String>::new()));
+    let affected_in_hook = affected.clone();
+    let hook_history = history.clone();
+    let on_presync = move |path: &str, bytes: &[u8]| {
+        if let Ok(mut seen) = affected_in_hook.lock() {
+            seen.push(path.to_owned());
+        }
+        hook_history.snapshot_presync_path(path, bytes).map(|_| ())
+    };
     let result = vault.sync(
         creds,
         &SyncContext {
@@ -63,6 +75,14 @@ pub(crate) fn sync_once(
         },
     );
     if result.is_ok() {
+        let gone = affected.lock().map(|v| v.clone()).unwrap_or_default();
+        for path in &gone {
+            if !t.root.join(path).exists()
+                && let Err(e) = history.trash_sync_deleted_path(path)
+            {
+                eprintln!("[delu-sync] could not move sync-deleted {path} to the Trash: {e}");
+            }
+        }
         delu_doc::versions::fit_budget(&t.root.join(delu_doc::store::INTERNAL));
     }
     result
@@ -286,6 +306,46 @@ mod tests {
             delu_doc::versions::read_bytes(&internal, &plan_id, &pinned[0].name, false).unwrap(),
             b"# Plan\n\nOne.\n".to_vec(),
             "the snapshot holds the on-device text the pull overwrote"
+        );
+        for d in [remote, a, b] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// H1 end to end: a pull that deletes a note leaves it in the
+    /// Trash (from its pre-sync snapshot), restorable from there.
+    #[test]
+    fn a_note_deleted_by_a_pull_lands_in_the_trash() {
+        let remote = temp("remote4");
+        git2::Repository::init_bare(&remote).unwrap();
+        let (a, b) = (temp("a4"), temp("b4"));
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nOne.\n").unwrap();
+        let ta = target(&a, "laptop", &remote);
+        let tb = target(&b, "phone", &remote);
+        let none = Credentials::none();
+        let now = 1_796_342_400;
+        sync_once(&ta, &none, now).unwrap();
+        sync_once(&tb, &none, now + 1).unwrap();
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        let _ = store_b.list();
+        let plan_id = store_b.ids_at("Plan.md").into_iter().next().unwrap();
+        drop(store_b);
+        // A deletes the note; the deletion syncs to B.
+        std::fs::remove_file(a.join("Plan.md")).unwrap();
+        sync_once(&ta, &none, now + 2).unwrap();
+        sync_once(&tb, &none, now + 3).unwrap();
+        assert!(!b.join("Plan.md").exists(), "the pull deleted the file");
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        let trash = store_b.list_trash();
+        assert!(
+            trash.iter().any(|t| t.id == plan_id),
+            "the sync-deleted note is reachable in the Trash: {trash:?}"
+        );
+        store_b.restore(&plan_id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(b.join("Plan.md")).unwrap(),
+            "# Plan\n\nOne.\n",
+            "restoring from the Trash brings the note back byte-exact"
         );
         for d in [remote, a, b] {
             let _ = std::fs::remove_dir_all(d);
