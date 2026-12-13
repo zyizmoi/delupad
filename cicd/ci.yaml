@@ -87,6 +87,11 @@ steps:
     description: no host outside cicd/network-allowlist.txt in the shipped sources (cargo xtask guard network)
     run: 'scripts/xtask.sh guard network'
 
+  - name: no-updater
+    depends: xtask-build
+    description: the opt-in updater is built but off in every shipped graph (beta, release, web release) until Developer ID signing (cargo xtask guard no-updater)
+    run: 'scripts/xtask.sh guard no-updater'
+
   # vendor/gpui/crates is upstream at vendor/gpui/upstream.toml's rev plus vendor/gpui/patches, and nothing else:
   # an edit there that was not saved as a patch fails here. It reads the upstream clone in ~/.cache/delu-pad/gpui
   # (DELU_GPUI_DIR) and fetches the pinned rev only when the cache lacks it.
