@@ -1038,6 +1038,107 @@ fn graph_settles_once_then_still(cx: &mut TestAppContext) {
 /// Back's slot reserved from screen 1) keeps its place: same x, same distance from the
 /// card's bottom edge, before, during and after the step.
 #[gpui::test]
+fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    // Freeze before opening so the opening arrival is already settled (400 ms past its
+    // medium token) when the baseline bounds are read.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    let settled1 = card(cx);
+    let next1 = cx.debug_bounds("gs-next").expect("the primary control");
+    let skip1 = cx.debug_bounds("gs-skip").expect("Skip");
+    // 60 ms in: both screens painted (outgoing under incoming), height part-morphed.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let mid60 = card(cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.prev_step),
+        Some(0),
+        "the outgoing screen is still painted under the incoming one"
+    );
+    // 120 ms in: the outgoing screen has gone, the incoming is part-arrived.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(120)));
+    draw(cx, &ws, (1440., 900.));
+    let mid120 = card(cx);
+    let next_mid = cx
+        .debug_bounds("gs-next")
+        .expect("the primary control mid-flight");
+    let skip_mid = cx.debug_bounds("gs-skip").expect("Skip mid-flight");
+    // Settled on screen 2.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1440., 900.));
+    let settled2 = card(cx);
+    let next2 = cx.debug_bounds("gs-next").expect("the primary control");
+    let skip2 = cx.debug_bounds("gs-skip").expect("Skip");
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_test_level(None);
+    let (lo, hi) = if settled1.size.height < settled2.size.height {
+        (settled1.size.height, settled2.size.height)
+    } else {
+        (settled2.size.height, settled1.size.height)
+    };
+    assert!(
+        lo < hi,
+        "the two screens' settled heights differ: {settled1:?} vs {settled2:?}"
+    );
+    for (label, mid) in [("60 ms", mid60), ("120 ms", mid120)] {
+        assert!(
+            mid.size.height > lo && mid.size.height < hi,
+            "mid-flight ({label}) card height {} is strictly between the settled heights {lo}..{hi}",
+            mid.size.height
+        );
+    }
+    // Chrome still: no slide, no pop — the primary's right edge and its distance above
+    // the card's bottom edge are the same before (Back's slot already reserved on
+    // screen 1), during and after; mid-flight the controls are already at their final
+    // places (the label swap Begin → Continue widens the primary at the press, and the
+    // right-aligned row absorbs it at the right edge, never by sliding).
+    for (label, got) in [("primary mid-flight", next_mid), ("primary settled", next2)] {
+        assert_eq!(
+            got.origin.x + got.size.width,
+            next1.origin.x + next1.size.width,
+            "the {label} keeps the row's right edge"
+        );
+    }
+    assert_eq!(
+        (next_mid.origin.x, next_mid.size),
+        (next2.origin.x, next2.size),
+        "mid-flight the primary is already at its final place"
+    );
+    assert_eq!(
+        (skip_mid.origin.x, skip_mid.size),
+        (skip2.origin.x, skip2.size),
+        "mid-flight Skip is already at its final place"
+    );
+    let from_bottom = |b: Bounds<Pixels>, c: Bounds<Pixels>| c.bottom() - b.bottom();
+    let fb_mid = from_bottom(next_mid, mid120);
+    let fb1 = from_bottom(next1, settled1);
+    assert!(
+        f32::from(fb_mid - fb1).abs() < 1.,
+        "the primary control rides the card's bottom edge mid-flight: mid offset {fb_mid:?} vs settled {fb1:?} (mid card {mid120:?}, settled card {settled1:?})"
+    );
+    assert!(
+        f32::from(from_bottom(next2, settled2) - from_bottom(next1, settled1)).abs() < 1.,
+        "the primary control lands where it started (Back's slot was reserved)"
+    );
+    assert!(
+        f32::from(from_bottom(skip_mid, mid120) - from_bottom(skip1, settled1)).abs() < 1.,
+        "Skip rides the card's bottom edge mid-flight"
+    );
+    assert!(
+        f32::from(from_bottom(skip2, settled2) - from_bottom(skip1, settled1)).abs() < 1.,
+        "Skip lands where it started"
+    );
+    assert_eq!(
+        skip_mid.origin.x + skip_mid.size.width,
+        skip2.origin.x + skip2.size.width
+    );
+}
+
+#[gpui::test]
 fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);

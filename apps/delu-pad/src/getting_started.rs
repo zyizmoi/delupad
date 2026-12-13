@@ -274,6 +274,126 @@ impl Flow {
     }
 }
 
+/// One screen-to-screen flight (spec §12): when it began, which way it travels, the two
+/// screens' measured card heights (`None` until a canvas reports them) and the outgoing
+/// screen's painted (opacity, dx) at the press — `(1, 0)` normally, the incoming values
+/// of the flight it cut short when a press retargets mid-flight.
+#[derive(Clone, Copy)]
+struct Flight {
+    at: Instant,
+    dir: i32,
+    from_step: usize,
+    from_h: Option<f32>,
+    to_h: Option<f32>,
+    out_from: (f32, f32),
+}
+
+/// One frame of a step transition (spec §12.2): what the outgoing screen paints (opacity,
+/// x travel), what the incoming paints, the card height between the two measured heights,
+/// and whether the flight is still running.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StepFrame {
+    pub out_opacity: f32,
+    pub out_dx: f32,
+    pub in_opacity: f32,
+    pub in_dx: f32,
+    pub height: f32,
+    pub moving: bool,
+}
+
+/// The frame of a step change `elapsed` after the press (spec §12.2). Pure maths: the
+/// renderer only paints what this returns. Playful: the outgoing screen leaves over
+/// `--dur-exit` on `--ease-in`, travelling `--shift-m` against the direction of travel;
+/// the incoming starts 40 ms later (the outgoing clearing first) and settles over the
+/// rest of `--dur-medium` on `--ease-out` from `--shift-m` along it, while the height
+/// morphs on `--ease-move`. Gentle: the same sequence on `--dur-short`, opacity only.
+/// Off (and the opening arrival, `dir` 0) is the end state at once. `out_from` is the
+/// outgoing screen's painted (opacity, dx) when the flight began.
+pub(crate) fn step_frame(
+    elapsed: std::time::Duration,
+    dir: i32,
+    level: crate::design::motion::Level,
+    from_h: f32,
+    to_h: f32,
+    out_from: (f32, f32),
+) -> StepFrame {
+    use crate::design::motion::{
+        EXIT, Level, MEDIUM, SHIFT_M, SHORT, ease_in, ease_move, ease_out,
+    };
+    let rest = StepFrame {
+        out_opacity: 0.,
+        out_dx: 0.,
+        in_opacity: 1.,
+        in_dx: 0.,
+        height: to_h,
+        moving: false,
+    };
+    if dir == 0 || level == Level::Off {
+        return rest;
+    }
+    let (total, height_curve): (std::time::Duration, fn(f32) -> f32) = match level {
+        Level::Playful => (MEDIUM, ease_move),
+        _ => (SHORT, ease_out),
+    };
+    if elapsed >= total {
+        return rest;
+    }
+    let secs = |d: std::time::Duration| d.as_secs_f32();
+    let t_out = (secs(elapsed) / secs(EXIT)).clamp(0., 1.);
+    let e_out = if level == Level::Playful {
+        ease_in(t_out)
+    } else {
+        ease_out(t_out)
+    };
+    let wild = dir as f32 * SHIFT_M;
+    let (out_opacity, out_dx) = if level == Level::Playful {
+        (
+            out_from.0 * (1. - e_out),
+            out_from.1 + (-wild - out_from.1) * e_out,
+        )
+    } else {
+        (out_from.0 * (1. - e_out), out_from.1 * (1. - e_out))
+    };
+    let enter = total - std::time::Duration::from_millis(40);
+    let (in_opacity, in_dx) = match elapsed.checked_sub(std::time::Duration::from_millis(40)) {
+        None => (0., if level == Level::Playful { wild } else { 0. }),
+        Some(local) => {
+            let e = ease_out((secs(local) / secs(enter)).clamp(0., 1.));
+            (
+                e,
+                if level == Level::Playful {
+                    wild * (1. - e)
+                } else {
+                    0.
+                },
+            )
+        }
+    };
+    let e_h = height_curve((secs(elapsed) / secs(total)).clamp(0., 1.));
+    StepFrame {
+        out_opacity,
+        out_dx,
+        in_opacity,
+        in_dx,
+        height: from_h + (to_h - from_h) * e_h,
+        moving: true,
+    }
+}
+
+/// The frame `flight` paints now, on the motion clock.
+fn frame_of(flight: &Flight, level: crate::design::motion::Level) -> StepFrame {
+    let from_h = flight.from_h.unwrap_or_else(|| flight.to_h.unwrap_or(0.));
+    let to_h = flight.to_h.unwrap_or(from_h);
+    step_frame(
+        crate::design::motion::since(flight.at),
+        flight.dir,
+        level,
+        from_h,
+        to_h,
+        flight.out_from,
+    )
+}
+
 /// Where `path` reads in the folder line: "Documents/Notes" under the home folder, "~/…"
 /// elsewhere under home, the path itself beyond that. Pure, so the line is a test.
 pub(crate) fn short_dir(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
@@ -1581,18 +1701,21 @@ impl Workspace {
             f32::from(window.viewport_size().height),
         );
         let step = self.getting_started.step;
-        let live_screen = self.gs_screen(step, compact, medium, btn_h, true, window, cx);
-        // Screen change, first half: the outgoing content fades out on `--dur-exit`,
-        // painted only (inert), under the incoming screen which already takes the keys.
-        let prev_screen = match (self.getting_started.prev_step, leaving) {
-            (Some(prev), None) if prev != step && crate::design::motion::animating() => {
-                let elapsed = self
-                    .getting_started
-                    .prev_at
-                    .map_or(std::time::Duration::ZERO, crate::design::motion::since);
-                let t = (elapsed.as_secs_f32() / crate::design::motion::EXIT.as_secs_f32())
-                    .clamp(0., 1.);
-                let opacity = 1. - crate::design::motion::ease_in(t);
+        let level = crate::design::motion::level();
+        // A finished flight is forgotten; a running one paints this frame (spec §12.2).
+        let mut flight = self.getting_started.flight;
+        if let Some(fl) = flight
+            && !frame_of(&fl, level).moving
+        {
+            self.getting_started.flight = None;
+            flight = None;
+        }
+        let frame = flight.map(|fl| frame_of(&fl, level));
+        // Screen change, first half: the outgoing screen leaves under the incoming one —
+        // painted first, inert (muted, no hitboxes), fading and travelling against the
+        // direction of travel over `--dur-exit`. The incoming screen already takes the keys.
+        let prev_screen = match (self.getting_started.prev_step, leaving, frame) {
+            (Some(prev), None, Some(fr)) if prev != step && fr.moving && fr.out_opacity > 0.001 => {
                 Some(
                     crate::design::motion::paint_shift(
                         fr.out_dx,
@@ -1606,6 +1729,49 @@ impl Workspace {
             }
             _ => None,
         };
+        let live_screen = self.gs_screen(step, compact, medium, btn_h, true, window, cx);
+        // The incoming screen (spec §12.2): over a flight it settles in on the painted
+        // values (stateless, so a retarget continues it); the opening arrival keeps its
+        // arrive; on the way out the body fades as before. Hit areas stay at their final
+        // places throughout — paint only moves.
+        let live_painted: AnyElement = if leaving.is_some() {
+            crate::design::motion::arrive("gs-leave-body", live_screen)
+                .leave_if(leaving)
+                .into_any_element()
+        } else if self.getting_started.dir == 0 {
+            crate::design::motion::arrive(
+                format!("gs-screen-{step}-{}", self.getting_started.seq),
+                live_screen,
+            )
+            .from(0., crate::design::motion::SHIFT_M)
+            .over(if self.getting_started.first_run {
+                crate::design::motion::LONG
+            } else {
+                crate::design::motion::MEDIUM
+            })
+            .into_any_element()
+        } else {
+            match frame {
+                Some(fr) if fr.moving => {
+                    crate::design::motion::paint_shift(fr.in_dx, 0., fr.in_opacity, live_screen)
+                        .into_any_element()
+                }
+                _ => live_screen,
+            }
+        };
+        // The live wrapper reports its natural height (a canvas over it, read next frame):
+        // mid-flight that report is the height morph's target; at rest it refreshes the
+        // card's natural height. Layout is untouched — the canvas paints nothing.
+        let body_cell = self.getting_started.body_bounds.clone();
+        let live_wrapped = div()
+            .relative()
+            .child(live_painted)
+            .child(
+                canvas(move |b, _, _| body_cell.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .into_any_element();
         let body_inner = div()
             .relative()
             .children(prev_screen.map(|p| div().absolute().inset_0().child(p)))
@@ -1655,6 +1821,48 @@ impl Workspace {
             // Centred in the pane: clear of the 44 px top bar and the 28 px status strip.
             (vh - 44. - 28. - 32.).max(240.)
         };
+        // Measured heights (last frame's canvas reports). At rest they refresh the card's
+        // natural height; mid-flight the live screen's report becomes the morph target —
+        // the swap frame painted the outgoing height, clipped, so nothing snapped.
+        {
+            let f = &mut self.getting_started;
+            let body_h = f.body_bounds.get().map(|b| f32::from(b.size.height));
+            let foot_h = f.foot_bounds.get().map(|b| f32::from(b.size.height));
+            let card_h = f.card_bounds.get().map(|b| f32::from(b.size.height));
+            if let Some(fl) = f.flight
+                && fl.to_h.is_none()
+                && let (Some(bh), Some(fh)) = (body_h, foot_h)
+            {
+                let to_h = (pad + bh + fh + f.overhead).min(card_max_h);
+                f.flight = Some(Flight {
+                    to_h: Some(to_h),
+                    ..fl
+                });
+            } else if f.flight.is_none()
+                && let (Some(bh), Some(fh), Some(ch)) = (body_h, foot_h, card_h)
+            {
+                if ch < card_max_h - 0.5 {
+                    f.overhead = ch - pad - bh - fh;
+                }
+                f.nat_card_h = Some((pad + bh + fh + f.overhead).min(card_max_h));
+            }
+        }
+        // The flight's card height this frame, while it runs and a height is known.
+        let frame_h = match self.getting_started.flight {
+            Some(fl) if fl.from_h.is_some() || fl.to_h.is_some() => {
+                Some(frame_of(&fl, level).height.min(card_max_h).max(0.))
+            }
+            _ => None,
+        };
+        if self
+            .getting_started
+            .flight
+            .is_some_and(|fl| frame_of(&fl, level).moving)
+        {
+            window.request_animation_frame();
+        }
+        let foot_cell = self.getting_started.foot_bounds.clone();
+        let card_cell = self.getting_started.card_bounds.clone();
         let card = div()
             .debug_selector(|| "gs-card".into())
             .w(px(card_w))
