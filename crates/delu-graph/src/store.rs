@@ -343,6 +343,8 @@ pub struct Decision {
     pub a_idea: Option<IdeaRef>,
     /// The idea in `b` this decision is about, when it is about one.
     pub b_idea: Option<IdeaRef>,
+    /// Hash of the text the latest proposal or dismissal was made from (the lapse basis).
+    pub basis: String,
     /// The status after each event, oldest first: (time, status).
     pub timeline: Vec<(i64, Status)>,
 }
@@ -403,10 +405,12 @@ impl Decisions {
                 written: None,
                 a_idea: e.a_idea().cloned(),
                 b_idea: e.b_idea().cloned(),
+                basis: String::new(),
                 timeline: Vec::new(),
             });
             Self::apply_to(d, e);
-            by_edge.insert(e.edge().clone(), d.clone());
+            let projected = Self::project(by_edge.get(e.edge()), d);
+            by_edge.insert(e.edge().clone(), projected);
         }
         Self {
             by_edge,
@@ -414,9 +418,39 @@ impl Decisions {
             events: ordered.into_iter().cloned().collect(),
         }
     }
+    /// The note-level record for an edge: a confirmation wins over a later scoped
+    /// proposal (or dismissal) of another idea pair, so `get(edge)` keeps `written`
+    /// for take-back and panel state; the same record touched again always wins, so
+    /// undoing the confirmation itself un-confirms it.
+    fn project(current: Option<&Decision>, touched: &Decision) -> Decision {
+        fn key_of(d: &Decision) -> (Option<IdeaId>, Option<IdeaId>) {
+            (
+                d.a_idea.as_ref().map(|r| r.id.clone()),
+                d.b_idea.as_ref().map(|r| r.id.clone()),
+            )
+        }
+        match current {
+            Some(c)
+                if c.status == Status::Confirmed
+                    && touched.status != Status::Confirmed
+                    && key_of(c) != key_of(touched) =>
+            {
+                c.clone()
+            }
+            _ => touched.clone(),
+        }
+    }
 
     /// Folds one event into a decision (the step `fold` applies in (time, eid) order).
     fn apply_to(d: &mut Decision, e: &RelationEvent) {
+        // A dismissal lapses only when the text it was made from changes: a proposal
+        // re-made from the same basis stays dismissed (spec 3.4); from a new basis it
+        // is live again. Captured before this event overwrites the basis.
+        let dismissed_basis = (d.status == Status::Dismissed).then(|| d.basis.clone());
+        let proposed_basis = match e {
+            RelationEvent::Proposed { basis, .. } => Some(basis.clone()),
+            _ => None,
+        };
         match e {
             RelationEvent::Proposed {
                 evidence,
@@ -439,12 +473,19 @@ impl Decisions {
                     b_idea: b_idea.clone(),
                     at: *at,
                 });
+                d.basis.clone_from(basis);
             }
             RelationEvent::Confirmed { wrote, .. } => d.written = Some(wrote.clone()),
             RelationEvent::Removed { .. } => d.written = None,
-            RelationEvent::Dismissed { .. } => {}
+            RelationEvent::Dismissed { basis, .. } => d.basis.clone_from(basis),
         }
-        d.status = e.status(d.proposal.is_some());
+        let suppressed = dismissed_basis.is_some()
+            && proposed_basis.is_some()
+            && dismissed_basis == proposed_basis
+            && proposed_basis.as_deref().is_some_and(|b| !b.is_empty());
+        if !suppressed {
+            d.status = e.status(d.proposal.is_some());
+        }
         d.timeline.push((e.at(), d.status));
     }
 
@@ -466,7 +507,8 @@ impl Decisions {
         // latest event's record as the edge's current decision (as `fold` does).
         let mut records: BTreeMap<(EdgeId, Option<IdeaId>, Option<IdeaId>), Decision> =
             BTreeMap::new();
-        let mut current_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
+        let mut last_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
+        let mut last_confirmed_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
         for e in self.events.iter().filter(|e| e.edge() == &edge) {
             let (ty, a, b) = e.ends();
             let k = e.key();
@@ -480,24 +522,32 @@ impl Decisions {
                 written: None,
                 a_idea: e.a_idea().cloned(),
                 b_idea: e.b_idea().cloned(),
+                basis: String::new(),
                 timeline: Vec::new(),
             });
             Self::apply_to(d, e);
-            current_key = Some(k);
+            last_key = Some(k);
         }
-        for (k, d) in records {
-            self.by_key.insert(k, d);
+        for e in self.events.iter().filter(|e| e.edge() == &edge) {
+            let k = e.key();
+            if records
+                .get(&k)
+                .is_some_and(|d| d.status == Status::Confirmed)
+            {
+                last_confirmed_key = Some(k);
+            }
         }
-        if let Some(k) = current_key
+        for (k, d) in &records {
+            self.by_key.insert(k.clone(), d.clone());
+        }
+        // The projection `fold` computes: a confirmation wins over other records.
+        let pick = last_confirmed_key.or(last_key);
+        if let Some(k) = pick
             && let Some(d) = self.by_key.get(&k)
         {
             self.by_edge.insert(edge, d.clone());
         }
     }
-
-    /// The same decisions with every note that moved named where it is now (see [`Places`]): a
-    /// rename or a move carries what was decided about the note, confirmed, dismissed or proposed.
-    /// The log is not touched. An edge id made from the old paths is made again from the new ones.
     ///
     /// ```
     /// use delu_graph::{Actor, Decisions, EdgeId, EdgeType, NoteKey, PlaceNote, Places, RelationEvent, Status};

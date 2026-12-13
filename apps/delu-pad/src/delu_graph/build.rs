@@ -176,9 +176,38 @@ fn idea_refs_for(p: &ParsedNote, text: &str, data: &GraphData) -> Vec<IdeaRef> {
 pub(crate) fn live_decisions(
     decisions: &Decisions,
     hash_of: &dyn Fn(&NoteKey) -> Option<u64>,
+    idea_hash_of: &dyn Fn(&delu_graph::IdeaId) -> Option<u64>,
 ) -> Decisions {
     let mut lapsed: HashSet<EdgeId> = HashSet::new();
+    let mut lapsed_scoped: HashSet<(
+        EdgeId,
+        Option<delu_graph::IdeaId>,
+        Option<delu_graph::IdeaId>,
+    )> = HashSet::new();
     for d in decisions.iter() {
+        // Scoped (idea-pair) records lapse by their idea hashes, below.
+        for r in decisions.for_edge(&d.edge) {
+            if let (Some(ra), Some(rb)) = (&r.a_idea, &r.b_idea)
+                && matches!(r.status, Status::Proposed | Status::Dismissed)
+                && !r.basis.is_empty()
+                && let (Some(ha), Some(hb)) = (idea_hash_of(&ra.id), idea_hash_of(&rb.id))
+            {
+                let now = [
+                    format!("p:{ha:016x}{hb:016x}"),
+                    format!("p:{hb:016x}{ha:016x}"),
+                ];
+                if !now.contains(&r.basis) {
+                    lapsed_scoped.insert((
+                        r.edge.clone(),
+                        Some(ra.id.clone()),
+                        Some(rb.id.clone()),
+                    ));
+                }
+            }
+        }
+        if d.a_idea.is_some() || d.b_idea.is_some() {
+            continue;
+        }
         let (Some(ha), Some(hb)) = (hash_of(&d.a), hash_of(&d.b)) else {
             continue;
         };
@@ -201,13 +230,20 @@ pub(crate) fn live_decisions(
             lapsed.insert(d.edge.clone());
         }
     }
-    if lapsed.is_empty() {
+    if lapsed.is_empty() && lapsed_scoped.is_empty() {
         return decisions.clone();
     }
     let kept: Vec<RelationEvent> = decisions
         .events()
         .iter()
-        .filter(|e| !lapsed.contains(e.edge()))
+        .filter(|e| {
+            !lapsed.contains(e.edge())
+                && !lapsed_scoped.contains(&(
+                    e.edge().clone(),
+                    e.a_idea().map(|r| r.id.clone()),
+                    e.b_idea().map(|r| r.id.clone()),
+                ))
+        })
         .cloned()
         .collect();
     Decisions::fold(&kept)
@@ -563,7 +599,12 @@ impl BuildJob {
             .note_nodes()
             .map(|(_, n)| (n.key.clone(), n.content_hash))
             .collect();
-        self.decisions = live_decisions(&self.spec.decisions, &|k| hashes.get(k).copied());
+        self.decisions = live_decisions(&self.spec.decisions, &|k| hashes.get(k).copied(), &|id| {
+            self.data
+                .idea_id(id)
+                .and_then(|n| self.data.idea(n))
+                .map(|i| i.hash)
+        });
         if let Some(builder) = self.builder.take() {
             let decisions = &self.decisions;
             let data = &self.data;
@@ -973,7 +1014,13 @@ impl UpdateJob {
             .note_nodes()
             .map(|(_, n)| (n.key.clone(), n.content_hash))
             .collect();
-        parts.decisions = live_decisions(&spec.decisions, &|k| hashes.get(k).copied());
+        parts.decisions = live_decisions(&spec.decisions, &|k| hashes.get(k).copied(), &|id| {
+            parts
+                .data
+                .idea_id(id)
+                .and_then(|n| parts.data.idea(n))
+                .map(|i| i.hash)
+        });
         for ((_, _, _), v) in edits.iter().zip(&vectors) {
             embedded.insert(v.key.clone(), v.clone());
         }
@@ -1596,14 +1643,14 @@ pub(crate) mod tests {
             _ => Some(222),
         };
         let passage = Decisions::fold(&[dismissed("e1", passage_basis(999, 888))]);
-        let kept = live_decisions(&passage, &hash_of);
+        let kept = live_decisions(&passage, &hash_of, &|_| None);
         assert_eq!(
             kept.get(&edge).map(|d| d.status),
             Some(Status::Dismissed),
             "the passage dismissal stands"
         );
         let whole = Decisions::fold(&[dismissed("e2", basis(999, 888))]);
-        let lapsed = live_decisions(&whole, &hash_of);
+        let lapsed = live_decisions(&whole, &hash_of, &|_| None);
         assert_eq!(
             lapsed.get(&edge).map(|d| d.status),
             None,
