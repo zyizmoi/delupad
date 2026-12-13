@@ -2134,7 +2134,6 @@ impl Workspace {
         let current = self.settings_page;
         let t = td();
         let top = delu_mobile::env(cx).safe.top;
-        let exit = Some(self.settings_exit_row(cx));
         // the header owns the toggle while the column is open; built before the rows so the
         // listeners' borrow of `cx` does not overlap
         let head = div()
@@ -2199,7 +2198,6 @@ impl Workspace {
             .px(px(8.))
             .font_family(theme::UI_FONT)
             .child(head)
-            .children(exit)
             .child(
                 div()
                     .pt(px(14.))
@@ -2296,6 +2294,40 @@ impl Workspace {
             .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
     }
 
+    /// The one way out of Settings (owner, 14 Dec 2026): a labelled
+    /// "Back to note" at the top left of the page bar. No Done button, no
+    /// title-bar ✕ (that reads as closing the window); Esc does the same.
+    /// Keeps the `settings-close` debug id the render tests drive.
+    pub(crate) fn settings_back_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = td();
+        let name = self.back_name();
+        div()
+            .id("settings-close")
+            .debug_selector(|| "settings-close".to_string())
+            .no_drag()
+            .h(px(crate::shell::chrome::target()))
+            .flex_none()
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(10.))
+            .cursor_pointer()
+            .hover(|s| s.bg(ink(Token::Paper3)))
+            .active(|s| s.top(px(1.)))
+            .child(glyph("chevron-left", 16., ink(Token::Ink3)))
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .text_size(px(if t { 15. } else { 13. }))
+                    .font_weight(FontWeight(600.))
+                    .child("Back to note"),
+            )
+            .tip(&format!("Back to {name}"), Some("Esc"))
+            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
+            .into_any_element()
+    }
+
     /// The bar over a Settings page: the shared leading cluster, the crumb and the close, on
     /// every layout (DESIGN.md 10b, "One rule for every full-page view").
     pub(crate) fn settings_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2377,6 +2409,7 @@ impl Workspace {
                 .child(
                     div()
                         .id("settings-back")
+                        .debug_selector(|| "settings-back".to_string())
                         .no_drag()
                         .h(px(chrome::target()))
                         .min_w_0()
@@ -2427,6 +2460,10 @@ impl Workspace {
                 )
                 .child(div().flex_none().w(px(chrome::TITLE_GAP)))
                 .into_any_element()
+        } else if phone {
+            // The phone list's leading control is the one exit (a page's
+            // leading control above goes back to this list).
+            self.settings_back_button(cx)
         } else {
             chrome::leading(self, toggle, !phone, true, group_dx, cx).into_any_element()
         };
@@ -2457,9 +2494,11 @@ impl Workspace {
                     .gap(chrome::gap())
                     .title_bar()
                     .child(chrome::by(group_dx, leading))
+                    .when(!phone, |d| {
+                        d.child(chrome::by(group_dx, self.settings_back_button(cx)))
+                    })
                     .child(chrome::by(group_dx, title))
-                    .child(div().flex_1())
-                    .child(chrome::close(self, "settings-close", cx)),
+                    .child(div().flex_1()),
             )
             .into_any_element()
     }
