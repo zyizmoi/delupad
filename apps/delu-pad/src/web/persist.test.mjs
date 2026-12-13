@@ -276,5 +276,40 @@ test("the first tab claims the library lock; a second tab does not (M3 tabs)", a
   assert.equal(await p.claimLibraryLock(), true);
   assert.equal(await p.claimLibraryLock(), false);
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+
   assert.equal(await p.claimLibraryLock(), true, "no Web Locks: lead, as before");
+});
+test("queued leadership reloads only when this tab can take over (M3 tabs)", async () => {
+  let grant = null;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      locks: {
+        // Queued (no ifAvailable): store the callback for the test to
+        // grant manually, as the browser does when the lock frees.
+        request: (name, opts, cb) => {
+          grant = cb;
+          return new Promise(() => {});
+        },
+      },
+    },
+  });
+  let reloads = 0;
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: { reload: () => reloads++ },
+  });
+  const p = await import("./persist.js?lockq");
+  let take = false;
+  p.queueLibraryLeadership(() => take);
+  grant({}); // the leader tab closed; this tab cannot take over yet
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(reloads, 0);
+  take = true;
+  p.queueLibraryLeadership(() => take);
+  grant({});
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(reloads, 1);
 });

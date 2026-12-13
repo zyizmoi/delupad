@@ -2113,6 +2113,10 @@ impl Workspace {
 
     /// One Delu Sync round (manual, due, focus, background — same path).
     pub(crate) fn dsync_run(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        if !crate::web::storage::is_leader() {
+            return;
+        }
         if self.sync.native.delu_running || self.git_running() {
             return;
         }

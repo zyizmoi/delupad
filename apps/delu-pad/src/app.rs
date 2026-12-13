@@ -2485,6 +2485,7 @@ impl Workspace {
         let modified = meta.as_ref().map_or_else(crate::time::now, |m| m.modified);
         let width = meta.as_ref().map(|m| m.width).unwrap_or_default();
         let pinned = meta.as_ref().is_some_and(|m| !m.catalogue_closed);
+        let follower_ro = self.tab_follower_read_only();
         let editor = cx.new(|cx| {
             let mut e = Editor::new(doc, modified, width, window, cx);
             e.cat_pinned = pinned;
@@ -2492,7 +2493,7 @@ impl Workspace {
             if let Some(m) = &meta {
                 e.created = m.created;
                 e.info = m.info;
-                e.set_read_only(m.reading, cx);
+                e.set_read_only(m.reading || follower_ro, cx);
             }
             e
         });
@@ -4001,6 +4002,30 @@ impl Workspace {
             );
         }
         cx.notify();
+    }
+
+    /// M3 (web): this tab lost the library Web Lock, so its editors are
+    /// read-only and saving is off (the web saver refuses to write).
+    fn tab_follower_read_only(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            crate::web::storage::tab_read_only()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            false
+        }
+    }
+
+    /// Applies the follower read-only state to the open editor (M3),
+    /// called by the web storage saver when the lock decision lands.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn apply_tab_read_only(&mut self, cx: &mut Context<Self>) {
+        if self.tab_follower_read_only()
+            && let Some(ed) = &self.editor
+        {
+            ed.update(cx, |e, cx| e.set_read_only(true, cx));
+        }
     }
 
     /// Write the open document to disk if it has unsaved changes. False when

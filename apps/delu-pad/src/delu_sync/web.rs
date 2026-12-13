@@ -220,6 +220,10 @@ pub(crate) fn note_workspace(weak: gpui::WeakEntity<crate::app::Workspace>, app:
 /// The storage saver saw library bytes change: mark the edit for the
 /// debounced round (the web spelling of the native watcher's digest).
 pub(crate) fn vfs_changed() {
+    // M3: a follower tab's edits never start a round.
+    if !crate::web::storage::is_leader() {
+        return;
+    }
     WORKSPACE.with(|w| {
         if let Some((weak, app)) = w.borrow().as_ref() {
             let mut app = app.clone();
