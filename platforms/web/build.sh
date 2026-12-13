@@ -108,8 +108,15 @@ text = text.replace('content="./delu_pad_bg.wasm"', f'content="./delu_pad_bg.was
 open(html, "w", encoding="utf-8").write(text)
 PYHASH
 # The page's default library is the show-off demo (the same seed the desktop and Android first launches
-# unpack); the mockup's 412-file library stays reachable as ?lib=delu.
-demo=$(mktemp -d); python3 "$here/demo_library.py" "$demo/lib"
+# unpack); the mockup's 412-file library stays reachable as ?lib=delu. Shipped (non-FAST) builds pack
+# the seed with --no-delu: notes, pins and times only, no made-up Delu reads. FAST builds keep the
+# annotated staging for the dev-served demo libraries (just web-demo).
+demo=$(mktemp -d)
+if [ -n "$FAST" ]; then
+  python3 "$here/demo_library.py" "$demo/lib"
+else
+  python3 "$here/demo_library.py" "$demo/lib" --no-delu
+fi
 python3 "$here/bundle.py" "$demo/lib" "$out/libraries/delu-demo.qmdb"; rm -rf "$demo"
 # the mockup parity library (delu-library plus filler notes, counts as in design/mockup.html), staged outside the repo
 stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
