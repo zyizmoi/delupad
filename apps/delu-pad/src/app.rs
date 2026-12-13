@@ -747,6 +747,17 @@ pub struct Workspace {
     >,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
+    /// The pending format-epoch raise prompt: (library root, from, to, asked-at ms).
+    /// Shown once per launch per vault, only behind the real gate (this build
+    /// writes a higher epoch than the vault holds, in a synced vault).
+    pub(crate) epoch_prompt: Option<(
+        std::path::PathBuf,
+        delu_annot::Epoch,
+        delu_annot::Epoch,
+        u64,
+    )>,
+    /// Vault roots whose raise prompt was put off this launch ("Not now").
+    pub(crate) epoch_prompt_off: std::collections::HashSet<std::path::PathBuf>,
     /// The traffic lights have been put on the header row's middle after the window showed.
     lights_placed: bool,
     /// The cached region views (sidebar, top bar, status bar), made when first drawn.
@@ -1421,6 +1432,8 @@ impl Workspace {
             crumb_menu_last: Default::default(),
             library_menu_last: Default::default(),
             chrome_epoch: 0,
+            epoch_prompt: None,
+            epoch_prompt_off: Default::default(),
             lights_placed: false,
             shell_views: Default::default(),
             words_memo: Default::default(),
@@ -4910,6 +4923,7 @@ impl Workspace {
         let doc_sheet = self.render_note_sheet(window, cx);
         let history = self.render_history(window, cx);
         let dsync_dialog = self.dsync_overlay(window, cx);
+        let epoch_prompt = self.epoch_prompt_layer(window, cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
             self.export_md.is_some()
@@ -4917,7 +4931,8 @@ impl Workspace {
                 || self.import_apps.is_some()
                 || self.refused_dialog.is_some()
                 || self.guide.is_some()
-                || self.dsync_sheet_is_open(cx),
+                || self.dsync_sheet_is_open(cx)
+                || self.epoch_prompt.is_some(),
             window,
             cx,
         );
@@ -5991,6 +6006,7 @@ impl Workspace {
             .children(nav_menu)
             .children(doc_sheet)
             .children(dsync_dialog)
+            .children(epoch_prompt)
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)
