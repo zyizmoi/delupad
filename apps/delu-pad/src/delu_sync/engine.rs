@@ -48,14 +48,35 @@ pub(crate) fn sync_once(
             super::dsync::snapshot_clash_pair(store, &internal, path, our, local, their, remote);
         }
     };
-    vault.sync(
+    // Before the checkout overwrites or deletes any file, its current
+    // bytes go to History as a protected pre-sync snapshot; a refusal
+    // stops the sync before anything is applied (branch unmoved).
+    let history = super::dsync::AppHistory::open(&t.root);
+    let on_presync = move |path: &str, bytes: &[u8]| history.snapshot_presync_path(path, bytes);
+    let result = vault.sync(
         creds,
         &SyncContext {
             now_secs,
             date: &date,
             on_clash: Some(&on_clash),
+            on_presync: Some(&on_presync),
         },
-    )
+    );
+    if result.is_ok() {
+        delu_doc::versions::fit_budget(&t.root.join(delu_doc::store::INTERNAL));
+    }
+    result
+}
+
+/// The sentence Settings shows for a failed git sync. A refused pre-sync
+/// snapshot names its file, in the words the owner chose.
+pub(crate) fn git_error_message(e: &Error) -> String {
+    match e {
+        Error::History(path) => {
+            format!("Sync stopped before changing anything: couldn't save a backup copy of {path}.")
+        }
+        other => other.user_message().to_owned(),
+    }
 }
 
 #[cfg(test)]
