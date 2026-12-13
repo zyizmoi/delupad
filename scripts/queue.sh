@@ -4,13 +4,16 @@
 #   scripts/queue.sh <command…>
 #   scripts/queue.sh --print-group [<command…>]   (prints the group and caps for that command, then exits)
 #
-# The command becomes one task in a worker lane (`heavy`, four slots, or `light`, five slots), chosen by
-# what the command is (`lane_for` below), or in `gate` when it runs in the coordinator's pre-merge
-# gate checkout or the main CI checkout. DELU_QUEUE_GROUP overrides the group (`rust` is the legacy
-# name for the lane choice, `unit` resolves to `light`) and DELU_QUEUE_LANE=heavy|light overrides the
-# lane. It runs with the caller's working directory and environment. A `heavy` task is capped at 6
-# build jobs and 6 test threads unless the caller set those; a `light` task is capped at 3 and 3 (a
-# larger caller value is clamped, because cargo-cache.sh exports 6); a `gate` task is uncapped. Its
+# The command becomes one task in a worker lane (`heavy`, two slots, or `light`, three slots and six
+# while no heavy task is running or queued: `refresh_light_parallel` below), chosen by what the
+# command is (`lane_for` below), or in `gate` when it runs in the coordinator's pre-merge gate
+# checkout or the main CI checkout. DELU_QUEUE_GROUP overrides the group (`rust` is the legacy name
+# for the lane choice, `unit` resolves to `light`), DELU_QUEUE_LANE=heavy|light overrides the lane,
+# and DELU_QUEUE_HEAVY_GROUP / DELU_QUEUE_LIGHT_GROUP rename the lane groups for the elastic count
+# (the regression check's scratch groups). It runs with the caller's working directory and
+# environment. A `heavy` task is capped at 6 build jobs and 6 test threads unless the caller set
+# those; a `light` task is capped at 3 and 3 (a larger caller value is clamped, because
+# cargo-cache.sh exports 6); a `gate` task is uncapped. Its
 # output is streamed back here with `pueue follow`, and this script exits with the task's own exit code.
 # Ctrl-C, SIGTERM or SIGHUP kills the queued task before this exits, so a stopped agent does not leave a build running.
 #
@@ -65,8 +68,9 @@ in_pueue_task() {
 #   - cargo clippy: heavy only for delu-pad/default/--workspace with --all-targets, else light
 #   - cargo test: heavy for an unfiltered delu-pad/default/--workspace run, light for a filtered run
 #     or a small crate. A filtered run whose binary is not built yet compiles the crate (p99 about
-#     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of five light
-#     slots, while a heavy slot would queue it behind web/APK builds for longer.
+#     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of three
+#     light slots (six while no heavy task is pending), while a heavy slot would queue it behind
+#     web/APK builds for longer.
 #   - the web, Android, Linux and mac-hot scripts: heavy; android-check.sh: light (a check)
 # No package on the command line is read from the working directory's path (crates/<name>,
 # apps/<name>), which is how a cargo run inside a crate directory names its crate.
@@ -220,10 +224,58 @@ queue_group() {
   lane_for "$@"
 }
 
-# Slots a group is created with when it does not exist yet: the live worker lanes are heavy (4) and
-# light (5, docs/development/build-queue.md); gate and any other group get one.
+# Slots a group is created with when it does not exist yet: the static defaults are heavy (2) and
+# light (3, docs/development/build-queue.md); gate and any other group get one. Three is the light
+# lane's floor, not its ceiling: it stretches to six while no heavy task is pending (below).
 group_parallel() {
-  case $1 in light) printf '5\n' ;; heavy) printf '4\n' ;; *) printf '1\n' ;; esac
+  case $1 in light) printf '3\n' ;; heavy) printf '2\n' ;; *) printf '1\n' ;; esac
+}
+
+# The elastic light lane (owner, 13 Dec 2026: heavy 2, light 3, and light up to 6 while no heavy
+# task is running or queued, after load 37-52 on 18 cores slowed the gates from 2-4 minutes to
+# 10-13 minutes). Every lane enqueue (after `pueue add`, so the new task itself counts) and every
+# lane waiter that sees its task finish recomputes the light slot count from one
+# `pueue status --json`: 3 while any heavy-group task is Running or Queued, 6 when none is, set
+# with `pueue parallel N --group light` only when it changes. This script, not the daemon callback
+# in pueue.yml, because a callback runs only when a task finishes: it could raise light after the
+# last heavy ends but never lower it when a heavy starts, which is the direction that bounds load,
+# and pueue.yml is machine-local and unversioned (its callback raises macOS notifications; changing
+# it would also need a daemon restart and could not be regression-checked on scratch groups).
+# Lowering with `pueue parallel` never stops a running task (pueue only consults the limit when
+# scheduling), so when a heavy task arrives up to six light tasks may briefly run beside it until
+# they finish; that brief overlap is accepted rather than killing work. Tasks are never reordered
+# and `pueue switch` is never used.
+#
+# Only a task headed for one of the two lane groups refreshes, so gate and custom-group tasks (the
+# regression check's throwaway groups) never touch the live lanes. Best-effort throughout: with no
+# python3, no daemon or no light group yet (a fresh machine), the task here still runs and reports
+# its own exit code.
+lane_heavy_group=${DELU_QUEUE_HEAVY_GROUP:-heavy}
+lane_light_group=${DELU_QUEUE_LIGHT_GROUP:-light}
+refresh_light_parallel() {
+  [ "$group" = "$lane_heavy_group" ] || [ "$group" = "$lane_light_group" ] || return 0
+  rlp_status=$(pueue status --json 2> /dev/null) || return 0
+  rlp_desired=$(printf '%s' "$rlp_status" | python3 -c '
+import json
+import sys
+
+heavy, light = sys.argv[1], sys.argv[2]
+doc = json.load(sys.stdin)
+light_group = doc.get("groups", {}).get(light)
+if not isinstance(light_group, dict):
+    sys.exit(1)
+pending = any(
+    task.get("group") == heavy
+    and isinstance(task.get("status"), dict)
+    and ("Running" in task["status"] or "Queued" in task["status"])
+    for task in doc.get("tasks", {}).values()
+)
+desired = 3 if pending else 6
+print("" if light_group.get("parallel_tasks") == desired else desired)
+' "$lane_heavy_group" "$lane_light_group" 2> /dev/null) || return 0
+  [ -n "$rlp_desired" ] || return 0
+  pueue parallel "$rlp_desired" --group "$lane_light_group" > /dev/null 2>&1 || true
+  return 0
 }
 
 # The value a lane sets for one cap variable (CARGO_BUILD_JOBS or RUST_TEST_THREADS), or nothing when
@@ -245,9 +297,9 @@ lane_cap_value() {
   esac
 }
 
-# `worker_cap` prints the assignments the dry run reports; `apply_worker_cap` exports the same ones.
-# Together the worker lanes stay at 39 worker jobs (4 x 6 + 5 x 3 = 39: four heavy at 6, five light
-# at 3) on the 18-core reference Mac.
+# Together the worker lanes stay at 21 worker jobs while a heavy task is pending (2 x 6 + 3 x 3 = 21:
+# two heavy at 6, three light at 3), or 18 when none is (six light at 3), on the 18-core reference
+# Mac (refresh_light_parallel above).
 worker_cap() {
   wc_jobs=$(lane_cap_value "$1" "${CARGO_BUILD_JOBS:-}")
   if [ -n "$wc_jobs" ]; then printf '%s\n' "CARGO_BUILD_JOBS=$wc_jobs"; fi
@@ -322,7 +374,8 @@ if [ -f "$marker" ]; then
 fi
 
 # One daemon call for reachability and the group list; a missing group is created once with its lane's
-# slot count (live: heavy four, light five, gate one, docs/development/build-queue.md).
+# slot count (static defaults: heavy two, light three, gate one; the light lane stretches
+# elastically below, docs/development/build-queue.md).
 if ! groups=$(pueue --color never group 2> /dev/null); then
   echo "queue: pueued is not reachable; running directly (no queue)" >&2
   run_direct "$@"
@@ -384,6 +437,9 @@ case $id in
     ;;
 esac
 
+# The light lane follows the heavy lane's pending count, this task included (refresh_light_parallel).
+refresh_light_parallel
+
 # Ctrl-C, a stopped agent or a closing terminal kills the task, not just this client. A task still
 # waiting for a slot (Queued or Stashed) is removed, so it never starts later on its own; kill alone
 # may report success on such a task and leave it queued. A running task is killed; remove then fails
@@ -392,6 +448,7 @@ interrupted() {
   trap - INT TERM HUP
   pueue kill "$id" > /dev/null 2>&1 || true
   pueue remove "$id" > /dev/null 2>&1 || true
+  refresh_light_parallel
   exit "$1"
 }
 trap 'interrupted 130' INT
@@ -427,6 +484,8 @@ else:
     sys.exit(1)
 ' "$id" 2> /dev/null)
 trap - INT TERM HUP
+# Our task is done, so the heavy pending count may have dropped (refresh_light_parallel).
+refresh_light_parallel
 if [ -z "$code" ]; then
   echo "queue: cannot read the exit code of task $id; exiting 1" >&2
   exit 1

@@ -3,14 +3,18 @@
 #
 #   scripts/test-queue.sh        (or: just test-queue)
 #
-# Three queue properties:
+# Four queue properties:
 #   1. A call from inside a queued task must not create a second task, even when the runner rebuilt the
 #      environment and DELU_QUEUED is gone (Dagu does that to DAG steps). Queueing there would wait on
 #      the slot the outer task holds.
 #   2. A separate command (another worktree, another cwd) must wait when its group is full, not run
 #      beside the tasks that fill it (the 5 Dec 2026 incident).
-#   3. A group that does not exist yet is created with one slot; the worker lanes get their slot counts
-#      instead (`heavy` 4, `light` 5, docs/development/build-queue.md).
+#   3. A group that does not exist yet is created with one slot; the worker lanes get their static
+#      slot counts instead (`heavy` 2, `light` 3, docs/development/build-queue.md).
+#   4. The light lane is elastic: six slots while no heavy task is Running or Queued and back to
+#      three as soon as one is, recomputed by queue.sh on every lane enqueue and task finish. It is
+#      checked on scratch heavy/light groups named through DELU_QUEUE_HEAVY_GROUP and
+#      DELU_QUEUE_LIGHT_GROUP, never the live lanes.
 # And the lane choice, checked with --print-group before any daemon call: `gate` for the coordinator's
 # gate and main CI worktrees (and anything under them), otherwise the lane the command belongs to
 # (`heavy` for release builds, full delu-pad tests and clippy-all-targets, the web/Android/Linux
@@ -49,7 +53,10 @@ check() {
 # call, no task), so it holds on a machine without pueued. Throwaway checkouts stand in for the
 # coordinator's gate and main CI worktrees, a plain repo for every worker. The first output line is
 # the group; the lines after it are the environment the task would get (the worker cap).
-qg_tmp=$(mktemp -d "${TMPDIR:-/tmp}/delu-queue-group.XXXXXX") || {
+# Under /tmp, not $TMPDIR: the nogit case below has no git repo of its own and queue.sh falls back
+# to $PWD, which only matches the gate path when no enclosing checkout's toplevel is found first
+# (a $TMPDIR inside this repo would resolve to this repo and read as a worker checkout).
+qg_tmp=$(mktemp -d /tmp/delu-queue-group.XXXXXX) || {
   echo "test-queue: cannot create a temp dir" >&2
   exit 1
 }
@@ -195,6 +202,8 @@ done
 
 group=queue-test-$$
 auto_group=queue-test-auto-$$
+elastic_heavy=queue-test-heavy-$$
+elastic_light=queue-test-light-$$
 export DELU_QUEUE_GROUP=$group
 out=$(mktemp "${TMPDIR:-/tmp}/delu-queue-test.XXXXXX") || {
   echo "test-queue: cannot create a temp file" >&2
@@ -222,6 +231,15 @@ print(" ".join(k for k, t in json.load(sys.stdin)["tasks"].items() if t.get("gro
 ' "$1"
 }
 
+group_parallel_of() {
+  pueue status --json 2> /dev/null | python3 -c '
+import json
+import sys
+group = json.load(sys.stdin).get("groups", {}).get(sys.argv[1])
+print(group.get("parallel_tasks", "") if isinstance(group, dict) else "")
+' "$1" 2> /dev/null || true
+}
+
 # Prints "command TAB start TAB end TAB result" for the one finished task whose command contains the
 # marker.
 group_task_row() {
@@ -242,7 +260,8 @@ for task in json.load(sys.stdin)["tasks"].values():
 }
 
 cleanup() {
-  for g in "$group" "$auto_group"; do
+  for g in "$group" "$auto_group" "$elastic_heavy" "$elastic_light"; do
+    pueue start --group "$g" > /dev/null 2>&1 || true
     pueue kill --group "$g" > /dev/null 2>&1 || true
     i=0
     while [ "$i" -lt 3 ]; do
@@ -358,8 +377,9 @@ check "an interrupted waiting client leaves no queued task (got $left)" "$left_r
 wait "$blocker" 2> /dev/null
 
 # A group that does not exist yet is created the way a new machine gets it. The first call goes through
-# queue.sh's own creation path, and a custom group must get one slot; the worker lanes get theirs by
-# name (`heavy` 4, `light` 5), which the live flip sets explicitly (docs/development/build-queue.md).
+# queue.sh's own creation path, and a custom group must get one slot; the worker lanes get their
+# static defaults by name (`heavy` 2, `light` 3), which the live flip sets explicitly and the elastic
+# light count then adjusts (docs/development/build-queue.md).
 auto_rc=0
 DELU_QUEUE_GROUP=$auto_group "$root/scripts/queue.sh" true > /dev/null 2>&1 || auto_rc=1
 check "queue.sh runs a task in a group it creates" "$auto_rc"
@@ -374,6 +394,61 @@ if [ "$auto_parallel" = 1 ]; then auto_slots=0; else auto_slots=1; fi
 check "a missing group is created with one slot (got '$auto_parallel')" "$auto_slots"
 for id in $(group_task_ids "$auto_group"); do pueue remove "$id" > /dev/null 2>&1 || true; done
 pueue group remove "$auto_group" > /dev/null 2>&1 || true
+
+# The elastic light lane, on scratch groups only: DELU_QUEUE_HEAVY_GROUP and DELU_QUEUE_LIGHT_GROUP
+# point queue.sh's refresh at them, so the live heavy (2) and light (3) groups are never touched.
+# A light task with no heavy pending raises light to 6 (its own enqueue refresh, and its finish
+# refresh, both see no Running or Queued heavy task).
+pueue group add "$elastic_heavy" --parallel 1 > /dev/null 2>&1 || true
+pueue group add "$elastic_light" --parallel 3 > /dev/null 2>&1 || true
+export DELU_QUEUE_HEAVY_GROUP=$elastic_heavy
+export DELU_QUEUE_LIGHT_GROUP=$elastic_light
+elastic_rc=0
+DELU_QUEUE_GROUP=$elastic_light "$root/scripts/queue.sh" true > /dev/null 2>&1 || elastic_rc=1
+elastic_parallel=$(group_parallel_of "$elastic_light")
+if [ "$elastic_rc" -eq 0 ] && [ "$elastic_parallel" = 6 ]; then elastic_slots=0; else elastic_slots=1; fi
+check "with no heavy pending a light task raises light to 6 (got '$elastic_parallel')" "$elastic_slots"
+
+# A heavy task merely Queued counts: pause the scratch heavy group, so the enqueued heavy task stays
+# Queued, and its enqueue refresh must drop light from 6 back to 3. Starting the group lets it run;
+# its waiter's finish refresh must raise light to 6 again.
+pueue pause --group "$elastic_heavy" > /dev/null 2>&1 || true
+DELU_QUEUE_GROUP=$elastic_heavy "$root/scripts/queue.sh" sh -c 'sleep 1' > /dev/null 2>&1 &
+elastic_pid=$!
+i=0
+while [ "$(group_parallel_of "$elastic_light")" != 3 ] && [ "$i" -lt 20 ]; do
+  sleep 0.5
+  i=$((i + 1))
+done
+elastic_parallel=$(group_parallel_of "$elastic_light")
+if [ "$elastic_parallel" = 3 ]; then elastic_slots=0; else elastic_slots=1; fi
+check "a queued heavy task drops light to 3 (got '$elastic_parallel')" "$elastic_slots"
+pueue start --group "$elastic_heavy" > /dev/null 2>&1 || true
+wait "$elastic_pid" 2> /dev/null
+elastic_rc=$?
+elastic_parallel=$(group_parallel_of "$elastic_light")
+if [ "$elastic_rc" -eq 0 ] && [ "$elastic_parallel" = 6 ]; then elastic_slots=0; else elastic_slots=1; fi
+check "when the queued heavy task finishes light rises to 6 (got '$elastic_parallel')" "$elastic_slots"
+
+# A Running heavy task counts the same way: reset light to 6 by hand, enqueue a sleeping heavy task,
+# and its enqueue refresh must drop light to 3 while it runs and raise it again on finish.
+pueue parallel 6 --group "$elastic_light" > /dev/null 2>&1 || true
+DELU_QUEUE_GROUP=$elastic_heavy "$root/scripts/queue.sh" sh -c 'sleep 5' > /dev/null 2>&1 &
+elastic_pid=$!
+i=0
+while [ "$(group_parallel_of "$elastic_light")" != 3 ] && [ "$i" -lt 20 ]; do
+  sleep 0.5
+  i=$((i + 1))
+done
+elastic_parallel=$(group_parallel_of "$elastic_light")
+if [ "$elastic_parallel" = 3 ]; then elastic_slots=0; else elastic_slots=1; fi
+check "a running heavy task drops light to 3 (got '$elastic_parallel')" "$elastic_slots"
+wait "$elastic_pid" 2> /dev/null
+elastic_rc=$?
+elastic_parallel=$(group_parallel_of "$elastic_light")
+if [ "$elastic_rc" -eq 0 ] && [ "$elastic_parallel" = 6 ]; then elastic_slots=0; else elastic_slots=1; fi
+check "when the running heavy task finishes light rises to 6 (got '$elastic_parallel')" "$elastic_slots"
+unset DELU_QUEUE_HEAVY_GROUP DELU_QUEUE_LIGHT_GROUP
 
 if [ "$fail" -ne 0 ]; then
   echo "test-queue: FAILED" >&2
