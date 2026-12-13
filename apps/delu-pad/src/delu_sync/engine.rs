@@ -83,7 +83,10 @@ pub(crate) fn sync_once(
                 eprintln!("[delu-sync] could not move sync-deleted {path} to the Trash: {e}");
             }
         }
-        delu_doc::versions::fit_budget(&t.root.join(delu_doc::store::INTERNAL));
+        delu_doc::versions::fit_budget(
+            &t.root.join(delu_doc::store::INTERNAL),
+            delu_doc::time::now_ms(),
+        );
     }
     result
 }
