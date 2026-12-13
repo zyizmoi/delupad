@@ -484,13 +484,16 @@ impl Workspace {
             && self.move_dlg.is_none()
             && self.nav_menu.is_none()
             && !self.outline_sheet
+            && !self.shortcuts
             && !self.mobile.drawer
     }
 
     /// The card's keys at the window root (the consent sheet's pattern): while the card is
     /// shown its keys win over the editor, so no keystroke reaches the note behind it. On
-    /// screen 4 the arrows belong to the segmented controls, and Enter on a focused segment
-    /// picks it; everywhere else Enter advances.
+    /// the last screen the controls own their keys instead: arrows move inside the
+    /// segmented groups (Roving), and Enter/Space activate the focused button, segment or
+    /// switch, so the capture handler lets those through there; everywhere else Enter
+    /// advances.
     pub(crate) fn gs_key(
         &mut self,
         key: &str,
@@ -505,18 +508,22 @@ impl Workspace {
                 self.gs_end(cx);
                 true
             }
-            "right" if self.getting_started.step != LAST_SCREEN => {
+            "left" | "right" | "up" | "down" if self.getting_started.step == LAST_SCREEN => false,
+            "enter" | "space"
+                if self.getting_started.step == LAST_SCREEN
+                    && crate::design::focus::on_button(window) =>
+            {
+                false
+            }
+            "right" => {
                 self.gs_next(cx);
                 true
             }
-            "left" if self.getting_started.step != LAST_SCREEN => {
+            "left" => {
                 self.gs_back(cx);
                 true
             }
-            "enter"
-                if !(self.getting_started.step == LAST_SCREEN
-                    && crate::design::focus::on_button(window)) =>
-            {
+            "enter" => {
                 self.gs_next(cx);
                 true
             }
@@ -865,11 +872,13 @@ impl Workspace {
                             w.gs_end(cx);
                             cx.stop_propagation();
                         }
-                        "right" if w.getting_started.step != LAST_SCREEN => {
+                        "left" | "right" | "up" | "down"
+                            if w.getting_started.step == LAST_SCREEN => {}
+                        "right" => {
                             w.gs_next(cx);
                             cx.stop_propagation();
                         }
-                        "left" if w.getting_started.step != LAST_SCREEN => {
+                        "left" => {
                             w.gs_back(cx);
                             cx.stop_propagation();
                         }
@@ -877,6 +886,9 @@ impl Workspace {
                             w.gs_next(cx);
                             cx.stop_propagation();
                         }
+                        "space"
+                            if w.getting_started.step == LAST_SCREEN
+                                && crate::design::focus::on_button(window) => {}
                         "tab" => {}
                         _ => cx.stop_propagation(),
                     }
