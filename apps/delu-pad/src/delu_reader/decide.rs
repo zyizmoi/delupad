@@ -57,6 +57,11 @@ pub(crate) fn decider(choice: &Choice) -> Option<Decider> {
             JevGate::default().url,
             choice.key.clone().filter(|k| !k.expose().is_empty())?,
         ),
+        // The alpha built-in form runs on the owner's Go key, which the Jev gate takes.
+        Provider::OpenCode if choice.builtin_key => (
+            JevGate::default().url,
+            choice.key.clone().filter(|k| !k.expose().is_empty())?,
+        ),
         _ => return None,
     };
     let gate = JevGate {

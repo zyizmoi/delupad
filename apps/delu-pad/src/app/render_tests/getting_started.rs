@@ -77,7 +77,7 @@ fn a_stored_tour_seen_is_unread_and_the_flow_still_shows() {
 }
 
 #[test]
-fn the_flow_walks_five_screens_and_back() {
+fn the_flow_walks_six_screens_and_back() {
     let mut f = crate::getting_started::Flow::default();
     f.start(0, true);
     assert!(f.open && f.step == 0);
@@ -86,11 +86,12 @@ fn the_flow_walks_five_screens_and_back() {
     assert!(f.next() && f.step == 2);
     assert!(f.next() && f.step == 3);
     assert!(f.next() && f.step == 4);
+    assert!(f.next() && f.step == 5);
     assert!(
         !f.next(),
-        "the primary on screen 5 ends the flow, not advances"
+        "the primary on screen 6 ends the flow, not advances"
     );
-    assert!(f.back() && f.step == 3);
+    assert!(f.back() && f.step == 4);
     f.end();
     assert!(!f.open && !f.next(), "a closed flow stays closed");
 }
@@ -236,7 +237,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gs-card").is_none());
 
     // Start writing, the last screen's primary.
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-next");
     draw(cx, &ws, (1440., 900.));
@@ -244,7 +245,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gs-card").is_none());
 
     // Skip on the last screen finishes, like Start writing.
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
@@ -257,7 +258,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
 fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gs-sample").is_some(),
@@ -408,7 +409,7 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
     // The appearance screen on the phone: still inside, thumbs at touch height.
     // Walk to the appearance screen (the Graph screen is step 3).
     ws.update_in(cx, |w, window, cx| {
-        for _ in 0..4 {
+        for _ in 0..5 {
             w.gs_next(window, cx);
         }
     });
@@ -455,7 +456,7 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
     // Real key dispatch, as the browser sends it: Enter on the focused primary walks
     // the screens (no folder choice gates Begin on screen 1), and on the last screen the
     // focused Start writing button takes Enter itself.
-    for expected in [1usize, 2, 3, 4] {
+    for expected in [1usize, 2, 3, 4, 5] {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), expected);
@@ -471,7 +472,7 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
 
     // The appearance screen's controls from the keyboard: arrows move and pick in the segmented
     // groups, Space works the switch, all with real key dispatch.
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     // Clicking a segment picks it but (by design, `focus::control`) does not take the
     // focus; Tab does. Probe with Tab + Right until the arrow lands in the group:
@@ -912,7 +913,7 @@ fn wheel(cx: &mut VisualTestContext, at: gpui::Point<Pixels>, dy: f32) {
 fn phone_appearance_body_scrolls_to_every_control(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     for h in [844., 667.] {
         draw(cx, &ws, (390., h));
         let card = card(cx);
@@ -1071,4 +1072,146 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     );
     let _ = std::fs::remove_dir_all(&parent);
     crate::design::motion::set_test_level(None);
+}
+
+/// Connects OpenAI on the AI screen by pasting the sample key (spec §8 test 12's path).
+fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
+    click(cx, "OpenAI");
+    draw(cx, ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-key").is_some(),
+        "the OpenAI key control opens in place"
+    );
+    assert!(
+        cx.debug_bounds("reader-test").is_none(),
+        "no Test key on the AI screen"
+    );
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-sample-0000000001".to_string(),
+    ));
+    click(cx, "reader-paste");
+    draw(cx, ws, (1440., 900.));
+}
+
+/// Spec §8.12: picking OpenAI on screen 5 and pasting the sample key saves it to the
+/// (test) secret store and sets `reader.provider`; zero reader calls and zero consent
+/// prompts; Continue reaches screen 6.
+#[gpui::test]
+fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1360., 900.));
+    ai_step_paste_openai_key(&ws, cx);
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        crate::delu_settings::Provider::OpenAi,
+        "the pick sets the provider"
+    );
+    let saved = cx.update(|_, app| {
+        let secrets = crate::delu_settings::secrets(app);
+        crate::delu_settings::has_key(&secrets, crate::delu_settings::Provider::OpenAi)
+    });
+    assert!(saved, "the pasted key reached the secret store");
+    assert_eq!(mock.calls(), 0, "connecting made no AI call");
+    assert!(http.seen().is_empty(), "connecting sent nothing over HTTP");
+    assert!(!consent_open(&ws, cx), "no consent sheet over the flow");
+    click(cx, "gs-next");
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        5,
+        "Continue reaches How it looks"
+    );
+}
+
+/// Spec §8.13: Skip on screen 5 lands on screen 6 with the provider still the mock,
+/// no key saved, and `getting_started_seen` still false until a finish control.
+#[gpui::test]
+fn ai_step_skip_advances_without_connecting(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 5);
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        crate::delu_settings::Provider::Mock,
+        "Skip connects nothing"
+    );
+    assert!(!seen(), "seen is still false until a finish control");
+}
+
+/// Spec §8.14: the AI screen's rows follow the platform rule — the same listed set
+/// as Settings (ChatGPT absent on web), OpenCode's field present where it can run.
+#[gpui::test]
+fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("OpenAI").is_some(), "the OpenAI row");
+    #[cfg(target_family = "wasm")]
+    assert!(
+        cx.debug_bounds("ChatGPT").is_none(),
+        "no ChatGPT row on web"
+    );
+    #[cfg(not(target_family = "wasm"))]
+    {
+        assert!(
+            cx.debug_bounds("ChatGPT").is_some(),
+            "the ChatGPT row on desktop"
+        );
+        assert!(cx.debug_bounds("OpenCode").is_some(), "the OpenCode row");
+        // H1: the picked row's detail opens under that row, not below the list.
+        click(cx, "OpenAI");
+        draw(cx, &ws, (1440., 900.));
+        let ai_row = cx.debug_bounds("OpenAI").expect("the OpenAI row");
+        let oc_row = cx.debug_bounds("OpenCode").expect("the OpenCode row");
+        let det = cx
+            .debug_bounds("reader-gs-detail")
+            .expect("the detail under the picked row");
+        assert!(
+            det.origin.y >= ai_row.bottom() && det.origin.y < oc_row.origin.y,
+            "the detail sits under OpenAI, above OpenCode: {det:?} between {ai_row:?} and {oc_row:?}"
+        );
+        click(cx, "OpenCode");
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("reader-key").is_some(),
+            "the OpenCode key field opens in place"
+        );
+        assert!(
+            cx.debug_bounds("reader-test").is_none(),
+            "no Test key on the AI screen"
+        );
+    }
+}
+
+/// Spec §8.15: after connecting on screen 5 and finishing, the first automatic read
+/// is held and Check me opens the consent sheet instead of sending.
+#[gpui::test]
+fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1360., 900.));
+    ai_step_paste_openai_key(&ws, cx);
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    click(cx, "gs-next");
+    draw(cx, &ws, (1360., 900.));
+    click(cx, "gs-next");
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "the flow finished"
+    );
+    assert!(seen(), "finishing wrote seen");
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "Check me opens the consent sheet");
+    assert_eq!(mock.calls(), 0, "nothing was sent while held");
+    assert!(http.seen().is_empty(), "nothing left the device while held");
 }

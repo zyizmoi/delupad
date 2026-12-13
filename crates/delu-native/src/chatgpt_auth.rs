@@ -58,9 +58,6 @@ pub enum AuthError {
     /// The token reply could not be read.
     #[error("unreadable token reply: {0}")]
     Malformed(String),
-    /// The granted scopes do not include plan usage.
-    #[error("the account did not grant ChatGPT plan usage")]
-    MissingScope,
     /// A PKCE verifier must be 43 to 128 unreserved characters.
     #[error("invalid PKCE verifier")]
     BadVerifier,
@@ -325,6 +322,32 @@ impl OAuthTokens {
         now_unix.saturating_add(REFRESH_MARGIN_SECS) >= self.expires_at_unix
     }
 
+    /// True when the granted scopes include plan usage (`chatgpt.tokens.use.direct`):
+    /// the account may share its ChatGPT plan. This granted scope, not any JWT plan
+    /// claim, is the eligibility signal (spec §4.1): a Free account's identity grant
+    /// omits it, and so does an Enterprise or Edu grant outside the SIWC plan set.
+    ///
+    /// ```
+    /// use delu_native::chatgpt_auth::*;
+    /// use delu_ports::HttpResponse;
+    /// let granted = parse_token_response(&HttpResponse { status: 200, headers: vec![], body: br#"{"access_token":"a","refresh_token":"r","scope":"openid chatgpt.tokens.use.direct"}"#.to_vec() }, 0, "c", "h", None)?;
+    /// assert!(granted.plan_eligible() && !granted.identity_only());
+    /// let free = parse_token_response(&HttpResponse { status: 200, headers: vec![], body: br#"{"access_token":"a","refresh_token":"r","scope":"openid profile"}"#.to_vec() }, 0, "c", "h", None)?;
+    /// assert!(!free.plan_eligible() && free.identity_only());
+    /// # Ok::<(), AuthError>(())
+    /// ```
+    #[must_use]
+    pub fn plan_eligible(&self) -> bool {
+        self.scopes.iter().any(|s| s == REQUIRED_SCOPE)
+    }
+
+    /// True for an identity-only sign-in (no plan usage granted): the account is signed
+    /// in, but no plan request may ever be attempted on it.
+    #[must_use]
+    pub fn identity_only(&self) -> bool {
+        !self.plan_eligible()
+    }
+
     /// Serialises to one JSON secret for the [`SecretStore`](delu_ports::SecretStore).
     pub fn to_secret_json(&self) -> SecretValue {
         let s = StoredTokens {
@@ -448,7 +471,9 @@ struct TokenReply {
 /// refreshed: its refresh token is kept when the reply omits one.
 ///
 /// # Errors
-/// [`AuthError::Status`], [`AuthError::Malformed`] or [`AuthError::MissingScope`].
+/// [`AuthError::Status`] or [`AuthError::Malformed`]. A reply whose granted scopes omit
+/// plan usage is still a sign-in: it stores as identity-only tokens (see
+/// [`OAuthTokens::identity_only`]), never as a failed sign-in.
 pub fn parse_token_response(
     resp: &HttpResponse,
     now_unix: u64,
@@ -469,14 +494,12 @@ pub fn parse_token_response(
         .filter(|t| !t.is_empty())
         .or_else(|| previous.map(|p| p.refresh.expose().to_owned()))
         .ok_or_else(|| AuthError::Malformed("no refresh token".into()))?;
-    // A missing `scope` field means "as requested"; a present one must include plan usage.
+    // A missing `scope` field means "as requested". A present scope list without plan
+    // usage (a Free account's identity grant) parses fine and reads as identity-only.
     let scopes: Vec<String> = match r.scope {
         Some(s) => s.split_whitespace().map(str::to_owned).collect(),
         None => SCOPES.split_whitespace().map(str::to_owned).collect(),
     };
-    if !scopes.iter().any(|s| s == REQUIRED_SCOPE) {
-        return Err(AuthError::MissingScope);
-    }
     Ok(OAuthTokens {
         access: SecretValue::new(r.access_token),
         refresh: SecretValue::new(refresh),
@@ -701,12 +724,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_scope_status_and_junk_are_errors() {
+    fn identity_only_grant_parses_and_status_and_junk_are_errors() {
+        // A Free identity grant (no plan scope) is a sign-in, not an error: it stores
+        // as identity-only so Settings can show the Free state (review B2).
         let no_scope = r#"{"access_token":"a","refresh_token":"r","scope":"openid profile"}"#;
-        assert_eq!(
-            parse_token_response(&resp(200, no_scope), 0, "c", "h", None).unwrap_err(),
-            AuthError::MissingScope
-        );
+        let free = parse_token_response(&resp(200, no_scope), 0, "c", "h", None).unwrap();
+        assert!(free.identity_only() && !free.plan_eligible());
+        assert_eq!(free.scopes, ["openid", "profile"]);
         assert_eq!(
             parse_token_response(&resp(400, "{}"), 0, "c", "h", None).unwrap_err(),
             AuthError::Status(400)

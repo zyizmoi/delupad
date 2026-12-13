@@ -1,6 +1,6 @@
 //! rig errors and replies to the delu-ai vocabulary.
 
-use delu_ai::{CompletionResponse, LlmError};
+use delu_ai::{CompletionResponse, LlmError, ProviderKind};
 use rig::completion::FinishReason;
 use rig::error::ProviderError;
 use rig_core as rig;
@@ -95,6 +95,27 @@ pub(crate) fn model_unavailable(e: &ProviderError, model: &str) -> bool {
         ]
         .iter()
         .any(|w| body.contains(w))
+}
+
+/// True when an OpenCode (one Console key) call was refused for the named model
+/// itself: the entitlement answer Settings turns into its Not available state
+/// (spec §4.3). Decided from the HTTP status and the model name in the body —
+/// the same facts [`model_unavailable`] uses — never from friendly text, and
+/// never for a bare 401 (a wrong key) or a 5xx (a busy provider).
+pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &str) -> bool {
+    matches!(provider, ProviderKind::OpenCode) && model_unavailable(e, model)
+}
+
+/// [`map`] with the refused-model signal kept typed: an OpenCode refusal becomes
+/// [`LlmError::ModelRefused`] instead of the generic auth error a 403 maps to.
+pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str) -> LlmError {
+    if model_refused(e, provider, model) {
+        LlmError::ModelRefused {
+            model: model.to_owned(),
+        }
+    } else {
+        map(e)
+    }
 }
 
 pub(crate) fn finish(
@@ -225,6 +246,65 @@ mod tests {
             m
         ));
         assert!(!model_unavailable(&ProviderError::Truncated, m));
+    }
+
+    #[test]
+    fn opencode_refusal_is_typed_and_only_for_the_named_free_model() {
+        let m = "muse-ember-1.1-free";
+        let oc = ProviderKind::OpenCode;
+        // 403 naming the model: refused for this key, typed.
+        assert_eq!(
+            map_model(
+                &resp(
+                    403,
+                    r#"{"error":"muse-ember-1.1-free is not available with this key"}"#,
+                    None
+                ),
+                &oc,
+                m
+            ),
+            LlmError::ModelRefused { model: m.into() }
+        );
+        // 404 naming the model: refused too (a Go-plan model under a key without Go).
+        assert!(matches!(
+            map_model(
+                &resp(404, "model muse-ember-1.1-free not found", None),
+                &oc,
+                m
+            ),
+            LlmError::ModelRefused { .. }
+        ));
+        // A wrong key (401), a bare 403 and a busy 503 are not a model refusal.
+        assert_eq!(
+            map_model(&resp(401, "bad key", None), &oc, m),
+            LlmError::Auth
+        );
+        assert_eq!(
+            map_model(&resp(403, "bad key", None), &oc, m),
+            LlmError::Auth
+        );
+        assert_eq!(
+            map_model(&resp(503, "busy", None), &oc, m),
+            LlmError::Unavailable { status: 503 }
+        );
+        // A refusal naming another model is not this pick's refusal.
+        assert_eq!(
+            map_model(
+                &resp(403, "deepseek-v4.1-flash-free not for you", None),
+                &oc,
+                m
+            ),
+            LlmError::Auth
+        );
+        // Other providers keep the generic mapping (the Go fall-back path is unchanged).
+        assert_eq!(
+            map_model(
+                &resp(403, "muse-ember-1.1-free not available", None),
+                &ProviderKind::OpenCodeGo,
+                m
+            ),
+            LlmError::Auth
+        );
     }
 
     #[test]

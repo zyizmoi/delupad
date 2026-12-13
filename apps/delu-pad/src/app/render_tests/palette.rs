@@ -710,7 +710,7 @@ fn trash_title_is_localized(cx: &mut TestAppContext) {
     );
 }
 
-/// Settings › Delu: the model field opens its list, a second press closes it.
+/// Settings › Delu AI: the model field opens its list, a second press closes it.
 #[gpui::test]
 fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);

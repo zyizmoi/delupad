@@ -267,8 +267,14 @@ fn open_app(
     }
 }
 
-/// The key was saved or the sign-in finished: the sheet opens (no request yet).
+/// The key was saved or the sign-in finished: the sheet opens (no request yet). While
+/// Getting started is up it never opens (spec §5.4: the flow makes no AI call, opens
+/// no consent sheet and writes no consent answer; the first send is still gated just
+/// in time, whenever it happens).
 pub(crate) fn key_saved(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+    if workspace.getting_started.open {
+        return;
+    }
     let prefs = crate::settings::prefs().reader;
     if prefs.provider.is_remote()
         && !prefs.is_confirmed()
@@ -560,8 +566,17 @@ impl Workspace {
         let host = provider.host();
         let name = provider.disclosure_name();
         let upstream = provider.upstream(model);
-        let extra =
-            (provider == Provider::ChatGpt).then(|| "Signing in uses auth.openai.com.".to_owned());
+        let extra: Vec<String> = if provider == Provider::ChatGpt {
+            let mut v = vec!["Signing in uses auth.openai.com.".to_owned()];
+            // The SIWC plan indicator rides in the provider facts (spec §4.1), except
+            // on a Free identity-only sign-in, which shares no plan usage.
+            if !crate::delu_settings::chatgpt_plan_is_free(&crate::delu_settings::secrets(cx)) {
+                v.push("Using ChatGPT plan".to_owned());
+            }
+            v
+        } else {
+            Vec::new()
+        };
         let path = provider.delivery_path(model);
         let voice = crate::settings::prefs().voice;
         let voice_on = voice.ai_routing || voice.suggest_title;

@@ -44,6 +44,7 @@ www.bing.com
 www.baidu.com
 duckduckgo.com
 github.com
+chatgpt.com
 
 # XML / plist namespace identifiers, never fetched
 www.w3.org

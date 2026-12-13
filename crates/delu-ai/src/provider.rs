@@ -54,7 +54,8 @@ pub struct Capabilities {
     pub warning: Option<&'static str>,
 }
 
-const GO_WARNING: &str = "OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.";
+/// The OpenCode Go terms warning, shown before a Go key (or the built-in alpha key) is used.
+pub const GO_WARNING: &str = "OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.";
 
 impl ProviderKind {
     /// What this provider supports. The settings UI hides providers whose
@@ -97,6 +98,14 @@ impl ProviderKind {
                 web: WebSupport::No,
                 auth: AuthMethod::ChatGptOAuth,
                 native_structured_output: false,
+                ..base
+            },
+            // One Console key (`oc_sk_…`), pay-as-you-go models. Web support was checked
+            // 13 Dec 2026: the model-list GET answers CORS `*`, but inference preflight
+            // (OPTIONS) answers 404 with no CORS headers, so the browser build hides it
+            // until the inference endpoints pass the same check.
+            Self::OpenCode => Capabilities {
+                web: WebSupport::Unknown,
                 ..base
             },
             Self::OpenCodeGo => Capabilities {

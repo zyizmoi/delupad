@@ -44,6 +44,9 @@ pub(crate) struct Choice {
     pub(crate) key: Option<SecretValue>,
     /// Someone is signed in with ChatGPT (only asked for that provider).
     pub(crate) chatgpt: bool,
+    /// Someone is signed in with ChatGPT on a Free (identity-only) plan: no plan usage
+    /// may be attempted on this account.
+    pub(crate) chatgpt_free: bool,
     /// The request runs on the key the build provides (dev keychain, a personal build's baked key,
     /// or the dev proxy's keychain key), not one the author saved in the app.
     pub(crate) builtin_key: bool,
@@ -56,6 +59,7 @@ impl fmt::Debug for Choice {
             .field("model", &self.model)
             .field("key", &self.key.as_ref().map(|_| "<set>"))
             .field("chatgpt", &self.chatgpt)
+            .field("chatgpt_free", &self.chatgpt_free)
             .field("builtin_key", &self.builtin_key)
             .finish()
     }
@@ -113,6 +117,9 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
             });
             return Ok(Some(Target { kind, auth }));
         }
+        // The alpha built-in form runs on the owner's built-in Go key over the Go
+        // endpoint (the live-tested Ember path); a user's own Console key uses Zen.
+        Provider::OpenCode if c.builtin_key => ProviderKind::OpenCodeGo,
         p => p
             .kind()
             .ok_or_else(|| "this provider is not available".to_owned())?,
@@ -132,8 +139,14 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
                 c.provider.name()
             ));
         }
+        (delu_ai::AuthMethod::ChatGptOAuth, _) if c.chatgpt_free => {
+            return Err(
+                "A Free plan has no plan usage to share in Delupad. Use your own OpenAI API key instead."
+                    .to_owned(),
+            );
+        }
         (delu_ai::AuthMethod::ChatGptOAuth, _) if !c.chatgpt => {
-            return Err("Sign in with ChatGPT in Settings, or pick Sample notes".to_owned());
+            return Err("Continue with ChatGPT in Settings, or pick Sample notes".to_owned());
         }
         // The token itself is asked for on every call (`chatgpt::Bearer`).
         (delu_ai::AuthMethod::ChatGptOAuth, _) => ProviderAuth::default(),
@@ -160,6 +173,7 @@ mod tests {
             model: provider.models().first().copied().unwrap_or("").to_owned(),
             key: key.map(SecretValue::new),
             chatgpt: false,
+            chatgpt_free: false,
             builtin_key: false,
         }
     }
@@ -237,6 +251,7 @@ mod tests {
             model: "fake-anthropic".into(),
             key: None,
             chatgpt: false,
+            chatgpt_free: false,
             builtin_key: false,
         })
         .unwrap()
@@ -251,6 +266,7 @@ mod tests {
             model: "fake-openai-compatible".into(),
             key: None,
             chatgpt: false,
+            chatgpt_free: false,
             builtin_key: false,
         })
         .unwrap()
@@ -275,5 +291,38 @@ mod tests {
     fn local_servers_need_no_key() {
         let t = target(&choice(Provider::Ollama, None)).unwrap().unwrap();
         assert_eq!(t.kind, ProviderKind::Ollama);
+    }
+
+    #[test]
+    fn opencode_user_key_uses_the_console_kind_and_alpha_uses_go() {
+        let t = target(&choice(Provider::OpenCode, Some("oc_sk_test")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(t.kind, ProviderKind::OpenCode);
+        assert!(target(&choice(Provider::OpenCode, None)).is_err());
+        let alpha = Choice {
+            builtin_key: true,
+            ..choice(Provider::OpenCode, Some("oc_sk_builtin"))
+        };
+        assert_eq!(
+            target(&alpha).unwrap().unwrap().kind,
+            ProviderKind::OpenCodeGo,
+            "the built-in alpha key runs over the Go endpoint"
+        );
+    }
+
+    #[test]
+    fn a_free_chatgpt_sign_in_attempts_no_plan_request() {
+        let free = Choice {
+            chatgpt: false,
+            chatgpt_free: true,
+            ..choice(Provider::ChatGpt, None)
+        };
+        let e = match target(&free) {
+            Err(e) => e,
+            Ok(_) => panic!("a Free sign-in must refuse before any request"),
+        };
+        assert!(e.contains("Free plan has no plan usage"), "{e}");
+        assert!(e.contains("OpenAI API key"), "{e}");
     }
 }

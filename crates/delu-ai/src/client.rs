@@ -26,6 +26,8 @@ pub enum ProviderKind {
     Google,
     /// `OpenRouter`.
     OpenRouter,
+    /// `OpenCode` Console pay-as-you-go (own `oc_sk_…` key; one option in Settings).
+    OpenCode,
     /// `OpenCode` Go subscription (opt-in; native only).
     OpenCodeGo,
     /// Vercel AI Gateway (one key, `creator/model` ids; `OpenAI`- and Anthropic-compatible).
@@ -345,6 +347,15 @@ pub enum LlmError {
     /// The provider or request shape is not supported.
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// The provider refused the named model for this key or endpoint (an HTTP
+    /// 403/404 naming the model, decided from the status and body in `delu-llm`,
+    /// never from user-facing text). Distinct from [`LlmError::Auth`]: the key may
+    /// be fine while this model is not offered to it.
+    #[error("model refused: {model}")]
+    ModelRefused {
+        /// The model id the provider refused.
+        model: String,
+    },
 }
 
 /// Progress of a streamed completion, as it arrives.
@@ -399,6 +410,7 @@ impl std::fmt::Display for ProviderKind {
             Self::Anthropic => f.write_str("anthropic"),
             Self::OpenAi => f.write_str("openai"),
             Self::OpenAiChatGpt => f.write_str("chatgpt"),
+            Self::OpenCode => f.write_str("opencode"),
             Self::OpenCodeGo => f.write_str("opencode-go"),
             Self::VercelAiGateway => f.write_str("vercel-ai-gateway"),
             Self::Google => f.write_str("google"),
