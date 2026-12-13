@@ -1,4 +1,7 @@
-//! Second reader: LLM client trait, mock provider, critique engine, prompts.
+//! Second reader: LLM client trait, critique engine, prompts.
+//!
+//! The offline stand-in client (`MockLlm`) sits behind the `mock` feature, which only tests and
+//! CI enable (through dev-dependencies); no app build carries it.
 //!
 //! The crate is standalone and pure: it takes plain text, block ids and
 //! timestamps in milliseconds, and never produces replacement text for a note.
@@ -43,6 +46,7 @@ mod feedback;
 mod gate;
 mod ids;
 mod jev;
+#[cfg(feature = "mock")]
 mod mock;
 mod opencode;
 mod postprocess;
@@ -70,6 +74,7 @@ pub use gate::{
 };
 pub use ids::{BlockId, ByteRange, NoteId};
 pub use jev::{DecisionUsage, JevGate, RemoteOutcome};
+#[cfg(feature = "mock")]
 pub use mock::MockLlm;
 pub use opencode::{
     OPENCODE_DEFAULT_MODEL, OPENCODE_FREE_FLASH_MODEL, OPENCODE_MODELS,
