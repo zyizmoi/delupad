@@ -475,7 +475,9 @@ pub(super) fn run(root: &Path, warnings: &mut Vec<String>) -> Result<MigrationRe
         }
         Err(e) => {
             settle(root, &plan, warnings);
-            Err(anyhow::anyhow!("文档库升级到新格式失败，已保持原样：{e}"))
+            Err(anyhow::anyhow!(
+                "Upgrading the library to the new format failed; it is unchanged: {e}"
+            ))
         }
     }
 }
@@ -494,7 +496,7 @@ fn settle(root: &Path, plan: &Plan, warnings: &mut Vec<String>) {
         let kept = format!("{PLAN}.rejected");
         let _ = crate::vfs::rename(internal.join(PLAN), internal.join(&kept));
         warnings.push(format!(
-            "上次未完成的格式升级留下的记录无效，没有按它清理（记录保留为 {INTERNAL}/{kept}）"
+            "The record left by an unfinished format upgrade is invalid and was not used for cleanup (kept as {INTERNAL}/{kept})"
         ));
     }
 }
@@ -863,7 +865,7 @@ fn migrate(
     let mut written: Vec<(String, String, Meta, String)> = vec![]; // id, rel, meta, old text
     for (id, path, markdown) in &docs {
         let text = crate::vfs::read_to_string(path)
-            .with_context(|| format!("无法读取 {}", path.display()))?;
+            .with_context(|| format!("Could not read {}", path.display()))?;
         let t = crate::vfs::metadata(path)
             .ok()
             .and_then(|m| m.modified().ok())
@@ -916,7 +918,8 @@ fn migrate(
         } else {
             let mut out = text.clone();
             if text.contains("doc-id=") {
-                let before = docxml::parse(text).with_context(|| format!("无法读取文档 {id}"))?;
+                let before =
+                    docxml::parse(text).with_context(|| format!("Could not read note {id}"))?;
                 let mut doc = before.clone();
                 let dir = parent_rel(rel);
                 layout::each_inline(&mut doc, &mut |i| {

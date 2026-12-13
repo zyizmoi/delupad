@@ -21,7 +21,7 @@ impl BlockId {
 }
 
 /// What a document with an empty title is called; the key its translations go by.
-pub const UNTITLED: &str = "未命名文档";
+pub const UNTITLED: &str = "Untitled";
 static UNTITLED_NAME: std::sync::RwLock<&'static str> = std::sync::RwLock::new(UNTITLED);
 
 /// `UNTITLED` in the interface's language, for file names and exports too (#271).
@@ -179,9 +179,9 @@ impl ButtonAction {
     /// The type menu's label, also a new button's text.
     pub fn label(self) -> &'static str {
         match self {
-            ButtonAction::OpenLink => "打开超链接",
-            ButtonAction::DuplicatePage => "创建副本",
-            ButtonAction::FollowPage => "关注文档更新",
+            ButtonAction::OpenLink => "Open link",
+            ButtonAction::DuplicatePage => "Duplicate page",
+            ButtonAction::FollowPage => "Follow page updates",
         }
     }
 }
@@ -215,9 +215,9 @@ impl InlineReminder {
     pub fn label(&self, sep: &str) -> String {
         let (y, m, d, h, mi) = crate::time::civil(self.expire.max(0) as u64 / 1000);
         if self.whole_day {
-            format!("{y}年{m}月{d}日")
+            format!("{m}/{d}/{y}")
         } else {
-            format!("{y}年{m}月{d}日{sep}{h:02}:{mi:02}")
+            format!("{m}/{d}/{y}{sep}{h:02}:{mi:02}")
         }
     }
 }
