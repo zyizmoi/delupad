@@ -1,8 +1,8 @@
-# Delu Pad design language
+# Delupad design language
 
 Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
 
-This is the design language of Delu Pad as designed and built so far. Read it before you draw or code a new screen. It tells you what the rules are and where the exact values live.
+This is the design language of Delupad as designed and built so far. Read it before you draw or code a new screen. It tells you what the rules are and where the exact values live.
 
 Sources, in the order to trust them for detail:
 
@@ -733,7 +733,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **Owner's change (12 Dec 2026), which overrides the phone frames above:** the visible Back chevron described here replaces the system-back-only phone bar. The rest of the phone bar is held stable as links come and go: the Links slot is always drawn (enabled whenever the Connections panel can render, its empty state included; inert `--ink-4` with no fill only when no panel could render), and the reader count pill keeps its 36 px look inside a 48 px hit area, like every other control in the bar.
 
-**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delu Pad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
+**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
 **Keys.** ⌘[ and ⌘] step back and forward. Esc closes the top layer first (a menu, a dialog, a sheet), then a phone page goes to the Settings list, then it leaves Settings, the Graph or Trash. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
 
