@@ -368,6 +368,30 @@
       "apps/delu-pad/assets/fonts/emoji/NotoColorEmoji.ttf"
     ]
   },
+  "graph.idea_similar_ms.2k": {
+    "max": 100,
+    "status": "measured",
+    "source": "budgets bench (cargo bench -p delu-graph --bench budgets -- 2000): the sliced idea-similar step over int8 rows; guardrail about 5x the measurement (review B2/H4)",
+    "measured": 18.7
+  },
+  "graph.idea_similar_ms.20k": {
+    "max": 2000,
+    "status": "measured",
+    "source": "budgets bench at 20,000 synthetic notes (71,302 idea rows): 206 ms measured 13 Dec 2026 after the B2 rewrite (int8 scoring, evidence only for kept pairs, bounded candidates); was 10.1 s and +334 MB RSS before",
+    "measured": 206.2
+  },
+  "graph.idea_cache_bytes.20k": {
+    "max": 60000000,
+    "status": "proposed",
+    "source": "plan section 4.5 estimate (about 270 B per idea row at 256 dims): cache format 3 idea rows at 20,000 demo-like notes are about 39 MB on disk (deletable, rebuilt); the bench hashing stand-in at 384 dims measures 71,302 rows x about 400 B = 28.5 MB on synthetic notes",
+    "measured": 28520800
+  },
+  "graph.ideas_per_1k_notes": {
+    "max": 20000,
+    "status": "proposed",
+    "source": "plan section 1.1 probe on the 152-note demo library: hybrid splitter makes about 7,230 ideas per 1,000 demo-like notes; the splitter rules bound it (longest demo note 30)",
+    "measured": 7230
+  },
   "screenshots": {
     "status": "stated",
     "source": "cargo xtask guard screenshots: every file in docs/screenshots is named by a tracked doc, so evidence screenshots do not pile up. A series that a doc describes with a pattern is listed here (one * each).",

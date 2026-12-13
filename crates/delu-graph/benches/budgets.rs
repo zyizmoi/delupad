@@ -17,8 +17,9 @@
 use delu_embed::{Embedder, HashingEmbedder};
 use delu_graph::{
     AreaConfig, Decisions, EdgeType, ExtractConfig, GraphData, GraphEngine, Layout, LayoutConfig,
-    LayoutInput, LayoutProgress, NeighbourQuery, NodeId, PathQuery, PetGraphEngine, SimilarConfig,
-    SimilarityBuilder, StemResolver, TextIndex, detect_areas, embed_notes, ingest, synthetic_vault,
+    LayoutInput, LayoutProgress, NeighbourQuery, NodeId, NoteTexts, PathQuery, PetGraphEngine,
+    SimilarConfig, SimilarityBuilder, StemResolver, TextIndex, detect_areas, embed_notes, ingest,
+    synthetic_vault,
 };
 use std::time::Instant;
 
@@ -87,7 +88,11 @@ fn main() {
         let (embedded, ms) = timed(|| embed_notes(&emb, &parsed, None));
         row("embed (hashing stand-in)", n, ms, f64::INFINITY);
 
-        let notes: Vec<(NodeId, _)> = parsed.iter().map(|p| p.node).zip(embedded).collect();
+        let notes: Vec<(NodeId, _)> = parsed
+            .iter()
+            .map(|p| p.node)
+            .zip(embedded.iter().cloned())
+            .collect();
         let (index, ms) =
             timed(|| SimilarityBuilder::new(notes, emb.dim(), SimilarConfig::default()).run());
         row("similar build", n, ms, if big { 90_000.0 } else { 1_000.0 });
@@ -99,6 +104,30 @@ fn main() {
 
         let mut g2 = data.clone();
         index.add_edges(&mut g2, 0, &|_, _| String::new());
+        // Idea-similar step (review B2/H4): sliced builder over int8 rows, evidence
+        // only for kept pairs. Budget: a few seconds at 20k on the reference Mac.
+        let texts = TextIndex::new(&v.notes);
+        let (idea_added, ms) = timed(|| {
+            let mut g3 = g2.clone();
+            let added = delu_graph::add_idea_similar_edges(
+                &mut g3,
+                &embedded,
+                &index,
+                &SimilarConfig::default(),
+                &|k| texts.text(k).map(str::to_owned),
+                0,
+            );
+            (g3, added)
+        });
+        row("idea similar", n, ms, if big { 30_000.0 } else { 3_000.0 });
+        let idea_rows: usize = embedded.iter().map(|e| e.ideas.len()).sum();
+        println!(
+            "         idea edges {}, idea rows {}, about {} KB of idea cache rows",
+            idea_added.1,
+            idea_rows,
+            idea_rows * (emb.dim() + 16) / 1024
+        );
+
         let engine = PetGraphEngine::new(g2.clone())
             .with_areas(areas)
             .with_similarity(index);

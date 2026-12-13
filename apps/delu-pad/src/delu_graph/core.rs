@@ -160,6 +160,8 @@ pub(crate) struct GraphCore {
     embedded: HashMap<NoteKey, EmbeddedNote>,
     /// Idea refs of the last build, beside `embedded`, for matching ids across edits.
     idea_refs: HashMap<NoteKey, Vec<delu_graph::IdeaRef>>,
+    /// Hubness `r` per idea from the last build, beside `idea_refs`.
+    idea_r: HashMap<delu_graph::IdeaId, f32>,
     cache_dirty: bool,
     undo: Option<Undo>,
     /// Edge changes since the areas were found (an update finds them again past a threshold).
@@ -193,6 +195,7 @@ impl GraphCore {
             resolver: StemResolver::new(std::iter::empty()),
             embedded: HashMap::new(),
             idea_refs: HashMap::new(),
+            idea_r: HashMap::new(),
             cache_dirty: false,
             undo: None,
             churn: 0,
@@ -412,6 +415,7 @@ impl GraphCore {
             annotation_keys: annotations.1,
             previous: std::mem::take(&mut self.embedded),
             previous_ideas: std::mem::take(&mut self.idea_refs),
+            previous_idea_r: std::mem::take(&mut self.idea_r),
             now,
         }
     }
@@ -426,6 +430,7 @@ impl GraphCore {
             .map(|e| (e.key.clone(), e))
             .collect();
         self.idea_refs = built.idea_refs;
+        self.idea_r = built.idea_r;
         self.cache_dirty |= built.vectors_changed;
         self.engine = Some(built.engine);
         self.churn = 0;
@@ -512,6 +517,7 @@ impl GraphCore {
             decisions,
             annotation_notes: annotations.1.values().cloned().collect(),
             previous_ideas: std::mem::take(&mut self.idea_refs),
+            previous_idea_r: std::mem::take(&mut self.idea_r),
             churn: self.churn,
             now,
         };
@@ -531,6 +537,7 @@ impl GraphCore {
                 self.engine = Some(u.engine);
                 self.embedded = u.embedded;
                 self.idea_refs = u.idea_refs;
+                self.idea_r = u.idea_r;
                 self.cache_dirty |= u.vectors_changed;
                 self.churn = u.churn;
                 self.apply_pending();
@@ -540,11 +547,13 @@ impl GraphCore {
                 engine,
                 embedded,
                 idea_refs,
+                idea_r,
                 ..
             } => {
                 self.engine = Some(*engine);
                 self.embedded = embedded;
                 self.idea_refs = idea_refs;
+                self.idea_r = idea_r;
                 self.apply_pending();
                 false
             }
