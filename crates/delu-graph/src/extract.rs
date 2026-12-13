@@ -333,6 +333,9 @@ pub struct ParsedNote {
     pub questions: Vec<Question>,
     /// Ideas inside the note, in reading order.
     pub ideas: Vec<IdeaDraft>,
+    /// Node of each idea in `ideas` (`None` where the range overflowed `u32` and no node
+    /// was made), aligned by index: callers need not search the graph for them.
+    pub idea_nodes: Vec<Option<NodeId>>,
 }
 
 /// FNV-1a over the bytes of `s`: a quick change detector, not a security hash.
@@ -871,6 +874,7 @@ fn read_note(
         passages,
         questions,
         ideas,
+        idea_nodes,
     }
 }
 
