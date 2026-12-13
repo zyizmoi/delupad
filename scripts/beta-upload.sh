@@ -15,28 +15,43 @@
 # mounted app binaries); the script refuses before uploading anything when
 # either check fails, in dry-run mode too.
 #
-# Uploads, in this order, with the repo-local pinned Wrangler only
-# (platforms/beta-host/node_modules, or the delu-sync-server copy; never a
-# global wrangler):
-#   1. releases/<version>/<dmg>            (immutable, cached for a year)
+# Uploads, in this order, through the signed-in cf CLI (cf r2 objects put;
+# the cf session for the maintainer-cloudflare-account account is already on this machine):
+#   1. releases/<version>/<dmg>            (immutable objects)
 #   2. tester-guide.md                     (docs/beta/tester-guide.md)
 #   3. SHA256SUMS                          (current set, <sha>  <key> lines)
 #   4. install.sh                          (platforms/beta-host/install.sh)
 # SHA256SUMS and install.sh go last, so a tester can never be pointed at
 # a disk image that is not uploaded yet. No secret is printed or stored
-# by this script: Wrangler uses its own login session (see hosting.md).
+# by this script: cf uses its own signed-in session (see hosting.md;
+# DELU_BETA_CF_PROFILE selects a cf profile). cf r2 objects put cannot set
+# per-object Cache-Control, so the plan prints the Cache Rules to create
+# once for the hostname (releases: 1 year; install.sh/SHA256SUMS: 60s).
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 BUCKET=${DELU_BETA_BUCKET:-delupad-beta}
-CONFIG=platforms/beta-host/wrangler.jsonc
 GUIDE=docs/beta/tester-guide.md
 INSTALLER=platforms/beta-host/install.sh
 GO=0
 DMGS=()
 
 die() { echo "beta-upload.sh: $*" >&2; exit 1; }
+
+# cf r2 objects put has no per-object Cache-Control flag, so caching for the
+# hostname is set by Cache Rules (create once; see docs/beta/hosting.md for
+# the exact expressions and the API shape). Printed in the plan and after
+# every --go upload so the step is never silently skipped.
+print_cache_rules() {
+  cat <<'EOF'
+beta-upload.sh: Cache Rules to create once for hostname beta.example.com
+  (zone example.com -> Caching -> Cache Rules; docs/beta/hosting.md):
+  - path contains /releases/            -> Edge TTL override 1 year, Browser TTL 1 year
+  - path is /install.sh or /SHA256SUMS   -> Edge TTL override 60 seconds
+  Until these exist, objects are served with Cloudflare's default caching.
+EOF
+}
 
 for arg in "$@"; do
   case $arg in
@@ -53,7 +68,6 @@ done
 [ ${#DMGS[@]} -gt 0 ] || die "give at least one beta .dmg (unsigned, macos-arm64 or macos-x86_64); nothing was uploaded"
 [ -f "$GUIDE" ] || die "$GUIDE is missing"
 [ -f "$INSTALLER" ] || die "$INSTALLER is missing"
-[ -f "$CONFIG" ] || die "$CONFIG is missing"
 
 version_of() {
   # delu-pad-<version>+<build time>... -> <version>
@@ -150,11 +164,11 @@ printf '%s\n' "${SUM_LINES[@]}" >"$stage/SHA256SUMS"  # nonempty-array
 puts=()
 for dmg in "${DMGS[@]}"; do  # nonempty-array
   base=${dmg##*/}
-  puts+=("releases/$VERSION/$base|$dmg|application/octet-stream|public, max-age=31536000, immutable")
+  puts+=("releases/$VERSION/$base|$dmg|application/octet-stream")
 done
-puts+=("tester-guide.md|$GUIDE|text/markdown; charset=utf-8|public, max-age=3600")
-puts+=("SHA256SUMS|$stage/SHA256SUMS|text/plain; charset=utf-8|public, max-age=60")
-puts+=("install.sh|$INSTALLER|text/plain; charset=utf-8|public, max-age=60")
+puts+=("tester-guide.md|$GUIDE|text/markdown; charset=utf-8")
+puts+=("SHA256SUMS|$stage/SHA256SUMS|text/plain; charset=utf-8")
+puts+=("install.sh|$INSTALLER|text/plain; charset=utf-8")
 
 printf 'Delupad beta upload plan\n'
 printf '  bucket:   %s (served at beta.example.com once the owner attaches the domain)\n' "$BUCKET"
@@ -164,31 +178,31 @@ for row in "${puts[@]}"; do  # nonempty-array
   key=${row%%|*}
   rest=${row#*|}
   src=${rest%%|*}
-  printf '  put      %s/%s  <-  %s\n' "$BUCKET" "$key" "$src"
+  ctype=${rest#*|}
+  printf '  put      cf r2 objects put %s --bucket-name %s --file=%s --content-type=%s\n' "$key" "$BUCKET" "$src" "$ctype"
 done
 printf '  sums file:\n'
 printf '    %s\n' "${SUM_LINES[@]}"  # nonempty-array
+print_cache_rules
 
 if [ "$GO" = 0 ]; then
   echo "dry run: nothing was uploaded."
   exit 0
 fi
 
-# Repo-local Wrangler only: this folder's install, else the delu-sync-server
-# copy pinned in the same repo. Never a wrangler from PATH.
-WRANGLER=""
-for cand in platforms/beta-host/node_modules/.bin/wrangler crates/delu-sync-server/node_modules/.bin/wrangler; do
-  if [ -x "$cand" ]; then WRANGLER=$cand; break; fi
-done
-[ -n "$WRANGLER" ] || die "no repo-local wrangler found; install it once with: (cd platforms/beta-host && npm install)  -- see docs/beta/hosting.md"
+command -v cf >/dev/null 2>&1 || die "cf CLI not found on PATH; this script uploads through the signed-in cf CLI (see docs/beta/hosting.md)"
+CFARGS=()
+if [ -n "${DELU_BETA_CF_PROFILE:-}" ]; then
+  CFARGS=(--profile "$DELU_BETA_CF_PROFILE")
+fi
 
 for row in "${puts[@]}"; do  # nonempty-array
   key=${row%%|*}
   rest=${row#*|}
   src=${rest%%|*}
-  rest=${rest#*|}
-  ctype=${rest%%|*}
-  cache=${rest#*|}
-  "$WRANGLER" --config "$CONFIG" r2 object put "$BUCKET/$key" --file="$src" --content-type="$ctype" --cache-control="$cache"
+  ctype=${rest#*|}
+  size=$(wc -c <"$src" | tr -d ' ')
+  cf ${CFARGS[@]+"${CFARGS[@]}"} r2 objects put "$key" --bucket-name "$BUCKET" --file="$src" --content-type="$ctype" --content-length="$size"
 done
 printf 'Uploaded %s to %s; testers install with: curl -fsSL https://beta.example.com/install.sh | sh\n' "$VERSION" "$BUCKET"
+print_cache_rules
