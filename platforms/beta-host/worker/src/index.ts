@@ -8,18 +8,21 @@ import { env } from "cloudflare:workers";
 // a 404 before the bucket is touched, and a missing object is a 404 too.
 //
 // One data point per GET that serves a body (200 or 206):
-//   blobs[0]   request path, e.g. /releases/0.2.0-beta.1/delu-pad-....dmg
+//   blobs[0]   bucket key (canonical, see below)
 //   blobs[1]   version parsed from the file name ("" for the small files)
 //   blobs[2]   client class: "curl", "browser" or "other" (see clientClass)
 //   blobs[3]   country code from request.cf ("" when Cloudflare has none)
 //   doubles[0] 1 for a download, 0 for a resumed chunk (see below)
 //   doubles[1] bytes served (the range length for a 206)
-//   indexes[0] request path
+//   indexes[0] bucket key
 // Nothing else is stored: no IP address, no full User-Agent, no identifier.
 // HEAD, 304, 404, 405 and 416 responses write no point. A download counts
 // once: doubles[0] is 1 only for a full GET (200) or a range starting at
 // byte 0; a resumed chunk (206 with offset > 0) still records its bytes
 // with doubles[0] 0, so one install is one download however it was fetched.
+// blobs[0] and indexes[0] hold the bucket key, not the request path, so
+// the /beta/ aliases count under the same releases/<version>/<file> key
+// (one row per file) and the index stays within the 96-byte limit.
 //
 // Binding names must match cloudflare.config.ts.
 
@@ -191,7 +194,6 @@ export function countryCode(country: unknown): string {
 
 /** The Analytics Engine data point for one served GET. See the header. */
 export function dataPointFor(
-	pathname: string,
 	route: BetaRoute,
 	userAgent: string | null,
 	country: unknown,
@@ -199,9 +201,9 @@ export function dataPointFor(
 	bytesServed: number,
 ): AnalyticsEngineDataPoint {
 	return {
-		blobs: [pathname, route.version, clientClass(userAgent), countryCode(country)],
+		blobs: [route.key, route.version, clientClass(userAgent), countryCode(country)],
 		doubles: [downloads, bytesServed],
-		indexes: [pathname],
+		indexes: [route.key],
 	};
 }
 
@@ -391,7 +393,6 @@ export async function serveBetaDownload(
 	const downloads = status === 200 || rangeOffset === 0 ? 1 : 0;
 	bindings.DOWNLOADS.writeDataPoint(
 		dataPointFor(
-			url.pathname,
 			route,
 			request.headers.get("user-agent"),
 			request.cf?.country,

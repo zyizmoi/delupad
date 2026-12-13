@@ -190,7 +190,6 @@ describe("dataPointFor", () => {
 		const route = routeForPath(DMG_PATH);
 		if (!route) throw new Error("fixture path must route");
 		const point = dataPointFor(
-			DMG_PATH,
 			route,
 			"curl/8.7.1 from 203.0.113.9 with a long user agent string",
 			"DE",
@@ -198,11 +197,11 @@ describe("dataPointFor", () => {
 			1000,
 		);
 		expect(point).toEqual({
-			blobs: [DMG_PATH, VERSION, "curl", "DE"],
+			blobs: [`releases/${VERSION}/${DMG_FILE}`, VERSION, "curl", "DE"],
 			doubles: [1, 1000],
-			indexes: [DMG_PATH],
+			indexes: [`releases/${VERSION}/${DMG_FILE}`],
 		});
-		const resumed = dataPointFor(DMG_PATH, route, "curl/8.7.1", "DE", 0, 100);
+		const resumed = dataPointFor(route, "curl/8.7.1", "DE", 0, 100);
 		expect(resumed.doubles).toEqual([0, 100]);
 		const text = JSON.stringify(point);
 		expect(text).not.toContain("203.0.113.9");
@@ -372,5 +371,21 @@ describe("counting (spy dataset)", () => {
 		expect(res.status).toBe(206);
 		expect(points).toHaveLength(1);
 		expect(points[0]?.doubles).toEqual([0, 100]);
+	});
+
+	it("counts every alias under the canonical bucket key", async () => {
+		const { points, dataset } = spy();
+		for (const path of [DMG_PATH, `/beta/${VERSION}/${DMG_FILE}`, `/beta/${DMG_FILE}`]) {
+			const res = await serveBetaDownload(new Request(`https://beta.example.com${path}`), {
+				BETA_BUCKET: env.BETA_BUCKET,
+				DOWNLOADS: dataset,
+			});
+			expect(res.status, path).toBe(200);
+		}
+		expect(points).toHaveLength(3);
+		for (const point of points) {
+			expect(point.blobs?.[0]).toBe(`releases/${VERSION}/${DMG_FILE}`);
+			expect(point.indexes).toEqual([`releases/${VERSION}/${DMG_FILE}`]);
+		}
 	});
 });
