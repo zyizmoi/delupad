@@ -8,6 +8,7 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.DocumentsContract;
 
 import java.io.File;
@@ -32,7 +33,7 @@ final class Saf {
         DocumentsContract.Document.COLUMN_SIZE,
     };
     /** Folders other tools keep in a synced folder; they are not notes. */
-    private static final Set<String> SKIP = new HashSet<>(Arrays.asList(".git", ".stfolder", ".stversions", ".trash", ".thumbnails"));
+    private static final Set<String> SKIP = new HashSet<>(Arrays.asList(".delu", ".git", ".stfolder", ".stversions", ".trash", ".thumbnails"));
     private static final int MAX_ENTRIES = 50_000;
     private static final long MAX_BYTES = 64L << 20;
 
@@ -89,7 +90,7 @@ final class Saf {
             }
             while (q.moveToNext() && count[0] < MAX_ENTRIES) {
                 String id = q.getString(0), name = q.getString(1), mime = q.getString(2);
-                if (!plainName(name) || SKIP.contains(name)) continue;
+                if (!plainName(name) || SKIP.contains(name) || name.endsWith(".delu-part")) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     dirs.add(new String[] {id, name});
                 } else {
@@ -120,7 +121,14 @@ final class Saf {
         return tmp.renameTo(out) || (out.delete() && tmp.renameTo(out));
     }
 
-    /** Copies a file into the tree at a relative path, creating folders and the document as needed. */
+    /**
+     * Copies a file into the tree at a relative path, creating folders and the document as needed.
+     * The bytes land in a sibling "&lt;name&gt;.delu-part" document first (M1): the real document is
+     * only replaced once that copy is whole (target deleted, temp renamed onto its name where
+     * the provider supports renameDocument), so a crash or provider failure mid-push never
+     * leaves the shared copy cut short. A failed copy removes the temp; a failure after it
+     * leaves it for the next push to overwrite (listings skip ".delu-part" either way).
+     */
     static boolean push(Context c, String treeUri, String rel, String src) {
         try {
             ContentResolver r = c.getContentResolver();
@@ -138,23 +146,105 @@ final class Saf {
                 parent = id;
             }
             String name = parts[parts.length - 1];
+            String tmpName = name + ".delu-part";
+            String tmpId = child(r, tree, parent, tmpName);
+            Uri tmp;
+            if (tmpId == null) {
+                // octet-stream: providers keep the name as given instead of appending an extension.
+                tmp = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
+                    "application/octet-stream", tmpName);
+                if (tmp == null) return false;
+            } else {
+                tmp = DocumentsContract.buildDocumentUriUsingTree(tree, tmpId);
+            }
+            long want = new File(src).length();
+            try (InputStream in = new FileInputStream(src); OutputStream o = r.openOutputStream(tmp, "wt")) {
+                if (o == null) {
+                    deleteBestEffort(r, tmp);
+                    return false;
+                }
+                copy(in, o);
+            } catch (Exception e) {
+                deleteBestEffort(r, tmp);
+                return false;
+            }
+            long got = docSize(r, tmp);
+            if (got >= 0 && got != want) {
+                deleteBestEffort(r, tmp);
+                return false;
+            }
             String id = child(r, tree, parent, name);
+            // Replace whole where the provider allows it (M1 review): only
+            // delete the target when a rename is supported, and catch a
+            // rename (or delete) that throws — the verified temp is then
+            // copied across instead, so the shared note is never left
+            // deleted with only the hidden temp behind. Without rename
+            // support (or below API 29) the copy below truncates in place:
+            // the temp survives such a failure for the next push's retry.
+            if (Build.VERSION.SDK_INT >= 29 && (id == null || supportsRename(r, tree, id))) {
+                boolean cleared = true;
+                if (id != null) {
+                    try {
+                        cleared = DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, id));
+                    } catch (Exception ignored) {
+                        cleared = false;
+                    }
+                }
+                if (cleared) {
+                    Uri renamed = null;
+                    try {
+                        renamed = DocumentsContract.renameDocument(r, tmp, name);
+                    } catch (Exception ignored) {
+                    }
+                    if (renamed != null) return true;
+                    id = null;
+                }
+            }
             Uri doc;
             if (id == null) {
-                // octet-stream: providers keep the name as given instead of appending an extension.
                 doc = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, parent),
                     "application/octet-stream", name);
                 if (doc == null) return false;
             } else {
                 doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
             }
-            try (InputStream in = new FileInputStream(src); OutputStream o = r.openOutputStream(doc, "wt")) {
-                if (o == null) return false;
+            try (InputStream in = r.openInputStream(tmp); OutputStream o = r.openOutputStream(doc, "wt")) {
+                if (in == null || o == null) return false;
                 copy(in, o);
             }
-            return true;
+            long landed = docSize(r, doc);
+            deleteBestEffort(r, tmp);
+            return landed < 0 || landed == want;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /** Best-effort delete of a push temp document. */
+    private static void deleteBestEffort(ContentResolver r, Uri doc) {
+        try {
+            DocumentsContract.deleteDocument(r, doc);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Whether the provider says this document can be renamed (M1). */
+    private static boolean supportsRename(ContentResolver r, Uri tree, String docId) {
+        Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+        try (Cursor q = r.query(doc, new String[] {DocumentsContract.Document.COLUMN_FLAGS}, null, null, null)) {
+            return q != null && q.moveToFirst() && !q.isNull(0)
+                && (q.getInt(0) & DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** The document's size, or -1 when the provider will not say. */
+    private static long docSize(ContentResolver r, Uri doc) {
+        try (Cursor q = r.query(doc, new String[] {DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+            return q != null && q.moveToFirst() && !q.isNull(0) ? q.getLong(0) : -1;
+        } catch (Exception e) {
+            return -1;
         }
     }
 

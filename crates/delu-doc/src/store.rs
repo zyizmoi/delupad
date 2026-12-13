@@ -1308,8 +1308,17 @@ pub(crate) fn write_atomic_with(
         if sync_dir && let Some(parent) = path.parent() {
             sync_file(&crate::vfs::File::open(parent)?, flush)?;
         }
-        // Windows has no directory fsync; the rename is as far as it goes.
-        #[cfg(not(unix))]
+        // L9: on Windows a directory flushed through a handle makes the
+        // rename itself durable; best-effort like every folder sync here
+        // (where the folder will not open or flush, the rename is left as
+        // far as it went). Elsewhere (wasm) there is no folder to sync.
+        #[cfg(windows)]
+        if sync_dir && let Some(parent) = path.parent() {
+            if let Ok(dir) = crate::vfs::File::open(parent) {
+                let _ = sync_file(&dir, flush);
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         let _ = sync_dir;
         Ok(())
     })();
@@ -1748,11 +1757,17 @@ fn ext_of(m: &Meta) -> &str {
 /// was taken; the caller clears its picks and starts again against the new
 /// text (history-scrub spec section 1.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChangedOnDisk;
+pub struct ChangedOnDisk(&'static str);
+
+impl ChangedOnDisk {
+    pub(crate) fn new(message: &'static str) -> Self {
+        Self(message)
+    }
+}
 
 impl std::fmt::Display for ChangedOnDisk {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the note changed on disk")
+        f.write_str(self.0)
     }
 }
 
@@ -3977,7 +3992,20 @@ impl Store {
         doc: &Document,
         disk: Option<&str>,
     ) -> (String, Vec<(PathBuf, String)>) {
-        if !self.is_markdown(id) {
+        self.serialize_as(id, doc, disk, self.is_markdown(id))
+    }
+
+    /// `serialize_with_copies` in a chosen format: M5 needs it for a note
+    /// no longer in the index, whose format the index no longer records
+    /// but the editor's loaded baseline still carries.
+    fn serialize_as(
+        &self,
+        id: &str,
+        doc: &Document,
+        disk: Option<&str>,
+        markdown: bool,
+    ) -> (String, Vec<(PathBuf, String)>) {
+        if !markdown {
             let portable = self.portable_sources(id, doc);
             let doc = portable.as_ref().unwrap_or(doc);
             if !self.flat && !doc.doc_links().is_empty() {
@@ -4933,10 +4961,17 @@ impl Store {
                 .map(|e| e.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "md".into());
             let new = old.with_file_name(format!("{name}.{ext}"));
-            if new == old || new.fs_try_exists()? {
+            if new == old {
                 return Ok(());
             }
-            crate::vfs::rename(&old, &new)?;
+            // L6: `rename_new` refuses in the rename itself where the system
+            // can, so a file created after the name was found free (another
+            // app, a sync service) is never replaced; taken name, keep ours.
+            match crate::vfs::rename_new(&old, &new) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+                Err(e) => return Err(e.into()),
+            }
             if let Some(m) = self.index.get_mut(id) {
                 m.path = Some(new.to_string_lossy().into_owned());
             }
@@ -6105,21 +6140,43 @@ impl Store {
     /// the newest adds nothing. Best-effort, as every snapshot. `budget`: the library's history
     /// is put back under its budget now, else by the caller once after many (`versions::fit_budget`).
     pub(crate) fn keep_version(&self, id: &str, previous: &str, force: bool, budget: bool) {
-        // As a save keeps them: not a 本机文件's.
-        if self.index.get(id).is_none_or(Meta::local) {
+        // As a save keeps them: not a 本机文件's. A note no longer in the index
+        // (deleted elsewhere while open, M5) still keeps its versions under its
+        // id: discarded edits would otherwise vanish with no copy anywhere.
+        if self.index.get(id).is_some_and(Meta::local) {
             return;
         }
-        let ext = if self.is_markdown(id) { "md" } else { "xml" };
+        let xml = !self.is_markdown(id)
+            && (self.index.contains_key(id)
+                || crate::docxml::parse(previous)
+                    .is_ok_and(|d| crate::docxml::serialize(&d) == previous));
+        let ext = if xml { "xml" } else { "md" };
         let base = self.history_base();
-        let _ = crate::versions::snapshot_unbudgeted(
-            &base,
-            id,
-            ext,
-            previous.as_bytes(),
-            crate::time::now_ms(),
-            self.settings().history_limit(),
-            force,
-        );
+        // M4: a forced keep is a rescue copy (text an outside change, a
+        // discard or a rewrite is about to replace, often the only copy):
+        // pin it `Overwritten` so later pruning cannot drop it unseen.
+        // Interval keeps stay ordinary snapshots.
+        if force {
+            let _ = crate::versions::snapshot_pinned(
+                &base,
+                id,
+                ext,
+                previous.as_bytes(),
+                crate::time::now_ms(),
+                self.settings().history_limit(),
+                crate::versions::PinReason::Overwritten,
+            );
+        } else {
+            let _ = crate::versions::snapshot_unbudgeted(
+                &base,
+                id,
+                ext,
+                previous.as_bytes(),
+                crate::time::now_ms(),
+                self.settings().history_limit(),
+                force,
+            );
+        }
         if budget {
             crate::versions::fit_budget(&base, crate::time::now_ms());
         }
@@ -6128,10 +6185,105 @@ impl Store {
     /// 放弃修改 (保存失败): the edits given up are kept as a version, never written to the file.
     pub fn keep_unsaved(&self, id: &str, doc: &Document) {
         let disk = crate::vfs::read_to_string(self.path(id)).ok();
-        let text = self.serialize_doc(id, doc, disk.as_deref());
+        // M5: a note no longer in the index (deleted elsewhere while open)
+        // has no format on record, so `serialize_doc` would write its
+        // discarded edits as DocxXML whatever they were. The editor's
+        // loaded baseline still carries the format: Markdown unless the
+        // baseline is DocxXML verbatim (the same test `keep_version` uses).
+        let markdown = self.is_markdown(id)
+            || self.loaded.borrow().get(id).is_some_and(|base| {
+                !crate::docxml::parse(base).is_ok_and(|d| crate::docxml::serialize(&d) == *base)
+            });
+        let text = self.serialize_as(id, doc, disk.as_deref(), markdown).0;
         if disk.as_deref() != Some(text.as_str()) {
             self.keep_version(id, &text, true, true);
         }
+    }
+
+    /// L2: if `path` is a note of this library, keeps its current text as a
+    /// version first (a Markdown export about to replace it at the picked
+    /// path), as a save keeps what it replaces. True when a note matched.
+    pub fn snapshot_at(&self, path: &std::path::Path) -> bool {
+        let Some(id) = self
+            .index
+            .iter()
+            .find(|(id, _)| same_file_at(&self.path(id), path))
+            .map(|(id, _)| id.clone())
+        else {
+            return false;
+        };
+        if let Ok(text) = crate::vfs::read_to_string(path) {
+            self.keep_version(&id, &text, true, true);
+        }
+        true
+    }
+
+    /// The text `id`'s editor loaded (its save baseline), if one is held. The base
+    /// of a three-way merge when a save refuses with [`ChangedOnDisk`] (H1).
+    pub fn baseline_text(&self, id: &str) -> Option<String> {
+        self.loaded.borrow().get(id).cloned()
+    }
+
+    /// `id`'s file as it is on disk now.
+    pub fn disk_text(&self, id: &str) -> Result<String> {
+        self.read_doc_text(id)
+    }
+
+    /// What saving `doc` would write, spliced onto the baseline the editor loaded:
+    /// the editor's side of a three-way merge, without another writer's change.
+    pub fn editor_text(&self, id: &str, doc: &Document) -> Result<String> {
+        let base = self
+            .loaded
+            .borrow()
+            .get(id)
+            .cloned()
+            .or_else(|| self.read_doc_text(id).ok());
+        Ok(self.serialize_doc(id, doc, base.as_deref()))
+    }
+
+    /// Writes a merged text (H1) in place of the outside change a refused save
+    /// found, keeping that change as a version first (as every save does).
+    /// Refuses with [`ChangedOnDisk`] when the file moved on since `expected_disk`
+    /// was read, so a merge never lands over a third change. The caller keeps the
+    /// editor's own text as a version first (`keep_unsaved`), so both sides of
+    /// the merge survive in History. Returns the meta and the text now on
+    /// disk (the serialized merge, which may differ from `merged`): a later
+    /// adopt over this write, Undo above all, must expect those bytes.
+    pub fn adopt_merged(
+        &mut self,
+        id: &str,
+        merged: &str,
+        expected_disk: &str,
+    ) -> Result<(Meta, String)> {
+        let _lock = self.begin_write()?;
+        let disk = self.read_doc_text(id)?;
+        if disk != expected_disk {
+            let message = if self.index.get(id).is_some_and(Meta::local) {
+                "The file was changed elsewhere; the version on disk was not overwritten. Save a copy or reopen the file"
+            } else {
+                "Another instance changed this note; the version on disk was not overwritten. Save a copy or reload the version on disk"
+            };
+            return Err(ChangedOnDisk::new(message).into());
+        }
+        // F1 (H1 review): keep the text being replaced as a forced version
+        // before making it the baseline. Once it is the baseline, the save
+        // below reads it as this session's own text and its snapshot is a
+        // throttled interval one, skipped within minutes of the last
+        // snapshot, so the outside change (or, on Undo, the merge) would
+        // exist nowhere. Forced here, it always lands (content-deduplicated
+        // against the newest version). The save's own snapshot then adds
+        // nothing.
+        self.keep_version(id, &disk, true, true);
+        self.loaded
+            .borrow_mut()
+            .insert(id.to_string(), disk.clone());
+        let doc = self.parse_doc(id, merged)?;
+        let meta = self.write_doc_against(id, &doc, Some(disk.clone()), false)?;
+        // The text on disk now: the baseline the write left (the serialized
+        // merge, which normalizes `merged`, or the disk text when nothing
+        // needed writing).
+        let written = self.loaded.borrow().get(id).cloned().unwrap_or(disk);
+        Ok((meta, written))
     }
 
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
@@ -6175,7 +6327,7 @@ impl Store {
         self.follow_relinks(id).map(|r| r.files)
     }
 
-    /// A live Markdown editor writes its current body even after an external save.
+    /// A live Markdown editor saves against the text it loaded, as every save does:
     ///
     /// Saves of one file go one at a time and in the order their text was taken (`save_order`): one
     /// overtaken by a newer save, written by another window meanwhile, writes nothing and returns
@@ -6225,9 +6377,18 @@ impl Store {
             let mut followed = doc.clone();
             relinks.apply(&mut followed);
             self.relinked.set(id, relinks);
-            return self.write_doc_against(id, &followed, Some(disk), true);
+            // The rewrite changed only links (`Relinks::between` found nothing else):
+            // it is the baseline now, so the editor's own edits still go through the
+            // on-disk check in `write_doc_against` instead of writing over the file.
+            self.loaded
+                .borrow_mut()
+                .insert(id.to_string(), disk.clone());
+            return self.write_doc_against(id, &followed, Some(disk), false);
         }
-        self.write_doc_against(id, doc, Some(disk), true)
+        // H1: a Markdown editor save checks the disk against the baseline it loaded, as
+        // `save` does. A mismatch refuses with `ChangedOnDisk`; the caller merges or
+        // reloads rather than writing over the outside change.
+        self.write_doc_against(id, doc, Some(disk), false)
     }
 
     /// What a rewrite of `id`'s file (a move, `relocate`) changed that its editor has yet to follow: what the
@@ -6413,7 +6574,13 @@ impl Store {
             } else {
                 "Another instance changed this note; the version on disk was not overwritten. Save a copy or reload the version on disk"
             };
-            anyhow::ensure!(disk == previous || disk == xml, "{message}");
+            // F3 (H1 review): text this library's own gated writers put on
+            // disk (a background save `adopt_saved` has not landed as the
+            // baseline yet) is our own change, not an outside one. The gate
+            // holds it verbatim, so this accepts only byte-identical text.
+            if disk != previous.as_str() && disk != xml && !self.gates.last_written_is(id, disk) {
+                return Err(ChangedOnDisk::new(message).into());
+            }
         }
         // A Markdown file whose content did not change is left alone: its
         // formatting is the user's.
@@ -6454,6 +6621,10 @@ impl Store {
                 }
             }
             self.write_file(&self.path(id), xml.as_bytes())?;
+            // F3: the gate remembers this verbatim text, so a sibling save
+            // that reads it from disk before `adopt_saved` lands it as this
+            // library's baseline does not read it as an outside change.
+            self.gates.note_written(id, xml.clone());
             if self.is_markdown(id) {
                 // what this save put in the `title:` key is Delu's until the rename has followed
                 let key = |t: &str| match delu_md::frontmatter_key(t, "title") {
@@ -6482,17 +6653,46 @@ impl Store {
                 // read (opened, written by another device or program) is always kept (#488).
                 let ours = self.written.borrow().get(id) == Some(&true)
                     && self.loaded.borrow().get(id).is_some_and(|l| l == previous);
-                if let Err(e) = crate::versions::snapshot(
-                    &self.history_base(),
-                    id,
-                    ext,
-                    previous,
-                    crate::time::now_ms(),
-                    limit,
-                    !ours,
-                ) {
-                    self.warnings
-                        .push(format!("Could not save version history: {e}"));
+                // M4: a text this session did not write (an outside change this
+                // save replaces, merged or not) is pinned `Overwritten`: it may
+                // be the only copy, and later saves must not prune it unseen.
+                // F1 note: adopt_merged keeps its text forced before the write,
+                // so this branch's snapshot of the same bytes deduplicates.
+                if ours {
+                    if let Err(e) = crate::versions::snapshot(
+                        &self.history_base(),
+                        id,
+                        ext,
+                        previous,
+                        crate::time::now_ms(),
+                        limit,
+                        !ours,
+                    ) {
+                        self.warnings
+                            .push(format!("Could not save version history: {e}"));
+                    }
+                } else {
+                    match crate::versions::snapshot_pinned(
+                        &self.history_base(),
+                        id,
+                        ext,
+                        previous.as_bytes(),
+                        crate::time::now_ms(),
+                        limit,
+                        crate::versions::PinReason::Overwritten,
+                    ) {
+                        Ok(crate::versions::SnapshotOutcome::Written) => {
+                            crate::versions::fit_budget(
+                                &self.history_base(),
+                                crate::time::now_ms(),
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            self.warnings
+                                .push(format!("Could not save version history: {e}"));
+                        }
+                    }
                 }
             }
         }
@@ -7788,8 +7988,11 @@ impl Store {
         self.save_index()
     }
 
-    /// 版本历史: snapshots of one document, newest first.
+    /// 版本历史: snapshots of one document, newest first. Listing them is
+    /// opening History: the person's seen rescued texts release their M4
+    /// `Overwritten` pins here (pre-sync pins keep their full window).
     pub fn versions(&self, id: &str) -> Vec<crate::versions::Version> {
+        crate::versions::unpin_for_doc(&self.history_base(), id);
         crate::versions::list(&self.history_base(), id, false)
     }
 
@@ -7899,7 +8102,7 @@ impl Store {
         anyhow::ensure!(self.kind(id) == DocKind::Doc, "This entry is not a note");
         let current = self.read_doc_text_or_empty(id)?;
         if current != expect_current {
-            return Err(ChangedOnDisk.into());
+            return Err(ChangedOnDisk::new("the note changed on disk").into());
         }
         let doc = self.parse_doc(id, text)?;
         if text == current {
@@ -8797,6 +9000,292 @@ mod tests {
             "Edited elsewhere.\n"
         );
         assert!(s.versions(&id).is_empty(), "nothing written, no snapshot");
+    }
+
+    /// H1 (data-safety audit probe P1): a Markdown editor save must not silently
+    /// write over a change another program made while the note was open.
+    #[test]
+    fn markdown_editor_save_refuses_an_outside_change() {
+        let lib = Lib::new("editor-outside-refused");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Base line.", "External edit by another app.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor = crate::markdown::parse_file("Locally typed.\n", "Note", None);
+        let err = s.save_editor(&id, &editor).unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), outside);
+    }
+
+    /// H1: with no local edits the save still refuses; the caller reloads or
+    /// merges instead of writing the loaded text back over the outside change.
+    #[test]
+    fn markdown_editor_save_of_unedited_text_refuses_an_outside_change() {
+        let lib = Lib::new("editor-clean-outside");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        let loaded = s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Base line.", "External edit by another app.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let err = s.save_editor(&id, &loaded).unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), outside);
+    }
+
+    /// H1: the merge a refused editor save hands to the caller lands whole, the
+    /// outside text and the editor's text are both in History first, and a merge
+    /// computed against a disk that has since moved on is refused.
+    #[test]
+    fn adopt_merged_writes_the_merge_and_keeps_both_sides() {
+        let lib = Lib::new("editor-adopt-merged");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Second line.", "Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, edited here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        s.keep_unsaved(&id, &editor);
+        let merged = delu_sync::merge_markdown(&base, &ours, &outside, ("Delupad", "outside")).text;
+        s.adopt_merged(&id, &merged, &outside).unwrap();
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        assert!(landed.contains("First line, edited here."), "{landed}");
+        assert!(landed.contains("Second, edited outside."), "{landed}");
+        assert!(kept(&s, &id).contains(&outside), "{:?}", kept(&s, &id));
+        assert!(kept(&s, &id).contains(&ours), "{:?}", kept(&s, &id));
+        // The disk moves on again: the same merge is now stale and refused.
+        let later = landed.replace("Second, edited outside.", "Second, edited later.");
+        crate::vfs::write(&file, &later).unwrap();
+        let err = s.adopt_merged(&id, &merged, &outside).unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), later);
+    }
+
+    /// F1 (H1 review): after this library already saved the note in the
+    /// session (`written` set, a snapshot just taken), adopting a merge must
+    /// still keep the outside text as a forced version, and Undo (adopting
+    /// the editor text back over the merge) must keep the merged text.
+    /// Making the outside text the baseline turned its snapshot into a
+    /// throttled interval one, skipped right after `keep_unsaved`.
+    #[test]
+    fn adopt_merged_keeps_the_outside_text_after_an_earlier_save() {
+        let lib = Lib::new("adopt-keeps-outside");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        s.load_for_edit(&id, false).unwrap();
+        // Save once first, inside this session.
+        let typed =
+            crate::markdown::parse_file("First line, typed first.\n\nSecond line.\n", "Note", None);
+        s.save_editor(&id, &typed).unwrap();
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        let outside = base.replace("Second line.", "Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, typed here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        s.keep_unsaved(&id, &editor);
+        let merged = delu_sync::merge_markdown(&base, &ours, &outside, ("Delupad", "outside")).text;
+        s.adopt_merged(&id, &merged, &outside).unwrap();
+        assert!(
+            kept(&s, &id).contains(&outside),
+            "outside text kept: {:?}",
+            kept(&s, &id)
+        );
+        // Undo: adopt the editor text back; the merged text stays in History.
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        s.adopt_merged(&id, &ours, &landed).unwrap();
+        assert!(
+            kept(&s, &id).contains(&landed),
+            "merged text kept on undo: {:?}",
+            kept(&s, &id)
+        );
+        let back = crate::vfs::read_to_string(&file).unwrap();
+        assert!(back.contains("typed here."), "{back}");
+        assert!(!back.contains("edited outside"), "{back}");
+    }
+
+    /// F4 (H1 review): adopt_merged returns the text actually written (the
+    /// serialized merge), which a later adopt (Undo) must expect verbatim:
+    /// the computed merge string is normalized by the write, so expecting
+    /// it would refuse a sound Undo.
+    #[test]
+    fn adopt_merged_returns_the_written_text() {
+        let lib = Lib::new("adopt-returns-written");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Second line.", "* Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, edited here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        let merged = delu_sync::merge_markdown(&base, &ours, &outside, ("Delupad", "outside")).text;
+        let (_, written) = s.adopt_merged(&id, &merged, &outside).unwrap();
+        assert_eq!(written, crate::vfs::read_to_string(&file).unwrap());
+        // Expecting the computed merge string refuses once the write
+        // normalized it; expecting the written text lands (Undo).
+        if written != merged {
+            let err = s.adopt_merged(&id, &ours, &merged).unwrap_err();
+            assert!(err.downcast_ref::<ChangedOnDisk>().is_some(), "{err:?}");
+        }
+        s.adopt_merged(&id, &ours, &written).unwrap();
+        let back = crate::vfs::read_to_string(&file).unwrap();
+        assert!(back.contains("edited here."), "{back}");
+    }
+
+    /// M4: the outside text a merge replaces is pinned `Overwritten`, so
+    /// later saves cannot prune the only copy unseen; opening History
+    /// (`versions()`) releases the pin and ordinary pruning applies again.
+    #[test]
+    fn overwritten_text_stays_pinned_until_history_opens() {
+        let lib = Lib::new("overwritten-pinned");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base_text = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base_text.replace("Second line.", "Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, edited here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        s.keep_unsaved(&id, &editor);
+        let merged =
+            delu_sync::merge_markdown(&base_text, &ours, &outside, ("Delupad", "outside")).text;
+        s.adopt_merged(&id, &merged, &outside).unwrap();
+        // Later saves push past a per-document limit of 1 with ordinary
+        // (unpinned) forced snapshots, as another program saving every few
+        // minutes would.
+        let base = s.history_base();
+        let start = crate::time::now_ms();
+        for i in 0..5u64 {
+            crate::versions::snapshot(&base, &id, "md", &format!("later {i}"), start + i, 1, true)
+                .unwrap();
+        }
+        let texts: Vec<String> = crate::versions::list(&base, &id, false)
+            .iter()
+            .map(|v| crate::versions::read(&base, &id, &v.name, false).unwrap())
+            .collect();
+        assert!(
+            texts.iter().any(|t| t == &outside),
+            "pinned outside text survives pruning: {texts:?}"
+        );
+        // Opening History releases the `Overwritten` pins.
+        let _ = s.versions(&id);
+        for i in 5..8u64 {
+            crate::versions::snapshot(&base, &id, "md", &format!("later {i}"), start + i, 1, true)
+                .unwrap();
+        }
+        let gone = crate::versions::list(&base, &id, false)
+            .iter()
+            .all(|v| crate::versions::read(&base, &id, &v.name, false).unwrap() != outside);
+        assert!(gone, "released pin prunes like any snapshot");
+    }
+
+    /// M5: the note is deleted elsewhere while open (the listing drops its
+    /// id), then the failed save is discarded: the given-up edits are still
+    /// kept as a version, readable back as the note they came from, in the
+    /// note's own format (Markdown here, from the loaded baseline) rather
+    /// than DocxXML by default.
+    #[test]
+    fn discarded_edits_survive_the_note_leaving_the_index() {
+        let lib = Lib::new("discarded-kept");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        crate::vfs::remove_file(s.path(&id)).unwrap();
+        s.list();
+        assert!(s.file_path(&id).is_none(), "the listing dropped the id");
+        let editor = crate::markdown::parse_file("Typed **before** it vanished.\n", "Note", None);
+        s.keep_unsaved(&id, &editor);
+        let kept = kept(&s, &id);
+        assert!(
+            kept.iter()
+                .any(|t| t.contains("Typed **before** it vanished.")),
+            "kept as Markdown, not DocxXML: {kept:?}"
+        );
+        let v = &s.versions(&id)[0];
+        assert!(v.name.ends_with(".md"), "a Markdown version: {}", v.name);
+        assert!(
+            s.version_document(&id, &v.name)
+                .unwrap()
+                .plain_text()
+                .contains("Typed before it vanished.")
+        );
+    }
+
+    /// L2: an export over a library note keeps the replaced text in History
+    /// first, and the export itself lands whole (atomic write).
+    #[test]
+    fn exporting_over_a_note_keeps_what_it_replaces() {
+        let lib = Lib::new("export-over-note");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Original words.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        assert!(s.snapshot_at(&file));
+        assert!(!s.snapshot_at(&lib.0.join("Elsewhere.md")));
+        let out = crate::markdown::parse_file("Exported words.\n", "Note", None);
+        crate::markdown::export_to(&out, &file, &[], false, &lib.0).unwrap();
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        assert!(landed.contains("Exported words."), "{landed}");
+        assert!(
+            kept(&s, &id).iter().any(|t| t.contains("Original words.")),
+            "{:?}",
+            kept(&s, &id)
+        );
+    }
+
+    /// L6: following a local file's title never replaces a file that took the
+    /// new name (another app, a sync service): the rename itself refuses.
+    #[test]
+    fn following_a_title_never_replaces_a_file_that_appeared() {
+        let lib = Lib::new("title-rename-race");
+        let mut s = lib.open();
+        let old = lib.0.join("Old.md");
+        crate::vfs::write(&old, "Old name\n").unwrap();
+        let id = s.open_local(&old).unwrap();
+        let rival = lib.0.join("Rival.md");
+        crate::vfs::write(&rival, "rival\n").unwrap();
+        s.follow_title(&id, "Rival", true).unwrap();
+        assert_eq!(crate::vfs::read_to_string(&rival).unwrap(), "rival\n");
+        assert!(s.file_path(&id).unwrap().ends_with("Old.md"));
+        assert!(old.fs_exists());
+        // A free name still takes the rename.
+        s.follow_title(&id, "Renamed", true).unwrap();
+        assert!(lib.0.join("Renamed.md").fs_exists());
+        assert!(!old.fs_exists());
     }
 
     /// C04-06: a save replaces the note's file but keeps the mode the user gave it.
@@ -9968,6 +10457,9 @@ mod tests {
         assert_eq!(poll(), empty);
     }
 
+    /// H1: a local Markdown file's editor save refuses over an outside change
+    /// like any other note's (it pins the old silent overwrite); the caller
+    /// merges instead, and both texts survive in the merged file.
     #[test]
     fn markdown_editor_uses_the_last_saved_body() {
         let lib = Lib::new("markdown-external-save");
@@ -9978,11 +10470,24 @@ mod tests {
         let mut editor = s.load_for_edit(&id, false).unwrap();
         editor.blocks = vec![crate::model::Block::text("from the editor")];
         crate::vfs::write(&file, "from another app\n").unwrap();
-        s.save_editor(&id, &editor).unwrap();
+        let err = s.save_editor(&id, &editor).unwrap_err();
+        assert!(err.downcast_ref::<ChangedOnDisk>().is_some(), "{err:?}");
         assert_eq!(
             crate::vfs::read_to_string(&file).unwrap(),
-            "from the editor\n"
+            "from another app\n"
         );
+        let ours = s.editor_text(&id, &editor).unwrap();
+        let merged = delu_sync::merge_markdown(
+            "original\n",
+            &ours,
+            "from another app\n",
+            ("Delupad", "outside"),
+        )
+        .text;
+        s.adopt_merged(&id, &merged, "from another app\n").unwrap();
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        assert!(landed.contains("from the editor"), "{landed}");
+        assert!(landed.contains("from another app"), "{landed}");
         assert!(s.refresh_external(&id).unwrap().is_none());
         crate::vfs::write(&file, "saved after the editor\n").unwrap();
         let refreshed = s.refresh_external(&id).unwrap().unwrap();

@@ -130,6 +130,7 @@ impl Workspace {
     pub(crate) fn sync_start(cx: &mut Context<Self>) {
         super::ui::ensure_ui(cx);
         super::web::note_workspace(cx.weak_entity(), cx.to_async());
+        crate::web::storage::note_workspace(cx.weak_entity(), cx.to_async());
         // Seed the "creation secret saved" mirror from the wrapped store, so
         // the gated check after a reload reads the same answer as desktop's
         // keychain cache.
@@ -163,6 +164,10 @@ impl Workspace {
     /// Focus/visible/online catch-up: one round when edits are pending, or at
     /// most one per five minutes (the native focus window), never a poll.
     pub(crate) fn sync_catch_up_on_focus(&mut self, now_ms: u64, cx: &mut Context<Self>) {
+        // M3: Delu Sync rounds run only in the leader tab.
+        if !crate::web::storage::is_leader() {
+            return;
+        }
         if self.sync.native.delu_running || self.dsync_effective_root().is_none() {
             return;
         }
@@ -182,6 +187,10 @@ impl Workspace {
     /// the one wake-up at the debounce deadline (the native timer loop's
     /// shape, without its loop).
     pub(crate) fn web_dsync_edited(&mut self, cx: &mut Context<Self>) {
+        // M3: a follower tab neither marks edits nor arms rounds.
+        if !crate::web::storage::is_leader() {
+            return;
+        }
         if self.dsync_effective_root().is_none() {
             return;
         }

@@ -162,6 +162,12 @@ pub(crate) struct Native {
     pub(crate) delu_stopped: bool,
     /// Consecutive failed rounds, for the retry backoff (reset on success).
     pub(crate) delu_failures: u32,
+    /// H2: the last round paused on a mass delete (empty-looking folder);
+    /// the Settings block offers restore / confirm-intended until then.
+    pub(crate) delu_mass_paused: bool,
+    /// H2: the person confirmed this round's deletions are intended; taken
+    /// by the next round only (one round, never a standing disarm).
+    pub(crate) delu_allow_mass_next: bool,
     /// Web only in effect: edits arriving while a round runs are held
     /// here and marked when it ends (see `dsync::RoundEditGate`, L1).
     #[cfg_attr(

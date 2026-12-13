@@ -692,6 +692,8 @@ impl Workspace {
                     report.clashes.len(),
                     binary_copies,
                     kept_after_delete,
+                    0,
+                    "",
                 );
                 self.sync.outcome = if outcome.is_empty() {
                     None

@@ -62,8 +62,11 @@ fn a_background_save_overtaken_by_a_newer_one_does_not_write() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The background save wrote first, a newer save followed on the window's thread, and then the background
-/// save lands: its text is not the baseline any more, or the library's own save reads as an outside edit.
+/// The background save wrote first: the window's own newer save lands before
+/// it (`adopt_saved`, as `flush` settles it), and the late landing never
+/// brings back an older baseline. The newer save reads the disk the
+/// background save wrote (F3): the gate holds that text verbatim, so the
+/// library's own write is not taken for a change outside this editor.
 #[test]
 fn a_save_that_lands_late_keeps_the_newer_baseline() {
     let (dir, mut s, id, doc) = open_note("late");
@@ -73,8 +76,8 @@ fn a_save_that_lands_late_keeps_the_newer_baseline() {
     let n = s.writes();
     job.save_editor_naming_later(&id, &older).expect("the job");
     s.save_editor(&id, &newer).expect("the newer save");
-    s.adopt_saved(n, &id, job);
     assert!(on_disk(&dir).contains("AAA12"));
+    s.adopt_saved(n, &id, job);
     assert!(
         matches!(s.refresh_external(&id), Ok(None)),
         "the library's own save was taken for an outside edit"

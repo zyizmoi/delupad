@@ -99,6 +99,35 @@ fn a_new_note_after_a_filing_does_not_undo_the_filing(cx: &mut TestAppContext) {
     put_into(&ws, cx, is_note);
     let filed = std::fs::read_to_string(&path).expect("read");
     assert!(filed.contains("nobody checks the numbers"), "{filed}");
+    // L1: the filing went through the checked store write: what it
+    // replaced is a version first, and the open editor shows the filing.
+    let id = ws.read_with(cx, |w, _| w.current.clone()).expect("open");
+    let kept: Vec<String> = ws.read_with(cx, |w, _| {
+        w.store
+            .versions(&id)
+            .iter()
+            .map(|v| w.store.version_text(&id, &v.name).unwrap_or_default())
+            .collect()
+    });
+    assert!(
+        kept.iter()
+            .any(|t| t.contains("Cities copy the same parking quota.")
+                && !t.contains("nobody checks")),
+        "the pre-filing text is kept: {kept:?}"
+    );
+    let shown = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the editor")
+            .read(cx)
+            .core
+            .doc
+            .plain_text()
+    });
+    assert!(
+        shown.contains("nobody checks"),
+        "the editor shows the filing: {shown}"
+    );
 
     ws.update(cx, |w, cx| {
         w.voice_test_card("Second thought about kerbs and curb cuts.", cx)
@@ -151,4 +180,87 @@ fn undo_logs_the_voice_note_it_belongs_to(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(undone, vec![first], "Undone names the filed voice note");
+}
+
+/// L1 (review H3): a filing into a note open only in a peer window reaches
+/// that window: replace_text made the filed text the shared baseline, so
+/// the peer's next save would otherwise write its pre-filing text over
+/// the filing with no refusal.
+#[gpui::test]
+async fn a_filing_reaches_a_peer_window_showing_the_note(cx: &mut TestAppContext) {
+    let (a, cx) = open_parking(cx);
+    let parking_id = a
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("Parking is open");
+    let path = parking(&a, cx);
+    // The filing window moves to another note; Parking stays open only in
+    // the second window.
+    let dir = path.parent().expect("the library folder").to_path_buf();
+    std::fs::write(dir.join("Other.md"), "# Other\n\nSeed.\n").expect("other note");
+    let other_id = a
+        .update(cx, |w, _cx| {
+            w.store
+                .list()
+                .into_iter()
+                .find(|e| e.title == "Other")
+                .map(|e| e.id)
+        })
+        .expect("the other note is listed");
+    cx.update(|window, cx| a.update(cx, |w, cx| w.open(&other_id, window, cx)));
+    let b = cx
+        .update(|_window, app| {
+            app.open_window(gpui::WindowOptions::default(), |window, app| {
+                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+            })
+        })
+        .await
+        .expect("a second window");
+    b.update(cx, |w, window, cx| w.open(&parking_id, window, cx))
+        .expect("opened");
+    cx.run_until_parked();
+    a.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
+    put_into(&a, cx, is_note);
+    let filed = std::fs::read_to_string(&path).expect("read");
+    assert!(filed.contains("nobody checks the numbers"), "{filed}");
+    // The peer window shows the filing, and its own save keeps it.
+    let shown = b
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the editor")
+                .read(cx)
+                .core
+                .doc
+                .plain_text()
+        })
+        .expect("peer editor");
+    assert!(
+        shown.contains("nobody checks"),
+        "peer shows the filing: {shown}"
+    );
+    b.update(cx, |w, _window, cx| assert!(w.flush(cx)))
+        .expect("flushed");
+    let landed = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        landed.contains("nobody checks"),
+        "filing survives peer save: {landed}"
+    );
+    assert!(
+        landed.contains("Cities copy the same parking quota."),
+        "{landed}"
+    );
+    // The filing window still shows its own note, untouched.
+    let shown_a = a.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the editor")
+            .read(cx)
+            .core
+            .doc
+            .plain_text()
+    });
+    assert!(
+        shown_a.contains("Seed."),
+        "filing window unchanged: {shown_a}"
+    );
 }

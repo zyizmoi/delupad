@@ -21,6 +21,44 @@ export async function requestPersist() {
   } catch (_) {}
   return false;
 }
+
+// M3: one tab leads the saver for this origin's library. The first tab to
+// ask holds an exclusive Web Lock for its lifetime; a second tab's
+// ifAvailable request resolves null, and it runs read-only (the Rust side
+// disables saving there). Without navigator.locks (an older browser)
+// every tab leads, as before this guard.
+export async function claimLibraryLock() {
+  if (!navigator.locks) return true;
+  return await new Promise((resolve) => {
+    navigator.locks
+      .request("delu-pad-library", { mode: "exclusive", ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          resolve(false);
+          return;
+        }
+        resolve(true);
+        await new Promise(() => {}); // held until the tab goes away
+      })
+      .catch(() => resolve(true));
+  });
+}
+
+// M3 hand-off: queue for the lock without ifAvailable. When the leader
+// tab goes away the callback runs: `canTake()` (the Rust side's answer,
+// false while this tab holds unsaved edits) decides — a tab that cannot
+// take it releases the lock to the next in line and stays read-only; a
+// clean tab reloads the page, which loads the leader's saved tree and
+// claims the lock as the new leader.
+export function queueLibraryLeadership(canTake) {
+  if (!navigator.locks) return;
+  navigator.locks
+    .request("delu-pad-library", { mode: "exclusive" }, async () => {
+      if (!canTake()) return;
+      location.reload();
+      await new Promise(() => {}); // until the reload lands
+    })
+    .catch(() => {});
+}
 export function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
