@@ -115,12 +115,14 @@ pub fn unpin_for_doc(internal_dir: &Path, id: &str) {
 }
 
 /// A snapshot file extension: short lowercase alphanumerics, never the
-/// sidecar suffixes (`name`, `pin`) a snapshot's own files carry.
+/// sidecar suffixes (`name`, `pin`) a snapshot's own files carry, and
+/// never `tmp` (an interrupted atomic write's leftover, M2).
 fn valid_ext(ext: &str) -> bool {
     !ext.is_empty()
         && ext.len() <= 8
         && ext != "name"
         && ext != "pin"
+        && ext != "tmp"
         && ext
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -332,7 +334,11 @@ fn safe_name(name: &str) -> bool {
         && !name.contains('\\')
         && !name.contains("..")
         && stamp(name).is_some()
-        && name.rsplit_once('.').is_some_and(|(_, ext)| valid_ext(ext))
+        // Exactly one dot (M2): `split_once`, so the extension of
+        // `1700000000000-abcd1234.md.<uuid>.tmp` — a leftover temp file
+        // of an interrupted atomic write — is `md.<uuid>.tmp`, which
+        // `valid_ext` refuses, instead of the innocent last `tmp`.
+        && name.split_once('.').is_some_and(|(_, ext)| valid_ext(ext))
 }
 
 /// Where a snapshot is.
@@ -1009,6 +1015,38 @@ mod tests {
         assert!(safe_name("1700000000000-abcd1234.txt"));
         assert_eq!(clamp_limit(0), 1);
         assert_eq!(clamp_limit(99), 30);
+    }
+
+    #[test]
+    fn leftover_temp_files_are_not_snapshots() {
+        // M2: an interrupted atomic write leaves `<name>.<uuid>.tmp`
+        // (and `<name>.pin.<uuid>.tmp` for a pin). Neither may list as
+        // a version, count toward the limit, or read as pinned.
+        let internal_dir = lib();
+        snapshot(
+            &internal_dir,
+            "a",
+            "md",
+            "real",
+            1_700_000_000_000,
+            20,
+            true,
+        )
+        .unwrap();
+        let dir = history_dir(&internal_dir).join("a");
+        for name in [
+            "1700000001000-abcd1234.md.4f2a9c1e-1111-4111-8111-111111111111.tmp",
+            "1700000001000-abcd1234.md.pin.4f2a9c1e-1111-4111-8111-111111111111.tmp",
+            "1700000001000-abcd1234.tmp",
+        ] {
+            assert!(!safe_name(name), "{name}");
+            std::fs::write(dir.join(name), b"torn").unwrap();
+        }
+        let v = list(&internal_dir, "a", false);
+        assert_eq!(v.len(), 1, "only the real snapshot lists: {v:?}");
+        assert_eq!(read(&internal_dir, "a", &v[0].name, false).unwrap(), "real");
+        assert_eq!(pinned_bytes(&internal_dir), 0);
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
     #[test]
