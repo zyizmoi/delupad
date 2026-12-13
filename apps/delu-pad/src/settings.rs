@@ -3335,6 +3335,16 @@ impl Workspace {
     }
 }
 
+/// A byte count as MB text for a settings row: one decimal under 10 MB.
+fn mb_text(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    if mb < 10. {
+        format!("{mb:.1}")
+    } else {
+        format!("{mb:.0}")
+    }
+}
+
 impl Workspace {
     /// Change preferences and refresh what depends on them.
     /// 正文字号's stepper moved to `pref`: the note and the sample redraw at once; the preferences and
@@ -4299,7 +4309,7 @@ impl Workspace {
                         }).detach();
                     }))).into_any_element(),
                 row(tr("版本历史", "Version history"),
-                    desc(tr("每篇文档保留的历史版本数（1–30 份）", "Snapshots kept for each note (1–30)")),
+                    Some(crate::localized_format!("每篇文档保留的历史版本数（1–30 份）；同步备份已用 {} MB（上限 {} MB）", "Snapshots kept for each note (1–30); sync backups using {} of {} MB", mb_text(self.store.history_pinned_bytes()), mb_text(delu_doc::versions::PINNED_BUDGET)).into()),
                     div().flex_none().flex().items_center().gap(px(12.))
                         .child(button("history-minus", "−").on_click(cx.listener(|w, _, window, cx| w.change_history_limit(-1, window, cx))))
                         .child(div().w(px(40.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(self.history_limit.to_string()))
@@ -5590,6 +5600,13 @@ mod tests {
     #[test]
     fn backspace_does_not_join_the_title_by_default() {
         assert!(!Preferences::default().backspace_to_title);
+    }
+
+    #[test]
+    fn mb_text_formats_pinned_usage() {
+        assert_eq!(super::mb_text(0), "0.0");
+        assert_eq!(super::mb_text(1_500_000), "1.5");
+        assert_eq!(super::mb_text(delu_doc::versions::PINNED_BUDGET), "52");
     }
 
     fn fonts(list: &[Choice]) -> Vec<String> {

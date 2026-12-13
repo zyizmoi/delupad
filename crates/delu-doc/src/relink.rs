@@ -948,7 +948,7 @@ impl Store {
             }
         }
         if prog.kept {
-            crate::versions::fit_budget(&self.history_base());
+            crate::versions::fit_budget(&self.history_base(), crate::time::now_ms());
         }
         self.ledger.record(job.gesture, prog.rewrote);
     }

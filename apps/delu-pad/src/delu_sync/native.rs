@@ -712,7 +712,7 @@ impl Workspace {
             }
             Err(e) => {
                 crate::logging::write(&format!("Sync failed: {e}"));
-                self.sync.status = Status::Failed(e.user_message().to_owned());
+                self.sync.status = Status::Failed(super::engine::git_error_message(&e));
                 // Try again after the next calm spell.
                 self.sync.native.debounce.edited(crate::time::now_ms());
             }

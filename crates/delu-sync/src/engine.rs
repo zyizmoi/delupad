@@ -37,6 +37,12 @@ use crate::planner::{
     TextLoader, plan_paths,
 };
 
+/// The empty-scan mass-delete guard pauses a round only when the
+/// base holds more synced paths than this (D2, sync-removed-notes
+/// §2.6): below the floor, deleting everything is a legitimate user
+/// action and proceeds (a one-note library stays deletable).
+pub const MASS_DELETE_FLOOR: usize = 8;
+
 /// Why a sync round failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -72,6 +78,20 @@ pub enum EngineError {
     /// Stored engine state is malformed.
     #[error("sync state is malformed")]
     BadState,
+    /// The empty-scan mass-delete guard refused the round before
+    /// applying anything (sync-removed-notes §2.6, D2): the local
+    /// scan found no synced files while the base holds more than
+    /// [`MASS_DELETE_FLOOR`] — almost certainly a wiped or
+    /// unmounted library, not a user deleting everything. Nothing
+    /// was applied; confirm the delete (or fix the mount), allow it
+    /// with `set_allow_mass_delete(true)`, and round again.
+    #[error("refusing to sync an empty library over {base} synced files (mass delete paused)")]
+    MassDeletePaused {
+        /// Synced paths the empty scan would delete.
+        deletes: usize,
+        /// Synced paths in the base manifest.
+        base: usize,
+    },
 }
 
 /// Hooks the engine calls when a local overwrite or delete has passed
@@ -94,6 +114,11 @@ pub trait HistoryHook {
     /// # Errors
     /// Returning `Err` skips the path dirty, untouched.
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
+    /// Called after `path`'s conditional delete has landed (the file
+    /// is gone), with the same bytes `before_remove` saw. Default: no-op.
+    /// The app records a removed-note hint here — the post-round pass
+    /// acts only on paths whose delete actually landed (R3-B1).
+    fn after_remove(&mut self, _path: &str, _old_bytes: &[u8]) {}
     /// Called before a clash merge is written to `path`, with both whole
     /// sides: the local bytes about to be replaced and the other device's
     /// whole text, plus that device's name. The app snapshots both (the
@@ -361,9 +386,14 @@ fn record_spans(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SkipReason {
-    /// The file changed during the round (hash guard or history-hook
-    /// refusal): left dirty, retried next round.
+    /// The file changed during the round (hash guard): left dirty,
+    /// retried next round.
     ChangedDuringRound,
+    /// The history hook refused (its pre-sync snapshot could not be
+    /// taken — full disk, broken History folder): left dirty and
+    /// retried next round, but named honestly so a full disk does not
+    /// read as endless "changed during round" (L2).
+    HistoryRefused,
     /// Entry bytes failed size, chunk-count, or hash checks: this
     /// entry never syncs as-is.
     BadEntry,
@@ -546,6 +576,10 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     /// scan timestamp is persisted only then, so settled idle rounds
     /// write nothing).
     scan_rehashed: bool,
+    /// The mass-delete guard override (see
+    /// [`EngineError::MassDeletePaused`]): set after the user
+    /// confirms an empty-library delete.
+    allow_mass_delete: bool,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -578,7 +612,15 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             read_only,
             blob_cache: HashMap::new(),
             scan_rehashed: false,
+            allow_mass_delete: false,
         }
+    }
+
+    /// Allow the next rounds to sync an empty local scan over a base
+    /// larger than [`MASS_DELETE_FLOOR`] (the user confirmed the
+    /// mass delete, §2.6).
+    pub fn set_allow_mass_delete(&mut self, allow: bool) {
+        self.allow_mass_delete = allow;
     }
 
     /// The session this engine works for.
@@ -1742,7 +1784,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
             };
             if self.history.before_overwrite(path, &old_bytes).is_err() {
-                return Ok(Err(SkipReason::ChangedDuringRound));
+                return Ok(Err(SkipReason::HistoryRefused));
             }
         }
         match self
@@ -1775,14 +1817,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
         };
         if self.history.before_remove(path, &old_bytes).is_err() {
-            return Ok(Err(SkipReason::ChangedDuringRound));
+            return Ok(Err(SkipReason::HistoryRefused));
         }
         match self
             .vault
             .remove_if_unchanged(&vault_path, expected_hash)
             .await
         {
-            Ok(()) => Ok(Ok(())),
+            Ok(()) => {
+                self.history.after_remove(path, &old_bytes);
+                Ok(Ok(()))
+            }
             Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
             Err(_) => Ok(Err(SkipReason::UnwritablePath)),
         }
@@ -2384,6 +2429,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (local, new_index, scan1_ms) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
+        // Mass-delete guard (§2.6, D2): an empty local scan over a
+        // base larger than the floor pauses before anything is
+        // applied — a wiped or unmounted library must not sync as
+        // "delete everything". The post-round Trash pass therefore
+        // sees no diff for a paused round and does nothing.
+        if !self.allow_mass_delete && local.is_empty() && state.snapshot.len() > MASS_DELETE_FLOOR {
+            return Err(EngineError::MassDeletePaused {
+                deletes: state.snapshot.len(),
+                base: state.snapshot.len(),
+            });
+        }
         // Planner inputs are hash-only; texts load on demand for paths
         // both sides changed, through the loader map filled below.
         let mut base_states: FileStates = BTreeMap::new();

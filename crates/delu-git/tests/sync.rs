@@ -18,6 +18,7 @@ fn ctx(now: i64) -> SyncContext<'static> {
         now_secs: 1_796_000_000 + now,
         date: DATE,
         on_clash: None,
+        on_presync: None,
     }
 }
 
@@ -324,6 +325,7 @@ fn clash_hook_runs_before_the_note_write() {
                 now_secs: 11,
                 date: "2026-12-04",
                 on_clash: Some(&hook),
+                on_presync: None,
             },
         )
         .unwrap();

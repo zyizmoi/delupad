@@ -46,6 +46,7 @@ fn file_remote(work: &Path) -> Result<(), String> {
         now_secs: 1_796_000_000,
         date: "2026-12-04",
         on_clash: None,
+        on_presync: None,
     };
     let a_dir = work.join("a");
     std::fs::create_dir_all(&a_dir).map_err(|e| err(&e))?;

@@ -927,6 +927,15 @@ impl SharedStore {
             s.save_settings(&v)
         })
     }
+    /// Total pinned (pre-sync) History bytes across every open
+    /// top-level folder, for Settings' Version history row (H2):
+    /// the cost of sync backups, shown beside their cap.
+    pub fn history_pinned_bytes(&self) -> u64 {
+        self.top_dirs()
+            .iter()
+            .map(|d| delu_doc::versions::pinned_bytes(&d.join(delu_doc::store::INTERNAL)))
+            .sum()
+    }
     /// 回收站's 自动删除 days: the top-level folder in front's; set on every one, as the 回收站 shows them all.
     pub fn trash_days(&self) -> u64 {
         self.put(None, |s, _| Ok(s.settings().trash_days()))

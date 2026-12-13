@@ -422,6 +422,13 @@ impl HistoryHook for RecordingHistory {
             .push(("remove".into(), path.to_string(), old_bytes.to_vec()));
         Ok(())
     }
+    fn after_remove(&mut self, path: &str, old_bytes: &[u8]) {
+        self.calls.lock().unwrap().push((
+            "after_remove".into(),
+            path.to_string(),
+            old_bytes.to_vec(),
+        ));
+    }
 }
 
 /// State store that counts writes, can fail the next `state/` put, and can
@@ -4227,8 +4234,227 @@ fn refusing_hook_leaves_files_untouched() {
         "both paths skipped dirty: {report:?}"
     );
     assert!(
+        report
+            .skip_reasons
+            .iter()
+            .all(|r| r.reason == delu_sync::engine::SkipReason::HistoryRefused),
+        "a refusing hook is named HistoryRefused, not ChangedDuringRound (L2): {report:?}"
+    );
+    assert!(
         report.published.is_none(),
         "nothing published over the remote: {report:?}"
+    );
+}
+
+/// R3-B1: `after_remove` fires exactly once when the conditional
+/// delete lands, with the bytes `before_remove` saw — it is the
+/// landed-remove signal the post-round pass triggers on. (The
+/// refused-delete side is covered by
+/// `refusing_hook_leaves_files_untouched`: no hook runs there.)
+#[test]
+fn after_remove_fires_once_when_the_delete_lands() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "d.md", b"d v1\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let hist_b = RecordingHistory::default();
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        hist_b.clone(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    assert_eq!(read_text(&vault_b, "d.md"), "d v1\n");
+    rm(&vault_a, "d.md");
+    tick(&h, 5_000);
+    round(&mut ea);
+    tick(&h, 5_000);
+    round(&mut eb);
+    assert!(
+        !ls(&vault_b).iter().any(|p| p == "d.md"),
+        "the delete landed on B"
+    );
+    assert_eq!(
+        hist_b.for_path("remove", "d.md"),
+        vec![b"d v1\n".to_vec()],
+        "before_remove ran once with the verified bytes"
+    );
+    assert_eq!(
+        hist_b.for_path("after_remove", "d.md"),
+        vec![b"d v1\n".to_vec()],
+        "after_remove fires once, with the same bytes"
+    );
+}
+
+/// Spec §4 #12 (D2): an empty local scan over a base larger than
+/// the floor (8) pauses before applying anything; the override
+/// round then proceeds and the deletes sync.
+#[test]
+fn mass_delete_guard_pauses_over_the_floor_and_override_proceeds() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    for i in 0..9 {
+        seed(
+            &vault_a,
+            &format!("n{i}.md"),
+            format!("note {i}\n").as_bytes(),
+        );
+    }
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    assert_eq!(ls(&vault_b).len(), 9);
+    // B's vault empties (wiped/unmounted): the round must pause.
+    for i in 0..9 {
+        rm(&vault_b, &format!("n{i}.md"));
+    }
+    let err = futures::executor::block_on(eb.sync_round())
+        .expect_err("empty scan over a large base pauses");
+    assert!(
+        matches!(
+            err,
+            delu_sync::engine::EngineError::MassDeletePaused {
+                deletes: 9,
+                base: 9
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(ls(&vault_a).len(), 9, "nothing was applied anywhere");
+    // Override: the confirmed mass delete proceeds and syncs.
+    eb.set_allow_mass_delete(true);
+    round(&mut eb);
+    tick(&h, 5_000);
+    round(&mut ea);
+    assert!(ls(&vault_a).is_empty(), "the deletes landed on A too");
+}
+
+/// Spec §4 #12 (D2): at or under the floor an empty scan is a
+/// legitimate delete-everything and proceeds without pausing.
+#[test]
+fn mass_delete_at_the_floor_proceeds() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    for i in 0..3 {
+        seed(
+            &vault_a,
+            &format!("n{i}.md"),
+            format!("note {i}\n").as_bytes(),
+        );
+    }
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    for i in 0..3 {
+        rm(&vault_b, &format!("n{i}.md"));
+    }
+    round(&mut eb);
+    tick(&h, 5_000);
+    round(&mut ea);
+    assert!(
+        ls(&vault_a).is_empty(),
+        "delete-everything under the floor syncs"
     );
 }
 
