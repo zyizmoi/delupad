@@ -4,7 +4,7 @@
 #   scripts/queue.sh <command…>
 #   scripts/queue.sh --print-group [<command…>]   (prints the group and caps for that command, then exits)
 #
-# The command becomes one task in a worker lane (`heavy`, two slots, or `light`, three slots), chosen by
+# The command becomes one task in a worker lane (`heavy`, four slots, or `light`, five slots), chosen by
 # what the command is (`lane_for` below), or in `gate` when it runs in the coordinator's pre-merge
 # gate checkout or the main CI checkout. DELU_QUEUE_GROUP overrides the group (`rust` is the legacy
 # name for the lane choice, `unit` resolves to `light`) and DELU_QUEUE_LANE=heavy|light overrides the
@@ -65,7 +65,7 @@ in_pueue_task() {
 #   - cargo clippy: heavy only for delu-pad/default/--workspace with --all-targets, else light
 #   - cargo test: heavy for an unfiltered delu-pad/default/--workspace run, light for a filtered run
 #     or a small crate. A filtered run whose binary is not built yet compiles the crate (p99 about
-#     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of three light
+#     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of five light
 #     slots, while a heavy slot would queue it behind web/APK builds for longer.
 #   - the web, Android, Linux and mac-hot scripts: heavy; android-check.sh: light (a check)
 # No package on the command line is read from the working directory's path (crates/<name>,
@@ -220,10 +220,10 @@ queue_group() {
   lane_for "$@"
 }
 
-# Slots a group is created with when it does not exist yet: the live worker lanes are heavy (2) and
-# light (3, docs/development/build-queue.md); gate and any other group get one.
+# Slots a group is created with when it does not exist yet: the live worker lanes are heavy (4) and
+# light (5, docs/development/build-queue.md); gate and any other group get one.
 group_parallel() {
-  case $1 in light) printf '3\n' ;; heavy) printf '2\n' ;; *) printf '1\n' ;; esac
+  case $1 in light) printf '5\n' ;; heavy) printf '4\n' ;; *) printf '1\n' ;; esac
 }
 
 # The value a lane sets for one cap variable (CARGO_BUILD_JOBS or RUST_TEST_THREADS), or nothing when
@@ -246,8 +246,8 @@ lane_cap_value() {
 }
 
 # `worker_cap` prints the assignments the dry run reports; `apply_worker_cap` exports the same ones.
-# Together the worker lanes stay at about 21 threads (heavy 6 + heavy 6 + light 3 + light 3 + light 3)
-# on the 18-core reference Mac.
+# Together the worker lanes stay at 39 worker jobs (4 x 6 + 5 x 3 = 39: four heavy at 6, five light
+# at 3) on the 18-core reference Mac.
 worker_cap() {
   wc_jobs=$(lane_cap_value "$1" "${CARGO_BUILD_JOBS:-}")
   if [ -n "$wc_jobs" ]; then printf '%s\n' "CARGO_BUILD_JOBS=$wc_jobs"; fi
@@ -322,7 +322,7 @@ if [ -f "$marker" ]; then
 fi
 
 # One daemon call for reachability and the group list; a missing group is created once with its lane's
-# slot count (live: heavy two, light three, gate one, docs/development/build-queue.md).
+# slot count (live: heavy four, light five, gate one, docs/development/build-queue.md).
 if ! groups=$(pueue --color never group 2> /dev/null); then
   echo "queue: pueued is not reachable; running directly (no queue)" >&2
   run_direct "$@"

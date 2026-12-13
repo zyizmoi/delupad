@@ -74,7 +74,7 @@ EOF
   unset delu_server_dirs delu_lock delu_owner
 fi
 
-# The build queue runs the worker lanes together: two heavy builds at 6 jobs and three light builds at 3
+# The build queue runs the worker lanes together: four heavy builds at 6 jobs and five light builds at 3
 # (docs/development/build-queue.md; queue.sh clamps a light task back to
 # 3, so the 6 exported here is the heavy/default value), so a queued dev build can use more of the
 # 18-core reference Mac than CI's three jobs per Dagu step (docs/development/build-budget.md). CI's
