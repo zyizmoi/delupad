@@ -12,6 +12,39 @@ Delupad is a writing app for people who think by writing. As you draft, an AI re
 
 **Status: pre-alpha (0.1.0, internal).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default. Live AI works only through the dev keychain. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
+## Features
+
+Write in blocks, and let Delu ask questions about what you wrote. Delu never writes your text.
+
+### Writing
+
+- Write with blocks for headings, lists, to-dos, quotes, tables, code, pictures, equations and diagrams, saved as plain Markdown.
+- Type `#` for a heading or `/` at the start of a line to add a block.
+- Link notes with `[[note]]` links.
+- Drag selected words and whole blocks to a new place.
+- Press ⌘K or Ctrl+K to jump to a note or run a command, and search inside the open note.
+
+### Delu in the margin
+
+- Delu reads the open note and leaves margin notes that point out counterpoints, unstated assumptions, fallacies and lines that disagree with earlier notes.
+- Ask for a read with Check me, or let Delu read after each paragraph, every five minutes, or only when you ask.
+- Answer a margin note with Fair point, Argue back, Dismiss or Pin. Highlight your own words and add your own margin note.
+- Delu can suggest that two notes are related. You choose whether to confirm the suggestion.
+
+### Notes and connections
+
+- Your notes are plain Markdown files in a folder you own, saved as you write, with past versions to restore.
+- Keep notes in folders, pin the ones you use often, and find today's notes and unfiled notes in the sidebar.
+- Deleted notes rest in Trash for a while before they are gone for good.
+- See how the open note connects to other notes, and open the Graph to see the whole library as dots and lines.
+
+### Works everywhere
+
+- Use the same app on macOS, Windows, Linux, Android and in a web browser, with a phone layout on small screens.
+- Dictate a note where your device supports dictation. It is filed as a new note you can edit.
+- Choose light or dark, a page theme and a text size, and hide the chrome with Focus mode when you only want to write.
+- Sync to your own git remote from desktop and Android (the closed beta has no sync yet), or use any sync tool with the notes folder.
+
 ## Privacy and network
 
 Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
