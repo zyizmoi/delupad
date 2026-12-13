@@ -19,6 +19,11 @@ const DMG_PATH = `/releases/${VERSION}/${DMG_FILE}`;
 const DMG_BYTES = new Uint8Array(1000);
 for (let i = 0; i < DMG_BYTES.length; i++) DMG_BYTES[i] = i % 251;
 const INSTALLER = "#!/bin/sh\n# fixture installer\n";
+const ZIP_FILE = "delu-pad-0.2.0-beta.1+20261213T0000Z-macos-arm64-unsigned.zip";
+const ZIP_PATH = `/releases/${VERSION}/${ZIP_FILE}`;
+const APPCAST = "<rss><channel><item><title>Version 0.2.0-beta.1</title></item></channel></rss>\n";
+const BETA_JSON = '{"payload":"e30=","signature":"AAAA"}\n';
+const NOTES_HTML = "<!DOCTYPE html><title>Delupad 0.2.0-beta.1</title>\n";
 
 beforeAll(async () => {
 	await env.BETA_BUCKET.put("install.sh", INSTALLER, {
@@ -31,6 +36,18 @@ beforeAll(async () => {
 		httpMetadata: { contentType: "text/markdown; charset=utf-8" },
 	});
 	await env.BETA_BUCKET.put(`releases/${VERSION}/${DMG_FILE}`, DMG_BYTES, {
+		httpMetadata: { contentType: "application/octet-stream" },
+	});
+	await env.BETA_BUCKET.put("appcast.xml", APPCAST, {
+		httpMetadata: { contentType: "application/xml; charset=utf-8" },
+	});
+	await env.BETA_BUCKET.put("beta.json", BETA_JSON, {
+		httpMetadata: { contentType: "application/json; charset=utf-8" },
+	});
+	await env.BETA_BUCKET.put(`notes/${VERSION}.html`, NOTES_HTML, {
+		httpMetadata: { contentType: "text/html; charset=utf-8" },
+	});
+	await env.BETA_BUCKET.put(`releases/${VERSION}/${ZIP_FILE}`, DMG_BYTES, {
 		httpMetadata: { contentType: "application/octet-stream" },
 	});
 	// Exists in the bucket but is not an allowlisted path: must stay a 404.
@@ -75,6 +92,46 @@ describe("routeForPath", () => {
 		expect(routeForPath(`/beta/${DMG_FILE}`)?.version).toBe(VERSION);
 	});
 
+	it("serves the feed pointers with a one-minute cache", () => {
+		expect(routeForPath("/beta/appcast.xml")).toMatchObject({
+			key: "appcast.xml",
+			kind: "file",
+			version: "",
+			cacheControl: "public, max-age=60",
+			contentType: "application/xml; charset=utf-8",
+		});
+		expect(routeForPath("/beta/beta.json")).toMatchObject({
+			key: "beta.json",
+			contentType: "application/json; charset=utf-8",
+		});
+		expect(routeForPath(`/notes/${VERSION}.html`)).toMatchObject({
+			key: `notes/${VERSION}.html`,
+			kind: "file",
+			version: VERSION,
+			contentType: "text/html; charset=utf-8",
+		});
+	});
+
+	it("serves an update zip and its deltas as immutable archives", () => {
+		expect(routeForPath(ZIP_PATH)).toEqual({
+			key: `releases/${VERSION}/${ZIP_FILE}`,
+			kind: "archive",
+			version: VERSION,
+			cacheControl: "public, max-age=31536000, immutable",
+			contentType: "application/octet-stream",
+		});
+		expect(routeForPath(`/beta/${ZIP_FILE}`)?.key).toBe(`releases/${VERSION}/${ZIP_FILE}`);
+		// A developer-ID zip carries no -unsigned marker.
+		expect(
+			routeForPath(
+				`/releases/${VERSION}/delu-pad-${VERSION}+20261213T0000Z-macos-arm64.zip`,
+			)?.kind,
+		).toBe("archive");
+		expect(
+			routeForPath(`/releases/${VERSION}/${ZIP_FILE}.delta`)?.kind,
+		).toBe("archive");
+	});
+
 	it("refuses everything else", () => {
 		for (const path of [
 			"/",
@@ -85,6 +142,11 @@ describe("routeForPath", () => {
 			"/releases/../install.sh",
 			"/releases//x.dmg",
 			"/beta/other.dmg",
+			"/appcast.xml",
+			"/beta.json",
+			"/notes/0.2.0-alpha.1.html",
+			"/notes/0.2.0.html",
+			`/releases/${VERSION}/delu-pad-${VERSION}+20261213T0000Z-macos-arm64.zip.delta/extra`,
 			"install.sh",
 			"",
 		]) {
@@ -263,6 +325,32 @@ describe("fetch (simulated bucket)", () => {
 		const res = await get(`/beta/${DMG_FILE}`);
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-length")).toBe("1000");
+	});
+
+	it("serves the feed pointers and notes page with a one-minute cache", async () => {
+		const appcast = await get("/beta/appcast.xml");
+		expect(appcast.status).toBe(200);
+		expect(appcast.headers.get("content-type")).toBe("application/xml; charset=utf-8");
+		expect(appcast.headers.get("cache-control")).toBe("public, max-age=60");
+		expect(await appcast.text()).toBe(APPCAST);
+		const manifest = await get("/beta/beta.json");
+		expect(manifest.status).toBe(200);
+		expect(manifest.headers.get("content-type")).toBe("application/json; charset=utf-8");
+		expect(await manifest.text()).toBe(BETA_JSON);
+		const notes = await get(`/notes/${VERSION}.html`);
+		expect(notes.status).toBe(200);
+		expect(notes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+		expect(await notes.text()).toBe(NOTES_HTML);
+	});
+
+	it("serves an update zip immutable, with range support", async () => {
+		const res = await get(ZIP_PATH);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+		expect(res.headers.get("accept-ranges")).toBe("bytes");
+		const ranged = await get(ZIP_PATH, { headers: { range: "bytes=0-9" } });
+		expect(ranged.status).toBe(206);
+		expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(DMG_BYTES.slice(0, 10));
 	});
 
 	it("answers HEAD with headers and no body", async () => {
