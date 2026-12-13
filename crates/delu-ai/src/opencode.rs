@@ -311,4 +311,40 @@ mod tests {
         assert_eq!(row.tag, "Terms not checked");
         assert!(!row.go_only && !row.free);
     }
+
+    /// Spec §9.7 by name: the picker offers both free models with their verbatim
+    /// terms, hides trains-on-content models, and tags Go-plan chat models as
+    /// decision-calls-only (never a read pick).
+    #[test]
+    fn opencode_picker_offers_free_models_with_terms() {
+        let rows = opencode_picker_rows(
+            &[
+                "deepseek-v4.1-flash".into(),
+                "big-pickle".into(),
+                "some-new-model-9".into(),
+            ],
+            &["hy4-flash".into()],
+        );
+        let ember = rows.iter().find(|r| r.id == "muse-ember-1.1-free").unwrap();
+        assert_eq!(
+            ember.tag,
+            "Free for a limited time \u{b7} No training \u{b7} Retained 30 days \u{b7} Some regions \u{b7} Daily limit"
+        );
+        let flash_free = rows
+            .iter()
+            .find(|r| r.id == "deepseek-v4.1-flash-free")
+            .unwrap();
+        assert_eq!(
+            flash_free.tag,
+            "Free for a limited time \u{b7} Zero retention \u{b7} No training"
+        );
+        assert!(
+            rows.iter().all(|r| r.id != "big-pickle"),
+            "a trains-on-content model is absent"
+        );
+        let go = rows.iter().find(|r| r.id == "hy4-flash").unwrap();
+        assert!(go.go_only && go.tag == "Decision calls only");
+        let unknown = rows.iter().find(|r| r.id == "some-new-model-9").unwrap();
+        assert_eq!(unknown.tag, "Terms not checked");
+    }
 }
