@@ -620,8 +620,8 @@ fn the_phone_drawer_opens_at_its_head_with_the_quick_rows_visible(cx: &mut TestA
 }
 
 /// At phone width the library's Today row opens the Today page listing every note;
-/// Back returns to the library with its rows where they were (Pinned's row top is
-/// unchanged), because nothing expanded in the list.
+/// the page bar's Back chevron returns to the library with its rows where they were
+/// (Pinned's row top is unchanged), because nothing expanded in the list.
 #[gpui::test]
 fn the_phone_library_today_row_opens_its_page(cx: &mut TestAppContext) {
     let files: Vec<(String, String)> = (0..7)
@@ -661,7 +661,10 @@ fn the_phone_library_today_row_opens_its_page(cx: &mut TestAppContext) {
             .is_some(),
         "the seventh Today note is on its page"
     );
-    cx.simulate_keystrokes("cmd-[");
+    let back = cx
+        .debug_bounds("phone-back")
+        .expect("the phone Back chevron in the quick page bar");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
