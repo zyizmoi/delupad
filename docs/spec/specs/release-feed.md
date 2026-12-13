@@ -10,7 +10,7 @@ The owner asked what a release feed would look like, following industry practice
 
 **One signed JSON manifest per channel, on one HTTPS host on Cloudflare, checked only when the user turns it on.**
 
-- The feed is three small files — `stable.json`, `beta.json`, `nightly.json` — each naming the current release for that channel: version, per-platform artifacts (URL, size, SHA-256, signature), release notes, a minimum version, and an expiry. This is the Tauri and Velopack shape (§4.2), not a server API: any static host serves it, and uploading is just putting files in order (§11).
+- The feed is one small file now — `beta.json` — naming the current release for that channel: version, per-platform artifacts (URL, size, SHA-256, signature), release notes, a minimum version, and an expiry. `stable.json` and `nightly.json` join it in later phases (§13). Alpha is never published (§9.1): there is no `alpha.json`, and no alpha build is ever uploaded. This is the Tauri and Velopack shape (§4.2), not a server API: any static host serves it, and uploading is just putting files in order (§11).
 - The same manifest is signed as a whole with Ed25519, and every artifact is signed too. The app carries the public key pinned in the binary and trusts nothing unsigned, however the file arrived. TLS is the transport; the signature is the authority (§7).
 - macOS also gets a Sparkle 2 appcast generated from the same manifest data, so a later move to Sparkle needs no new publishing step (§5.1). Sparkle itself — a fine framework — is not adopted now: Delupad is a Rust GPUI app, and embedding an Objective-C/Swift updater framework for a beta of dozens of people buys polish we cannot yet use (§4.1).
 - A Flatpak install never self-updates. Flatpak apps update through their OSTree remote (`flatpak update`); an app that replaces itself inside the sandbox breaks that contract and fights the user's package manager. The updater detects Flatpak and stands down (§5.3). The AppImage is the opposite: it carries its own update information and a zsync file, and replaces itself atomically (§5.2).
@@ -257,7 +257,7 @@ Squaring with the constitution, plainly: this is a new network path, so it joins
 
 ### 9.1 Channels
 
-VERSIONING §7 defines stable, beta and nightly; the feed mirrors them as three files (§6.1). A build's channel is compiled in (the existing `BuildInfo` stamp): stable builds read `stable.json`, a beta build reads `beta.json`, nightly reads `nightly.json`. Switching channel is a reinstall, as today — the feed never talks a stable user into a beta.
+VERSIONING §7 defines stable, alpha, beta and nightly. The feed publishes **beta only for now**: `beta.json` is the one live file; `stable.json` and `nightly.json` arrive with their phases (§13). A build's channel is compiled in (the existing `BuildInfo` stamp): beta builds read `beta.json`, and later stable builds read `stable.json` and nightly reads `nightly.json`. Switching channel is a reinstall, as today — the feed never talks a stable user into a beta. **Alpha is never published**: it is the owner's own-device channel (embedded key, built here, delivered over the tailnet only), so there is no `alpha.json`, no alpha artifact is ever uploaded or hosted, and an alpha build never checks any feed. The updater must have no path that offers `alpha.N` to anyone, including the owner.
 
 ### 9.2 Staged rollout
 
@@ -338,7 +338,7 @@ As §6.1: manifests and the human page on Cloudflare Pages; artifacts and the Fl
 
 ### 11.2 The publish DAG
 
-One new local DAG, `cicd/release-feed.yaml`, run by the owner after `release-publish.yaml` has tagged. Inputs: channel + version. Steps, in order:
+One new local DAG, `cicd/release-feed.yaml`, run by the owner after `release-publish.yaml` has tagged. Inputs: channel + version — beta now (stable and nightly in their later phases, §13); an alpha version is refused outright, because alpha is never published, uploaded or hosted anywhere (§9.1). Steps, in order:
 
 1. **Build** per platform with the existing scripts (`release.sh` for the macOS zip + dmg, `package-appimage.sh` + zsync generation, `linux-flatpak.sh` + `flatpak build-update-repo --generate-static-deltas`). Size gates (`release-native.yaml`) must pass first, as today.
 2. **Checksum and sign**: SHA-256 every artifact; sign artifacts and the assembled manifest with the release key from the keychain (§7). The owner is present; the DAG pauses before this step for a typed confirmation.
@@ -346,7 +346,7 @@ One new local DAG, `cicd/release-feed.yaml`, run by the owner after `release-pub
 4. **Rehearse**: a scripted client (the test harness of §15) fetches the live channel file from a clean network path, verifies signatures, and confirms the offer appears for a build one version behind. Only then is the release announced.
 5. **Announce**: the download page (§11.3) already reflects step 3; the announcement is a manual message to the beta cohort (the owner's chosen channel) naming the version and, for the first feed release, telling testers to turn the switch on.
 
-Nightly follows the same DAG with `rollout_percent: 100` on `nightly.json` and no announcement step; a nightly that fails rehearsal simply never moves the pointer.
+Later, nightly follows the same DAG with `rollout_percent: 100` on `nightly.json` and no announcement step; a nightly that fails rehearsal simply never moves the pointer. Until then the DAG's only channel is beta.
 
 ### 11.3 Testers before the updater exists
 
@@ -380,7 +380,7 @@ Each step is independently shippable; step 2 alone improves the beta.
 | Phase | Ships | Feed | Client |
 |---|---|---|---|
 | **0. Manual page** (beta now) | Download page + checksums on Cloudflare (§11.3); Flatpak single-file bundles for Linux testers | Versioned artifacts only; no manifest yet | None — hand install |
-| **1. Opt-in updater** (beta) | Signed manifests, release-key signing, publish DAG (§11.2), Settings switch (§10.1) | `stable.json` / `beta.json` / `nightly.json`, rollout + yank (§9) | Custom Rust updater: macOS zip swap, AppImage replace; Flatpak stand-down |
+| **1. Opt-in updater** (beta) | Signed manifests, release-key signing, publish DAG (§11.2), Settings switch (§10.1) | `beta.json` only (`stable.json`/`nightly.json` join in later phases), rollout + yank (§9); alpha never published | Custom Rust updater: macOS zip swap, AppImage replace; Flatpak stand-down |
 | **2. After Developer ID** | Notarised macOS builds; appcast already generated (§6.2) | Unchanged | Re-evaluate Sparkle (§4.1): adopt if its UI/lifecycle beats maintaining ours; the feed does not change either way |
 | **3. After Android/web** | Play closed track or signed-APK page (§5.4); web reload prompt (§5.5) | `minimum_version` covers Android/web pins | Store/browser mechanisms; no self-replacement anywhere (§5.4–5.5) |
 
