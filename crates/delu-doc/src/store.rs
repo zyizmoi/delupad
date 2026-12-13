@@ -6186,6 +6186,15 @@ impl Store {
             };
             return Err(ChangedOnDisk::new(message).into());
         }
+        // F1 (H1 review): keep the text being replaced as a forced version
+        // before making it the baseline. Once it is the baseline, the save
+        // below reads it as this session's own text and its snapshot is a
+        // throttled interval one, skipped within minutes of the last
+        // snapshot, so the outside change (or, on Undo, the merge) would
+        // exist nowhere. Forced here, it always lands (content-deduplicated
+        // against the newest version). The save's own snapshot then adds
+        // nothing.
+        self.keep_version(id, &disk, true, true);
         self.loaded
             .borrow_mut()
             .insert(id.to_string(), disk.clone());
@@ -8948,6 +8957,53 @@ mod tests {
             "refusal is ChangedOnDisk: {err:?}"
         );
         assert_eq!(crate::vfs::read_to_string(&file).unwrap(), later);
+    }
+
+    /// F1 (H1 review): after this library already saved the note in the
+    /// session (`written` set, a snapshot just taken), adopting a merge must
+    /// still keep the outside text as a forced version, and Undo (adopting
+    /// the editor text back over the merge) must keep the merged text.
+    /// Making the outside text the baseline turned its snapshot into a
+    /// throttled interval one, skipped right after `keep_unsaved`.
+    #[test]
+    fn adopt_merged_keeps_the_outside_text_after_an_earlier_save() {
+        let lib = Lib::new("adopt-keeps-outside");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        s.load_for_edit(&id, false).unwrap();
+        // Save once first, inside this session.
+        let typed =
+            crate::markdown::parse_file("First line, typed first.\n\nSecond line.\n", "Note", None);
+        s.save_editor(&id, &typed).unwrap();
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        let outside = base.replace("Second line.", "Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, typed here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        s.keep_unsaved(&id, &editor);
+        let merged =
+            delu_sync::merge_markdown(&base, &ours, &outside, ("Delu Pad", "outside")).text;
+        s.adopt_merged(&id, &merged, &outside).unwrap();
+        assert!(
+            kept(&s, &id).contains(&outside),
+            "outside text kept: {:?}",
+            kept(&s, &id)
+        );
+        // Undo: adopt the editor text back; the merged text stays in History.
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        s.adopt_merged(&id, &ours, &landed).unwrap();
+        assert!(
+            kept(&s, &id).contains(&landed),
+            "merged text kept on undo: {:?}",
+            kept(&s, &id)
+        );
+        let back = crate::vfs::read_to_string(&file).unwrap();
+        assert!(back.contains("typed here."), "{back}");
+        assert!(!back.contains("edited outside"), "{back}");
     }
 
     /// M5: the note is deleted elsewhere while open (the listing drops its
