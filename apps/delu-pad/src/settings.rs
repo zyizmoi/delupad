@@ -1227,6 +1227,29 @@ pub(crate) fn row_named(
             .child(control),
     )
 }
+
+/// A greyed-out row: title and description in the disabled ink, for a feature
+/// this build cannot offer (beta sync). The control is drawn inert by the
+/// caller; nothing here takes a click.
+pub(crate) fn row_off(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+    div().w_full().child(
+        crate::design::Item::new(title)
+            .title_debug_selector("settings-row-title")
+            .disabled(true)
+            .description_with_key_hints(desc)
+            .px(px(0.))
+            .py(px(7.))
+            .min_h(px(44.))
+            .when(compact, |i| i.flex_wrap())
+            .child(control),
+    )
+}
+
 /// A row whose control drops under the label when it cannot fit (the Appearance text-size presets
 /// are wider than the 460 px rows column).
 pub(crate) fn row_wrapped(
