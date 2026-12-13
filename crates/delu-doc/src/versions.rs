@@ -14,6 +14,103 @@ pub const DEFAULT_LIMIT: u32 = 20;
 pub const MIN_INTERVAL: u64 = 300;
 /// Ceiling for every file under `history/` in one library.
 pub const LIBRARY_BUDGET: u64 = 200 << 20;
+/// How long a pinned snapshot stays protected from pruning (ms): 30 days.
+/// The newest pre-sync-pinned snapshot of a document is protected
+/// beyond that too (see [`PinReason::PreSync`]).
+pub const PIN_KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Why a snapshot is pinned against pruning. The pin is a small file
+/// beside the snapshot (`<snapshot>.pin`) holding the reason; both
+/// pruning passes (`trim`, the library budget) honour it, and a pinned
+/// snapshot inside its window sits outside the library budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinReason {
+    /// A sync round saved this on-device version before changing,
+    /// deleting or renaming the file. Protected for [`PIN_KEEP_MS`],
+    /// and the newest such snapshot per document is kept beyond that.
+    /// [`unpin_for_doc`] never releases these early.
+    PreSync,
+    /// An outside overwrite would have destroyed this text (the
+    /// data-safety M4 case). Same 30-day protection, but opening the
+    /// document's History releases the pin ([`unpin_for_doc`]): the
+    /// person has seen the rescued text by then.
+    Overwritten,
+}
+
+impl PinReason {
+    fn as_bytes(self) -> &'static [u8] {
+        match self {
+            Self::PreSync => b"presync",
+            Self::Overwritten => b"overwritten",
+        }
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"presync" => Some(Self::PreSync),
+            b"overwritten" => Some(Self::Overwritten),
+            _ => None,
+        }
+    }
+}
+
+/// What a [`snapshot_presync`] / [`snapshot_pinned`] call did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotOutcome {
+    /// A new snapshot file was written.
+    Written,
+    /// The newest snapshot already held these bytes; it was pinned
+    /// instead of copying again (content deduplication).
+    AlreadyNewest,
+    /// Empty bytes: there is no on-device version to lose, nothing written.
+    Empty,
+}
+
+/// The pin file that protects a snapshot from pruning:
+/// `<snapshot>.pin`, beside the snapshot like its label, holding the
+/// [`PinReason`] as text.
+fn pin_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.pin"))
+}
+
+fn is_pin(name: &str) -> bool {
+    name.ends_with(".pin") && safe_name(name.trim_end_matches(".pin"))
+}
+
+/// The reason `name` is pinned in `dir`, when it is.
+fn pin_reason(dir: &Path, name: &str) -> Option<PinReason> {
+    let bytes = crate::vfs::read(pin_path(dir, name)).ok()?;
+    PinReason::from_bytes(bytes.trim_ascii())
+}
+
+/// Release every [`PinReason::Overwritten`] pin of one document, in
+/// History and in the trash alike. Call this when the person opens the
+/// document's History: they have seen the rescued text, so the pin has
+/// done its work and the snapshot is ordinary from here on.
+/// [`PinReason::PreSync`] pins keep their full window regardless.
+/// Best-effort: a pin that cannot be read or removed stays.
+pub fn unpin_for_doc(internal_dir: &Path, id: &str) {
+    for trashed in [false, true] {
+        let dir = base(internal_dir, trashed).join(id);
+        for v in list_with(internal_dir, id, trashed, false) {
+            if pin_reason(&dir, &v.name) == Some(PinReason::Overwritten) {
+                let _ = crate::vfs::remove_file(pin_path(&dir, &v.name));
+            }
+        }
+    }
+}
+
+/// A snapshot file extension: short lowercase alphanumerics, never the
+/// sidecar suffixes (`name`, `pin`) a snapshot's own files carry.
+fn valid_ext(ext: &str) -> bool {
+    !ext.is_empty()
+        && ext.len() <= 8
+        && ext != "name"
+        && ext != "pin"
+        && ext
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+}
 
 pub fn default_history_limit() -> u32 {
     DEFAULT_LIMIT
@@ -97,7 +194,7 @@ pub fn set_label(
     }
 }
 
-/// `<13-digit ms>-<8 hex>.xml|md`; the fixed-width stamp sorts by time.
+/// `<13-digit ms>-<8 hex>.<ext>`; the fixed-width stamp sorts by time. The extension is any short lowercase one (`md`, `xml`, `jsonl`, …) but never a sidecar suffix, so label and marker files are not snapshots.
 pub fn stamp(name: &str) -> Option<u64> {
     name.split_once('-')?.0.parse().ok()
 }
@@ -107,7 +204,7 @@ fn safe_name(name: &str) -> bool {
         && !name.contains('\\')
         && !name.contains("..")
         && stamp(name).is_some()
-        && (name.ends_with(".xml") || name.ends_with(".md"))
+        && name.rsplit_once('.').is_some_and(|(_, ext)| valid_ext(ext))
 }
 
 /// Where a snapshot is.
@@ -169,6 +266,7 @@ pub fn remove(internal_dir: &Path, id: &str, name: &str, trashed: bool) -> Resul
     let dir = base(internal_dir, trashed).join(id);
     let p = dir.join(name);
     let _ = crate::vfs::remove_file(label_path(&dir, name));
+    let _ = crate::vfs::remove_file(pin_path(&dir, name));
     match crate::vfs::remove_file(&p) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -187,7 +285,7 @@ pub fn snapshot(
     limit: u32,
     force: bool,
 ) -> Result<()> {
-    if ext != "xml" && ext != "md" {
+    if !valid_ext(ext) {
         return Ok(());
     }
     snapshot_bytes(internal_dir, id, ext, previous.as_bytes(), ms, limit, force)
@@ -234,7 +332,7 @@ fn write_snapshot(
     limit: u32,
     force: bool,
 ) -> Result<bool> {
-    if previous.is_empty() || !matches!(ext, "xml" | "md") {
+    if previous.is_empty() || !valid_ext(ext) {
         return Ok(false);
     }
     let mut versions = list_with(internal_dir, id, false, false);
@@ -266,7 +364,7 @@ fn write_snapshot(
             label: None,
         },
     );
-    trim(internal_dir, id, &mut versions, limit);
+    trim(internal_dir, id, &mut versions, limit, ms);
     Ok(true)
 }
 
@@ -275,23 +373,70 @@ pub fn fit_budget(internal_dir: &Path) {
     trim_library(internal_dir)
 }
 
+/// Total bytes of pinned snapshots in the library: the worst-case cost
+/// the budget allows, since pinned snapshots inside their window sit
+/// outside [`LIBRARY_BUDGET`] (see [`trim_library`]'s rule via
+/// `fit_budget`). Settings reports this beside the budget so the cost
+/// stays visible.
+pub fn pinned_bytes(internal_dir: &Path) -> u64 {
+    let mut total = 0u64;
+    for root in [history_dir(internal_dir), trash_dir(internal_dir)] {
+        let Ok(dirs) = crate::vfs::read_dir(&root) else {
+            continue;
+        };
+        for d in dirs.flatten() {
+            let Ok(files) = crate::vfs::read_dir(d.path()) else {
+                continue;
+            };
+            let files: Vec<_> = files.flatten().collect();
+            for f in &files {
+                let name = f.file_name().to_string_lossy().into_owned();
+                if safe_name(&name)
+                    && files
+                        .iter()
+                        .any(|g| g.file_name().to_string_lossy() == format!("{name}.pin"))
+                {
+                    total += f.metadata().map_or(0, |m| m.len());
+                }
+            }
+        }
+    }
+    total
+}
+
 /// The document's limit on unnamed snapshots (newest first in `versions`). A
 /// snapshot the user named stays out of that count: it goes only once more
-/// than `MAX_LIMIT` named ones are kept, the oldest first.
-fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32) {
+/// than `MAX_LIMIT` named ones are kept, the oldest first. A pinned
+/// snapshot (pin file present) also stays out of the count while
+/// protected: any pin younger than [`PIN_KEEP_MS`] at `now_ms` (the
+/// stamp of the snapshot just taken), and the newest
+/// [`PinReason::PreSync`] pin beyond that. An expired pin drops like an
+/// ordinary snapshot, pin file and all.
+fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32, now_ms: u64) {
     let keep = clamp_limit(limit) as usize;
     let dir = history_dir(internal_dir).join(id);
-    let (mut plain, mut named) = (0usize, 0usize);
+    let (mut plain, mut named, mut presync_seen) = (0usize, 0usize, false);
     versions.retain(|v| {
-        let kept = if label_path(&dir, &v.name).fs_is_file() {
-            named += 1;
-            named <= MAX_LIMIT as usize
-        } else {
-            plain += 1;
-            plain <= keep
+        let young = now_ms.saturating_sub(v.ms) < PIN_KEEP_MS;
+        let kept = match pin_reason(&dir, &v.name) {
+            Some(PinReason::PreSync) => {
+                let newest = !presync_seen;
+                presync_seen = true;
+                newest || young
+            }
+            Some(PinReason::Overwritten) => young,
+            None if label_path(&dir, &v.name).fs_is_file() => {
+                named += 1;
+                named <= MAX_LIMIT as usize
+            }
+            None => {
+                plain += 1;
+                plain <= keep
+            }
         };
         if !kept {
             let _ = crate::vfs::remove_file(label_path(&dir, &v.name));
+            let _ = crate::vfs::remove_file(pin_path(&dir, &v.name));
             let _ = crate::vfs::remove_file(dir.join(&v.name));
         }
         kept
@@ -303,11 +448,19 @@ fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32) 
 
 /// Global ceiling: drop the oldest snapshots across all documents, the
 /// 回收站's included (theirs first), until the library fits again. Named
-/// snapshots count but are never dropped here. Per-document limits are applied
-/// first, so a single long note cannot starve the rest.
+/// snapshots count but are never dropped here, and neither are protected
+/// pinned ones: every pin younger than [`PIN_KEEP_MS`] at the newest
+/// stamp in the library (those sit outside the budget entirely, their
+/// cost reported by [`pinned_bytes`]), and the newest
+/// [`PinReason::PreSync`] pin per document beyond that. A sync-deleted
+/// or sync-overwritten file's only rescued copy must survive budget
+/// pruning inside its window. Per-document limits are applied first, so
+/// a single long note cannot starve the rest. If only protected
+/// snapshots remain over budget, the library stays over budget until a
+/// later pass can drop some.
 fn trim_library(internal_dir: &Path) {
-    // (in the trash, ms, size, path, named)
-    let mut all: Vec<(bool, u64, u64, PathBuf, bool)> = vec![];
+    // (in the trash, ms, size, path, named, pin reason, parent dir)
+    let mut all: Vec<(bool, u64, u64, PathBuf, bool, Option<PinReason>, PathBuf)> = vec![];
     for (trashed, root) in [
         (false, history_dir(internal_dir)),
         (true, trash_dir(internal_dir)),
@@ -320,11 +473,11 @@ fn trim_library(internal_dir: &Path) {
                 continue;
             };
             let files: Vec<_> = files.flatten().collect();
-            let named = |name: &str| {
-                let label = format!("{name}.name");
+            let sibling = |name: &str, suffix: &str| {
+                let wanted = format!("{name}{suffix}");
                 files
                     .iter()
-                    .any(|f| f.file_name().to_string_lossy() == label.as_str())
+                    .any(|f| f.file_name().to_string_lossy() == wanted)
             };
             for f in &files {
                 let name = f.file_name().to_string_lossy().into_owned();
@@ -342,12 +495,29 @@ fn trim_library(internal_dir: &Path) {
     if over == 0 {
         return;
     }
-    all.sort_by_key(|(trashed, ms, _, _, _)| (!*trashed, *ms));
-    for (_, _, size, path, named) in all {
+    let young_pin = |ms: u64, pin: Option<PinReason>| {
+        pin.is_some() && newest_overall.saturating_sub(ms) < PIN_KEEP_MS
+    };
+    let counted: u64 = all
+        .iter()
+        .filter(|(_, ms, _, _, _, pin, _)| !young_pin(*ms, *pin))
+        .map(|(_, _, n, _, _, _, _)| *n)
+        .sum();
+    let mut over = counted.saturating_sub(LIBRARY_BUDGET);
+    if over == 0 {
+        return;
+    }
+    let protected = |ms: u64, named: bool, pin: Option<PinReason>, parent: &Path| {
+        named
+            || young_pin(ms, pin)
+            || (pin == Some(PinReason::PreSync) && newest_presync.get(parent) == Some(&ms))
+    };
+    all.sort_by_key(|(trashed, ms, _, _, _, _, _)| (!*trashed, *ms));
+    for (_, ms, size, path, named, pin, parent) in &all {
         if over == 0 {
             break;
         }
-        if named {
+        if protected(*ms, *named, *pin, parent) {
             continue;
         }
         if crate::vfs::remove_file(&path).is_ok() {
@@ -371,7 +541,7 @@ fn move_dir(src: &Path, dst: &Path) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if safe_name(&name) || is_label(&name) {
+        if safe_name(&name) || is_label(&name) || is_pin(&name) {
             let _ = crate::vfs::rename(e.path(), dst.join(name.as_ref()));
         }
     }
@@ -400,7 +570,7 @@ pub fn purge(internal_dir: &Path, id: &str) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if safe_name(&name) || is_label(&name) {
+        if safe_name(&name) || is_label(&name) || is_pin(&name) {
             let _ = crate::vfs::remove_file(e.path());
         }
     }
@@ -543,7 +713,7 @@ mod tests {
     fn names_are_validated_and_limits_clamped() {
         assert!(safe_name("1700000000000-abcd1234.xml"));
         assert!(!safe_name("../index.json"));
-        assert!(!safe_name("1700000000000-abcd1234.txt"));
+        assert!(safe_name("1700000000000-abcd1234.txt"));
         assert_eq!(clamp_limit(0), 1);
         assert_eq!(clamp_limit(99), 30);
     }
