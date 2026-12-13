@@ -1225,6 +1225,9 @@ impl Workspace {
     fn pending_epoch_prompt(
         &mut self,
     ) -> Option<(PathBuf, delu_annot::Epoch, delu_annot::Epoch, u64)> {
+        if super::gate::sync_off() {
+            return None;
+        }
         let root = self.sync_library_root()?;
         if self.epoch_prompt_off.contains(&root) {
             return None;
@@ -1234,9 +1237,6 @@ impl Workspace {
         {
             return due.map(|(from, to, asked)| (root.clone(), from, to, asked));
         }
-        // TODO(beta-gate, M3): also require `!gate::sync_off()` here once the
-        // beta-build gate lands. Beta/web keep saved sync-on prefs by design
-        // while syncing nothing, so they must not offer a format raise.
         let due =
             (|p: &super::prefs::SyncPrefs| -> Option<(delu_annot::Epoch, delu_annot::Epoch, u64)> {
                 if !enabled_for_root(p, &root) && !git_on_for(p, &root) {
