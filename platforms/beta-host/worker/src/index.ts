@@ -240,6 +240,36 @@ function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
 		.some((tag) => tag === "*" || tag === etag || tag === `W/${etag}`);
 }
 
+/**
+ * Whether an If-Match / If-Unmodified-Since precondition fails (412),
+ * per RFC 9110: If-Match when present decides alone (strong comparison:
+ * `*` or an exact quoted ETag; a weak tag never matches), otherwise
+ * If-Unmodified-Since fails when the object was uploaded after it.
+ * Checked here against head() so the answer does not depend on how the
+ * runtime evaluates onlyIf. If-None-Match / If-Modified-Since failures
+ * are 304s, handled elsewhere.
+ */
+function preconditionFailed(request: Request, etag: string, uploaded: Date): boolean {
+	const ifMatch = request.headers.get("if-match");
+	if (ifMatch !== null) {
+		return ifMatch
+			.split(",")
+			.map((tag) => tag.trim())
+			.every((tag) => tag !== "*" && tag !== etag);
+	}
+	const sinceHeader = request.headers.get("if-unmodified-since");
+	if (sinceHeader === null) return false;
+	const since = Date.parse(sinceHeader);
+	if (Number.isNaN(since)) return false;
+	return Math.floor(uploaded.getTime() / 1000) > Math.floor(since / 1000);
+}
+
+function preconditionFailedResponse(head: R2Object, route: BetaRoute): Response {
+	const headers = headersFor(head, route);
+	headers.delete("content-length");
+	return new Response(null, { status: 412, headers });
+}
+
 function rangeNotSatisfiable(head: R2Object, route: BetaRoute): Response {
 	return plainResponse("Range Not Satisfiable\n", 416, {
 		"content-range": `bytes */${head.size}`,
@@ -265,6 +295,9 @@ export async function serveBetaDownload(
 		const head = await bindings.BETA_BUCKET.head(route.key);
 		if (head === null) return notFound();
 		const headers = headersFor(head, route);
+		if (preconditionFailed(request, head.httpEtag, head.uploaded)) {
+			return preconditionFailedResponse(head, route);
+		}
 		if (etagMatches(request.headers.get("if-none-match"), head.httpEtag)) {
 			headers.delete("content-length");
 			return new Response(null, { status: 304, headers });
@@ -277,8 +310,10 @@ export async function serveBetaDownload(
 	// ignore Range when If-Range is present. A range head() shows cannot
 	// be satisfied is a 416 here, before the read; a malformed or
 	// multi-range header is ignored and the whole object is served.
-	// Conditional headers go to R2 as onlyIf, so a failed precondition
-	// comes back body-less (a 304).
+	// Conditional headers go to R2 as onlyIf, so a failed
+	// If-None-Match / If-Modified-Since comes back body-less (a 304).
+	// A failed If-Match / If-Unmodified-Since is a 412, checked against
+	// head() below before the read (only when such a header is present).
 	let rangeHeaders =
 		route.kind === "dmg" && !request.headers.has("if-range") ? request.headers : undefined;
 	if (rangeHeaders !== undefined) {
@@ -291,6 +326,13 @@ export async function serveBetaDownload(
 				return rangeNotSatisfiable(head, route);
 			}
 			if (parsed === null) rangeHeaders = undefined;
+		}
+	}
+	if (request.headers.has("if-match") || request.headers.has("if-unmodified-since")) {
+		const head = await bindings.BETA_BUCKET.head(route.key);
+		if (head === null) return notFound();
+		if (preconditionFailed(request, head.httpEtag, head.uploaded)) {
+			return preconditionFailedResponse(head, route);
 		}
 	}
 	let object: R2ObjectBody | R2Object | null;
@@ -313,7 +355,8 @@ export async function serveBetaDownload(
 
 	const headers = headersFor(object, route);
 	if (!("body" in object)) {
-		// Preconditions failed: not modified. Never counted as a download.
+		// Not modified (the 412 preconditions were checked above): a
+		// failed If-None-Match / If-Modified-Since. Never counted.
 		headers.delete("content-length");
 		return new Response(null, { status: 304, headers });
 	}

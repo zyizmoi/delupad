@@ -284,6 +284,40 @@ describe("fetch (simulated bucket)", () => {
 		expect(await res.text()).toBe("");
 	});
 
+	it("answers a failed If-Match with 412, not 304", async () => {
+		const res = await get("/install.sh", {
+			headers: { "if-match": '"no-such-etag"' },
+		});
+		expect(res.status).toBe(412);
+		expect(await res.text()).toBe("");
+	});
+
+	it("serves a matching If-Match normally", async () => {
+		const first = await get("/install.sh");
+		const etag = first.headers.get("etag");
+		if (!etag) throw new Error("first response must carry an ETag");
+		const res = await get("/install.sh", {
+			headers: { "if-match": etag },
+		});
+		expect(res.status).toBe(200);
+	});
+
+	it("answers a failed If-Unmodified-Since with 412", async () => {
+		const res = await get("/install.sh", {
+			headers: { "if-unmodified-since": "Wed, 01 Jan 2020 00:00:00 GMT" },
+		});
+		expect(res.status).toBe(412);
+	});
+
+	it("answers a failed If-Match on HEAD with 412", async () => {
+		const res = await get("/install.sh", {
+			method: "HEAD",
+			headers: { "if-match": '"no-such-etag"' },
+		});
+		expect(res.status).toBe(412);
+		expect(await res.text()).toBe("");
+	});
+
 	it("refuses other methods with 405", async () => {
 		const res = await get("/install.sh", { method: "POST" });
 		expect(res.status).toBe(405);
