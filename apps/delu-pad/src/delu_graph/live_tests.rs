@@ -412,7 +412,7 @@ fn laid_out(
     Vec<Option<u32>>,
     Scene,
 ) {
-    use delu_graph::{GraphEngine as _, Layout, LayoutConfig, LayoutInput};
+    use delu_graph::{GraphEngine as _, Layout, LayoutConfig};
     let cache = delu_doc::vfs::temp_dir().join(format!("delu-fresh-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&cache).unwrap();
     let mut core = GraphCore::new(lib.to_path_buf(), cache.clone(), "fresh", Seq::boxed());

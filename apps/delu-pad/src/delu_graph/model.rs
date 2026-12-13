@@ -24,8 +24,8 @@ use delu_ai::{CompletionResponse, LlmClient, LlmError, ModelRef, SessionKey};
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutInput, LayoutPlan,
-    NoteKey, Path as GraphPath, Point, Power, RelationGate, SimilarPassage, Tension, plan_layout,
+    AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutPlan, NoteKey,
+    Path as GraphPath, Point, Power, RelationGate, SimilarPassage, Tension, plan_layout,
 };
 use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, WeakEntity};
 

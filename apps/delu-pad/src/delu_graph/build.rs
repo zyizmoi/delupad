@@ -19,7 +19,7 @@ use delu_graph::{
     NodeId, NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
     Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status, StemResolver, TextIndex,
     add_idea_similar_edges, add_same_question_edges, add_tensions, content_hash, detect_areas,
-    embed_notes, idea_ref, ingest_with_previous, u32_range,
+    embed_notes, idea_ref, ingest_with_previous,
 };
 
 use super::library::read_note;
@@ -1560,7 +1560,7 @@ pub(crate) mod tests {
     /// seen apart at fit. Skipped where there is no python3 to stage the demo library.
     #[test]
     fn delu_the_demo_areas_are_apart_after_layout() {
-        use delu_graph::{GraphEngine, Layout, LayoutConfig, LayoutInput};
+        use delu_graph::{GraphEngine, Layout, LayoutConfig};
         let dir = temp("demo");
         let py = std::process::Command::new("python3")
             .arg(concat!(

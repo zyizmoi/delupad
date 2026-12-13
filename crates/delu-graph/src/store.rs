@@ -548,6 +548,9 @@ impl Decisions {
             self.by_edge.insert(edge, d.clone());
         }
     }
+    /// The same decisions with every note that moved named where it is now (see [`Places`]): a
+    /// rename or a move carries what was decided about the note, confirmed, dismissed or proposed.
+    /// The log is not touched. An edge id made from the old paths is made again from the new ones.
     ///
     /// ```
     /// use delu_graph::{Actor, Decisions, EdgeId, EdgeType, NoteKey, PlaceNote, Places, RelationEvent, Status};
