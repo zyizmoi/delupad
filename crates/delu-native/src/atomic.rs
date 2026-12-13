@@ -119,8 +119,20 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
-/// Windows cannot open a folder to sync it, so the rename is left to the file system.
-#[cfg(not(unix))]
+/// Windows: `std` opens a folder and `sync_all` flushes it (this crate
+/// forbids `unsafe`, so no Win32 handle of our own). Best-effort: where
+/// the folder will not open or flush, the rename is left to the file
+/// system as before, never failing the write over it.
+#[cfg(windows)]
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    if let Ok(dir) = File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// No folder sync on the remaining platforms: the rename is left to the file system.
+#[cfg(not(any(unix, windows)))]
 fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
