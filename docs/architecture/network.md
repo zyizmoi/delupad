@@ -1,6 +1,6 @@
 # Network paths
 
-Delupad makes no network call except the ones the user turns on: AI provider calls, git sync remotes, the pinned embedding-model download, and ChatGPT sign-in. There is no telemetry, no crash reporting, no update check, no font download and no analytics. This file lists every path that can reach a network, audited 5 Dec 2026 across `app/`, `crates/` and the packaging files, with the ChatGPT Manage usage link added 13 Dec 2026. Last checked: 13 Dec 2026.
+Delupad makes no network call except the ones the user turns on: AI provider calls, git sync remotes, Delu Sync, the pinned embedding-model download, and ChatGPT sign-in. There is no telemetry, no crash reporting, no update check, no font download and no analytics. This file lists every path that can reach a network, audited 5 Dec 2026 across `apps/`, `crates/` and the packaging files, with the Delu Sync, beta installer and ChatGPT Manage usage link rows added 13 Dec 2026. Last checked: 13 Dec 2026.
 
 The check `cargo xtask guard network` (step `check-network` in `cicd/ci.yaml`) fails if a shipped source names a host that is not in `cicd/network-allowlist.txt`. Adding a host needs a row here and the owner's sign-off.
 
@@ -56,7 +56,7 @@ Owner decision, 4 Dec 2026 (audit F5, D8): the web release is hosted on **Cloudf
 ## Not changed, not a network call
 
 - Crash reporting: none. The app writes logs to a local folder only.
-- The "what's new" card (`src/changelog.rs`) is compiled-in text. It still holds Quiet's upstream notes, which docs/spec/VERSIONING.md says to empty before 0.1.5.
+- The "what's new" card (`apps/delu-pad/src/changelog.rs`) is compiled-in text. The upstream notes that shipped with the fork are gone. The card reads Delupad's own table, checked against `docs/releases/<version>.md`, and a version with no entry shows no card.
 - Build time: cargo, the Android Gradle wrapper and scripts download dependencies. That is the developer's machine, not the shipped app. The Linux release image resolves apt packages from `snapshot.ubuntu.com` at one fixed timestamp, and `just linux --distro-matrix` pulls pinned images through `registry-1.docker.io`/`auth.docker.io`; both are build-time hosts in `cicd/network-allowlist.txt`, never reachable from the product. No note text, path or identifier is sent to them.
 - Dev scripts (`scripts/keys.sh`, `scripts/web-dev.sh`, the dev proxy, `scripts/update-contributors.py`) call hosts but are not shipped.
 

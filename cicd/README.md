@@ -1,6 +1,6 @@
 # cicd: local CI and release with Dagu
 
-Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` is the CI, the checks every change must pass, `release-web.yaml` builds the release web app, `release-native.yaml` builds the Android release APK and the macOS app and checks their sizes, and `perf.yaml` measures idle CPU, memory and frame times. The budgets they enforce are in `budgets.json` (see CONSTITUTION.md). Dagu is one binary. It runs each step as a local shell command, keeps its state in files, and needs no server or account. These DAGs were written and run with Dagu 2.28.1 (`dagu version`).
+Seven [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` is the CI, the checks every change must pass, `release-web.yaml` builds the release web app, `release-native.yaml` builds the Android release APK and the macOS app and checks their sizes, `perf.yaml` measures idle CPU, memory and frame times, and `release-prepare.yaml` with `release-publish.yaml` cut and tag a release while publishing nothing on their own. `nightly.yaml` builds the nightly web and macOS bundles with its budgets. The budgets they enforce are in `budgets.json` (see CONSTITUTION.md). Dagu is one binary. It runs each step as a local shell command, keeps its state in files, and needs no server or account. These DAGs were written and run with Dagu 2.28.1 (`dagu version`).
 
 ## Files
 

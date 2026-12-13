@@ -8,6 +8,8 @@ Reading order: the facts today (section 1), the rules (2 to 8), the release mach
 
 ## 1. What exists today
 
+Superseded snapshot, 4 Dec 2026. Section 14 records what was built instead, including the 0.1.0 lockstep reset, the `delu-pad-*` artefact names, and the removed updater and cask. Read this table as the starting point, not the current state.
+
 | Where | Version today | Notes |
 |---|---|---|
 | Root workspace `Cargo.toml` | `0.1.0` in `[workspace.package]` | All 13 crates in `crates/` use `version.workspace = true`. Already lockstep. `delu-dev-proxy` and `delu-llm` have `publish = false`; none is on a registry. |
@@ -337,7 +339,9 @@ From 1.0 the table in section 5 shifts one column right.
 
 ## 13. Follow-up work this implies (none of it done)
 
-In order, one small commit each:
+Superseded by section 14. Every item below was done as recorded there, with the differences that section notes.
+
+In order, one small commit each (all done, see section 14):
 
 1. `scripts/version.sh`, `check-version.sh`, and a step in `cicd/ci.yaml`.
 2. Empty Quiet's notes from `changelog.rs`, then reset the `app/` manifests and Android to 0.1.0 through `version.sh`.

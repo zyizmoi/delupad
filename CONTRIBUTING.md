@@ -8,7 +8,7 @@ macOS needs the Xcode Command Line Tools; Windows needs the Visual Studio 2022 C
 
 ```sh
 cargo build --release --locked -p delu-pad
-./target/release/delu-pad                      # uses the default library in Documents
+./target/release/delu-pad                      # first run: Getting started, demo seed or Documents/Delupad/notes
 DELU_HOME=/tmp/lib ./target/release/delu-pad   # uses another library
 ```
 
@@ -19,8 +19,8 @@ The repository is a Cargo workspace: `crates/delu-doc` is the document engine (`
 ## Testing
 
 ```sh
-cargo test --workspace                                  # what must pass before committing
-cargo clippy --workspace --all-targets -- -D warnings  # lints; the full pass is cicd/ (scripts/ci-local.sh)
+cargo test -p <crate>                                     # scoped check for the crate you touched; just test runs the default members
+just clippy && just clippy-app                            # lints as CI runs them; the full pass is cicd/ (scripts/ci-local.sh)
 cargo test --release -p delu-doc                        # the document engine only, without building GPUI
 FDL_FUZZ_SEEDS=2000 cargo test --release random_edits   # more random edits, for the editing core
 ```
@@ -69,13 +69,13 @@ adb install -r target/android/delu-pad-latest.apk   # the stable link to that fi
 adb shell am start -n app.delu.pad/.MainActivity
 ```
 
-The Rust side builds with `--profile android` (opt-level 2, no LTO, about a minute) and Gradle only packages it. Logs: `adb logcat -s delu:V RustStdoutStderr:V AndroidRuntime:E`. The debug APK is 74.9 MB (the stored `libdelu_pad.so` is 71.2 MB). `VARIANT=release scripts/android-build.sh` builds the size variant (profile `android-release`: opt-level s, fat LTO, one codegen unit, symbols stripped, panic=abort; the library deflated in the APK): 23.5 MB (`.so` 45.7 MB), measured 4 Dec 2026. It takes about 20 minutes with the machine free and is signed with the debug key. `scripts/size-gate.py apk` checks it against the 60 MB budget.
+The Rust side builds with `--profile android` (opt-level 2, no LTO, about a minute) and Gradle only packages it. Logs: `adb logcat -s delu:V RustStdoutStderr:V AndroidRuntime:E`. The debug APK is 74.9 MB (the stored `libdelu_pad.so` is 71.2 MB). `VARIANT=release scripts/android-build.sh` builds the size variant (profile `android-release`: opt-level s, fat LTO, one codegen unit, symbols stripped, panic=abort; the library deflated in the APK): 23.5 MB (`.so` 45.7 MB), measured 4 Dec 2026. It takes about 20 minutes with the machine free. A release build is signed with the release key from the macOS keychain (`scripts/android-keystore.sh setup`), and the script refuses a release file signed with the debug key. `ALLOW_UNSIGNED=1 VARIANT=release scripts/android-build.sh` builds an unsigned release file for the size gate only, and that file must not be installed or published. `scripts/size-gate.py apk` checks it against the 60 MB budget.
 
-Choices: targetSdk 34 and `WindowCompat.setDecorFitsSystemWindows(true)` keep the surface inside the system bars, because the app has no inset handling yet; `adjustResize` shrinks the surface when the keyboard opens; the activity handles configuration changes itself, so rotation resizes the window without recreating it.
+Choices: targetSdk 34 and `WindowCompat.setDecorFitsSystemWindows(true)` keep the surface inside the system bars; `src/delu_mobile/` handles the keyboard height and safe-area insets, so the bars sit above the on-screen keyboard and clear the notch and gesture zone; `adjustResize` shrinks the surface when the keyboard opens; the activity handles configuration changes itself, so rotation resizes the window without recreating it.
 
 Folders, git, power: "Open folder…" opens the Storage Access Framework tree picker (`MainActivity.java`, `Saf.java`, `src/android/saf.rs`). A picked folder is mirrored into `files/shared/<name>` and rescanned when the app opens, returns to the foreground and leaves it (a SAF tree cannot be watched); the three-way plan (shared folder, mirror, last-sync manifest; a conflict keeps both files) is `delu_sync::shared`. Git sync is the same `delu-git` over libgit2 with OpenSSL built for the NDK; its CA certificates are loaded from the system store from memory (that OpenSSL has no file I/O), and the token is kept by the Keystore secret store. Battery and Battery Saver feed the reader's power gates over JNI (`src/android/power.rs`). A developer can check git on a device by creating `files/probe-git` (first line may be an https URL to clone); the result is logged.
 
-Gaps: the phone layout is not responsive here; the phone layout is the desktop layout at 393 dp (the responsive layout of `src/delu_mobile/` is another branch); a very short `adb input tap` does not click buttons (a 120 ms press does; real fingers not tested); no `x86_64` or `armv7` build was tried; no release signing. More in docs/research/research-android-port.md.
+Gaps: a very short `adb input tap` does not click buttons (a 120 ms press does; real fingers not tested); no `x86_64` or `armv7` build was tried. Phone and tablet layouts come from `src/delu_mobile/` size classes. More in docs/research/research-android-port.md.
 
 ### Scripts (repo root)
 
@@ -98,7 +98,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): 
 - Every change ships with tests. Unit tests go in `#[cfg(test)]` modules next to the code. Integration tests go in `tests/`.
 - Test the error paths as well as the happy path.
 - Doc examples are doc tests, and they must pass.
-- `cargo test --workspace` must pass before you commit.
+- Run the scoped checks for the crates you touched before you commit (see AGENTS.md). The whole-workspace run and `scripts/ci-local.sh` are the owner's gate on main.
 
 ## Format and lints
 
@@ -163,7 +163,7 @@ scripts/release.sh
 MACOS_TARGET=x86_64-apple-darwin scripts/release.sh
 ```
 
-Each run keeps its output in a separate `dist-release.*` directory. Intel packages use `macos-x86_64`; Apple Silicon packages keep `macos-arm64`. Both are built on the owner's Apple Silicon Mac; check the binary architectures and signatures by hand. `SIGNING_IDENTITY=-` skips notarization and creates ad-hoc signed `-unsigned.zip` and `-unsigned.dmg` validation packages, which must not be distributed and are rejected by `publish-downloads.sh`.
+Each run keeps its output in a separate `dist-release.*` directory. Intel packages use `macos-x86_64`; Apple Silicon packages keep `macos-arm64`. Both are built on the owner's Apple Silicon Mac; check the binary architectures and signatures by hand. `SIGNING_IDENTITY=-` skips notarization and creates ad-hoc signed `-unsigned.zip` and `-unsigned.dmg` validation packages, which must not be distributed.
 
 ### Windows
 
@@ -188,7 +188,7 @@ On every platform, never commit credentials, private keys or certificate files.
 
 ### Uploads and in-app updates
 
-Removed in Delupad: the app has no updater and nothing uploads packages to a download site (docs/architecture/network.md). New versions come from the release page. TODO: when Delu has its own release feed (docs/spec/VERSIONING.md, section 9), add an opt-in updater back.
+The app has no updater (docs/architecture/network.md). Closed beta builds are hosted at beta.example.com and uploaded by the owner with `scripts/beta-upload.sh`. TODO: when the release feed exists (docs/spec/specs/release-feed.md), add an opt-in updater back.
 
 ### Linux (experimental)
 
