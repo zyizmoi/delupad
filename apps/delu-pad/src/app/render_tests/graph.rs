@@ -3251,6 +3251,163 @@ fn a_zoom_card_on_an_idea_opens_at_its_passage(cx: &mut TestAppContext) {
     );
 }
 
+/// S7-3 (review round 4): a landing on an idea selects exactly its (source) range
+/// in the editor — markup included — and Back restores the pre-zoom camera with
+/// the idea still selected.
+#[gpui::test]
+fn landing_on_an_idea_selects_its_range_and_back_restores_it(cx: &mut TestAppContext) {
+    let para = "**The ferry leaves at dawn** before the harbour wakes. Gulls circle the mast.";
+    let files = vec![
+        (
+            "Harbour".to_owned(),
+            format!("# Harbour lights\n\n{para}\n\nSee [[Gulls]].\n"),
+        ),
+        (
+            "Gulls".to_owned(),
+            "# Gulls\n\nGulls circle the mast above the ferry at dawn.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Harbour.md", 6.);
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    let (at, canvas, want_id) = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let f = f.as_ref().expect("a frame");
+        let scene = w.gx.scene.as_ref().expect("scene");
+        let note_ix = scene.by_path["Harbour.md"];
+        let disc = f
+            .ideas
+            .iter()
+            .find(|i| i.note == note_ix)
+            .expect("an idea disc is drawn");
+        (
+            disc.p,
+            w.gx.canvas.clone().expect("the canvas"),
+            disc.id.clone(),
+        )
+    });
+    canvas.update(cx, |c, _| c.set_zoom_focus_for_test(at));
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    zoom_graph_on(&ws, cx, "Harbour.md", 12.);
+    let mut landed = false;
+    for _ in 0..100 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, _| w.view) == View::Doc {
+            landed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(landed, "landing on the idea opens the note");
+    let (anchor, head) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the editor").read(cx);
+        (
+            (e.core.sel.anchor.block, e.core.sel.anchor.offset),
+            (e.core.sel.head.block, e.core.sel.head.offset),
+        )
+    });
+    assert_eq!(anchor.0, head.0, "selection stays in the idea's one block");
+    assert_eq!(
+        anchor.1, 0,
+        "selection starts at the idea's first character"
+    );
+    assert_eq!(
+        head.1,
+        delu_graph::plain_text(&para).chars().count(),
+        "the whole idea range is selected (source needle, markup included)"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    let mut reversed = false;
+    for _ in 0..200 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if matches!(ws.read_with(cx, |w, _| w.gx.cam.get()), Some(c) if c.zoom < 4.) {
+            reversed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(reversed, "Back reversed out under PAGE_ZOOM");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Graph);
+        assert_eq!(w.gx.selected.as_deref(), Some("Harbour.md"));
+        assert_eq!(
+            w.gx.idea_selected,
+            Some(want_id),
+            "the landed idea is still selected on return"
+        );
+    });
+}
+
+/// S7-3: with Motion Off the landing still selects the idea range (the cut
+/// replaces the morph, never the selection).
+#[gpui::test]
+fn landing_on_an_idea_with_motion_off_still_selects(cx: &mut TestAppContext) {
+    let para = "**The ferry leaves at dawn** before the harbour wakes. Gulls circle the mast.";
+    let files = vec![
+        (
+            "Harbour".to_owned(),
+            format!("# Harbour lights\n\n{para}\n\nSee [[Gulls]].\n"),
+        ),
+        (
+            "Gulls".to_owned(),
+            "# Gulls\n\nGulls circle the mast above the ferry at dawn.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    crate::delu_graph::ui::canvas::force_camera_off(true);
+    zoom_graph_on(&ws, cx, "Harbour.md", 6.);
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    let (at, canvas) = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let f = f.as_ref().expect("a frame");
+        let disc = f.ideas.first().expect("an idea disc is drawn");
+        (disc.p, w.gx.canvas.clone().expect("the canvas"))
+    });
+    canvas.update(cx, |c, _| c.set_zoom_focus_for_test(at));
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    zoom_graph_on(&ws, cx, "Harbour.md", 12.);
+    let mut landed = false;
+    for _ in 0..100 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, _| w.view) == View::Doc {
+            landed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    crate::delu_graph::ui::canvas::force_camera_off(false);
+    assert!(landed, "the cut landing opens the note");
+    let (anchor, head) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the editor").read(cx);
+        (
+            (e.core.sel.anchor.block, e.core.sel.anchor.offset),
+            (e.core.sel.head.block, e.core.sel.head.offset),
+        )
+    });
+    assert_eq!(anchor.0, head.0, "selection stays in the idea's one block");
+    assert_eq!(anchor.1, 0, "selection starts at the idea");
+    assert_eq!(
+        head.1,
+        delu_graph::plain_text(&para).chars().count(),
+        "the whole idea range is selected with Motion Off too"
+    );
+}
+
 #[gpui::test]
 fn zooming_to_landing_opens_the_note_and_back_reverses(cx: &mut TestAppContext) {
     let long = |name: &str, other: &str| {

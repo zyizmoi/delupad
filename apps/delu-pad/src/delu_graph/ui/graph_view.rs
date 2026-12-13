@@ -1242,18 +1242,37 @@ impl Workspace {
     }
     /// The (block ordinal, needle) an idea lands on: its block and the first 200
     /// chars of its plain text, for `gx_open_at_quote` (which selects it there).
-    fn gx_idea_anchor(&self, rel: &str, id: &delu_graph::IdeaId) -> Option<(usize, String)> {
+    /// The note's file source (idea byte ranges are offsets in it; entry bodies
+    /// are plain text and do not align), cached per note on the Graph state.
+    fn idea_source_text(&mut self, rel: &str, cx: &mut Context<Self>) -> Option<String> {
+        if let Some((cached_rel, text)) = &self.gx.idea_text
+            && cached_rel == rel
+        {
+            return Some(text.clone());
+        }
+        let root = self.graph.read(cx).library()?;
+        let text = crate::delu_graph::library::read_note(&root, rel)?;
+        self.gx.idea_text = Some((rel.to_owned(), text.clone()));
+        Some(text)
+    }
+
+    fn gx_idea_anchor(
+        &mut self,
+        rel: &str,
+        id: &delu_graph::IdeaId,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, String)> {
         let scene = self.gx.scene.as_ref()?;
         let note_ix = *scene.by_path.get(rel)?;
         let snode = scene.nodes.get(note_ix as usize)?;
         let idea = snode.ideas.iter().find(|i| &i.id == id)?;
-        let entry = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))?;
         let range = idea.bytes.start as usize..idea.bytes.end as usize;
-        let needle: String = entry
-            .body
+        let text = self.idea_source_text(rel, cx)?;
+        // Plain needle from the source slice (review S7-3): the editor's block
+        // text is the shown (markup-stripped) rendition, and the range must come
+        // from the file source — entry bodies are plain text the ranges do not
+        // align with.
+        let needle: String = text
             .get(range.clone())
             .map(delu_graph::plain_text)
             .unwrap_or_default()
@@ -1263,7 +1282,7 @@ impl Workspace {
         if needle.is_empty() {
             return None;
         }
-        let doc = delu_md::parse(&entry.body);
+        let doc = delu_md::parse(&text);
         Some((doc.block_at(range.start).unwrap_or(0), needle))
     }
 
@@ -1316,7 +1335,7 @@ impl Workspace {
         // reset would undo it, so it is skipped on this branch.
         let landed = idea.and_then(|id| {
             self.gx.idea_selected = Some(id.clone());
-            self.gx_idea_anchor(&path, &id)
+            self.gx_idea_anchor(&path, &id, cx)
         });
         if let Some((ordinal, needle)) = landed {
             self.gx_open_at_quote(&path, ordinal, &needle, window, cx);
@@ -1744,24 +1763,17 @@ impl Workspace {
     /// The selected idea's inspector section (graph-idea-nodes slice 6, mockup frame 3):
     /// its full label in serif (the writer's words, derived from the note), its path in
     /// mono, its idea-level edges, and Open at this idea. Nothing here edits the note.
-    fn gx_idea_section(&self, me: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn gx_idea_section(&mut self, me: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.gx.idea_selected.clone()?;
-        let scene = self.gx.scene.as_ref()?;
+        let scene_rc = self.gx.scene.clone()?;
+        let scene = &scene_rc;
         let note_ix = *scene.by_path.get(me)?;
         let snode = scene.nodes.get(note_ix as usize)?;
         let (idea_ix, idea) = snode.ideas.iter().enumerate().find(|(_, i)| i.id == id)?;
-        let entry = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(me))?;
-        let text = &entry.body;
+        let text = self.idea_source_text(me, cx)?;
         let range = idea.bytes.start as usize..idea.bytes.end as usize;
-        let label = delu_graph::idea_label(text, range.clone())?;
-        let plain: String = text
-            .get(range.clone())
-            .map(delu_graph::plain_text)
-            .unwrap_or_default();
-        let doc = delu_md::parse(text);
+        let label = delu_graph::idea_label(&text, range.clone())?;
+        let doc = delu_md::parse(&text);
         let heading = if idea.heading_block == u32::MAX {
             String::new()
         } else {
@@ -1775,7 +1787,13 @@ impl Workspace {
             heading
         };
         let ordinal = doc.block_at(range.start).unwrap_or(0);
-        let needle: String = plain.chars().take(200).collect();
+        let needle: String = text
+            .get(range.clone())
+            .map(delu_graph::plain_text)
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect();
         let me_o = me.to_owned();
         let mut section = div()
             .flex()
