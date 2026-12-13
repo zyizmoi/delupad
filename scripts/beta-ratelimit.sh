@@ -2,8 +2,13 @@
 # Create the WAF rate-limiting rule that caps abuse (and cost) on the
 # beta download host (docs/beta/hosting.md): at most 20 requests per
 # 10 seconds per IP on the disk-image paths of beta.example.com,
-# blocked for 60 seconds once tripped. One rate-limiting rule is
-# included on every zone plan.
+# blocked for 10 seconds once tripped. The rule is shaped for the Free
+# plan this zone is on: Path fields only in expressions (no http.host,
+# which is Pro+), the wildcard operator (the matches regex operator is
+# Business+), IP as the only counting characteristic, and 10-second
+# counting and mitigation periods (the Free limits; see the
+# availability-by-plan table in hosting.md Sources). One rate-limiting
+# rule is included on the Free plan, and this is it.
 #
 #   scripts/beta-ratelimit.sh            print the plan, create nothing
 #   scripts/beta-ratelimit.sh --go       create the rule through the signed-in cf CLI
@@ -23,12 +28,11 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 ZONE=${DELU_BETA_ZONE:-example.com}
-HOST=beta.example.com
 DESCRIPTION="Delupad beta downloads rate limit"
 PERIOD=10
 REQUESTS=20
-MITIGATION=60
-EXPRESSION='(http.host eq "beta.example.com" and (http.request.uri.path matches "^/(releases|beta)/"))'
+MITIGATION=10
+EXPRESSION='(http.request.uri.path wildcard "/releases/*" or http.request.uri.path wildcard "/beta/*")'
 GO=0
 
 die() { echo "beta-ratelimit.sh: $*" >&2; exit 1; }
@@ -51,7 +55,7 @@ case $ZONE in
     ;;
 esac
 
-RULE_JSON=$(printf '{"description":"%s","expression":"(http.host eq \\"%s\\" and (http.request.uri.path matches \\"^/(releases|beta)/\\"))","action":"block","ratelimit":{"characteristics":["ip.src"],"period":%s,"requests_per_period":%s,"mitigation_timeout":%s}}' "$DESCRIPTION" "$HOST" "$PERIOD" "$REQUESTS" "$MITIGATION")
+RULE_JSON=$(printf '{"description":"%s","expression":"(http.request.uri.path wildcard \\"/releases/*\\" or http.request.uri.path wildcard \\"/beta/*\\")","action":"block","ratelimit":{"characteristics":["ip.src"],"period":%s,"requests_per_period":%s,"mitigation_timeout":%s}}' "$DESCRIPTION" "$PERIOD" "$REQUESTS" "$MITIGATION")
 RULESET_JSON=$(printf '{"name":"default","kind":"root","phase":"http_ratelimit","description":"Rate limiting rules for %s","rules":[%s]}' "$ZONE" "$RULE_JSON")
 
 CFARGS=()
@@ -62,7 +66,7 @@ fi
 print_plan() {
   printf 'Delupad beta rate-limit plan\n'
   printf '  zone:       %s\n' "$ZONE"
-  printf '  host:       %s (paths /releases/ and /beta/)\n' "$HOST"
+  printf '  scope:      paths /releases/ and /beta/ in zone %s (Free has no Host field, so the rule is path-only)\n' "$ZONE"
   printf '  limit:      %s requests per %s seconds per IP, block %s seconds\n' "$REQUESTS" "$PERIOD" "$MITIGATION"
   printf '  expression: %s\n' "$EXPRESSION"
   printf '  rule JSON:  %s\n' "$RULE_JSON"
