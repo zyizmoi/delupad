@@ -140,6 +140,9 @@ pub fn pick_directory() -> oneshot::Receiver<PickResult> {
     if let Err(error) =
         with_activity(&app, |env, activity| launch_open_document_tree(env, activity, code))
     {
+        // The app reads a picker error as "no folder picked", so without
+        // this line a launch failure is invisible (delu).
+        log::warn!("directory picker launch failed: {error:#}");
         complete(code, Err(error));
     }
     rx
@@ -323,9 +326,11 @@ fn put_extra_int<'local>(
     Ok(())
 }
 
-/// `intent.putExtra(name, Uri.parse(value))`: the `(String, Uri)` overload, for
-/// extras like `DocumentsContract.EXTRA_INITIAL_URI`, which DocumentsUI reads
-/// back as a `Uri` parcelable (a string extra is ignored).
+/// `intent.putExtra(name, Uri.parse(value))` for extras like
+/// `DocumentsContract.EXTRA_INITIAL_URI`, which DocumentsUI reads back as a
+/// `Uri` parcelable. There is no `(String, Uri)` overload on Intent: the
+/// call goes through `(String, Parcelable)`, and the bundle still holds the
+/// `Uri` itself.
 fn put_extra_uri<'local>(
     env: &mut Env<'local>,
     intent: &JObject<'local>,
@@ -351,7 +356,7 @@ fn put_extra_uri<'local>(
         intent,
         jni_str!("putExtra"),
         jni_sig!(
-            (name: "java.lang.String", value: "android.net.Uri")
+            (name: "java.lang.String", value: "android.os.Parcelable")
                 -> "android.content.Intent"
         ),
         &[JValue::Object(&name_jstr), JValue::Object(&uri)],
