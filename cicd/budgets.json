@@ -392,6 +392,12 @@
     "source": "plan section 1.1 probe on the 152-note demo library: hybrid splitter makes about 7,230 ideas per 1,000 demo-like notes; the splitter rules bound it (longest demo note 30)",
     "measured": 7230
   },
+  "graph.frame_ideas_ms.2k": {
+    "max": 8,
+    "status": "measured",
+    "source": "perf_tests frame_cost_for_2000_notes (ignored wall-clock bench, dev profile): frame prep at zoom 2.0 with the idea ring on the selected note measured 1.59 ms vs 0.81 ms without (5 discs drawn), 13 Dec 2026; the ring pass cost is bounded by the draw caps, with touched/path sets cached on the scene (review S6-3)",
+    "measured": 1.59
+  },
   "screenshots": {
     "status": "stated",
     "source": "cargo xtask guard screenshots: every file in docs/screenshots is named by a tracked doc, so evidence screenshots do not pile up. A series that a doc describes with a pattern is listed here (one * each).",
