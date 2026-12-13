@@ -596,10 +596,19 @@ impl Workspace {
 
     /// Reopen (palette, Settings › General): from screen 2, current preferences preselected
     /// (they are read live at draw), `getting_started_seen` untouched. From Settings the note
-    /// is one Back away, as the tour's replay did.
+    /// is one Back away, as the tour's replay did; from the library there is no note under
+    /// the card (it is shown over a note only), so the latest note opens first (QA 17).
     pub(crate) fn gs_reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.view == View::Settings {
             self.go(crate::nav_history::Dir::Back, window, cx);
+        }
+        if self.view != View::Doc || self.editor.is_none() {
+            match self.shell_latest() {
+                Some(id) => self.open(&id, window, cx),
+                // No note to show it over: opening invisibly would leave it queued over
+                // whatever opens next, so say nothing and stay closed.
+                None => return,
+            }
         }
         self.gs_open_at(1, false, cx);
     }
@@ -3232,7 +3241,7 @@ impl Workspace {
             .mt(px(6.))
             .child(tr(
                 "点线 = 相似 · 实线上的 ? = 相同问题",
-                "Dotted line = similar · ? on a solid line = same question",
+                "Dotted: similar topic \u{b7} ? on solid: same question twice",
             ));
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
         let armed = self.sync.embed_armed;
@@ -3262,7 +3271,7 @@ impl Workspace {
             crate::delu_sync::EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
             crate::delu_sync::EmbedPhase::Off => tr(
                 "30 MB 一次 · 保留在此设备 · 之后离线可用",
-                "30 MB once · stays on this device · works offline after",
+                "30 MB once \u{b7} stays on this device \u{b7} works offline after that",
             )
             .to_owned(),
         };

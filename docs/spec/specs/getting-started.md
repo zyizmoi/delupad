@@ -413,7 +413,7 @@ Between Your notes, connected and Add AI (owner decision 14 Dec 2026;
 [`connections-settings.md`](connections-settings.md) §11). The Graph
 sample settled, with dotted Similar lines and a solid Same-question
 line added; the fact line ("30 MB once · stays on this device · works
-offline after", or the live download phase) under the preview.
+offline after that", or the live download phase) under the preview.
 **Download** starts the same pinned fetch as Settings › Connections
 and graph (progress inline, Continue still works, leaving does not
 cancel); **Not now** advances like Skip without writing the
