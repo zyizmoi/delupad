@@ -6121,7 +6121,7 @@ impl Store {
             force,
         );
         if budget {
-            crate::versions::fit_budget(&base);
+            crate::versions::fit_budget(&base, crate::time::now_ms());
         }
     }
 
@@ -6960,6 +6960,247 @@ impl Store {
             Some((_, e)) => Err(e.into()),
             None => Ok(()),
         }
+    }
+    /// The shared post-sync pass (docs/spec/specs/sync-removed-notes.md
+    /// §2–§3): after a sync round has landed, classify the hinted
+    /// notes (the paths the round's hooks recorded as removed)
+    /// against a fresh rescan — live ids (renames/moves with synced
+    /// meta) untouched, exact/similar/case-fold re-pairings carried
+    /// to their new path under the old id, ambiguous pairings
+    /// reported and left alone, and only true deletes trashed, from
+    /// the newest pinned pre-sync snapshot (whose hash matches the
+    /// hint, else the newest snapshot). The rescan runs before the
+    /// lock (it locks for itself; holding `begin_write` across it
+    /// would self-deadlock on the flock); every apply rechecks
+    /// liveness under `begin_write()` and rolls back per id on
+    /// failure, so a failed id is retried next round. Hints are the
+    /// trigger (R3-B1), never trusted for identity: classification
+    /// re-derives it by id/hash under the lock. Notes missing from
+    /// disk without a hint are never classified. Flat libraries are
+    /// out of scope (D3): an empty report. `now_ms` is an input.
+    pub fn finish_sync_removed(
+        &mut self,
+        hints: &[crate::sync_removed::VanishedHint],
+        now_ms: u64,
+    ) -> Result<crate::sync_removed::RemovedReport> {
+        use crate::sync_removed::{Classification, NoteSnap, RemovedReport, hash_bytes, line_set};
+        let mut report = RemovedReport::default();
+        if self.flat {
+            return Ok(report);
+        }
+        // R3-B1: the trigger is the hints — paths this round's hooks
+        // recorded as removed (landed removes / presync paths) — never
+        // a whole-index diff. A note missing from disk for any other
+        // reason (folder unmounted, another app's sync, a paused or
+        // refused round) is not this pass's business: with no hints
+        // the pass is a no-op and does not even rescan.
+        if hints.is_empty() {
+            return Ok(report);
+        }
+        let base = self.history_base();
+        // Indexed-before, as loaded: notes only (folders classify by
+        // their children; locals are never the library's to trash).
+        let before_folders: std::collections::HashSet<String> = self
+            .index
+            .iter()
+            .filter(|(_, m)| m.folder.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut before_meta: std::collections::HashMap<String, Meta> =
+            std::collections::HashMap::new();
+        let mut before_snaps: Vec<NoteSnap> = vec![];
+        for (id, meta) in &self.index {
+            if meta.folder.is_some() || meta.local() {
+                continue;
+            }
+            // Only hinted notes classify (hints are the trigger; the
+            // rescan below still decides rename vs delete by id).
+            let hinted = hints
+                .iter()
+                .any(|h| h.id.as_deref() == Some(id.as_str()) || h.path == meta.rel);
+            if !hinted {
+                continue;
+            }
+            before_meta.insert(id.clone(), meta.clone());
+            let hint = hints
+                .iter()
+                .find(|h| h.id.as_deref() == Some(id.as_str()) || h.path == meta.rel);
+            let pinned = self.presync_bytes(&base, id);
+            let chosen = pinned.filter(|b| {
+                hint.is_none_or(|h| h.content_hash.is_empty() || hash_bytes(b) == h.content_hash)
+            });
+            let (hash, lines) = if let Some(bytes) = &chosen {
+                (hash_bytes(bytes), line_set(bytes))
+            } else if let Ok(bytes) = crate::vfs::read(self.path(id)) {
+                (hash_bytes(&bytes), line_set(&bytes))
+            } else if let Some(hint) = hint {
+                (hint.content_hash.clone(), vec![])
+            } else {
+                (String::new(), vec![])
+            };
+            before_snaps.push(NoteSnap {
+                id: id.clone(),
+                path: meta.rel.clone(),
+                hash,
+                lines,
+            });
+        }
+        if before_snaps.is_empty() {
+            return Ok(report);
+        }
+        // Fresh rescan: synced meta renames resolve to live ids here.
+        let _ = self.list();
+        let after_snaps: Vec<NoteSnap> = self
+            .index
+            .iter()
+            .filter(|(_, m)| m.folder.is_none() && !m.local())
+            .map(|(id, meta)| {
+                let (hash, lines) = match crate::vfs::read(self.path(id)) {
+                    Ok(bytes) => (hash_bytes(&bytes), line_set(&bytes)),
+                    Err(_) => (String::new(), vec![]),
+                };
+                NoteSnap {
+                    id: id.clone(),
+                    path: meta.rel.clone(),
+                    hash,
+                    lines,
+                }
+            })
+            .collect();
+        let classifications = crate::sync_removed::classify(&before_snaps, &after_snaps);
+        // Everything from here is under the write lock, rechecked.
+        let _lock = self.begin_write()?;
+        let deleted_secs = if now_ms > 0 { now_ms / 1000 } else { now() };
+        let mut dirty = false;
+        for class in classifications {
+            match class {
+                Classification::Live(_) => {}
+                Classification::Ambiguous(id) => report.ambiguous.push(id),
+                Classification::Renamed { from, to_path } => {
+                    if self.index.contains_key(&from) {
+                        continue;
+                    }
+                    let Some(meta) = before_meta.get(&from).cloned() else {
+                        continue;
+                    };
+                    match self
+                        .ids_at(&to_path)
+                        .into_iter()
+                        .find(|other| other != &from)
+                    {
+                        Some(fresh) => {
+                            self.index.remove(&fresh);
+                            let mut carried = meta;
+                            carried.rel = to_path.clone();
+                            self.index.insert(from.clone(), carried);
+                            dirty = true;
+                            report.renamed.push((from, to_path));
+                        }
+                        None => {
+                            report.failed.push((
+                                from.clone(),
+                                "rename target changed under the lock".into(),
+                            ));
+                            self.index.entry(from).or_insert(meta);
+                            dirty = true;
+                        }
+                    }
+                }
+                Classification::Deleted(id) => {
+                    if self.index.contains_key(&id) || self.trash.contains_key(&id) {
+                        continue;
+                    }
+                    let Some(meta) = before_meta.get(&id).cloned() else {
+                        continue;
+                    };
+                    let hint = hints
+                        .iter()
+                        .find(|h| h.id.as_deref() == Some(id.as_str()) || h.path == meta.rel);
+                    let bytes = self
+                        .presync_bytes(&base, &id)
+                        .filter(|b| {
+                            hint.is_none_or(|h| {
+                                h.content_hash.is_empty() || hash_bytes(b) == h.content_hash
+                            })
+                        })
+                        .or_else(|| self.presync_bytes(&base, &id))
+                        .or_else(|| self.newest_bytes(&base, &id));
+                    let Some(bytes) = bytes else {
+                        // Nothing to trash from: never invent content.
+                        // History (empty) is left alone, not purged.
+                        report.ambiguous.push(id);
+                        continue;
+                    };
+                    let root = meta.parent.clone().filter(|parent| {
+                        before_folders.contains(parent)
+                            && !self.index.get(parent).is_some_and(|m| m.folder.is_some())
+                    });
+                    let target = self
+                        .internal()
+                        .join("trash")
+                        .join(format!("{id}.{}", ext_of(&meta)));
+                    let mut trash = self.trash.clone();
+                    trash.insert(
+                        id.clone(),
+                        Trashed {
+                            meta: meta.clone(),
+                            deleted: deleted_secs,
+                            root,
+                        },
+                    );
+                    let applied: Result<()> = (|| {
+                        crate::vfs::create_dir_all(self.trash_dir())?;
+                        self.write_trash(&trash)?;
+                        self.trash = trash;
+                        write_atomic(&target, &bytes)
+                    })();
+                    if let Err(e) = applied {
+                        // Roll back this id only: record and file gone,
+                        // History left in place, index entry kept so
+                        // the next round's pass retries it.
+                        self.trash.remove(&id);
+                        let _ = self.save_trash();
+                        let _ = crate::vfs::remove_file(&target);
+                        self.index.entry(id.clone()).or_insert(meta);
+                        dirty = true;
+                        report.failed.push((id, e.to_string()));
+                        continue;
+                    }
+                    crate::versions::move_to_trash(&base, &id);
+                    self.index.remove(&id);
+                    self.loaded.borrow_mut().remove(&id);
+                    self.parsed.remove(&id);
+                    dirty = true;
+                    report.trashed.push((id, meta.rel.clone()));
+                }
+            }
+        }
+        if dirty {
+            derive_tree(&mut self.index);
+            if let Err(e) = self.save_index() {
+                self.warnings
+                    .push(format!("Sync-removed pass could not save the index: {e}"));
+            }
+        }
+        Ok(report)
+    }
+
+    /// The newest pre-sync-pinned snapshot of `id`, as bytes.
+    fn presync_bytes(&self, base: &Path, id: &str) -> Option<Vec<u8>> {
+        let dir = base.join("history").join(id);
+        crate::versions::list(base, id, false)
+            .iter()
+            .find(|v| {
+                crate::vfs::read(dir.join(format!("{}.pin", v.name)))
+                    .is_ok_and(|b| b.trim_ascii() == b"presync")
+            })
+            .and_then(|v| crate::versions::read_bytes(base, id, &v.name, false).ok())
+    }
+
+    /// The newest snapshot of `id` of any kind, as bytes.
+    fn newest_bytes(&self, base: &Path, id: &str) -> Option<Vec<u8>> {
+        let first = crate::versions::list(base, id, false).into_iter().next()?;
+        crate::versions::read_bytes(base, id, &first.name, false).ok()
     }
 
     pub fn trash_dir(&self) -> PathBuf {

@@ -81,6 +81,24 @@ fn is_temp(path: &Path) -> bool {
     })
 }
 
+/// Blob ids by slash path for one tree (empty for no tree). Paths that
+/// are not valid UTF-8 are skipped: they cannot be vault paths.
+fn tree_oids(
+    tree: Option<&git2::Tree<'_>>,
+) -> Result<std::collections::BTreeMap<String, git2::Oid>, Error> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(tree) = tree else { return Ok(out) };
+    tree.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
+        if entry.kind() == Some(git2::ObjectType::Blob)
+            && let Ok(name) = entry.name()
+        {
+            out.insert(format!("{root}{name}"), entry.id());
+        }
+        git2::TreeWalkResult::Ok
+    })?;
+    Ok(out)
+}
+
 /// Adds one merge's results to the report. A retried sync (the push was refused) adds to what an
 /// earlier attempt merged: its conflict copies are in the tree too, and the banner must still
 /// name them.
@@ -321,13 +339,13 @@ impl GitVault {
             Err(_) => return Ok(()), // An empty remote.
         };
         let Some(ours) = head_commit(&self.repo)? else {
-            return self.fast_forward(&theirs, report);
+            return self.fast_forward(&theirs, ctx, report);
         };
         if ours.id() == theirs.id() || self.repo.graph_descendant_of(ours.id(), theirs.id())? {
             return Ok(()); // We are ahead (or level): nothing to take.
         }
         if self.repo.graph_descendant_of(theirs.id(), ours.id())? {
-            return self.fast_forward(&theirs, report);
+            return self.fast_forward(&theirs, ctx, report);
         }
 
         let base = self
@@ -364,7 +382,7 @@ impl GitVault {
         if merged.tree == theirs.tree_id() {
             // Everything we had is already in their version (a new device whose only change is
             // the attributes file, say): take theirs as it is, without a merge commit.
-            return self.fast_forward(&theirs, report);
+            return self.fast_forward(&theirs, ctx, report);
         }
         report.clashes = merged.clashes.iter().map(|(p, _, _)| p.clone()).collect();
         if let Some(on_clash) = ctx.on_clash {
@@ -378,14 +396,19 @@ impl GitVault {
         let id = self
             .repo
             .commit(None, &sig, &sig, &message, &tree, &[&ours, &theirs])?;
-        self.checkout_and_move(&tree, id, "merge")?;
+        self.checkout_and_move(&tree, id, "merge", ctx.on_presync)?;
         report.pulled = Pulled::Merged;
         absorb(report, merged.paths, merged.conflicts);
         Ok(())
     }
 
-    fn fast_forward(&self, theirs: &Commit<'_>, report: &mut SyncReport) -> Result<(), Error> {
-        self.checkout_and_move(&theirs.tree()?, theirs.id(), "fast-forward")?;
+    fn fast_forward(
+        &self,
+        theirs: &Commit<'_>,
+        ctx: &SyncContext<'_>,
+        report: &mut SyncReport,
+    ) -> Result<(), Error> {
+        self.checkout_and_move(&theirs.tree()?, theirs.id(), "fast-forward", ctx.on_presync)?;
         report.pulled = Pulled::Updated;
         Ok(())
     }
@@ -394,18 +417,78 @@ impl GitVault {
     ///
     /// The checkout is the safe kind: a file the person changed since the last commit is not
     /// overwritten (the call fails with [`Error::Busy`] and the branch does not move).
+    /// Before it, `on_presync` snapshots the current bytes of every file
+    /// the checkout will overwrite or delete (and any untracked file it
+    /// would replace); a failed snapshot fails the sync with
+    /// [`Error::History`] and the branch does not move either.
     fn checkout_and_move(
         &self,
         tree: &git2::Tree<'_>,
         commit: git2::Oid,
         why: &str,
+        on_presync: Option<crate::PresyncHook<'_>>,
     ) -> Result<(), Error> {
+        self.presync_affected(tree, on_presync)?;
         self.repo
             .checkout_tree(tree.as_object(), Some(CheckoutBuilder::new().safe()))?;
         let branch = self.branch_ref();
         self.repo
             .reference(&branch, commit, true, &format!("delu sync: {why}"))?;
         self.repo.set_head(&branch)?;
+        Ok(())
+    }
+
+    /// Calls `on_presync` with this device's current bytes for each file
+    /// checking out `target` would overwrite or delete, in path order.
+    /// Bytes come from the working file when it can be read (it is
+    /// the version on the device), else from the HEAD blob. A file the
+    /// target adds is snapshotted only when an untracked working file
+    /// already sits at its path with different bytes. Paths are walked
+    /// from the trees, so a path that is not valid UTF-8 never reaches
+    /// the hook (it cannot be a vault path either).
+    fn presync_affected(
+        &self,
+        target: &git2::Tree<'_>,
+        on_presync: Option<crate::PresyncHook<'_>>,
+    ) -> Result<(), Error> {
+        let Some(hook) = on_presync else {
+            return Ok(());
+        };
+        let head = head_commit(&self.repo)?;
+        let head_tree = head.as_ref().map(git2::Commit::tree).transpose()?;
+        let ours = tree_oids(head_tree.as_ref())?;
+        let theirs = tree_oids(Some(target))?;
+        let workdir = self.repo.workdir().map(std::path::Path::to_path_buf);
+        let working = |path: &str| -> Option<Vec<u8>> {
+            let dir = workdir.as_deref()?;
+            std::fs::read(dir.join(path)).ok()
+        };
+        for (path, oid) in &ours {
+            if theirs.get(path) == Some(oid) {
+                continue;
+            }
+            let bytes = match working(path) {
+                Some(b) => b,
+                None => self.repo.find_blob(*oid)?.content().to_vec(),
+            };
+            hook(path, &bytes).map_err(|detail| Error::History {
+                path: path.clone(),
+                detail,
+            })?;
+        }
+        for (path, oid) in &theirs {
+            if ours.contains_key(path) {
+                continue;
+            }
+            if let Some(bytes) = working(path)
+                && bytes != self.repo.find_blob(*oid)?.content()
+            {
+                hook(path, &bytes).map_err(|detail| Error::History {
+                    path: path.clone(),
+                    detail,
+                })?;
+            }
+        }
         Ok(())
     }
 
@@ -547,7 +630,7 @@ mod tests {
         // The person types meanwhile.
         std::fs::write(&plan, "typed\n").unwrap();
         let err = v
-            .checkout_and_move(&tree, theirs, "fast-forward")
+            .checkout_and_move(&tree, theirs, "fast-forward", None)
             .unwrap_err();
         assert!(matches!(err, Error::Busy), "{err:?}");
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), "typed\n");
@@ -567,5 +650,147 @@ mod tests {
         absorb(&mut report, vec!["Plan.md".into()], Vec::new());
         assert_eq!(report.conflicts, vec![first]);
         assert_eq!(report.merged, ["Plan.md"]);
+    }
+
+    #[test]
+    fn presync_hook_runs_before_the_checkout_with_the_current_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = dir.path().join("Plan.md");
+        let gone = dir.path().join("Gone.md");
+        std::fs::write(&plan, "ours\n").unwrap();
+        std::fs::write(&gone, "to be deleted\n").unwrap();
+        let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+        v.commit_pending(1_796_000_000).unwrap();
+        let head = head_commit(&v.repo).unwrap().unwrap();
+        // Their version: Plan changed, Gone deleted.
+        let blob = v.repo.blob(b"theirs\n").unwrap();
+        let mut tb = v.repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+        tb.insert("Plan.md", blob, 0o100_644).unwrap();
+        tb.remove("Gone.md").unwrap();
+        let tree = v.repo.find_tree(tb.write().unwrap()).unwrap();
+        let sig = v.signature(1_796_000_010).unwrap();
+        let theirs = v
+            .repo
+            .commit(None, &sig, &sig, "theirs", &tree, &[&head])
+            .unwrap();
+        let seen = std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new());
+        let hook = |path: &str, bytes: &[u8]| -> Result<(), String> {
+            seen.lock().unwrap().push((path.to_owned(), bytes.to_vec()));
+            Ok(())
+        };
+        v.checkout_and_move(&tree, theirs, "fast-forward", Some(&hook))
+            .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                ("Gone.md".to_owned(), b"to be deleted\n".to_vec()),
+                ("Plan.md".to_owned(), b"ours\n".to_vec()),
+            ],
+            "the deleted and the overwritten file are both snapshotted first"
+        );
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), "theirs\n");
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_failed_presync_snapshot_blocks_the_apply_and_the_branch_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = dir.path().join("Plan.md");
+        std::fs::write(&plan, "ours\n").unwrap();
+        let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+        v.commit_pending(1_796_000_000).unwrap();
+        let head = head_commit(&v.repo).unwrap().unwrap();
+        let blob = v.repo.blob(b"theirs\n").unwrap();
+        let mut tb = v.repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+        tb.insert("Plan.md", blob, 0o100_644).unwrap();
+        let tree = v.repo.find_tree(tb.write().unwrap()).unwrap();
+        let sig = v.signature(1_796_000_010).unwrap();
+        let theirs = v
+            .repo
+            .commit(None, &sig, &sig, "theirs", &tree, &[&head])
+            .unwrap();
+        let hook = |_: &str, _: &[u8]| -> Result<(), String> { Err("no room".to_owned()) };
+        let err = v
+            .checkout_and_move(&tree, theirs, "fast-forward", Some(&hook))
+            .unwrap_err();
+        assert!(
+            matches!(&err, Error::History { path, detail } if path == "Plan.md" && detail == "no room"),
+            "{err:?} (the hook's cause is kept, L2)"
+        );
+        assert!(
+            err.to_string().contains("no room"),
+            "the cause reaches the log through Display: {err}"
+        );
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), "ours\n");
+        assert_eq!(head_commit(&v.repo).unwrap().unwrap().id(), head.id());
+    }
+
+    #[test]
+    fn presync_snapshots_an_untracked_file_the_target_would_replace() {
+        // N2: the untracked branch of `presync_affected` — the target
+        // adds a path where an untracked working file with different
+        // bytes already sits; identical bytes need no snapshot.
+        for (working, expect_hook) in [
+            (b"mine\n".as_slice(), true),
+            (b"theirs\n".as_slice(), false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("Plan.md"), "ours\n").unwrap();
+            let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+            v.commit_pending(1_796_000_000).unwrap();
+            let head = head_commit(&v.repo).unwrap().unwrap();
+            std::fs::write(dir.path().join("New.md"), working).unwrap();
+            let blob = v.repo.blob(b"theirs\n").unwrap();
+            let mut tb = v.repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+            tb.insert("New.md", blob, 0o100_644).unwrap();
+            let tree = v.repo.find_tree(tb.write().unwrap()).unwrap();
+            let sig = v.signature(1_796_000_010).unwrap();
+            let theirs = v
+                .repo
+                .commit(None, &sig, &sig, "theirs", &tree, &[&head])
+                .unwrap();
+            let seen = std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new());
+            let hook = |path: &str, bytes: &[u8]| -> Result<(), String> {
+                seen.lock().unwrap().push((path.to_owned(), bytes.to_vec()));
+                Ok(())
+            };
+            let moved = v.checkout_and_move(&tree, theirs, "fast-forward", Some(&hook));
+            let seen = seen.lock().unwrap();
+            if expect_hook {
+                // The safe checkout refuses to overwrite the untracked
+                // file (Busy, branch unmoved) — but only after the
+                // pre-sync hook was offered its bytes.
+                assert!(
+                    matches!(moved, Err(Error::Busy)),
+                    "safe checkout refuses the untracked overwrite: {moved:?}"
+                );
+                assert_eq!(
+                    *seen,
+                    vec![("New.md".to_owned(), b"mine\n".to_vec())],
+                    "the untracked bytes are snapshotted first"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(dir.path().join("New.md")).unwrap(),
+                    "mine\n",
+                    "the untracked file is untouched"
+                );
+            } else {
+                // Even identical bytes: the safe checkout will not
+                // touch an untracked path (Busy) — but no snapshot was
+                // needed, so the hook stayed silent.
+                assert!(
+                    matches!(moved, Err(Error::Busy)),
+                    "safe checkout refuses the untracked path: {moved:?}"
+                );
+                assert!(
+                    seen.is_empty(),
+                    "identical bytes need no snapshot: {seen:?}"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(dir.path().join("New.md")).unwrap(),
+                    "theirs\n"
+                );
+            }
+        }
     }
 }
