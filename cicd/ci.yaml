@@ -250,7 +250,7 @@ steps:
   - name: evals
     description: delu-evals mock run against the committed baseline
     depends: clippy
-    run: 'cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02'
+    run: 'cargo run -p delu-evals -- --client mock --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02'
 
   - name: evals-graph
     description: delu-evals graph run against the committed baseline (must-hold metrics, then regressions)
@@ -267,11 +267,16 @@ steps:
     depends: clippy
     run: 'scripts/xtask.sh guard no-perf-hud'
 
+  - name: no-mock
+    description: no app build carries the offline stand-in client; tests and CI evals only (cargo xtask guard no-mock)
+    depends: clippy
+    run: 'scripts/xtask.sh guard no-mock'
+
   - name: token-report
     description: tokens, cache hit rate and cost per run against evals/results/token-baseline.json (scripts/token-report.py)
     depends: evals
     run: |
-      cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json
+      cargo run -q -p delu-evals -- --client mock --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json
       python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json --out evals-token-report.json
 
   # The release web build passes no features (platforms/web/build.sh adds dev-proxy, dev-seed and debug-api only
