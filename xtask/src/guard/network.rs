@@ -1,6 +1,6 @@
 //! `guard network`: a shipped source names no host that is not in cicd/network-allowlist.txt.
 //!
-//! Delu Pad makes no network call except the ones the user turns on (docs/architecture/network.md).
+//! Delupad makes no network call except the ones the user turns on (docs/architecture/network.md).
 //! Scans the shipped sources only: the crates' src, the apps' src, the web shell, the app's assets
 //! and the platform packaging. A file's test module (from a `#[cfg(test)]` that opens a `mod` to the
 //! end of the file) and comment lines are skipped; a `#[cfg(test)]` on anything else (a helper, an
