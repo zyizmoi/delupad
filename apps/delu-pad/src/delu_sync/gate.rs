@@ -8,9 +8,10 @@
 //!   browser-held-key rewrite (no rounds, no secret saved in the browser).
 //!
 //! The gate is consulted at every sync round-starter (git sync's root, Delu
-//! Sync's effective root — and with them quit and focus flushes — and the
-//! palette's merge review) and by the Settings rows, which draw greyed-out
-//! “Coming soon” rows instead of live controls while it holds.
+//! Sync's effective root — and with them quit and focus flushes — the
+//! palette's merge review and the epoch-raise prompt) and by the Settings
+//! rows, which draw greyed-out “Coming soon” rows instead of live controls
+//! while it holds.
 //! Saved preferences are never rewritten here: a build with the gate on over
 //! sync-on preferences simply never starts a round, and a later build with
 //! the gate off resumes them.
