@@ -32,6 +32,11 @@ us.aws.cdn.hf.co
 # own server needs no row, exactly as a typed git remote does not)
 delu-sync.example.workers.dev
 
+# Closed-beta downloads (owner decision 13 Dec 2026): not an app call. The tester runs
+# platforms/beta-host/install.sh themselves (curl .../install.sh | sh); the app never
+# fetches this host. See docs/architecture/network.md and docs/beta/hosting.md.
+beta.example.com
+
 # Not a network call by the app: the user's own browser opens these on a click
 # (link search box in the editor) or the host is placeholder text in a field.
 www.google.com
