@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Local tests for platforms/beta-host/install.sh against a throwaway
+# file server on 127.0.0.1 (docs/beta/hosting.md). Builds a tiny fake
+# Delupad.app disk image, serves it with a generated SHA256SUMS, and
+# runs the real installer against it: happy path, bad hash, wrong arch,
+# and Delupad already running. Nothing leaves this machine, and the
+# server and fake processes started here are stopped again.
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+fail() { echo "test-beta-host: FAIL: $*" >&2; exit 1; }
+pass() { echo "test-beta-host: ok: $*"; }
+
+case $(uname -m) in
+  arm64 | aarch64) HOST_ARCH=arm64; OTHER_ARCH=x86_64 ;;
+  x86_64) HOST_ARCH=x86_64; OTHER_ARCH=arm64 ;;
+  *) fail "unsupported host arch $(uname -m)" ;;
+esac
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/delu-beta-host-test.XXXXXX")
+SERVER_PID=""
+FAKE_PID=""
+cleanup() {
+  [ -n "$FAKE_PID" ] && kill "$FAKE_PID" 2>/dev/null || true
+  [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+# --- fixture app and disk images -------------------------------------------
+APP="$WORK/fixture/Delupad.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp /bin/sleep "$APP/Contents/MacOS/delu-pad"
+chmod +x "$APP/Contents/MacOS/delu-pad"
+cat >"$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Delupad</string>
+<key>CFBundleIdentifier</key><string>app.delu.pad</string>
+<key>CFBundleExecutable</key><string>delu-pad</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+codesign --force --sign - --deep "$APP" >/dev/null 2>&1 || fail "could not ad-hoc sign the fixture app"
+codesign --verify --deep --strict "$APP" >/dev/null 2>&1 || fail "fixture app signature does not verify"
+
+STAGE="$WORK/stage"
+mkdir -p "$STAGE"
+ditto "$APP" "$STAGE/Delupad.app"
+ln -s /Applications "$STAGE/Applications"
+
+VERSION=0.2.0-beta.1
+SRV="$WORK/server/releases/$VERSION"
+mkdir -p "$SRV"
+NAME_HOST="delu-pad-$VERSION+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
+NAME_OTHER="delu-pad-$VERSION+20261213T0000Z-macos-$OTHER_ARCH-unsigned.dmg"
+hdiutil create -volname Delupad -srcfolder "$STAGE" -ov -format UDZO "$SRV/$NAME_HOST" >/dev/null 2>&1 || fail "could not create the fixture disk image"
+cp "$SRV/$NAME_HOST" "$SRV/$NAME_OTHER"
+
+write_sums() {
+  # $1 = extra line to include ("host", "other" or "both"); writes SHA256SUMS
+  local sums="$WORK/server/SHA256SUMS" sum_host sum_other
+  sum_host=$(shasum -a 256 "$SRV/$NAME_HOST" | awk '{print $1}')
+  sum_other=$(shasum -a 256 "$SRV/$NAME_OTHER" | awk '{print $1}')
+  : >"$sums"
+  case $1 in
+    host | both) printf '%s  releases/%s/%s\n' "$sum_host" "$VERSION" "$NAME_HOST" >>"$sums" ;;
+  esac
+  case $1 in
+    other | both) printf '%s  releases/%s/%s\n' "$sum_other" "$VERSION" "$NAME_OTHER" >>"$sums" ;;
+  esac
+}
+write_sums both
+
+# --- local file server -------------------------------------------------------
+PORT=$(AUTO_PORT=1 scripts/port-check.sh 8947 beta-host-test 2>/dev/null) || fail "no free port for the test server"
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/server" >"$WORK/server.log" 2>&1 &
+SERVER_PID=$!
+BASE="http://127.0.0.1:$PORT"
+for _ in $(seq 1 50); do
+  curl -fsS "$BASE/SHA256SUMS" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+curl -fsS "$BASE/SHA256SUMS" >/dev/null 2>&1 || fail "test server did not come up on $BASE"
+
+run_installer() {
+  # $1 = dest dir, $2 = arch; output on stdout+stderr, exit code preserved
+  env DELU_BETA_URL="$BASE" DELU_BETA_DEST="$1" DELU_BETA_ARCH="$2" sh platforms/beta-host/install.sh
+}
+
+# --- happy path --------------------------------------------------------------
+DEST="$WORK/dest-happy"
+OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1) || fail "happy path failed: $OUT"
+[ -x "$DEST/Delupad.app/Contents/MacOS/delu-pad" ] || fail "happy path did not install Delupad.app into $DEST"
+printf '%s' "$OUT" | grep -q "Delupad is installed" || fail "happy path output did not say Delupad is installed: $OUT"
+printf '%s' "$OUT" | grep -q "macos-$HOST_ARCH-" || fail "happy path picked the wrong arch: $OUT"
+pass "installs the $HOST_ARCH build into a fresh folder and says so"
+
+# --- bad hash ----------------------------------------------------------------
+cp "$WORK/server/SHA256SUMS" "$WORK/SHA256SUMS.good"
+sed -i '' 's/^[0-9a-f]\{64\}/0000000000000000000000000000000000000000000000000000000000000000/' "$WORK/server/SHA256SUMS"
+DEST="$WORK/dest-badhash"
+if OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1); then fail "bad-hash run unexpectedly succeeded: $OUT"; fi
+printf '%s' "$OUT" | grep -q "does not match SHA256SUMS" || fail "bad-hash run gave the wrong message: $OUT"
+[ ! -e "$DEST/Delupad.app" ] || fail "bad-hash run installed something"
+cp "$WORK/SHA256SUMS.good" "$WORK/server/SHA256SUMS"
+pass "refuses a download whose hash does not match and installs nothing"
+
+# --- no build for this arch --------------------------------------------------
+write_sums host
+if [ "$HOST_ARCH" = arm64 ]; then WANT_ARCH=x86_64; else WANT_ARCH=arm64; fi
+
+DEST="$WORK/dest-arch"
+if OUT=$(run_installer "$DEST" "$WANT_ARCH" 2>&1); then fail "wrong-arch run unexpectedly succeeded: $OUT"; fi
+printf '%s' "$OUT" | grep -q "No beta build for a $WANT_ARCH Mac" || fail "wrong-arch run gave the wrong message: $OUT"
+[ ! -e "$DEST/Delupad.app" ] || fail "wrong-arch run installed something"
+write_sums both
+pass "refuses when SHA256SUMS has no build for this Mac's chip"
+
+# --- Delupad already running ---------------------------------------------------
+# A tiny compiled process actually named delu-pad: a copied /bin/sleep
+# dies at once on macOS, and a shell script's process name is the shell.
+FAKEBIN="$WORK/fakebin"
+mkdir -p "$FAKEBIN"
+printf '#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n' >"$WORK/fake.c"
+command -v cc >/dev/null 2>&1 || fail "cc is needed to build the fake running Delupad process"
+cc -o "$FAKEBIN/delu-pad" "$WORK/fake.c" || fail "could not build the fake running Delupad process"
+"$FAKEBIN/delu-pad" &
+FAKE_PID=$!
+sleep 0.3
+pgrep -x delu-pad >/dev/null 2>&1 || fail "fake delu-pad process is not visible to pgrep"
+DEST="$WORK/dest-running"
+if OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1); then fail "running-app run unexpectedly succeeded: $OUT"; fi
+printf '%s' "$OUT" | grep -q "Delupad is running" || fail "running-app run gave the wrong message: $OUT"
+[ ! -e "$DEST/Delupad.app" ] || fail "running-app run installed something"
+kill "$FAKE_PID" 2>/dev/null || true
+wait "$FAKE_PID" 2>/dev/null || true
+FAKE_PID=""
+pass "refuses to overwrite while Delupad is running"
+
+echo "test-beta-host: all cases passed"
