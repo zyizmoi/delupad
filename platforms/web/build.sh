@@ -24,7 +24,7 @@ fi
 out=${1:?usage: platforms/web/build.sh <out dir>}
 mkdir -p "$out"; out=${out:A}
 # Drop generated output from earlier builds (renamed bundles would otherwise pile up and inflate the folder).
-rm -rf "$out"/snippets "$out"/*.wasm(N) "$out"/*.js(N)
+rm -rf "$out"/snippets "$out"/*.wasm(N) "$out"/*.js(N) "$out"/libraries
 ver=$(grep -A1 '^name = "wasm-bindgen"$' "$repo/Cargo.lock" | sed -n 's/version = "\(.*\)"/\1/p')
 wb=${WASM_BINDGEN:-$HOME/.local/wasm-bindgen-$ver/bin/wasm-bindgen}
 [ -x "$wb" ] || { echo "need wasm-bindgen $ver: cargo install wasm-bindgen-cli --version $ver --root ~/.local/wasm-bindgen-$ver" >&2; exit 1; }
@@ -108,9 +108,9 @@ text = text.replace('content="./delu_pad_bg.wasm"', f'content="./delu_pad_bg.was
 open(html, "w", encoding="utf-8").write(text)
 PYHASH
 # The page's default library is the show-off demo (the same seed the desktop and Android first launches
-# unpack); the mockup's 412-file library stays reachable as ?lib=delu. Shipped (non-FAST) builds pack
-# the seed with --no-delu: notes, pins and times only, no made-up Delu reads. FAST builds keep the
-# annotated staging for the dev-served demo libraries (just web-demo).
+# unpack); the mockup's 412-file parity library stays reachable as ?lib=delu in FAST builds only.
+# Shipped (non-FAST) builds pack the seed with --no-delu: notes, pins and times only, no made-up
+# Delu reads. FAST builds keep the annotated staging for the dev-served demo libraries (just web-demo).
 demo=$(mktemp -d)
 if [ -n "$FAST" ]; then
   python3 "$here/demo_library.py" "$demo/lib"
@@ -118,15 +118,19 @@ else
   python3 "$here/demo_library.py" "$demo/lib" --no-delu
 fi
 python3 "$here/bundle.py" "$demo/lib" "$out/libraries/delu-demo.qmdb"; rm -rf "$demo"
-# the mockup parity library (delu-library plus filler notes, counts as in design/mockup.html), staged outside the repo
-stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
-python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
-# dev builds also get the phone mockup's abridged essay, for design/mobile parity checks (?lib=delu-phone, ?lib=delu-tablet),
-# and the idea graph's notes (?lib=delu-graph)
+# The mockup parity library (delu-library plus filler notes, counts as in design/mockup.html;
+# demo_filler.py writes Delu annotation sidecars into it) and its phone, tablet and graph
+# variants exist for design checks in dev builds only. They are packed only under FAST: a
+# shipped (non-FAST) build's bundles carry no made-up Delu reads in any library, which the
+# check at the end of this script enforces.
 if [ -n "$FAST" ]; then
+  stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
+  python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-phone.qmdb" phone
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-tablet.qmdb" tablet
   python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"
+  rm -rf "$stage"
+else
+  python3 "$here/bundle.py" --check-no-delu "$out"/libraries/*.qmdb
 fi
-rm -rf "$stage"
 ls -la "$out/delu_pad_bg.wasm"
