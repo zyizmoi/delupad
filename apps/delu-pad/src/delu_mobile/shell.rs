@@ -933,8 +933,8 @@ impl Workspace {
     }
 
     /// A fixed quick row in a touch list: its mockup icon (18 px here, as Pinned and
-    /// Graph), its title, and for Inbox its count. Tapping it opens the kind's page
-    /// (`touch_row`'s "quick" branch); it never expands in place.
+    /// Graph), its title, and for Inbox its count when it holds notes. Tapping it
+    /// opens the kind's page (`touch_row`'s "quick" branch); it never expands in place.
     fn touch_quick_row(
         &self,
         kind: crate::delu_shell::Quick,
@@ -949,7 +949,7 @@ impl Workspace {
             kind.title().to_string(),
             None,
             Some(icon(kind.icon(), 18., c(Token::Ink3)).into_any_element()),
-            (kind == Quick::Inbox).then_some(n),
+            (kind == Quick::Inbox && n > 0).then_some(n),
             false,
             self.view == View::Quick(kind),
             false,
