@@ -35,10 +35,10 @@ Start a line with `-` for bullets, `1.` for numbers, or `- [ ]` for a box you ca
 > A quote starts with `>` at the start of a line. Use it for a line you want to set apart.
 
 > [!NOTE]
-> A callout adds a label and stands out from the page. Start a line with `>` and write `[!note]` after it, or pick **Callout** in the `/` menu.
+> A callout adds a label and stands out from the page. Start a line with `>`, write `[!note]`, then a space or Enter — the quote turns into a callout as you type. Or pick **Callout** in the `/` menu.
 
 > [!note] A titled callout
-> Start a line with `>` and write `[!note]` followed by a title, or pick **Callout** in the `/` menu and type one.
+> Start a line with `>`, write `[!note]` and a space, then type the title line. Or pick **Callout** in the `/` menu and type one.
 
 ## Code
 
@@ -59,7 +59,7 @@ Type three backticks and press Enter. The `/` menu's **Code** does the same.
 | Heading | A line starting with `#` |
 | To-do | A line starting with `- [ ]` |
 
-Right-click the page and choose **Table** — or press `⌘⌥A` on a Mac (`Ctrl+Alt+A` on Windows and Linux) — then type into its cells.
+Right-click the page, choose **Insert**, then **Table** — or press `⌘⌥A` on a Mac (`Ctrl+Alt+A` on Windows and Linux) — then type into its cells.
 
 ## A picture
 
