@@ -476,8 +476,9 @@ pub(crate) struct DeluReader {
     pub(crate) refusal: Option<String>,
     /// The decision gate's host (Jev), when the provider has one.
     pub(crate) decider: Option<super::decide::Decider>,
-    /// True while the mock model is in use.
-    pub(crate) mock: bool,
+    /// True only while a test double is behind the bridge (tests); app builds sync a real
+    /// client or the refusing no-provider client, so this stays false there.
+    pub(crate) test_double: bool,
     /// The client and model the session runs on, for the voice choice and title calls.
     pub(crate) llm: Option<(crate::delu_egress::SharedClient, delu_ai::ModelRef)>,
     /// Why automatic runs are held right now ("" when none).
@@ -558,7 +559,7 @@ impl DeluReader {
             choice: None,
             refusal: None,
             decider: None,
-            mock: true,
+            test_double: false,
             llm: None,
             held: "",
             consent_held: false,

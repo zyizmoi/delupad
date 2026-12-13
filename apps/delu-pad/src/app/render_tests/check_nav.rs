@@ -125,7 +125,7 @@ fn recording_bridge_with(
             provider: delu_ai::ProviderKind::Ollama,
             model: "mock".into(),
         },
-        mock: true,
+        test_double: true,
         refusal: None,
         hold: hold.clone(),
         builtin_key: false,
@@ -136,7 +136,7 @@ fn recording_bridge_with(
             .as_mut()
             .expect("the note has a bridge")
             .set_client(&built);
-        w.reader.mock = true;
+        w.reader.test_double = true;
         w.reader.refusal = None;
         w.reader.llm = Some((built.client.clone(), built.model.clone()));
         w.reader.hold = Some(hold);

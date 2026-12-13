@@ -313,7 +313,7 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
     );
     let (ws, cx) = open_with_text(cx, text);
     let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    prefs.reader.provider = crate::delu_settings::Provider::NotConnected;
     crate::settings::set_prefs_for_test(prefs);
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| w.reader_check_me(cx));
