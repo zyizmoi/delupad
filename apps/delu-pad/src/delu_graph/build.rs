@@ -196,16 +196,27 @@ pub(crate) fn live_decisions(
                 && matches!(r.status, Status::Proposed | Status::Dismissed)
                 && !r.basis.is_empty()
             {
-                // An idea that no longer resolves (edited away, id reminted) lapses
-                // the record too: its basis cannot match any current hash.
-                let now = match (idea_hash_of(&ra.id), idea_hash_of(&rb.id)) {
+                // Two basis formats lapse side by side (review B3): scoped proposals
+                // carry `p:` idea hashes; dismissals carry the whole-note basis and
+                // lapse when either note's text changes, as they always have. An idea
+                // that no longer resolves lapses its record too.
+                let now_p = match (idea_hash_of(&ra.id), idea_hash_of(&rb.id)) {
                     (Some(ha), Some(hb)) => Some([
                         format!("p:{ha:016x}{hb:016x}"),
                         format!("p:{hb:016x}{ha:016x}"),
                     ]),
                     _ => None,
                 };
-                if !now.is_some_and(|basis_now| basis_now.contains(&r.basis)) {
+                let now_note = match (hash_of(&r.a), hash_of(&r.b)) {
+                    (Some(ha), Some(hb)) => Some([basis(ha, hb), basis(hb, ha)]),
+                    _ => None,
+                };
+                let matches_now = if r.basis.starts_with("p:") {
+                    now_p.is_some_and(|n| n.contains(&r.basis))
+                } else {
+                    now_note.is_some_and(|n| n.contains(&r.basis))
+                };
+                if !matches_now {
                     lapsed_scoped.insert((
                         r.edge.clone(),
                         Some(ra.id.clone()),
