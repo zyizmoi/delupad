@@ -12,6 +12,7 @@ mod perf_hud;
 mod screenshots;
 mod secrets;
 mod size;
+mod updater;
 mod version;
 
 use anyhow::{Result, bail};
@@ -33,8 +34,9 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("size") => size::run(),
         Some("screenshots") => screenshots::run(),
         Some("english") => english::run(),
+        Some("no-updater") => updater::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-hotpatch|no-perf-hud|no-mock|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
+            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-hotpatch|no-perf-hud|no-mock|no-updater|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
         ),
     }
 }

@@ -243,6 +243,11 @@ hot *args:
 check-no-hotpatch:
     cargo xtask guard no-hotpatch
 
+# Fail if the updater feature can reach a shipped (beta, release, web release) build.
+# It stays off until Developer ID signing; dev recipes and tests may turn it on.
+check-no-updater:
+    cargo xtask guard no-updater
+
 # Fail if the Perf HUD feature can reach a release or CI build.
 check-no-perf-hud:
     cargo xtask guard no-perf-hud
