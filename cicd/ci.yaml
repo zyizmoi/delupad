@@ -149,7 +149,7 @@ steps:
 
   # Off the build path: nothing depends on it, so the compile-heavy steps do not wait for it.
   - name: script-tests
-    description: the script self-tests (just test-scripts) - the Python unit tests in scripts/tests (size-gate, token-report) and tools/perf (perf_run, idle_probe), the Pixel lock and clean-agents in throwaway repos; no phone, no build
+    description: the script self-tests (just test-scripts) - the Python unit tests in scripts/tests (size-gate, token-report) and tools/perf (perf_run, idle_probe), the Pixel lock and clean-agents in throwaway repos, and the sccache server TMPDIR rule; no phone, no build
     run: |
       python3 -m unittest discover -s scripts/tests -p '*_test.py'
       python3 -m unittest discover -s tools/perf -p 'test_*.py'
@@ -157,6 +157,7 @@ steps:
       scripts/test-clean-agents.sh
       scripts/test-clean-agents-auto.sh
       scripts/test-beta-host.sh
+      scripts/test-sccache-tmpdir.sh
 
   - name: android-ime-host
     description: the Android IME edit helpers' unit tests on the host (vendor/gpui android/ime_edit.rs via plain rustc, about 2 s; no NDK, no device), including the check that window.rs logs no note text

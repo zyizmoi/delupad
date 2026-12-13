@@ -7,8 +7,25 @@
 if [ -z "${RUSTC_WRAPPER+x}" ] && command -v sccache > /dev/null 2>&1; then
   export RUSTC_WRAPPER=sccache
 fi
-if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
+# The justfile exports the resolved path (/opt/homebrew/bin/sccache), so match the wrapper's name,
+# not only the bare command.
+delu_sccache=0
+case ${RUSTC_WRAPPER:-} in
+  sccache | */sccache) delu_sccache=1 ;;
+esac
+if [ "$delu_sccache" = 1 ]; then
   export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-30G}
+  # The shared server outlives this shell and the worktree that started it, and it makes each
+  # compile's temp dir under its own TMPDIR. Worker shells export TMPDIR=$PWD/target/tmp, so a
+  # server started from one fails every compile machine-wide once that worktree is removed
+  # (13 Dec 2026, twice). Start it only from this stable dir outside every worktree; this shell
+  # and its builds keep their own TMPDIR, and SCCACHE_DIR (the cache) is unchanged.
+  if [ "$(uname 2> /dev/null)" = Darwin ]; then
+    delu_sccache_tmp=$HOME/Library/Caches/delu-sccache/tmp
+  else
+    delu_sccache_tmp=${XDG_CACHE_HOME:-$HOME/.cache}/delu-sccache/tmp
+  fi
+  mkdir -p "$delu_sccache_tmp" 2> /dev/null || true
   # Normalize the checkout paths in rustc's arguments, so a dependency compiled in one worktree has the
   # same cache key in another. Without this, every path under the source/target directory differs and the
   # 30 GB cache cannot serve a second checkout (docs/development/worktree-warming.md). sccache reads this
@@ -39,39 +56,78 @@ EOF
   fi
   export SCCACHE_BASEDIRS=$delu_basedirs
   export DELU_SCCACHE_BASEDIRS=$delu_basedirs
-  # sccache fixes its base-dir list when the server starts. If this worktree is not in the running
-  # server's list, restart it once, but only when no compiler is running; a build in progress keeps
-  # its server and the next idle invocation restarts. A directory lock stops two shells restarting it
-  # at once. `sccache --show-stats` is a cheap client call.
+  # Start the server now (the nice block below renices it), so no later client in this shell -
+  # rustc through the wrapper included - is the one that starts it with this shell's TMPDIR.
+  # A running server answers "address in use" at once; a stale one is replaced below.
+  TMPDIR="$delu_sccache_tmp" sccache --start-server > /dev/null 2>&1 || true
+  # sccache fixes its base-dir list and TMPDIR when the server starts. Restart it once when either
+  # is stale: this worktree is not in its base-dir list, or its TMPDIR is missing or inside a
+  # worktree (a server started from a worker shell before the stable TMPDIR above). Only when no
+  # compiler is running; a build in progress keeps its server and the next idle invocation
+  # restarts. A directory lock stops two shells restarting it at once. `sccache --show-stats` is a
+  # cheap client call, and prefixed like every server start below, because it starts the server
+  # when none is running.
+  delu_restart_server=0
   if [ "$delu_basedirs_computed" = 1 ] && [ -n "$delu_top" ]; then
-    delu_server_dirs=$(sccache --show-stats 2> /dev/null | sed -n 's/^Base directories[[:space:]]*//p')
+    delu_server_dirs=$(TMPDIR="$delu_sccache_tmp" sccache --show-stats 2> /dev/null | sed -n 's/^Base directories[[:space:]]*//p')
     if ! printf '%s\n' "$delu_server_dirs" | grep -Fq "$delu_top/"; then
-      if ! pgrep -x cargo > /dev/null 2>&1 && ! pgrep -x rustc > /dev/null 2>&1 \
-        && ! pgrep -x clippy-driver > /dev/null 2>&1; then
-        delu_lock=$HOME/.cache/delu-pad/sccache-restart.lock
-        mkdir -p "${delu_lock%/*}" 2> /dev/null || true
-        if mkdir "$delu_lock" 2> /dev/null; then
-          printf '%s\n' "$$" > "$delu_lock/pid"
-          # Recheck after taking the lock: another shell may have started a build meanwhile.
-          if ! pgrep -x cargo > /dev/null 2>&1 && ! pgrep -x rustc > /dev/null 2>&1 \
-            && ! pgrep -x clippy-driver > /dev/null 2>&1; then
-            sccache --stop-server > /dev/null 2>&1 || true
-            sccache --start-server > /dev/null 2>&1 || true
-          fi
-          rm -rf "$delu_lock"
-        else
-          # A live owner is restarting it; a stale lock from a killed shell is removed for next time.
-          delu_owner=$(cat "$delu_lock/pid" 2> /dev/null || true)
-          case "$delu_owner" in
-            '' | *[!0-9]*) rm -rf "$delu_lock" ;;
-            *) kill -0 "$delu_owner" 2> /dev/null || rm -rf "$delu_lock" ;;
-          esac
+      delu_restart_server=1
+    fi
+  fi
+  # The running server's TMPDIR, from its environment (/proc on Linux, ps -E elsewhere). Unreadable
+  # or unset leaves the server alone, as before, and so does a different existing dir outside every
+  # worktree (only a missing or worktree TMPDIR is ours to replace). delu_basedirs holds the
+  # worktree roots when computed above, the caller's list otherwise.
+  for delu_pid in $(pgrep -fx '(/[^ ]*/)?sccache' 2> /dev/null); do
+    delu_server_tmp=
+    if [ -r "/proc/$delu_pid/environ" ]; then
+      delu_server_tmp=$(tr '\0' '\n' < "/proc/$delu_pid/environ" 2> /dev/null | sed -n 's/^TMPDIR=//p' | head -n 1)
+    else
+      delu_server_tmp=$(ps -E -p "$delu_pid" -o command= 2> /dev/null | tr ' ' '\n' | sed -n 's/^TMPDIR=//p' | head -n 1)
+    fi
+    [ -n "$delu_server_tmp" ] || continue
+    [ "$delu_server_tmp" = "$delu_sccache_tmp" ] && continue
+    if [ ! -d "$delu_server_tmp" ]; then
+      delu_restart_server=1
+    else
+      delu_oldifs=$IFS
+      IFS=:
+      # shellcheck disable=SC2086 # colon-split on purpose (delu_basedirs is a colon list)
+      for delu_root in $delu_basedirs; do
+        case "$delu_server_tmp" in
+          "$delu_root"/*) delu_restart_server=1 ;;
+        esac
+      done
+      IFS=$delu_oldifs
+    fi
+    break
+  done
+  if [ "$delu_restart_server" = 1 ]; then
+    if ! pgrep -x cargo > /dev/null 2>&1 && ! pgrep -x rustc > /dev/null 2>&1 \
+      && ! pgrep -x clippy-driver > /dev/null 2>&1; then
+      delu_lock=$HOME/.cache/delu-pad/sccache-restart.lock
+      mkdir -p "${delu_lock%/*}" 2> /dev/null || true
+      if mkdir "$delu_lock" 2> /dev/null; then
+        printf '%s\n' "$$" > "$delu_lock/pid"
+        # Recheck after taking the lock: another shell may have started a build meanwhile.
+        if ! pgrep -x cargo > /dev/null 2>&1 && ! pgrep -x rustc > /dev/null 2>&1 \
+          && ! pgrep -x clippy-driver > /dev/null 2>&1; then
+          TMPDIR="$delu_sccache_tmp" sccache --stop-server > /dev/null 2>&1 || true
+          TMPDIR="$delu_sccache_tmp" sccache --start-server > /dev/null 2>&1 || true
         fi
+        rm -rf "$delu_lock"
+      else
+        # A live owner is restarting it; a stale lock from a killed shell is removed for next time.
+        delu_owner=$(cat "$delu_lock/pid" 2> /dev/null || true)
+        case "$delu_owner" in
+          '' | *[!0-9]*) rm -rf "$delu_lock" ;;
+          *) kill -0 "$delu_owner" 2> /dev/null || rm -rf "$delu_lock" ;;
+        esac
       fi
     fi
   fi
   unset delu_basedirs delu_main delu_top delu_worktrees delu_wt delu_basedirs_computed
-  unset delu_server_dirs delu_lock delu_owner
+  unset delu_server_dirs delu_lock delu_owner delu_restart_server delu_server_tmp delu_root delu_oldifs delu_pid
 fi
 
 # The build queue runs the worker lanes together: two heavy builds at 6 jobs and three light builds
@@ -94,10 +150,10 @@ if [ -z "${DELU_NICED:-}" ] && [ "$(uname 2> /dev/null)" = Darwin ]; then
   case "$delu_nice:$delu_cur" in *[!0-9:-]* | :* | *:) delu_nice=0 delu_cur=0 ;; esac
   if [ "$delu_nice" -gt "$delu_cur" ]; then
     renice -n "$((delu_nice - delu_cur))" -p "$$" > /dev/null 2>&1 || true
-    if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
-      # A server that is not running is started niced (the client forks it, so it inherits this shell's nice).
-      # A running one answers "address in use" at once and is reniced below.
-      sccache --start-server > /dev/null 2>&1 || true
+    if [ "$delu_sccache" = 1 ]; then
+      # The eager start above normally has the server running already, so this answers "address in
+      # use" at once; if it missed, the client forks it niced with this shell. Reniced below either way.
+      TMPDIR="$delu_sccache_tmp" sccache --start-server > /dev/null 2>&1 || true
       for delu_pid in $(pgrep -fx '(/[^ ]*/)?sccache' 2> /dev/null); do
         delu_scur=$(ps -o nice= -p "$delu_pid" 2> /dev/null | tr -d ' ')
         [ -n "$delu_scur" ] || continue
@@ -109,6 +165,7 @@ if [ -z "${DELU_NICED:-}" ] && [ "$(uname 2> /dev/null)" = Darwin ]; then
   export DELU_NICED=1
   unset delu_nice delu_cur delu_pid delu_scur
 fi
+unset delu_sccache delu_sccache_tmp
 
 # The build queue: the repo's cargo shim goes first on PATH, so a plain `cargo build`, `test`, `clippy`,
 # `check` or `xtask core-wasm` becomes one pueue task (scripts/queue.sh, docs/development/build-queue.md).

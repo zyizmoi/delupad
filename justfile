@@ -165,6 +165,10 @@ test *args:
 test-queue:
     scripts/test-queue.sh
 
+# The shared sccache server's TMPDIR rule: every start uses a stable dir outside every worktree, builds keep theirs (scripts/test-sccache-tmpdir.sh).
+test-sccache-tmpdir:
+    scripts/test-sccache-tmpdir.sh
+
 # The app tests behind non-default features: the perf-hud and devtools render tests and the dev-keys settings tests. Owner-run: CI may not name the Perf HUD feature (scripts/test-dev-features.sh).
 test-dev-features:
     scripts/test-dev-features.sh
@@ -177,6 +181,7 @@ test-scripts:
     scripts/test-clean-agents.sh
     scripts/test-clean-agents-auto.sh
     scripts/test-beta-host.sh
+    scripts/test-sccache-tmpdir.sh
 
 # The Android IME edit helpers' unit tests on the host, plain rustc, no NDK or device (CI's android-ime-host step).
 test-android-ime:
