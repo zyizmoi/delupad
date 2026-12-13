@@ -116,6 +116,13 @@ pub(crate) fn page_header_with(
             group_dx,
             chrome::leading(ws, toggle, !phone, true, group_dx, cx),
         ))
+        // On the phone the bar has no arrow pair: the Back chevron after the toggle
+        // is the way out (the note bar's `phone_back`), shown only when a place
+        // sits behind this page.
+        .when_some(
+            phone.then(|| ws.back_entry_label()).flatten(),
+            |d, label| d.child(chrome::by(group_dx, chrome::phone_back(label, cx))),
+        )
         .child(chrome::by(group_dx, title))
         .child(div().flex_1())
 }
