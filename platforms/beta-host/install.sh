@@ -63,7 +63,13 @@ cleanup() {
     # If we died between moving the old copy aside and moving the new one
     # in, put the old copy back so $DEST never ends up with no Delupad.
     if [ -n "${BACKUP:-}" ] && [ -e "${BACKUP:-}" ] && [ ! -e "$DEST/Delupad.app" ]; then
-        mv "${BACKUP:-}" "$DEST/Delupad.app" >/dev/null 2>&1 || true
+        # Same privileges as the replace that moved the old copy aside:
+        # a plain mv could not roll back a sudo replace.
+        if [ "${USE_SUDO:-0}" = 1 ] && command -v sudo >/dev/null 2>&1; then
+            sudo mv "${BACKUP:-}" "$DEST/Delupad.app" >/dev/null 2>&1 || true
+        else
+            mv "${BACKUP:-}" "$DEST/Delupad.app" >/dev/null 2>&1 || true
+        fi
     fi
     rm -rf "$WORK"
 }
