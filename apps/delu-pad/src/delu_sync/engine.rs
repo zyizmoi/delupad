@@ -2,7 +2,6 @@
 //! calls it on a background thread. Time and the device name come in as arguments.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use delu_git::{Credentials, Error, GitConfig, GitVault, SyncBackend, SyncContext, SyncReport};
 
@@ -44,19 +43,14 @@ pub(crate) fn sync_once(
         clash_history.snapshot_clash_pair(path, our, local, their, remote);
     };
     // Before the checkout overwrites or deletes any file, its current
-    // bytes go to History as a protected pre-sync snapshot; a refusal
-    // stops the sync before anything is applied (branch unmoved).
-    // The affected paths are recorded so a note this pull deleted can
-    // follow its snapshot into the Trash afterwards (H1).
-    let affected = Arc::new(Mutex::new(Vec::<String>::new()));
-    let affected_in_hook = affected.clone();
+    // bytes go to History as a protected pre-sync snapshot (and a hint
+    // is recorded); a refusal stops the sync before anything is
+    // applied (branch unmoved). Whether a vanished path was a rename
+    // or a true delete is decided after the pull, by id, in the
+    // shared pass below — never here.
     let hook_history = history.clone();
-    let on_presync = move |path: &str, bytes: &[u8]| {
-        if let Ok(mut seen) = affected_in_hook.lock() {
-            seen.push(path.to_owned());
-        }
-        hook_history.snapshot_presync_path(path, bytes).map(|_| ())
-    };
+    let on_presync =
+        move |path: &str, bytes: &[u8]| hook_history.snapshot_presync_path(path, bytes).map(|_| ());
     let result = vault.sync(
         creds,
         &SyncContext {
@@ -66,15 +60,20 @@ pub(crate) fn sync_once(
             on_presync: Some(&on_presync),
         },
     );
-    if result.is_ok() {
-        let gone = affected.lock().map(|v| v.clone()).unwrap_or_default();
-        for path in &gone {
-            if !t.root.join(path).exists()
-                && let Err(e) = history.trash_sync_deleted_path(path)
-            {
-                eprintln!("[delu-sync] could not move sync-deleted {path} to the Trash: {e}");
+    // Post-round pass (sync-removed-notes §2.3): runs whether the pull
+    // landed or refused (liveness is re-derived from disk, so a
+    // refused pull classifies everything live and no-ops); its
+    // failures are logged, never turned into a sync error.
+    let now_ms = u64::try_from(now_secs).unwrap_or(0).saturating_mul(1000);
+    match history.finish_sync_removed(now_ms) {
+        Ok(report) => {
+            for (id, why) in &report.failed {
+                eprintln!("[delu-sync] sync-removed pass failed for {id}: {why}");
             }
         }
+        Err(e) => eprintln!("[delu-sync] sync-removed pass failed: {e}"),
+    }
+    if result.is_ok() {
         history.fit_budget();
     }
     result
@@ -421,6 +420,58 @@ mod tests {
         assert!(
             !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
             "History followed the move (id {live_id})"
+        );
+        for d in [remote, a, b] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// Spec §4 #2, fast-forward path: B has not touched anything since
+    /// the last sync, so A's rename arrives as a fast-forward checkout
+    /// (the merge path is covered by the rename/move test above).
+    #[test]
+    fn a_rename_arriving_as_a_fast_forward_keeps_history_and_skips_the_trash() {
+        let remote = temp("remote6");
+        git2::Repository::init_bare(&remote).unwrap();
+        let (a, b) = (temp("a6"), temp("b6"));
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nOne.\n").unwrap();
+        let ta = target(&a, "laptop", &remote);
+        let tb = target(&b, "phone", &remote);
+        let none = Credentials::none();
+        let now = 1_796_342_400;
+        sync_once(&ta, &none, now).unwrap();
+        sync_once(&tb, &none, now + 1).unwrap();
+        // B becomes a library and pushes its library files, so A and B
+        // share one head with no divergence from here on.
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        let _ = store_b.list();
+        let plan_id = store_b.ids_at("Plan.md").into_iter().next().unwrap();
+        drop(store_b);
+        sync_once(&tb, &none, now + 2).unwrap();
+        sync_once(&ta, &none, now + 3).unwrap();
+        // A renames; B has touched nothing since, so B fast-forwards.
+        std::fs::rename(a.join("Plan.md"), a.join("Renamed.md")).unwrap();
+        sync_once(&ta, &none, now + 4).unwrap();
+        let r = sync_once(&tb, &none, now + 5).unwrap();
+        assert_eq!(format!("{:?}", r.pulled), "Updated", "fast-forward: {r:?}");
+        assert!(!b.join("Plan.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(b.join("Renamed.md")).unwrap(),
+            "# Plan\n\nOne.\n"
+        );
+        let internal = b.join(delu_doc::store::INTERNAL);
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        assert!(store_b.list_trash().is_empty(), "a rename is not a delete");
+        assert!(delu_doc::versions::list(&internal, &plan_id, true).is_empty());
+        let _ = store_b.list();
+        let live_id = store_b
+            .ids_at("Renamed.md")
+            .into_iter()
+            .next()
+            .expect("the renamed note is live");
+        assert!(
+            !delu_doc::versions::list(&internal, &live_id, false).is_empty(),
+            "History followed the fast-forward rename (id {live_id})"
         );
         for d in [remote, a, b] {
             let _ = std::fs::remove_dir_all(d);
