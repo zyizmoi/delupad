@@ -18,16 +18,19 @@ every bug report.
 
 ## Install on macOS (unsigned .dmg)
 
-1. Open the `.dmg` and drag **Delupad** into **Applications**. The file name
-   says which arch it is: `macos-arm64` for Apple silicon, `macos-x86_64` for
-   Intel Macs.
-2. The first time you open it, macOS will refuse or warn that it cannot verify
-   the app, because this build is ad-hoc signed and not notarized by Apple.
-   This is normal for a tester build.
-3. Right-click (or Control-click) **Delupad** in Applications and choose
-   **Open**, then **Open** again in the dialog. Alternatively, open
-   **System Settings → Privacy & Security**, scroll down to the message about
-   Delupad, and choose **Open Anyway**, then open the app.
+1. Open the `.dmg` and drag the app into **Applications**. (In this build the
+   app file still reads `Delu Pad.app`; the app itself is Delupad.) The
+   download's file name says which arch it is: `macos-arm64` for Apple
+   silicon, `macos-x86_64` for Intel Macs.
+2. Try to open Delupad once (double-click it in Applications). macOS will
+   refuse and say it cannot verify the app, because this build is ad-hoc
+   signed and not notarized by Apple. This is normal for a tester build —
+   do not delete the app; the next step lets it through. (On macOS 15 and
+   later, right-click → Open no longer bypasses this.)
+3. Open **System Settings → Privacy & Security**, scroll down to the message
+   about the blocked app, and choose **Open Anyway**. Enter your password,
+   then choose **Open** when macOS asks again.
+   (Apple's guide: [open an app that can't be installed or verified](https://support.apple.com/guide/mac-help/open-apps-that-cant-be-installed-or-verified-mh40246/mac).)
 4. After that first open, the app launches normally from Applications.
 
 ## Install on Linux (AppImage)
