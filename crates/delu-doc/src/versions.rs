@@ -18,11 +18,25 @@ pub const LIBRARY_BUDGET: u64 = 200 << 20;
 /// The newest pre-sync-pinned snapshot of a document is protected
 /// beyond that too (see [`PinReason::PreSync`]).
 pub const PIN_KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// Sub-ceiling for pinned snapshots, inside [`LIBRARY_BUDGET`] (H2):
+/// pinned bytes count toward the library budget, and past this many
+/// bytes the oldest pins go first (never a named snapshot, never the
+/// newest pre-sync pin of a document, never a document's only
+/// snapshot). Settings shows the pinned total beside this cap
+/// (`pinned_bytes`).
+pub const PINNED_BUDGET: u64 = 50 << 20;
+/// Throttle for pre-sync pins of one document (ms): the newest
+/// pre-sync pin is always kept, but an older one within this gap of
+/// the next newer kept pin collapses away, so a sync round-tripping
+/// every few seconds cannot mint a pinned copy per round (H2). The
+/// newest copy — the one a delete would lose — is never collapsed.
+pub const PIN_MIN_GAP_MS: u64 = 60 * 60 * 1000;
 
 /// Why a snapshot is pinned against pruning. The pin is a small file
 /// beside the snapshot (`<snapshot>.pin`) holding the reason; both
-/// pruning passes (`trim`, the library budget) honour it, and a pinned
-/// snapshot inside its window sits outside the library budget.
+/// pruning passes (`trim`, the library budget) honour it. Pinned
+/// bytes count toward [`LIBRARY_BUDGET`] under their own sub-cap
+/// ([`PINNED_BUDGET`]) since H2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinReason {
     /// A sync round saved this on-device version before changing,
@@ -436,8 +450,8 @@ pub fn snapshot_unbudgeted(
     write_snapshot(internal_dir, id, ext, previous, ms, limit, force).map(|_| ())
 }
 
-/// Save `previous` as a pinned snapshot for `reason`, with no interval
-/// throttle. Content-deduplicated: when the newest snapshot already
+/// Save `previous` as a pinned snapshot for `reason`, throttled in
+/// `trim` (see [`PIN_MIN_GAP_MS`]). Content-deduplicated: when the
 /// holds these bytes it is pinned instead of copied (a
 /// [`PinReason::PreSync`] pin is never downgraded). The library budget
 /// is left to the caller (`fit_budget` once per round), like
@@ -564,11 +578,11 @@ pub fn fit_budget(internal_dir: &Path) {
     trim_library(internal_dir)
 }
 
-/// Total bytes of pinned snapshots in the library: the worst-case cost
-/// the budget allows, since pinned snapshots inside their window sit
-/// outside [`LIBRARY_BUDGET`] (see [`trim_library`]'s rule via
-/// `fit_budget`). Settings reports this beside the budget so the cost
-/// stays visible.
+/// Total bytes of pinned snapshots in the library, against their
+/// sub-cap [`PINNED_BUDGET`] inside [`LIBRARY_BUDGET`] (see
+/// [`trim_library`]'s rule via `fit_budget`). Settings shows this
+/// beside the cap in the Version history row, so the cost of sync
+/// backups stays visible (H2).
 pub fn pinned_bytes(internal_dir: &Path) -> u64 {
     let mut total = 0u64;
     for root in [history_dir(internal_dir), trash_dir(internal_dir)] {
@@ -601,19 +615,30 @@ pub fn pinned_bytes(internal_dir: &Path) -> u64 {
 /// snapshot (pin file present) also stays out of the count while
 /// protected: any pin younger than [`PIN_KEEP_MS`] at `now_ms` (the
 /// stamp of the snapshot just taken), and the newest
-/// [`PinReason::PreSync`] pin beyond that. An expired pin drops like an
-/// ordinary snapshot, pin file and all.
+/// [`PinReason::PreSync`] pin beyond that. Older pre-sync pins within
+/// [`PIN_MIN_GAP_MS`] of the next newer kept one collapse (H2
+/// throttle). An expired pin drops like an ordinary snapshot, pin
+/// file and all.
 fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32, now_ms: u64) {
     let keep = clamp_limit(limit) as usize;
     let dir = history_dir(internal_dir).join(id);
-    let (mut plain, mut named, mut presync_seen) = (0usize, 0usize, false);
+    let (mut plain, mut named) = (0usize, 0usize);
+    let mut presync_kept_ms: Option<u64> = None;
     versions.retain(|v| {
         let young = now_ms.saturating_sub(v.ms) < PIN_KEEP_MS;
         let kept = match pin_reason(&dir, &v.name) {
             Some(PinReason::PreSync) => {
-                let newest = !presync_seen;
-                presync_seen = true;
-                newest || young
+                // Throttle (H2): the newest pre-sync pin always stays;
+                // older ones stay only when young and at least
+                // PIN_MIN_GAP_MS older than the next newer kept pin.
+                let kept = match presync_kept_ms {
+                    None => true,
+                    Some(newer) => young && newer.saturating_sub(v.ms) >= PIN_MIN_GAP_MS,
+                };
+                if kept {
+                    presync_kept_ms = Some(v.ms);
+                }
+                kept
             }
             Some(PinReason::Overwritten) => young,
             None if label_path(&dir, &v.name).fs_is_file() => {
@@ -641,14 +666,17 @@ fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32, 
 /// 回收站's included (theirs first), until the library fits again. Named
 /// snapshots count but are never dropped here, and neither are protected
 /// pinned ones: every pin younger than [`PIN_KEEP_MS`] at the newest
-/// stamp in the library (those sit outside the budget entirely, their
-/// cost reported by [`pinned_bytes`]), and the newest
-/// [`PinReason::PreSync`] pin per document beyond that. A sync-deleted
-/// or sync-overwritten file's only rescued copy must survive budget
-/// pruning inside its window. Per-document limits are applied first, so
-/// a single long note cannot starve the rest. If only protected
-/// snapshots remain over budget, the library stays over budget until a
-/// later pass can drop some.
+/// stamp in the library, and the newest [`PinReason::PreSync`] pin per
+/// document beyond that. Pinned bytes count toward the budget (H2)
+/// under their own sub-cap [`PINNED_BUDGET`]: past it, the oldest pins
+/// go first (a second pass below), but never a named snapshot, never
+/// the newest pre-sync pin of a document, and never a document's only
+/// snapshot — a sync-deleted or sync-overwritten file's only rescued
+/// copy must survive. Per-document limits are applied first, so a
+/// single long note cannot starve the rest. If only protected
+/// snapshots remain over a ceiling, the library stays over it until a
+/// later pass can drop some. [`pinned_bytes`] reports the pinned
+/// total (Settings shows it beside the cap).
 fn trim_library(internal_dir: &Path) {
     // (in the trash, ms, size, path, named, pin reason, parent dir)
     let mut all: Vec<(bool, u64, u64, PathBuf, bool, Option<PinReason>, PathBuf)> = vec![];
@@ -716,15 +744,10 @@ fn trim_library(internal_dir: &Path) {
     let young_pin = |ms: u64, pin: Option<PinReason>| {
         pin.is_some() && newest_overall.saturating_sub(ms) < PIN_KEEP_MS
     };
-    let counted: u64 = all
-        .iter()
-        .filter(|(_, ms, _, _, _, pin, _)| !young_pin(*ms, *pin))
-        .map(|(_, _, n, _, _, _, _)| *n)
-        .sum();
+    // Pinned bytes count toward LIBRARY_BUDGET (H2): young pins are
+    // still never dropped by this pass, but they are no longer free.
+    let counted: u64 = all.iter().map(|(_, _, n, _, _, _, _)| *n).sum();
     let mut over = counted.saturating_sub(LIBRARY_BUDGET);
-    if over == 0 {
-        return;
-    }
     let protected = |ms: u64, named: bool, pin: Option<PinReason>, parent: &Path| {
         named
             || young_pin(ms, pin)
@@ -743,6 +766,54 @@ fn trim_library(internal_dir: &Path) {
             if let Some(file_name) = path.file_name() {
                 let pin_file = path.with_file_name(format!("{}.pin", file_name.to_string_lossy()));
                 let _ = crate::vfs::remove_file(&pin_file);
+            }
+        }
+    }
+    // Second pass (H2): the pinned sub-cap. Oldest pins beyond
+    // PINNED_BUDGET go first — but never a named snapshot, never the
+    // newest pre-sync pin of a document, and never a document's only
+    // remaining snapshot (the only copy of a sync-deleted note).
+    // Counts are taken from what is still on disk after the budget
+    // pass above, whose removals are not listed separately.
+    let mut snapshots_per_dir: std::collections::BTreeMap<PathBuf, usize> =
+        std::collections::BTreeMap::new();
+    for (_, _, _, path, _, _, parent) in &all {
+        if path.fs_is_file() {
+            *snapshots_per_dir.entry(parent.clone()).or_insert(0) += 1;
+        }
+    }
+    let pinned_total: u64 = all
+        .iter()
+        .filter(|(_, _, _, path, _, pin, _)| pin.is_some() && path.fs_is_file())
+        .map(|(_, _, size, _, _, _, _)| *size)
+        .sum();
+    let mut over_pinned = pinned_total.saturating_sub(PINNED_BUDGET);
+    if over_pinned > 0 {
+        let mut pins: Vec<&(bool, u64, u64, PathBuf, bool, Option<PinReason>, PathBuf)> = all
+            .iter()
+            .filter(|(_, _, _, _, named, pin, _)| pin.is_some() && !*named)
+            .collect();
+        pins.sort_by_key(|(_, ms, _, _, _, _, _)| *ms);
+        for (_, ms, size, path, _, pin, parent) in pins {
+            if over_pinned == 0 {
+                break;
+            }
+            if snapshots_per_dir.get(parent).copied().unwrap_or(0) <= 1 {
+                continue;
+            }
+            if *pin == Some(PinReason::PreSync) && newest_presync.get(parent) == Some(ms) {
+                continue;
+            }
+            if crate::vfs::remove_file(path).is_ok() {
+                over_pinned = over_pinned.saturating_sub(*size);
+                if let Some(n) = snapshots_per_dir.get_mut(parent) {
+                    *n = n.saturating_sub(1);
+                }
+                if let Some(file_name) = path.file_name() {
+                    let name = file_name.to_string_lossy();
+                    let _ = crate::vfs::remove_file(&path.with_file_name(format!("{name}.pin")));
+                    let _ = crate::vfs::remove_file(&path.with_file_name(format!("{name}.name")));
+                }
             }
         }
     }
@@ -1173,6 +1244,130 @@ mod tests {
             "only copy"
         );
         assert!(list(&internal_dir, "b", false).is_empty());
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn presync_pins_collapse_within_the_throttle_gap() {
+        let internal_dir = lib();
+        let base = 1_700_000_000_000;
+        let texts = |id: &str| -> Vec<String> {
+            list(&internal_dir, id, false)
+                .iter()
+                .map(|v| read(&internal_dir, id, &v.name, false).unwrap())
+                .collect()
+        };
+        snapshot_presync(&internal_dir, "a", "md", b"round one", base, 20).unwrap();
+        // A second sync round ten minutes later: within the gap, the
+        // first pin collapses away (the newest copy is the protected one).
+        snapshot_presync(
+            &internal_dir,
+            "a",
+            "md",
+            b"round two",
+            base + 10 * 60 * 1000,
+            20,
+        )
+        .unwrap();
+        assert_eq!(
+            texts("a"),
+            ["round two"],
+            "burst pins collapse to the newest"
+        );
+        // Two hours later the gap has passed: this pin stays beside the last.
+        snapshot_presync(
+            &internal_dir,
+            "a",
+            "md",
+            b"round three",
+            base + 2 * 60 * 60 * 1000,
+            20,
+        )
+        .unwrap();
+        assert_eq!(texts("a"), ["round three", "round two"]);
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn pinned_bytes_are_capped_oldest_first_but_never_the_only_copy() {
+        let internal_dir = lib();
+        let base = 1_700_000_000_000;
+        let hour = 60 * 60 * 1000u64;
+        // Four hourly pre-sync pins of ~20 MiB each (sparse): 80 MiB
+        // of pins over the 50 MiB sub-cap.
+        for i in 0..4u64 {
+            snapshot_presync(
+                &internal_dir,
+                "a",
+                "md",
+                format!("pin {i}").as_bytes(),
+                base + i * hour,
+                20,
+            )
+            .unwrap();
+        }
+        for v in list(&internal_dir, "a", false) {
+            std::fs::File::options()
+                .write(true)
+                .open(history_dir(&internal_dir).join("a").join(&v.name))
+                .unwrap()
+                .set_len(20 << 20)
+                .unwrap();
+        }
+        assert_eq!(pinned_bytes(&internal_dir), 80 << 20);
+        fit_budget(&internal_dir);
+        let kept: Vec<String> = list(&internal_dir, "a", false)
+            .iter()
+            .map(|v| {
+                read(&internal_dir, "a", &v.name, false)
+                    .unwrap()
+                    .split('\0')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            ["pin 3", "pin 2"],
+            "oldest pins beyond the cap go first"
+        );
+        assert!(pinned_bytes(&internal_dir) <= PINNED_BUDGET);
+        // A document whose only snapshot is one huge pre-sync pin: the
+        // only copy of a sync-deleted note is never dropped for the cap.
+        snapshot_presync(
+            &internal_dir,
+            "only",
+            "md",
+            b"only copy",
+            base + 4 * hour,
+            20,
+        )
+        .unwrap();
+        let only = list(&internal_dir, "only", false);
+        std::fs::File::options()
+            .write(true)
+            .open(history_dir(&internal_dir).join("only").join(&only[0].name))
+            .unwrap()
+            .set_len(60 << 20)
+            .unwrap();
+        fit_budget(&internal_dir);
+        assert!(
+            read(
+                &internal_dir,
+                "only",
+                &list(&internal_dir, "only", false)[0].name,
+                false
+            )
+            .unwrap()
+            .starts_with("only copy"),
+            "the only copy survives the cap"
+        );
+        assert_eq!(
+            list(&internal_dir, "a", false).len(),
+            1,
+            "the excess came from a's older pin instead"
+        );
         crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
