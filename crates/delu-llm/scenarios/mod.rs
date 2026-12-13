@@ -1,4 +1,4 @@
-//! The 32 provider scenarios, shared by the native test (`tests/scenarios.rs`) and the browser
+//! The 34 provider scenarios, shared by the native test (`tests/scenarios.rs`) and the browser
 //! test (`web-test`): each scenario is a request, a credential and a list of checks over what the
 //! mock server saw and what the client returned.
 #![allow(
@@ -443,6 +443,46 @@ pub fn scenarios() -> Vec<Scenario> {
             .check("extra header sent", |o| header_is(o, "x-delu-extra", "1"))
             .check("bearer header", |o| {
                 header_is(o, "authorization", "Bearer test-key")
+            }),
+    );
+    // The built-in-key model is offered only over Responses: path and effort pin that wire.
+    let mut s = sc("opencode_go_muse", P::OpenCodeGo, "muse-ember-1.1-free");
+    s.session = true;
+    s.thinking = Thinking::High;
+    v.push(
+        s.check("ok", ok)
+            .check("POST .../responses", |o| path_ends(o, "/responses"))
+            .check("model is muse-ember-1.1-free", |o| {
+                body(o)["model"] == "muse-ember-1.1-free"
+            })
+            .check("reasoning.effort high", |o| {
+                body(o)["reasoning"]["effort"] == "high"
+            })
+            .check("no chat reasoning_effort field", |o| {
+                body(o).get("reasoning_effort").is_none()
+            })
+            .check("x-opencode-session = session key", |o| {
+                header_is(o, "x-opencode-session", "delu-note-1")
+            }),
+    );
+    // The free model withdrawn: the same call retries once on the shipped model, over chat.
+    let mut s = sc(
+        "opencode_go_muse_fallback",
+        P::OpenCodeGo,
+        "muse-ember-1.1-free",
+    );
+    s.session = true;
+    s.thinking = Thinking::High;
+    v.push(
+        s.check("ok after fallback", ok)
+            .check("retry reached deepseek-v4.1-flash", |o| {
+                body(o)["model"] == "deepseek-v4.1-flash"
+            })
+            .check("retry over chat completions", |o| {
+                path_ends(o, "/chat/completions")
+            })
+            .check("retry keeps reasoning_effort high", |o| {
+                body(o)["reasoning_effort"] == "high"
             }),
     );
     let mut s = sc(

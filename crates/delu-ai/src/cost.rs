@@ -125,10 +125,10 @@ impl PriceTable {
             // 01:00-04:00 and 06:00-10:00 UTC; the table keeps the base price.
             ("deepseek-v4-1-flash", price(150_000, 600_000, 3_000, 0, 0)),
             ("hy4-flash", price(70_000, 281_000, 3_000, 0, 0)),
-            // Muse Ember 1.1 on OpenCode Go (GET /v1/models, 13 Dec 2026): free for a limited
-            // time. The canonical id is priced too, so a bare `meta/muse-ember-1.1` counts.
+            // Muse Ember 1.1 free promo id on OpenCode Go (GET /v1/models, 13 Dec 2026), at $0.
+            // Only the `-free` id is priced: the bare canonical id on another provider must
+            // never be estimated at $0 (the daily cap would never trip for it).
             ("muse-ember-1-1-free", price(0, 0, 0, 0, 0)),
-            ("muse-ember-1-1", price(0, 0, 0, 0, 0)),
         ];
         Self {
             entries: entries
@@ -321,6 +321,11 @@ mod tests {
         assert_eq!(
             t.price_for("muse-ember-1.1-free"),
             Some(price(0, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            t.price_for("meta/muse-ember-1.1"),
+            None,
+            "the bare canonical id on another provider is not priced at the promo's $0"
         );
         assert_eq!(
             t.cost(
