@@ -10,7 +10,7 @@
 #   2. A separate command (another worktree, another cwd) must wait when its group is full, not run
 #      beside the tasks that fill it (the 5 Dec 2026 incident).
 #   3. A group that does not exist yet is created with one slot; the worker lanes get their slot counts
-#      instead (`heavy` 2, `light` 3, docs/development/build-queue.md).
+#      instead (`heavy` 4, `light` 5, docs/development/build-queue.md).
 # And the lane choice, checked with --print-group before any daemon call: `gate` for the coordinator's
 # gate and main CI worktrees (and anything under them), otherwise the lane the command belongs to
 # (`heavy` for release builds, full delu-pad tests and clippy-all-targets, the web/Android/Linux
@@ -359,7 +359,7 @@ wait "$blocker" 2> /dev/null
 
 # A group that does not exist yet is created the way a new machine gets it. The first call goes through
 # queue.sh's own creation path, and a custom group must get one slot; the worker lanes get theirs by
-# name (`heavy` 2, `light` 3), which the live flip sets explicitly (docs/development/build-queue.md).
+# name (`heavy` 4, `light` 5), which the live flip sets explicitly (docs/development/build-queue.md).
 auto_rc=0
 DELU_QUEUE_GROUP=$auto_group "$root/scripts/queue.sh" true > /dev/null 2>&1 || auto_rc=1
 check "queue.sh runs a task in a group it creates" "$auto_rc"
