@@ -574,7 +574,7 @@ impl Session {
                         "the guide goes to the top of a top-level folder",
                     ))
                     .map_err(|f| {
-                        f.hint("pass one of the folders `delu ls` lists, e.g. --in \"Notes\"")
+                        f.hint("pass one of the folders `delu ls` lists, e.g. --in \"notes\"")
                     });
                 }
             },
