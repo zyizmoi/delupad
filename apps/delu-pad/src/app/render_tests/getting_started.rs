@@ -954,3 +954,62 @@ fn phone_screen4_body_scrolls_to_every_control(cx: &mut TestAppContext) {
     }
     crate::design::motion::set_test_level(None);
 }
+
+#[gpui::test]
+fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    // The chosen parent is a plain file: creating notes/ inside it must fail.
+    let parent = std::env::temp_dir().join(format!("delu-gs-parent-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    let _ = std::fs::remove_file(&parent);
+    std::fs::write(&parent, b"not a folder").expect("parent file");
+    open_flow(&ws, cx, 0);
+    ws.update(cx, |w, cx| {
+        w.getting_started.awaiting_create = true;
+        w.getting_started.pending_parent = Some(parent.clone());
+        w.gs_refresh_folder_line();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    // Begin tries to create, fails, and the flow stays on screen 1 with the error.
+    click(cx, "gs-next");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        0,
+        "a failed create does not advance"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.awaiting_create),
+        "still awaiting, never library-less by surprise"
+    );
+    assert!(
+        cx.debug_bounds("gs-folder-retry").is_some(),
+        "Try again is offered"
+    );
+    assert!(
+        cx.debug_bounds("gs-folder-place").is_some(),
+        "Choose another place is offered"
+    );
+    // Fix the cause (the parent becomes a real folder) and Try again continues.
+    std::fs::remove_file(&parent).expect("remove file");
+    std::fs::create_dir_all(&parent).expect("parent dir");
+    click(cx, "gs-folder-retry");
+    cx.run_until_parked();
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.awaiting_create),
+        "the retry created the library"
+    );
+    assert!(
+        crate::store::Store::is_library(&parent.join("notes")),
+        "the notes folder now exists under the parent"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        1,
+        "and the flow continued"
+    );
+    let _ = std::fs::remove_dir_all(&parent);
+    crate::design::motion::set_test_level(None);
+}
