@@ -221,6 +221,43 @@ impl GraphCore {
             .follow(&places)
     }
 
+    /// Previous-build idea refs, seeded and carried over a rename (review M1): in-memory
+    /// refs are re-keyed through `Places` to the note's path now, and on a fresh core
+    /// (empty map, e.g. after a restart) refs named by log events seed the map, so an id
+    /// kept by anchor before the restart is still found after it. Ids themselves do not
+    /// change: matching pairs by text hash, so a renamed note's ideas keep their ids.
+    fn seed_idea_refs(&mut self, decisions: &Decisions) {
+        let places = self.places();
+        if !places.is_empty() && !self.idea_refs.is_empty() {
+            let taken = std::mem::take(&mut self.idea_refs);
+            for (key, mut refs) in taken {
+                let new_key =
+                    NoteKey::new(places.resolve(key.as_str())).unwrap_or_else(|_| key.clone());
+                if new_key != key {
+                    for r in &mut refs {
+                        if r.note == key {
+                            r.note = new_key.clone();
+                        }
+                    }
+                }
+                self.idea_refs.entry(new_key).or_default().extend(refs);
+            }
+        }
+        if self.idea_refs.is_empty() {
+            let mut latest: std::collections::BTreeMap<
+                (NoteKey, delu_graph::IdeaId),
+                delu_graph::IdeaRef,
+            > = std::collections::BTreeMap::new();
+            for e in decisions.events() {
+                for r in [e.a_idea(), e.b_idea()].into_iter().flatten() {
+                    latest.insert((r.note.clone(), r.id.clone()), r.clone());
+                }
+            }
+            for ((note, _), r) in latest {
+                self.idea_refs.entry(note).or_default().push(r);
+            }
+        }
+    }
     /// The library folder.
     pub(crate) fn root(&self) -> &Path {
         &self.root
@@ -360,6 +397,7 @@ impl GraphCore {
             self.embedded = self.cached_vectors(id);
         }
         let decisions = self.followed_decisions();
+        self.seed_idea_refs(&decisions);
         let places = self.places();
         BuildSpec {
             root: self.root.clone(),
@@ -462,6 +500,7 @@ impl GraphCore {
     ) -> Option<UpdateJob> {
         self.engine.as_ref()?;
         let decisions = self.followed_decisions();
+        self.seed_idea_refs(&decisions);
         let spec = UpdateSpec {
             places: self.places(),
             root: self.root.clone(),
@@ -1903,6 +1942,87 @@ pub(crate) mod tests {
                 (held - before) / 1024
             );
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn sample_ref(note: &str, hash: u64) -> delu_graph::IdeaRef {
+        delu_graph::IdeaRef {
+            note: NoteKey::new(note).unwrap(),
+            id: delu_graph::IdeaId::derive(&NoteKey::new(note).unwrap(), hash, 0),
+            hash,
+            anchor: delu_annot::Anchor {
+                exact: "Parking mandates are a hidden tax".into(),
+                prefix: String::new(),
+                suffix: String::new(),
+                start: 0,
+                end: 34,
+                block_hash: None,
+            },
+            heading: String::new(),
+        }
+    }
+
+    /// M1 (review round 1): after a restart the in-memory refs are gone, so the log's
+    /// scoped refs seed the map; and a rename carries in-memory refs to the new path.
+    #[test]
+    fn idea_refs_seed_from_the_log_and_follow_a_rename() {
+        let (dir, mut core) = library();
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        let edge_id = EdgeId::derive(EdgeType::Supports, a.as_str(), b.as_str(), "");
+        let ev = delu_graph::RelationEvent::Proposed {
+            eid: "seed1".into(),
+            edge: edge_id,
+            ty: EdgeType::Supports,
+            a: a.clone(),
+            b: b.clone(),
+            a_idea: Some(sample_ref("Essay.md", 77)),
+            b_idea: Some(sample_ref("Lots.md", 88)),
+            evidence: vec![],
+            by: delu_graph::Actor::Ai,
+            model: None,
+            reason: None,
+            confidence: delu_graph::Weight::new(0.5),
+            basis: "p:x".into(),
+            at: 1,
+        };
+        let decisions = delu_graph::Decisions::fold(&[ev]);
+        core.idea_refs.clear();
+        core.seed_idea_refs(&decisions);
+        assert_eq!(core.idea_refs.get(&a).map(Vec::len), Some(1));
+        assert_eq!(core.idea_refs.get(&b).map(Vec::len), Some(1));
+        let places = delu_graph::Places::default()
+            .reconcile(
+                &[delu_graph::PlaceNote {
+                    path: "Essay.md",
+                    id: Some("x"),
+                    hash: 1,
+                }],
+                ["Essay.md"],
+            )
+            .reconcile(
+                &[delu_graph::PlaceNote {
+                    path: "Essays/Essay.md",
+                    id: Some("x"),
+                    hash: 1,
+                }],
+                [],
+            );
+        core.places = Some(places);
+        core.seed_idea_refs(&delu_graph::Decisions::default());
+        let moved = NoteKey::new("Essays/Essay.md").unwrap();
+        assert!(
+            core.idea_refs.contains_key(&moved),
+            "refs followed the rename"
+        );
+        assert!(!core.idea_refs.contains_key(&a));
+        assert_eq!(
+            core.idea_refs[&moved][0].note.as_str(),
+            "Essays/Essay.md",
+            "ref note rewritten"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }
