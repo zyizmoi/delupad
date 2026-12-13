@@ -2024,7 +2024,20 @@ pub(crate) fn segmented(
     on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
     cx: &mut Context<Workspace>,
 ) -> Segmented {
-    segmented_off(id, labels, selected, false, on, cx)
+    segmented_off(id, labels, selected, false, None, on, cx)
+}
+
+/// A segmented control at a touch height: track and segments grow together so each
+/// segment's hit area is `touch_h` tall (48 on a phone, 44 on a touch tablet).
+pub(crate) fn segmented_touch(
+    id: &'static str,
+    labels: &[&'static str],
+    selected: usize,
+    touch_h: f32,
+    on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
+    cx: &mut Context<Workspace>,
+) -> Segmented {
+    segmented_off(id, labels, selected, false, Some(touch_h), on, cx)
 }
 
 /// A segmented control whose segments cannot be picked while `disabled` (Paper mode holding
@@ -2034,22 +2047,27 @@ fn segmented_off(
     labels: &[&'static str],
     selected: usize,
     disabled: bool,
+    seg_h: Option<f32>,
     on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
     cx: &mut Context<Workspace>,
 ) -> Segmented {
-    Segmented::new()
-        .named(id)
-        .children(labels.iter().enumerate().map(|(i, label)| {
-            let on = on.clone();
-            Segment::new((id, i), *label)
-                .selected(i == selected)
-                .disabled(disabled)
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    if !disabled {
-                        on(w, i, cx)
-                    }
-                }))
-        }))
+    let g = crate::design::geo();
+    let mut track = Segmented::new().named(id);
+    if let Some(h) = seg_h {
+        track = track.h(h + 2. * g.seg_pad + 1.);
+    }
+    track.children(labels.iter().enumerate().map(|(i, label)| {
+        let on = on.clone();
+        Segment::new((id, i), *label)
+            .selected(i == selected)
+            .disabled(disabled)
+            .when_some(seg_h, |s, h| s.h(h))
+            .on_click(cx.listener(move |w, _, _, cx| {
+                if !disabled {
+                    on(w, i, cx)
+                }
+            }))
+    }))
 }
 
 /// A keyboard shortcut: its keys as `Kbd`s in a field, which a click puts in
@@ -3975,7 +3993,7 @@ impl Workspace {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
                         segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
-                            !dark_look,
+                            !dark_look, None,
                             |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx)).into_any_element()
                 },
                 row(tr("动画", "Motion"), Some(if crate::design::paper::still() {
@@ -3984,7 +4002,7 @@ impl Workspace {
                     tr("关闭：界面不动。柔和：短暂淡入淡出，没有弹簧。活泼：有弹簧，Delu 也会有反应。", "Off: nothing moves. Gentle: short fades, no springs. Playful: springs, and Delu reacts.").into()
                 }),
                     segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match pr.motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
-                        crate::design::paper::still(),
+                        crate::design::paper::still(), None,
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
                 row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the device saves power or runs hot.").into()), {
                     let pref = crate::design::paper::PaperPref::from_setting(&pr.paper);

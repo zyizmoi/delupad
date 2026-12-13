@@ -1833,21 +1833,42 @@ impl Workspace {
             "dark" => 2,
             _ => 0,
         };
+        let seg_touch = if compact {
+            Some(48.)
+        } else if medium {
+            Some(44.)
+        } else {
+            None
+        };
         let look = div()
             .flex()
             .flex_col()
             .child(label(tr("外观", "Look")))
-            .child(crate::settings::segmented(
-                "gs-look",
-                &[
-                    tr("跟随系统", "System"),
-                    tr("浅色", "Light"),
-                    tr("深色", "Dark"),
-                ],
-                look_sel,
-                |w, i, cx| w.gs_set_look(i, cx),
-                cx,
-            ));
+            .child(match seg_touch {
+                Some(h) => crate::settings::segmented_touch(
+                    "gs-look",
+                    &[
+                        tr("跟随系统", "System"),
+                        tr("浅色", "Light"),
+                        tr("深色", "Dark"),
+                    ],
+                    look_sel,
+                    h,
+                    |w, i, cx| w.gs_set_look(i, cx),
+                    cx,
+                ),
+                None => crate::settings::segmented(
+                    "gs-look",
+                    &[
+                        tr("跟随系统", "System"),
+                        tr("浅色", "Light"),
+                        tr("深色", "Dark"),
+                    ],
+                    look_sel,
+                    |w, i, cx| w.gs_set_look(i, cx),
+                    cx,
+                ),
+            });
         // Page: the four bundled themes as miniature pages.
         let current = pr.theme_id();
         let mut thumbs = div().flex().flex_row().gap(px(8.));
@@ -1936,13 +1957,23 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(label(tr("正文字号", "Text size")))
-            .child(crate::settings::segmented(
-                "gs-doc-size",
-                &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
-                size_sel,
-                |w, i, cx| w.gs_set_doc_size(i, cx),
-                cx,
-            ));
+            .child(match seg_touch {
+                Some(h) => crate::settings::segmented_touch(
+                    "gs-doc-size",
+                    &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
+                    size_sel,
+                    h,
+                    |w, i, cx| w.gs_set_doc_size(i, cx),
+                    cx,
+                ),
+                None => crate::settings::segmented(
+                    "gs-doc-size",
+                    &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
+                    size_sel,
+                    |w, i, cx| w.gs_set_doc_size(i, cx),
+                    cx,
+                ),
+            });
         // Dim other paragraphs: the Settings switch.
         let fog_on = crate::settings::paragraph_focus();
         let fog_row = div()

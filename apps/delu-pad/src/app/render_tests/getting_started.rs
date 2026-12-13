@@ -439,6 +439,13 @@ fn card_stays_inside_the_pane_at_1440_1024_and_390(cx: &mut TestAppContext) {
     );
     let thumb = cx.debug_bounds("gs-thumb-feishu").expect("a page thumb");
     assert!(thumb.size.height >= px(48.), "thumbs are 48 px: {thumb:?}");
+    for sel in ["gs-look", "gs-doc-size"] {
+        let seg = cx.debug_bounds(sel).expect("a segmented track");
+        assert!(
+            seg.size.height >= px(48.),
+            "phone segments are 48 px touch targets: {sel} {seg:?}"
+        );
+    }
 }
 
 #[gpui::test]
