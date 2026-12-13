@@ -11,10 +11,13 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-/// Evidence recorded in the sync hook, before the round landed.
-/// Advisory only: classification re-derives identity under the write
-/// lock from the before/after snapshots, so hints may be absent
-/// (git merge paths, resumed rounds) or stale.
+/// A path this round's hooks recorded as removed: Delu Sync records
+/// it only after the conditional delete landed, git records every
+/// presync-affected path. The hint is the pass's trigger (R3-B1):
+/// only hinted notes classify. Its id/hash are evidence, never
+/// trusted alone — classification re-derives identity by id/hash
+/// under the write lock. Notes missing from disk without a hint are
+/// never classified or trashed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VanishedHint {
     /// The path that vanished (advisory; never decides alone).
@@ -777,6 +780,83 @@ mod tests {
         assert!(store.list_trash().is_empty());
         let _ = store.list();
         assert_eq!(store.ids_at("plan.md"), vec![id]);
+        crate::vfs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn notes_missing_without_a_sync_remove_are_never_trashed() {
+        // R3-B1 regression (review repro): 10 notes with History vanish
+        // from disk while `.delu/library` stays (unmounted folder,
+        // another app's sync, a paused round). A fresh store — as
+        // AppHistory opens at round start — runs the pass with no
+        // hints: nothing is trashed, History stays put, and when the
+        // files return the notes are live under the same ids with
+        // their History intact (never live-and-trashed).
+        let root =
+            crate::vfs::temp_dir().join(format!("delu-sync-removed-{}", uuid::Uuid::new_v4()));
+        crate::vfs::create_dir_all(&root).unwrap();
+        let internal = root.join(crate::store::INTERNAL);
+        let mut ids = vec![];
+        let mut bodies = vec![];
+        {
+            let mut store = crate::store::Store::open_library(root.clone()).unwrap();
+            for i in 0..10 {
+                let body = format!("# Note {i}\n\nbody {i}\n").into_bytes();
+                std::fs::write(root.join(format!("Note{i}.md")), &body).unwrap();
+                bodies.push(body);
+            }
+            let _ = store.list();
+            for i in 0..10 {
+                let id = store
+                    .ids_at(&format!("Note{i}.md"))
+                    .into_iter()
+                    .next()
+                    .unwrap();
+                crate::versions::snapshot_presync(
+                    &internal,
+                    &id,
+                    "md",
+                    &bodies[i],
+                    1_700_000_000_000 + i as u64,
+                    20,
+                )
+                .unwrap();
+                ids.push(id);
+            }
+        }
+        // The 10 note files vanish; the library folder stays.
+        for i in 0..10 {
+            std::fs::remove_file(root.join(format!("Note{i}.md"))).unwrap();
+        }
+        let mut store = crate::store::Store::open_library(root.clone()).unwrap();
+        let report = store
+            .finish_sync_removed(&[], crate::time::now_ms())
+            .unwrap();
+        assert_eq!(
+            report,
+            RemovedReport::default(),
+            "no hints, no classifications"
+        );
+        assert!(store.list_trash().is_empty());
+        for id in &ids {
+            assert!(
+                !crate::versions::list(&internal, id, false).is_empty(),
+                "History in place for {id}"
+            );
+            assert!(crate::versions::list(&internal, id, true).is_empty());
+        }
+        // The files come back (remount): live under the same ids,
+        // History intact, never in the Trash.
+        for i in 0..10 {
+            std::fs::write(root.join(format!("Note{i}.md")), &bodies[i]).unwrap();
+        }
+        let listed = store.list();
+        assert_eq!(listed.len(), 10);
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(store.ids_at(&format!("Note{i}.md")), vec![id.clone()]);
+            assert!(!crate::versions::list(&internal, id, false).is_empty());
+        }
+        assert!(store.list_trash().is_empty());
         crate::vfs::remove_dir_all(&root).unwrap();
     }
 }

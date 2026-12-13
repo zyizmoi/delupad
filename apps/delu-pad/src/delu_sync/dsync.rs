@@ -726,17 +726,20 @@ impl AppHistory {
             eprintln!("[delu-sync] pre-sync snapshot refused for {path}: {msg}");
             msg
         })?;
-        // Evidence for the post-round pass (sync-removed-notes §2.3):
-        // recorded only after the snapshot landed; a refused snapshot
-        // refuses the write and records nothing.
+        Ok(note_id)
+    }
+
+    /// Record one removed-path hint for the post-round pass (R3-B1):
+    /// Delu Sync calls this from `after_remove` (delete landed), git
+    /// from its presync hook (checkout will land or refuse whole).
+    pub(crate) fn record_hint(&self, path: &str, old_bytes: &[u8], id: Option<String>) {
         if let Ok(mut hints) = self.hints.lock() {
             hints.push(delu_doc::sync_removed::VanishedHint {
                 path: path.to_string(),
                 content_hash: delu_crypt::sha256_hex(old_bytes),
-                id: note_id.clone(),
+                id,
             });
         }
-        Ok(note_id)
     }
 
     /// The post-round pass (sync-removed-notes §2.3): drain this
@@ -812,9 +815,23 @@ impl HistoryHook for AppHistory {
     }
 
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
-        // Snapshot + hint only (sync-removed-notes §2.3): whether the
-        // note was truly deleted is decided after the round, by id.
+        // Snapshot only (sync-removed-notes §2.3): the hint waits for
+        // `after_remove`, when the delete has landed (R3-B1).
         self.snapshot_presync_path(path, old_bytes).map(|_| ())
+    }
+
+    fn after_remove(&mut self, path: &str, old_bytes: &[u8]) {
+        // The delete landed: record the trigger hint (id resolved on
+        // the pre-round index, still stale here). Nothing else — the
+        // post-round pass decides rename vs delete by id.
+        let id = match &self.store {
+            HistoryStore::Ready(store) => store
+                .lock()
+                .ok()
+                .and_then(|store| store.ids_at(path).into_iter().next()),
+            _ => None,
+        };
+        self.record_hint(path, old_bytes, id);
     }
 
     fn on_clash(
@@ -1331,12 +1348,13 @@ pub(crate) async fn run_round(
         false,
     );
     let result = engine.sync_round().await;
-    // Post-round pass (sync-removed-notes §2.3): classify vanished
-    // notes by id from a fresh rescan — renames/moves stay live,
-    // true deletes enter the Trash. Runs even when the round errored
-    // (liveness is re-derived from disk, so a refused round no-ops);
-    // its failures are logged, never turned into a round error.
-    {
+    // Post-round pass (sync-removed-notes §2.3, R3-B1): only when the
+    // round landed. An errored or paused round (MassDeletePaused,
+    // transport failure) applied nothing the hooks recorded as
+    // removed, so the pass must not run at all — notes missing from
+    // disk for other reasons are never trashed. Its failures are
+    // logged, never turned into a round error.
+    if result.is_ok() {
         let now_ms = u64::try_from(ports.clock.now_ms()).unwrap_or(0);
         match history.finish_sync_removed(now_ms) {
             Ok(report) => {
@@ -1708,6 +1726,7 @@ mod tests {
         // The engine deletes the file; the post-round pass then
         // trashes the true delete (the rescan must not lose it).
         std::fs::remove_file(dir.join("Plan.md")).expect("engine delete");
+        history.after_remove("Plan.md", b"# Plan\n\nMine.\n");
         let report = history
             .finish_sync_removed(delu_doc::time::now_ms())
             .expect("finish pass");
@@ -1796,6 +1815,7 @@ mod tests {
             .before_remove("Plan.md", b"# Plan\n\nMine, edited.\n")
             .expect("snapshot the landed delete");
         std::fs::remove_file(dir.join("Plan.md")).expect("delete lands");
+        history.after_remove("Plan.md", b"# Plan\n\nMine, edited.\n");
         let report = history
             .finish_sync_removed(delu_doc::time::now_ms())
             .expect("pass trashes the landed delete");
@@ -1833,6 +1853,7 @@ mod tests {
             }
             std::fs::write(dir.join(new_path), bytes).expect("new path");
             std::fs::remove_file(dir.join("Plan.md")).expect("old path gone");
+            history.after_remove("Plan.md", bytes);
             let report = history
                 .finish_sync_removed(delu_doc::time::now_ms())
                 .expect("finish pass");
@@ -1885,6 +1906,7 @@ mod tests {
         let mut history = AppHistory::open(&dir, "test".into());
         history.before_remove("Plan.md", bytes).expect("snapshot");
         std::fs::remove_file(dir.join("Plan.md")).expect("delete landed");
+        history.after_remove("Plan.md", bytes);
         // The write lock lives under the test state root, which is
         // per-thread in tests: the worker adopts this thread's root
         // so both writers contend for the same lock file (in the app
@@ -1912,6 +1934,66 @@ mod tests {
         );
         let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
         assert_eq!(store.list_trash().len(), 1, "the note reached the Trash");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn missing_files_without_a_round_remove_are_never_trashed() {
+        // R3-B1 app level (§4 #12 paused round): the note files vanish
+        // without any hook recording a remove (unmounted folder /
+        // paused round — no hooks ran). AppHistory's pass then has
+        // no hints and must leave everything alone; when the files
+        // return they are live under the same ids with History intact.
+        let dir = std::env::temp_dir().join(format!("delu-sync-paused-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let internal = dir.join(delu_doc::store::INTERNAL);
+        let mut ids = vec![];
+        let mut bodies = vec![];
+        {
+            let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("library");
+            for i in 0..3 {
+                let body = format!("# Note {i}\n").into_bytes();
+                std::fs::write(dir.join(format!("Note{i}.md")), &body).unwrap();
+                bodies.push(body);
+            }
+            let _ = store.list();
+            for i in 0..3 {
+                let id = store
+                    .ids_at(&format!("Note{i}.md"))
+                    .into_iter()
+                    .next()
+                    .unwrap();
+                delu_doc::versions::snapshot_presync(
+                    &internal,
+                    &id,
+                    "md",
+                    &bodies[i],
+                    delu_doc::time::now_ms(),
+                    20,
+                )
+                .unwrap();
+                ids.push(id);
+            }
+        }
+        for i in 0..3 {
+            std::fs::remove_file(dir.join(format!("Note{i}.md"))).unwrap();
+        }
+        let history = AppHistory::open(&dir, "test".into());
+        let report = history
+            .finish_sync_removed(delu_doc::time::now_ms())
+            .expect("no hints: pass no-ops");
+        assert_eq!(report, delu_doc::sync_removed::RemovedReport::default());
+        for i in 0..3 {
+            std::fs::write(dir.join(format!("Note{i}.md")), &bodies[i]).unwrap();
+        }
+        let mut store = delu_doc::store::Store::open_library(dir.clone()).expect("reopen");
+        assert!(store.list_trash().is_empty());
+        assert_eq!(store.list().len(), 3);
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(store.ids_at(&format!("Note{i}.md")), vec![id.clone()]);
+            assert!(!delu_doc::versions::list(&internal, id, false).is_empty());
+            assert!(delu_doc::versions::list(&internal, id, true).is_empty());
+        }
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
