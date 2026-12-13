@@ -72,6 +72,7 @@ getrandom = { version = "0.3", default-features = false }
 html5ever = "0.27"
 keyring-core = "1"
 libc = "0.2"
+log = "0.4"
 markup5ever_rcdom = "0.3"
 miniz_oxide = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }

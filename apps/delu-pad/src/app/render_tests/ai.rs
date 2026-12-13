@@ -364,6 +364,7 @@ fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
         mock: false,
         refusal: None,
         hold: hold.clone(),
+        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");

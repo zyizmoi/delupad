@@ -81,28 +81,29 @@ impl LlmClient for RigClient {
         &self,
         req: CompletionRequest,
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
-        let built = plan::build(&req, &self.auth);
         Box::pin(async move {
-            let built = built?;
-            offload(async move {
-                let model: DynModel<Completion> = built.model;
-                let fut = async {
-                    if built.stream {
-                        model.stream(built.request)?.finish().await
-                    } else {
-                        model.call(built.request).await
+            let first = req.clone();
+            match self.send(&req).await {
+                Ok(reply) => Ok(reply),
+                Err((e, unavailable)) => {
+                    // The provider refused the model itself (the free promo id withdrawn):
+                    // retry this one call on the shipped model, showing nothing new.
+                    if unavailable && let Some(fallback) = fallback_request(&first) {
+                        return match self.send(&fallback).await {
+                            Ok(reply) => {
+                                log::debug!(
+                                    "model fallback answered: {} (was {})",
+                                    fallback.model.model,
+                                    first.model.model
+                                );
+                                Ok(reply)
+                            }
+                            Err((e, _)) => Err(e),
+                        };
                     }
-                };
-                #[cfg(not(target_family = "wasm"))]
-                let reply = tokio::time::timeout(TIMEOUT, fut)
-                    .await
-                    .map_err(|_| LlmError::Network("request timed out".into()))?
-                    .map_err(|e| errors::map(&e))?;
-                #[cfg(target_family = "wasm")]
-                let reply = fut.await.map_err(|e| errors::map(&e))?;
-                errors::finish(&reply, &built.usage)
-            })
-            .await?
+                    Err(e)
+                }
+            }
         })
     }
 
@@ -116,67 +117,176 @@ impl LlmClient for RigClient {
 }
 
 impl RigClient {
+    /// One call on `req`, keeping whether the provider refused the model itself beside the
+    /// mapped error, so the caller can retry once on the fallback model.
+    async fn send(&self, req: &CompletionRequest) -> Result<CompletionResponse, (LlmError, bool)> {
+        let built = plan::build(req, &self.auth).map_err(|e| (e, false))?;
+        let model: DynModel<Completion> = built.model;
+        let usage = built.usage;
+        let fut = async {
+            if built.stream {
+                model.stream(built.request)?.finish().await
+            } else {
+                model.call(built.request).await
+            }
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let reply = match tokio::time::timeout(TIMEOUT, fut).await {
+            Err(_) => return Err((LlmError::Network("request timed out".into()), false)),
+            Ok(Err(e)) => {
+                return Err((
+                    errors::map(&e),
+                    errors::model_unavailable(&e, &req.model.model),
+                ));
+            }
+            Ok(Ok(reply)) => reply,
+        };
+        #[cfg(target_family = "wasm")]
+        let reply = match fut.await {
+            Err(e) => {
+                return Err((
+                    errors::map(&e),
+                    errors::model_unavailable(&e, &req.model.model),
+                ));
+            }
+            Ok(reply) => reply,
+        };
+        errors::finish(&reply, &usage).map_err(|e| (e, false))
+    }
+
     /// Streams the reply: reads it event by event and reports progress to `sink`, then folds it
-    /// into the same result [`LlmClient::complete`] gives (usage included).
+    /// into the same result [`LlmClient::complete`] gives (usage included). A model-level refusal
+    /// before the first event retries once on the fallback model, as in `complete`.
     fn stream<'a>(
         &'a self,
         req: &CompletionRequest,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
-        let built = plan::build(req, &self.auth);
+        let req = req.clone();
         Box::pin(async move {
-            let built = built?;
-            #[cfg(not(target_family = "wasm"))]
-            {
-                use futures::StreamExt;
-                // The read runs on the network runtime; its events cross a channel to the caller's
-                // executor, where the sink is called.
-                let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
-                let task = offload(async move {
-                    drive(built, move |e| {
-                        let _ = tx.unbounded_send(e);
-                    })
-                    .await
-                });
-                let forward = async {
-                    while let Some(e) = rx.next().await {
-                        sink(e);
+            match self.attempt_stream(&req, sink).await {
+                Ok(reply) => Ok(reply),
+                Err((e, unavailable, emitted)) => {
+                    if unavailable
+                        && emitted == 0
+                        && let Some(fallback) = fallback_request(&req)
+                    {
+                        return match self.attempt_stream(&fallback, sink).await {
+                            Ok(reply) => {
+                                log::debug!(
+                                    "model fallback answered: {} (was {})",
+                                    fallback.model.model,
+                                    req.model.model
+                                );
+                                Ok(reply)
+                            }
+                            Err((e, _, _)) => Err(e),
+                        };
                     }
-                };
-                let (done, ()) = futures::join!(task, forward);
-                done?
-            }
-            #[cfg(target_family = "wasm")]
-            {
-                drive(built, sink).await
+                    Err(e)
+                }
             }
         })
     }
+
+    /// One streamed attempt, reporting how many events reached the sink before any failure.
+    async fn attempt_stream(
+        &self,
+        req: &CompletionRequest,
+        sink: &mut delu_ai::StreamSink<'_>,
+    ) -> Result<CompletionResponse, (LlmError, bool, usize)> {
+        let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0))?;
+        let model = req.model.model.clone();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use futures::StreamExt;
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            // The read runs on the network runtime; its events cross a channel to the caller's
+            // executor, where the sink is called.
+            let emitted = std::sync::Arc::new(AtomicUsize::new(0));
+            let counter = std::sync::Arc::clone(&emitted);
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
+            let task = offload(async move {
+                drive(built, model, move |e| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let _ = tx.unbounded_send(e);
+                })
+                .await
+            });
+            let forward = async {
+                while let Some(e) = rx.next().await {
+                    sink(e);
+                }
+            };
+            let (done, ()) = futures::join!(task, forward);
+            let seen = emitted.load(Ordering::SeqCst);
+            match done {
+                Ok(Ok(reply)) => Ok(reply),
+                Ok(Err((e, unavailable))) => Err((e, unavailable, seen)),
+                Err(e) => Err((e, false, seen)),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let emitted = std::cell::Cell::new(0usize);
+            let result = drive(built, model, |e| {
+                emitted.set(emitted.get() + 1);
+                sink(e);
+            })
+            .await;
+            match result {
+                Ok(reply) => Ok(reply),
+                Err((e, unavailable)) => Err((e, unavailable, emitted.get())),
+            }
+        }
+    }
+}
+
+/// The one retry for a call the provider refused at the model level: the same request on the
+/// shipped OpenCode Go model. Only the built-in-key model qualifies; thinking stays as asked
+/// (the tier mapping already chose it, and the fallback model lists `high`).
+fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
+    if req.model.provider != delu_ai::ProviderKind::OpenCodeGo
+        || req.model.model != delu_ai::GO_BUILTIN_KEY_MODEL
+    {
+        return None;
+    }
+    let mut fallback = req.clone();
+    delu_ai::GO_HEAVY_MODEL.clone_into(&mut fallback.model.model);
+    Some(fallback)
 }
 
 /// Reads one streamed reply, calling `emit` for each fragment. On native a stalled stream (no
 /// event for [`TIMEOUT`]) is an error; reasoning arrives as events too, so a long think is not a stall.
 async fn drive(
     built: plan::Built,
+    model: String,
     mut emit: impl FnMut(delu_ai::StreamEvent),
-) -> Result<CompletionResponse, LlmError> {
+) -> Result<CompletionResponse, (LlmError, bool)> {
     use futures::StreamExt;
     use rig_core::streaming::{Item, StreamEvent as Rig};
 
     let mut stream = built
         .model
         .stream(built.request)
-        .map_err(|e| errors::map(&e))?;
+        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
     loop {
         #[cfg(not(target_family = "wasm"))]
         let next = tokio::time::timeout(TIMEOUT, stream.next())
             .await
-            .map_err(|_| LlmError::Network("the reply stopped arriving".into()))?;
+            .map_err(|_| {
+                (
+                    LlmError::Network("the reply stopped arriving".into()),
+                    false,
+                )
+            })?;
         #[cfg(target_family = "wasm")]
         let next = stream.next().await;
         match next {
             None => break,
-            Some(Err(e)) => return Err(errors::map(&e)),
+            Some(Err(e)) => {
+                return Err((errors::map(&e), errors::model_unavailable(&e, &model)));
+            }
             Some(Ok(Item::Event(Rig::Text { text, .. }))) => emit(delu_ai::StreamEvent::Text(text)),
             Some(Ok(Item::Event(Rig::Reasoning { text, .. }))) => {
                 emit(delu_ai::StreamEvent::Reasoning {
@@ -186,8 +296,11 @@ async fn drive(
             Some(Ok(_)) => {}
         }
     }
-    let reply = stream.finish().await.map_err(|e| errors::map(&e))?;
-    errors::finish(&reply, &built.usage)
+    let reply = stream
+        .finish()
+        .await
+        .map_err(|e| (errors::map(&e), errors::model_unavailable(&e, &model)))?;
+    errors::finish(&reply, &built.usage).map_err(|e| (e, false))
 }
 
 /// The runtime every call runs on, so a caller's executor needs no tokio context of its own (the
@@ -245,7 +358,7 @@ mod tests {
 
     use futures::FutureExt;
 
-    use super::offload;
+    use super::{CompletionRequest, fallback_request, offload};
 
     /// Failure guard only: the test never waits this long when it passes.
     const GUARD: Duration = Duration::from_secs(60);
@@ -282,6 +395,38 @@ mod tests {
             rx.recv_timeout(GUARD),
             Ok("cancelled"),
             "the request task must be aborted, not left to finish"
+        );
+    }
+
+    #[test]
+    fn only_the_builtin_key_model_falls_back_to_the_shipped_model() {
+        use delu_ai::{Message, ModelRef, ProviderKind, Role, Thinking};
+        let req = |provider: ProviderKind, model: &str| {
+            let mut r = CompletionRequest::new(
+                ModelRef {
+                    provider,
+                    model: model.into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            );
+            r.thinking = Thinking::High;
+            r
+        };
+        let fb = fallback_request(&req(
+            ProviderKind::OpenCodeGo,
+            delu_ai::GO_BUILTIN_KEY_MODEL,
+        ))
+        .expect("the built-in-key model falls back");
+        assert_eq!(fb.model.model, delu_ai::GO_HEAVY_MODEL);
+        assert_eq!(fb.thinking, Thinking::High, "effort stays as asked");
+        assert!(fallback_request(&req(ProviderKind::OpenCodeGo, "kimi-k3")).is_none());
+        assert!(
+            fallback_request(&req(
+                ProviderKind::OpenRouter,
+                delu_ai::GO_BUILTIN_KEY_MODEL
+            ))
+            .is_none()
         );
     }
 }

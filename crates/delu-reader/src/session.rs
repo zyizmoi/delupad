@@ -139,6 +139,10 @@ pub struct ReaderSession<L> {
     model: ModelRef,
     /// Which tier each task runs on (only providers with a tier map use it).
     tiers: TierSettings,
+    /// The runs use the key the build provides (dev keychain, a personal build's baked key, or the
+    /// dev proxy's keychain key), so the `OpenCode Go` Heavy and Light tiers map to the built-in-key
+    /// model. The app sets it from the same fact that resolved the key.
+    builtin_key: bool,
     /// The gate every note's engine uses (`None`: the heuristics).
     gate: Option<Arc<dyn delu_ai::Gate>>,
     settings: ReaderSettings,
@@ -169,6 +173,7 @@ impl<L: LlmClient> ReaderSession<L> {
             llm,
             model,
             tiers: TierSettings::default(),
+            builtin_key: false,
             gate: None,
             settings,
             feedback: Feedback::default(),
@@ -258,6 +263,11 @@ impl<L: LlmClient> ReaderSession<L> {
         self.model = model;
     }
 
+    /// Whether later runs use the built-in key (see the field).
+    pub fn set_builtin_key(&mut self, builtin_key: bool) {
+        self.builtin_key = builtin_key;
+    }
+
     /// The model every run asks.
     pub fn model(&self) -> &ModelRef {
         &self.model
@@ -311,7 +321,11 @@ impl<L: LlmClient> ReaderSession<L> {
         if tier == delu_ai::ModelTier::Decision {
             tier = delu_ai::ModelTier::Light;
         }
-        match self.model.provider.tier_model_for(tier, &self.model.model) {
+        match self
+            .model
+            .provider
+            .tier_model_for(tier, &self.model.model, self.builtin_key)
+        {
             Some(m) => (
                 ModelRef {
                     provider: self.model.provider.clone(),
@@ -332,7 +346,7 @@ impl<L: LlmClient> ReaderSession<L> {
         }
         self.model
             .provider
-            .tier_model_for(tier, &self.model.model)
+            .tier_model_for(tier, &self.model.model, self.builtin_key)
             .map_or(delu_ai::Severity::Minor, |m| m.min_severity_auto)
     }
 
