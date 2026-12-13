@@ -20,6 +20,7 @@
 )]
 
 pub(crate) mod capability;
+pub(crate) mod gate;
 pub(crate) mod model;
 pub(crate) mod prefs;
 

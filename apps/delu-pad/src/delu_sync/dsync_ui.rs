@@ -261,6 +261,9 @@ impl Workspace {
     /// The library Delu Sync effectively runs for now: on for it, not paused,
     /// and not still undecided at the git-on warning. `None` while off here.
     pub(crate) fn dsync_effective_root(&self) -> Option<PathBuf> {
+        if super::gate::sync_off() {
+            return None;
+        }
         let root = self.sync_library_root()?;
         let p = prefs::get();
         if !enabled_for_root(&p, &root) || p.delu_paused || self.sync.native.delu_stopped {
@@ -392,6 +395,17 @@ impl Workspace {
     // -- the Settings group ---------------------------------------------------
 
     pub(crate) fn dsync_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        if super::gate::sync_off() {
+            return crate::settings::group(
+                "group-delu-sync",
+                Some("Delu Sync"),
+                vec![super::ui::coming_soon_row(
+                    "Delu Sync",
+                    "Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.",
+                )],
+            )
+            .into_any_element();
+        }
         let p = prefs::get();
         let root = self.sync_library_root();
         let on_here = root.as_deref().is_some_and(|r| enabled_for_root(&p, r));
