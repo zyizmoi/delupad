@@ -442,7 +442,7 @@ The first-run pop-up (`getting_started.rs`, spec `docs/spec/specs/getting-starte
 | Screen 3 question | The card opens out of the margin; its dashed underline is drawn along the words. "Fair point" ticks with the pop spring and the card closes as a margin card does. Delu nods | `--dur-medium` draw, `--spring-pop` tick | Gentle: fades, Delu still. Off: at once |
 | Screen 4 appearance | Look, page theme, text size and the fog switch use the app's own moves: the theme blink, the switch pop, the fog crossfade | theme `--dur-medium`, fog `--dur-medium` | Gentle: fog jumps. Off: no veil, no frame |
 | Delu on screen 1 | Delu peeks once, rate-limited as always | `--dur-peek` | Gentle/Off: still |
-| Leave (Not now, Start writing, Esc, Back) | Card and scrim fade; the sheet slides down | `--dur-exit`, `--ease-in` | Off: gone at once |
+| Leave (close, Skip or Start writing on the last screen, Esc, Back) | Card and scrim fade; the sheet slides down | `--dur-exit`, `--ease-in` | Off: gone at once |
 
 Nothing loops and nothing moves at rest: when the last move ends the app requests no frames, and idle after arrival asks for none. Tested at Motion Off (`getting_started_no_frames_at_motion_off` in the render tests).
 

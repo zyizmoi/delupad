@@ -199,17 +199,22 @@ fn flow_makes_no_ai_call(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn skip_and_done_write_seen_from_every_screen(cx: &mut TestAppContext) {
+fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
 
-    // Not now, from screen 1.
+    // Skip, from screen 1: advances one screen, writes nothing yet.
     open_flow(&ws, cx, 0);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
-    assert!(seen(), "Not now writes seen");
-    assert!(cx.debug_bounds("gs-card").is_none(), "the card is gone");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        1,
+        "Skip moves to the next screen"
+    );
+    assert!(!seen(), "Skip before the last screen writes nothing");
+    assert!(cx.debug_bounds("gs-card").is_some(), "the card is still up");
 
     // The close affordance, from screen 2.
     open_flow(&ws, cx, 1);
@@ -243,6 +248,14 @@ fn skip_and_done_write_seen_from_every_screen(cx: &mut TestAppContext) {
     click(cx, "gs-next");
     draw(cx, &ws, (1440., 900.));
     assert!(seen(), "Start writing writes seen");
+    assert!(cx.debug_bounds("gs-card").is_none());
+
+    // Skip on the last screen finishes, like Start writing.
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    assert!(seen(), "Skip on screen 4 writes seen");
     assert!(cx.debug_bounds("gs-card").is_none());
     crate::design::motion::set_test_level(None);
 }
@@ -701,7 +714,7 @@ fn choose_another_place_creates_notes_under_the_parent(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn not_now_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext) {
+fn close_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let parent = std::env::temp_dir().join(format!("delu-gs-parent-skip-{}", std::process::id()));
@@ -715,11 +728,11 @@ fn not_now_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
-    click(cx, "gs-skip");
+    click(cx, "gs-close-x");
     cx.run_until_parked();
     assert!(
         !ws.read_with(cx, |w, _| w.getting_started.open),
-        "Not now ends the flow"
+        "close ends the flow"
     );
     assert!(
         crate::store::Store::is_library(&parent.join("notes")),

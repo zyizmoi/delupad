@@ -334,9 +334,10 @@ impl Workspace {
     }
 
     /// Ends the flow, writing the device's seen flag: the one writer, for every way out —
-    /// Not now, the close affordance, Esc and system Back from any screen, and Start writing
-    /// on screen 4. Already-made appearance picks stay made. On a beta first run the
-    /// notes folder is created first, so closing the flow still leaves a place to write.
+    /// the close affordance, Esc and system Back from any screen, and Skip or Start writing
+    /// on the last screen (Skip elsewhere advances, through `gs_next`). Already-made
+    /// appearance picks stay made. On a beta first run the notes folder is created first,
+    /// so closing the flow still leaves a place to write.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.getting_started.awaiting_create && !self.getting_started.materializing {
             self.gs_materialize(window, cx);
@@ -1102,7 +1103,8 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The footer: progress dots (the active one pops at Playful), Not now, Back, primary.
+    /// The footer: progress dots (the active one pops at Playful), Skip (advances;
+    /// on the last screen it finishes, like the primary), Back, primary.
     fn gs_footer(&self, step: usize, btn_h: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut dots = div().flex().items_center().gap(px(6.)).mr_auto();
         for i in 0..SCREEN_COUNT {
@@ -1135,14 +1137,14 @@ impl Workspace {
         row = row.child(gs_button(
             cx,
             "gs-skip",
-            tr("稍后", "Not now"),
+            tr("跳过", "Skip"),
             1,
             btn_h,
             false,
             false,
             false,
             live,
-            |w, window, cx| w.gs_end(window, cx),
+            |w, window, cx| w.gs_next(window, cx),
         ));
         if step > 0 {
             row = row.child(gs_button(
