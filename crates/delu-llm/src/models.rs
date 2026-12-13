@@ -103,6 +103,8 @@ pub async fn list_models(
         .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
     let ids = if parse_google {
         google_ids(&value)
+    } else if matches!(provider, ProviderKind::OpenCode) {
+        chat_data_ids(&value)
     } else {
         data_ids(&value)
     };
@@ -142,6 +144,10 @@ fn list_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(String,
                 "https://opencode.ai/inference/go/openai/v1",
                 "/models",
             ),
+            false,
+        ),
+        ProviderKind::OpenCode => (
+            join(base, "https://opencode.ai/inference", "/v1/models"),
             false,
         ),
         ProviderKind::VercelAiGateway => (

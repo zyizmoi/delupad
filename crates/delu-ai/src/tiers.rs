@@ -194,6 +194,23 @@ impl ProviderKind {
     /// assert!(ProviderKind::Anthropic.tier_model(ModelTier::Heavy).is_none());
     /// ```
     pub fn tier_model(&self, tier: ModelTier) -> Option<TierModel> {
+        if matches!(self, Self::OpenCode) {
+            // One Console key: decision calls ride Jev; reads default to the free model
+            // this layer names statically. The model the user picked stands in
+            // [`ProviderKind::tier_model_for`] (a picked id is not `&'static`).
+            return Some(match tier {
+                ModelTier::Decision => TierModel {
+                    model: GO_DECISION_MODEL,
+                    thinking: Thinking::Off,
+                    min_severity_auto: Severity::Minor,
+                },
+                ModelTier::Heavy | ModelTier::Light => TierModel {
+                    model: crate::OPENCODE_DEFAULT_MODEL,
+                    thinking: Thinking::High,
+                    min_severity_auto: Severity::Minor,
+                },
+            });
+        }
         if !matches!(self, Self::OpenCodeGo) {
             return None;
         }
@@ -244,6 +261,27 @@ impl ProviderKind {
         chosen: &str,
         builtin_key: bool,
     ) -> Option<TierModel> {
+        // OpenCode (one Console key): a picked read model stands as picked (`None` keeps
+        // the caller's model), except the built-in alpha key, which always runs the free
+        // Ember model at high, and a Go-plan-only pick, which may never read notes under
+        // a user's own key and falls back to the paid default. Decision calls ride Jev.
+        if matches!(self, Self::OpenCode) {
+            if tier == ModelTier::Decision || builtin_key || chosen.is_empty() {
+                return self.tier_model(tier);
+            }
+            if crate::opencode_go_only(chosen) {
+                return Some(TierModel {
+                    model: crate::OPENCODE_PAID_FALLBACK_MODEL,
+                    thinking: if tier == ModelTier::Heavy {
+                        Thinking::High
+                    } else {
+                        Thinking::Low
+                    },
+                    min_severity_auto: Severity::Minor,
+                });
+            }
+            return None;
+        }
         let mut m = self.tier_model(tier)?;
         if builtin_key && tier != ModelTier::Decision {
             m.model = GO_BUILTIN_KEY_MODEL;

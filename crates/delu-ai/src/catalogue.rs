@@ -65,7 +65,7 @@ impl ProviderKind {
             Self::OpenAi | Self::OpenAiChatGpt => "openai",
             Self::Google => "google",
             Self::OpenRouter => "openrouter",
-            Self::OpenCodeGo => "opencode-go",
+            Self::OpenCodeGo | Self::OpenCode => "opencode-go",
             Self::VercelAiGateway => "vercel-ai-gateway",
             Self::Ollama => "ollama",
             Self::LmStudio => "lmstudio",
