@@ -14,7 +14,7 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 | Top bar | `shell.topbar` | Back/forward, path, reader status, Check me |
 | Status bar | `shell.statusbar` | Path, saved state, word count, format |
 | Focus mode | `shell.focus` | Hides chrome so only writing (and pinned notes) show |
-| Getting started | `shell.getting-started` | The first-run pop-up flow: four screens, appearance picks, folder step |
+| Getting started | `shell.getting-started` | The first-run pop-up flow: five screens, appearance picks, folder step |
 | Back and forward | `nav.history` | Move between places visited; on phone, system Back |
 | Library | `library.root` | The folder of notes the app has open |
 | Folders | `library.folders` | Notes grouped in folders, collapsible |
@@ -58,6 +58,7 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 | Settings | `settings.open` | Every preference page (see Settings below) |
 | Vault and files | `sync.vault` | Where notes live; the app watches for outside edits |
 | Built-in git sync | `sync.git` | Optional commit/push to your git remote (native only) |
+| Delu Sync | `sync.cloud` | Encrypted sync to a server you pick, or Delupad's hosted server (native builds, not the beta or web) |
 | Trash | `lists.trash` | Deleted notes, kept for a while, then gone |
 | Pinned | `lists.pinned` | Notes you pinned to the top of the sidebar |
 | Today | `lists.today` | Notes edited today |
@@ -78,7 +79,7 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 - **Top bar** (`shell.topbar`) — Back and forward arrows, folder › note path, reader status ("Delu · read to ¶10"), a **Links** button (graph glyph and the word "Links", no counts), Speak, and the pear **Check me** button. The read schedule is not here: Settings › Delu AI is its one home, and the palette commands ("Read after each paragraph", "Read every 5 minutes", "Read only when I ask") set it from ⌘K; a non-default choice rides the reader status. Where: all. Status: shipped. Media: [features/shell-topbar.webp](features/shell-topbar.webp). Code: `shell/top_bar.rs`, `delu_shell.rs`.
 - **Status bar** (`shell.statusbar`) — Bottom strip in mono: file path, "saved", word count, format. Where: desktop, tablet. Status: shipped. Media: [features/shell-statusbar.webp](features/shell-statusbar.webp). Code: `shell/status_bar.rs`.
 - **Focus mode** (`shell.focus`; also called: writing mode) — The Focus preset in the ⋯ menu's View ▸ submenu (beside Write and Read, derived from the note's reading flag and focus mode, never stored): ⌘. hides the sidebar, bars and underlines; only your writing and pinned notes stay. Press ⌘. again, or pick Write, to leave. Where: all. Status: shipped. Media: [features/shell-focus.webp](features/shell-focus.webp), [features/clip-focus.webm](features/clip-focus.webm). Code: `focus.rs`, `docmenu.rs` (`view_preset`, `set_view_preset`).
-- **Getting started** (`shell.getting-started`) — The first-run pop-up over the open note: what Delupad does, how typing works (`#` and `/`), how its questions work, and how it looks (Look, four page themes, Text size, Dim other paragraphs — each written through Settings at once). Screen 1 also shows where notes live and offers "Use a folder I already have", opening a picked Markdown folder in place. Skip moves forward any time (and finishes on the last screen); the close button or Esc leaves any time. Reopen from the palette's "Getting started" or Settings › General. The seen flag is per device in preferences. Where: all. Status: shipped. Media: pending QA shots. Code: `getting_started.rs`, spec [docs/spec/specs/getting-started.md](../spec/specs/getting-started.md).
+- **Getting started** (`shell.getting-started`) — The first-run pop-up over the open note: what Delupad does, how typing works (`#` and `/`), how its questions work, how notes and ideas draw as a Graph, and how it looks (Look, four page themes, Text size, Dim other paragraphs, each written through Settings at once). Screen 1 also shows where notes live and offers "Use a folder I already have", opening a picked Markdown folder in place, and a new desktop install defaults to `Documents/Delupad/notes`. Skip moves forward any time (and finishes on the last screen); the close button or Esc leaves any time. Reopen from the palette's "Getting started" or Settings › General. The seen flag is per device in preferences. Where: all. Status: shipped. Media: pending QA shots. Code: `getting_started.rs`, spec [docs/spec/specs/getting-started.md](../spec/specs/getting-started.md).
 - **Back and forward** (`nav.history`) — ⌘[ and ⌘] move through places you visited; the palette names the place each goes to. On a phone, system Back does the same. Where: all. Status: shipped. Media: [features/nav-history.webp](features/nav-history.webp), [features/clip-nav.webm](features/clip-nav.webm). Code: `nav_history.rs`, `nav_ui.rs`.
 - **Text size** (`shell.zoom`; also called: zoom) — ⌘+ / ⌘− change text size a step; ⌘0 resets. The palette has Zoom in/out/Actual size. Where: all. Status: shipped. Media: [features/shell-zoom.webp](features/shell-zoom.webp). Code: `zoom.rs`.
 - **New note** (`shell.new-note`) — ⌘N or the New note button creates a note and opens it. Where: all. Status: shipped. Media: [features/clip-newnote.webm](features/clip-newnote.webm). Code: `app.rs`, palette command `NewNote`.
@@ -200,6 +201,7 @@ Open with ⌘, or the palette. On a phone it is a list first, then one page at a
 - **Plain Markdown files** (`sync.files`) — Notes are `.md` files in your folder; quit the app and nothing is lost. Any sync tool (Syncthing, iCloud, Dropbox, your own git) just works. Where: all. Status: shipped. Code: `crates/delu-core`, BRIEF §4.
 - **Outside edits** (`sync.external`) — The app watches the folder and picks up edits made in other apps; conflicts keep both copies with a banner. Where: desktop (web polls/imports). Status: shipped. Code: `fs_watch.rs`, `delu_sync/watch.rs`.
 - **Built-in git sync** (`sync.git`) — Optional switch (native only): commit and push/pull to any git remote, with no git words shown to people. Where: desktop/Android. Status: partial (off on web — browsers cannot use git endpoints) Media: none — native only; off on web. Code: `crates/delu-git`, `delu_sync/native.rs`.
+- **Delu Sync** (`sync.cloud`) — Optional encrypted sync to Delupad's hosted server or a server you type in yourself, with device pairing by a code and a recovery key. Notes are encrypted on this device first. Where: desktop/Android native builds. Status: partial (off in the web build and greyed out with a Coming soon tag in the closed beta). Code: `crates/delu-sync`, `crates/delu-crypt`, `crates/delu-sync-server`, `apps/delu-pad/src/delu_sync/dsync.rs`.
 - **Merge view** (`sync.merge`) — When two copies disagree, side-by-side blocks with Keep left/right; annotation files merge by union. Where: desktop. Status: partial. Media: none — needs a real conflict on desktop. Code: `delu_sync/model.rs`, `engine.rs`.
 - **Import/export zip** (`sync.zip`) — On web (and anywhere): pack the library into a zip and back out again. Where: all. Status: shipped. Media: [features/settings-library.webp](features/settings-library.webp). Code: `transfer.rs`, `web/storage.rs`.
 - **Web storage** (`sync.web-storage`) — In a browser, notes are kept in the browser's private storage (OPFS) per site; "Open folder" edits a real folder on Chromium. Where: web. Status: shipped. Media: [features/sync-web-storage.webp](features/sync-web-storage.webp). Code: `web/storage.rs`.
@@ -256,7 +258,6 @@ Phones and tablets get the whole app; only the layout moves.
 
 Short list from [BRIEF](../spec/BRIEF.md), [DESIGN](../../DESIGN.md) and [design-notes](../../design/design-notes.md) with no code path yet:
 
-- **Delu Sync** — optional encrypted cloud sync with QR pairing (`sync.cloud`). Specced in BRIEF §4.4; no server or client code.
 - **relate graph adapter** — optional Cypher graph engine behind the same trait. No crate in the workspace.
 - **AI wording suggestions** — deliberately never in v1; the format reserves a disabled kind.
 - **Real-time collaboration, CRDT merge, plugins, chat panel, whiteboards, databases** — out of v1 by decision (BRIEF §1).
