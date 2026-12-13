@@ -129,6 +129,14 @@ keys *args:
 version *args:
     scripts/version.sh "$@"
 
+# Cut the next numbered owner release on a channel: alpha by default (the owner's own devices,
+# embedded key, local only; 0.2.0-alpha.1, .2, ...) or --beta (closed-beta testers, no key):
+# changelog section, version bump, release commit and annotated local tag. Refuses a non-main
+# or dirty checkout; never pushes or publishes. '--dry-run' only prints the plan
+# (scripts/release-internal.sh; docs/development/versioning.md).
+owner-release *args:
+    scripts/release-internal.sh "$@"
+
 # The CI: cicd/ci.yaml on Dagu (scripts/ci-local.sh).
 ci:
     scripts/ci-local.sh

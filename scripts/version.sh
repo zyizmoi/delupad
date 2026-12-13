@@ -20,7 +20,12 @@
 #                                       macos --arch arm64|x86_64 --format zip|dmg|dsym [--unsigned]
 #                                       alias --format apk|aab --variant debug|release [--personal] [--unsigned]
 #   scripts/version.sh validate V       refuse a version a release cannot take
-#   scripts/version.sh set X.Y.Z[-beta.N]   rewrite every copy of the version, then run check
+#   scripts/version.sh set X.Y.Z[-alpha.N|-beta.N]   rewrite every copy of the version, then run check
+#   scripts/version.sh owner-next [--alpha|--beta]
+#                                       the next owner-release version on a channel (alpha by
+#                                       default): the next minor's next numbered pre-release,
+#                                       computed from the v* tags (0.2.0-alpha.1)
+#                                       (scripts/release-internal.sh, docs/development/versioning.md)
 #   scripts/version.sh check            fail if any copy differs from the source (cargo xtask guard version, the CI drift check)
 #   scripts/version.sh nightly [--date YYYYMMDD] [--sha SHA] [--run N]
 #                                       print the nightly version, e.g. 0.1.0-nightly.20261204+20261207T0412Z.3f2a1bc
@@ -68,7 +73,7 @@ ISS=platforms/windows/delu-pad.iss
 
 die() { echo "version.sh: $*" >&2; exit 1; }
 
-SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta)\.([1-9][0-9]*))?$'
+SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta)\.([1-9][0-9]*))?$'
 
 # The source of truth: [workspace.package] version in the root Cargo.toml.
 source_version() {
@@ -77,9 +82,9 @@ source_version() {
 
 core_of() { echo "${1%%-*}"; }
 
-# Checks that $1 is a version a release can take (X.Y.Z or X.Y.Z-beta.N).
+# Checks that $1 is a version a release can take (X.Y.Z, X.Y.Z-alpha.N or X.Y.Z-beta.N).
 validate() {
-  [[ $1 =~ $SEMVER_RE ]] || die "'$1' is not X.Y.Z or X.Y.Z-beta.N (the forms a release can take)"
+  [[ $1 =~ $SEMVER_RE ]] || die "'$1' is not X.Y.Z, X.Y.Z-alpha.N or X.Y.Z-beta.N (the forms a release can take)"
   return 0
 }
 
@@ -311,7 +316,7 @@ nightly_args() {
 }
 
 # The version a nightly leads up to: the source version while it is unreleased, else the next patch.
-# (A nightly must sort above the last stable and below the coming release.) A beta source is used as it is.
+# (A nightly must sort above the last stable and below the coming release.) A pre-release source is used as it is.
 nightly_base() {
   local v core a b c
   v=$(source_version); core=$(core_of "$v")
@@ -324,6 +329,85 @@ nightly_base() {
 }
 
 nightly_code() { echo $(( (NIGHTLY_DATE - 20000000) * 100 + NIGHTLY_RUN )); }
+
+# --- the next owner release ------------------------------------------------------------------------
+
+# Whether core $1 sorts above core $2 (numeric X.Y.Z comparison; equal or lower returns 1).
+core_gt() {
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<<"$1"
+  IFS=. read -r b1 b2 b3 <<<"$2"
+  if (( a1 > b1 )); then return 0; fi
+  if (( a1 < b1 )); then return 1; fi
+  if (( a2 > b2 )); then return 0; fi
+  if (( a2 < b2 )); then return 1; fi
+  if (( a3 > b3 )); then return 0; fi
+  return 1
+}
+
+# The next owner-release version on a channel (docs/development/versioning.md, "Owner releases"):
+# every build delivered for the owner or to closed-beta testers is a numbered pre-release of the
+# next minor, so the tags alone decide it. Two channels share the minor line with separate
+# counters: alpha (the owner's own devices, embedded key; the default) and beta (closed-beta
+# testers, no key). SemVer orders them alpha.N < beta.N < the stable core. A pre-release line
+# whose core already has a stable tag is finished and never reused; within a live line the
+# existing tags win over the source version, except a hand-set source version of the requested
+# channel ahead of every tag, which is used as it is. With no live line the base is the higher of
+# the latest stable tag and a hand-set untagged stable source, and its minor grows.
+owner_next() {
+  local channel=alpha src src_core stable='' live_core='' chan_core='' chan_n=0
+  local tag ver tcore suffix chan bn n=0 target='' base major minor _
+  if (( $# > 1 )); then die "usage: version.sh owner-next [--alpha|--beta]"; fi
+  case ${1:-} in
+    '' | --alpha) channel=alpha ;;
+    --beta) channel=beta ;;
+    *) die "owner-next: unknown channel '${1:-}' (want --alpha or --beta)" ;;
+  esac
+  src=$(source_version)
+  validate "$src"
+  src_core=$(core_of "$src")
+  while IFS= read -r tag; do
+    [ -n "$tag" ] || continue
+    ver=${tag#v}
+    [[ $ver =~ $SEMVER_RE ]] || continue
+    tcore=$(core_of "$ver")
+    if [ "$ver" = "$tcore" ]; then
+      if [ -z "$stable" ] || core_gt "$tcore" "$stable"; then stable=$tcore; fi
+    else
+      suffix=${ver#"$tcore"-}
+      chan=${suffix%%.*}
+      bn=${suffix##*.}
+      if [ -z "$live_core" ] || core_gt "$tcore" "$live_core"; then live_core=$tcore; fi
+      if [ "$chan" = "$channel" ]; then
+        if [ -z "$chan_core" ] || core_gt "$tcore" "$chan_core"; then
+          chan_core=$tcore; chan_n=$bn
+        elif [ "$tcore" = "$chan_core" ] && (( bn > chan_n )); then
+          chan_n=$bn
+        fi
+      fi
+    fi
+  done <<<"$(git tag -l 'v[0-9]*' 2>/dev/null || true)"
+  [ -n "$stable" ] || stable=0.0.0
+  if [ -n "$live_core" ] && core_gt "$live_core" "$stable"; then target=$live_core; fi
+  if [ "$src" != "$src_core" ] && core_gt "$src_core" "$stable"; then
+    if [ -z "$target" ] || core_gt "$src_core" "$target"; then target=$src_core; fi
+  fi
+  if [ -z "$target" ]; then
+    base=$stable
+    if [ "$src" = "$src_core" ] && core_gt "$src_core" "$base"; then base=$src_core; fi
+    IFS=. read -r major minor _ <<<"$base"
+    printf '%s.%s.0-%s.1\n' "$major" "$((minor + 1))" "$channel"
+    return 0
+  fi
+  if [ "$chan_core" = "$target" ]; then n=$chan_n; fi
+  if [ "$src_core" = "$target" ] && [[ $src == *-"$channel".* ]]; then
+    bn=${src##*.}
+    if (( bn > n )); then n=$bn; else n=$((n + 1)); fi
+  else
+    n=$((n + 1))
+  fi
+  printf '%s-%s.%s\n' "$target" "$channel" "$n"
+}
 
 # --- set and check -------------------------------------------------------------------------------
 
@@ -432,7 +516,8 @@ case $cmd in
   artifact) artifact "$@" ;;
   validate) [[ $# -eq 1 ]] || die "usage: version.sh validate V"; validate "$1" && echo "$1" ;;
   gradle-args) echo "-PdeluVersionName=$(build_stamp) -PdeluVersionCode=$(build_number)" ;;
-  set) [[ $# -eq 1 ]] || die "usage: version.sh set X.Y.Z[-beta.N]"; do_set "$1" ;;
+  set) [[ $# -eq 1 ]] || die "usage: version.sh set X.Y.Z[-alpha.N|-beta.N]"; do_set "$1" ;;
+  owner-next) owner_next "$@" ;;
   check) do_check ;;
   nightly) nightly_args "$@"; echo "$(nightly_base)-nightly.$NIGHTLY_DATE+$(build_time).$NIGHTLY_SHA" ;;
   nightly-env)

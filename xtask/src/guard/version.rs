@@ -24,10 +24,11 @@ pub fn run() -> Result<()> {
         .as_str()
         .context("Cargo.toml: no [workspace.package] version")?
         .to_string();
-    let semver =
-        Regex::new(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$")?;
+    let semver = Regex::new(
+        r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta)\.[1-9][0-9]*)?$",
+    )?;
     if !semver.is_match(&v) {
-        bail!("'{v}' is not X.Y.Z or X.Y.Z-beta.N (the forms a release can take)");
+        bail!("'{v}' is not X.Y.Z, X.Y.Z-alpha.N or X.Y.Z-beta.N (the forms a release can take)");
     }
     let mut report = Report::new("guard version");
     let mut ours: BTreeSet<String> = BTreeSet::new();
