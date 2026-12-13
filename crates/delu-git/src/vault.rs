@@ -471,7 +471,10 @@ impl GitVault {
                 Some(b) => b,
                 None => self.repo.find_blob(*oid)?.content().to_vec(),
             };
-            hook(path, &bytes).map_err(|_| Error::History(path.clone()))?;
+            hook(path, &bytes).map_err(|detail| Error::History {
+                path: path.clone(),
+                detail,
+            })?;
         }
         for (path, oid) in &theirs {
             if ours.contains_key(path) {
@@ -480,7 +483,10 @@ impl GitVault {
             if let Some(bytes) = working(path)
                 && bytes != self.repo.find_blob(*oid)?.content()
             {
-                hook(path, &bytes).map_err(|_| Error::History(path.clone()))?;
+                hook(path, &bytes).map_err(|detail| Error::History {
+                    path: path.clone(),
+                    detail,
+                })?;
             }
         }
         Ok(())
@@ -708,10 +714,83 @@ mod tests {
             .checkout_and_move(&tree, theirs, "fast-forward", Some(&hook))
             .unwrap_err();
         assert!(
-            matches!(&err, Error::History(p) if p == "Plan.md"),
-            "{err:?}"
+            matches!(&err, Error::History { path, detail } if path == "Plan.md" && detail == "no room"),
+            "{err:?} (the hook's cause is kept, L2)"
+        );
+        assert!(
+            err.to_string().contains("no room"),
+            "the cause reaches the log through Display: {err}"
         );
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), "ours\n");
         assert_eq!(head_commit(&v.repo).unwrap().unwrap().id(), head.id());
+    }
+
+    #[test]
+    fn presync_snapshots_an_untracked_file_the_target_would_replace() {
+        // N2: the untracked branch of `presync_affected` — the target
+        // adds a path where an untracked working file with different
+        // bytes already sits; identical bytes need no snapshot.
+        for (working, expect_hook) in [
+            (b"mine\n".as_slice(), true),
+            (b"theirs\n".as_slice(), false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("Plan.md"), "ours\n").unwrap();
+            let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+            v.commit_pending(1_796_000_000).unwrap();
+            let head = head_commit(&v.repo).unwrap().unwrap();
+            std::fs::write(dir.path().join("New.md"), working).unwrap();
+            let blob = v.repo.blob(b"theirs\n").unwrap();
+            let mut tb = v.repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+            tb.insert("New.md", blob, 0o100_644).unwrap();
+            let tree = v.repo.find_tree(tb.write().unwrap()).unwrap();
+            let sig = v.signature(1_796_000_010).unwrap();
+            let theirs = v
+                .repo
+                .commit(None, &sig, &sig, "theirs", &tree, &[&head])
+                .unwrap();
+            let seen = std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new());
+            let hook = |path: &str, bytes: &[u8]| -> Result<(), String> {
+                seen.lock().unwrap().push((path.to_owned(), bytes.to_vec()));
+                Ok(())
+            };
+            let moved = v.checkout_and_move(&tree, theirs, "fast-forward", Some(&hook));
+            let seen = seen.lock().unwrap();
+            if expect_hook {
+                // The safe checkout refuses to overwrite the untracked
+                // file (Busy, branch unmoved) — but only after the
+                // pre-sync hook was offered its bytes.
+                assert!(
+                    matches!(moved, Err(Error::Busy)),
+                    "safe checkout refuses the untracked overwrite: {moved:?}"
+                );
+                assert_eq!(
+                    *seen,
+                    vec![("New.md".to_owned(), b"mine\n".to_vec())],
+                    "the untracked bytes are snapshotted first"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(dir.path().join("New.md")).unwrap(),
+                    "mine\n",
+                    "the untracked file is untouched"
+                );
+            } else {
+                // Even identical bytes: the safe checkout will not
+                // touch an untracked path (Busy) — but no snapshot was
+                // needed, so the hook stayed silent.
+                assert!(
+                    matches!(moved, Err(Error::Busy)),
+                    "safe checkout refuses the untracked path: {moved:?}"
+                );
+                assert!(
+                    seen.is_empty(),
+                    "identical bytes need no snapshot: {seen:?}"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(dir.path().join("New.md")).unwrap(),
+                    "theirs\n"
+                );
+            }
+        }
     }
 }

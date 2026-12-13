@@ -361,9 +361,14 @@ fn record_spans(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SkipReason {
-    /// The file changed during the round (hash guard or history-hook
-    /// refusal): left dirty, retried next round.
+    /// The file changed during the round (hash guard): left dirty,
+    /// retried next round.
     ChangedDuringRound,
+    /// The history hook refused (its pre-sync snapshot could not be
+    /// taken — full disk, broken History folder): left dirty and
+    /// retried next round, but named honestly so a full disk does not
+    /// read as endless "changed during round" (L2).
+    HistoryRefused,
     /// Entry bytes failed size, chunk-count, or hash checks: this
     /// entry never syncs as-is.
     BadEntry,
@@ -1742,7 +1747,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
             };
             if self.history.before_overwrite(path, &old_bytes).is_err() {
-                return Ok(Err(SkipReason::ChangedDuringRound));
+                return Ok(Err(SkipReason::HistoryRefused));
             }
         }
         match self
@@ -1775,7 +1780,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
         };
         if self.history.before_remove(path, &old_bytes).is_err() {
-            return Ok(Err(SkipReason::ChangedDuringRound));
+            return Ok(Err(SkipReason::HistoryRefused));
         }
         match self
             .vault

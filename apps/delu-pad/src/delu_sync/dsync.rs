@@ -770,6 +770,31 @@ impl AppHistory {
         }
     }
 
+    /// Snapshot both sides of one git clash through this same store
+    /// (L1: one `Store` per sync round, shared with the pre-sync hook,
+    /// instead of opening the library twice). Best-effort: failures
+    /// are logged and never fail the sync — the clash pair itself is
+    /// already in the note. No library (or a store that would not
+    /// open) means no clash snapshots, as before.
+    #[allow(clippy::print_stderr)]
+    pub(crate) fn snapshot_clash_pair(
+        &self,
+        path: &str,
+        our: &str,
+        local: &[u8],
+        their: &str,
+        remote: &[u8],
+    ) {
+        let HistoryStore::Ready(store) = &self.store else {
+            return;
+        };
+        let Ok(store) = store.lock() else {
+            eprintln!("[delu-sync] clash snapshot skipped (store locked): {path}");
+            return;
+        };
+        snapshot_clash_pair_locked(&store, &self.internal, path, our, local, their, remote);
+    }
+
     /// Bring the library's History back under its budget (and the
     /// pinned sub-cap) once, after a round took pre-sync snapshots.
     pub(crate) fn fit_budget(&self) {
@@ -981,21 +1006,91 @@ fn derived_id(path: &str) -> String {
 }
 
 /// The snapshot extension for `path`: its own extension when it is a
-/// short lowercase one History accepts, else `dat`.
+/// short lowercase one History accepts, else `dat`. The rule itself
+/// is `versions::valid_ext`'s (N1: one definition, two crates).
 fn ext_of(path: &str) -> String {
-    let valid = |ext: &str| {
-        !ext.is_empty()
-            && ext.len() <= 8
-            && ext != "name"
-            && ext != "pin"
-            && ext
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    };
     path.rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
-        .filter(|ext| valid(ext))
+        .filter(|ext| delu_doc::versions::valid_ext(ext))
         .unwrap_or_else(|| "dat".to_owned())
+}
+
+/// Snapshots both sides of one clash into the note's version history
+/// before the write, at the library's own history limit, and records
+/// the pair in a sidecar (`clash-pairs.jsonl` beside the snapshots) so
+/// History can offer exactly this pair later. Clash snapshots are
+/// plain versions: no named-version labels, so they neither trim the
+/// user's named versions nor enjoy the named-version budget exemption
+/// (review M1/M5). Called by [`AppHistory::snapshot_clash_pair`].
+#[allow(clippy::print_stderr)]
+fn snapshot_clash_pair_locked(
+    store: &delu_doc::store::Store,
+    internal: &Path,
+    path: &str,
+    our: &str,
+    local: &[u8],
+    their: &str,
+    remote: &[u8],
+) {
+    let Some(id) = store.ids_at(path).into_iter().next() else {
+        eprintln!("[delu-sync] clash snapshot skipped (no note id yet): {path}");
+        return;
+    };
+    let limit = store.settings().history_limit();
+    let now = delu_doc::time::now_ms();
+    let mut written: Vec<(String, String)> = Vec::new();
+    for (bytes, device) in [(local, our), (remote, their)] {
+        let before: std::collections::HashSet<String> =
+            delu_doc::versions::list(internal, &id, false)
+                .iter()
+                .map(|v| v.name.clone())
+                .collect();
+        match delu_doc::versions::snapshot_bytes(internal, &id, "md", bytes, now, limit, true) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("[delu-sync] clash snapshot failed for {path}: {e}");
+                continue;
+            }
+        }
+        let after = delu_doc::versions::list(internal, &id, false);
+        let name = after
+            .iter()
+            .find(|v| !before.contains(&v.name))
+            .or_else(|| after.first())
+            .map(|v| v.name.clone());
+        if let Some(name) = name {
+            written.push((device.to_string(), name));
+        }
+    }
+    if written.len() == 2 {
+        let line = serde_json::json!({
+            "ts": now,
+            "local_device": written[0].0,
+            "local": written[0].1,
+            "other_device": written[1].0,
+            "other": written[1].1,
+        })
+        .to_string();
+        let sidecar = internal.join("history").join(&id).join("clash-pairs.jsonl");
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&sidecar)
+        {
+            Ok(mut f) => {
+                use std::io::Write as _;
+                if let Err(e) = writeln!(f, "{line}") {
+                    eprintln!("[delu-sync] clash pair record failed for {path}: {e}");
+                }
+            }
+            Err(e) => eprintln!("[delu-sync] clash pair record failed for {path}: {e}"),
+        }
+    } else {
+        eprintln!(
+            "[delu-sync] clash snapshot incomplete for {path}: {} of 2 sides written",
+            written.len()
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1627,7 +1722,7 @@ mod tests {
             std::env::temp_dir().join(format!("delu-sidecar-broken-{}", uuid::Uuid::new_v4()));
         let hist_dir = broken.join(delu_doc::store::INTERNAL).join("history");
         std::fs::create_dir_all(&hist_dir).expect("history dir");
-        std::fs::write(hist_dir.join(&derived_id(sidecar)), b"not a dir").expect("sabotage");
+        std::fs::write(hist_dir.join(derived_id(sidecar)), b"not a dir").expect("sabotage");
         let refusal = AppHistory::open(&broken).snapshot_presync_path(sidecar, bytes);
         let refusal = refusal.expect_err("broken History folder refuses the sync write");
         assert!(refusal.contains(sidecar), "{refusal}");
