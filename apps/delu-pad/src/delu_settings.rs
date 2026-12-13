@@ -2134,7 +2134,6 @@ impl Workspace {
         let current = self.settings_page;
         let t = td();
         let top = delu_mobile::env(cx).safe.top;
-        let exit = Some(self.settings_exit_row(cx));
         // the header owns the toggle while the column is open; built before the rows so the
         // listeners' borrow of `cx` does not overlap
         let head = div()
@@ -2199,7 +2198,6 @@ impl Workspace {
             .px(px(8.))
             .font_family(theme::UI_FONT)
             .child(head)
-            .children(exit)
             .child(
                 div()
                     .pt(px(14.))
@@ -2252,48 +2250,38 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The way out of Settings: the first row of the column that replaced the library, named
-    /// after the place Back goes to ("‹ Parking reform", "‹ Notes"), with an esc key cap. Long
-    /// names are cut; the tooltip carries all of it (DESIGN.md 10b).
-    pub(crate) fn settings_exit_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The one way out of Settings (owner, 14 Dec 2026): a labelled
+    /// "Back to note" at the top left of the page bar. No Done button, no
+    /// title-bar ✕ (that reads as closing the window); Esc does the same.
+    /// Keeps the `settings-close` debug id the render tests drive.
+    pub(crate) fn settings_back_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = td();
-        // while the page fades out, the row keeps the name it had when Settings opened: the step
-        // back has already moved the history, and a label is never re-read mid-fade
-        let name = if self.view != crate::app::View::Settings && self.settings_fade.moving() {
-            self.settings_exit_to
-                .clone()
-                .unwrap_or_else(|| self.back_name())
-        } else {
-            self.back_name()
-        };
+        let name = self.back_name();
         div()
-            .id("settings-exit")
-            .h(px(if t { 44. } else { 28. }))
+            .id("settings-close")
+            .debug_selector(|| "settings-close".to_string())
+            .no_drag()
+            .h(px(crate::shell::chrome::target()))
             .flex_none()
-            .px(px(if t { 12. } else { 8. }))
+            .px(px(12.))
             .flex()
             .items_center()
             .gap(px(6.))
-            .rounded(px(if t { 10. } else { 6. }))
+            .rounded(px(10.))
             .cursor_pointer()
-            .text_color(ink(Token::Ink))
-            .hover(|s| s.bg(ink(Token::Paper3).opacity(0.6)))
-            .active(|s| s.bg(ink(Token::Paper3)).top(px(1.)))
+            .hover(|s| s.bg(ink(Token::Paper3)))
+            .active(|s| s.top(px(1.)))
             .child(glyph("chevron-left", 16., ink(Token::Ink3)))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_ellipsis()
                     .text_size(px(if t { 15. } else { 13. }))
                     .font_weight(FontWeight(600.))
-                    .child(name.clone()),
+                    .child("Back to note"),
             )
-            .when(!t, |d| d.child(kbd("esc")))
             .tip(&format!("Back to {name}"), Some("Esc"))
             .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
+            .into_any_element()
     }
 
     /// The bar over a Settings page: the shared leading cluster, the crumb and the close, on
@@ -2306,7 +2294,6 @@ impl Workspace {
         let list = phone && phone_list_open(cx);
         // the tablet portrait's section list is a popup under the bar; the phone's is its own screen
         let popup_open = !phone && layout == Layout::Overlay && pages_popup_open(cx);
-        let exit = (!phone && popup_open).then(|| self.settings_exit_row(cx));
         let pages = popup_open.then(|| {
             let row_h = if delu_mobile::touch_targets() {
                 44.
@@ -2356,7 +2343,6 @@ impl Workspace {
                     .rounded(px(12.))
                     .shadow(crate::delu_palette::pop_shadow())
                     .occlude()
-                    .children(exit)
                     .children(rows),
             )
             .with_priority(2)
@@ -2377,6 +2363,7 @@ impl Workspace {
                 .child(
                     div()
                         .id("settings-back")
+                        .debug_selector(|| "settings-back".to_string())
                         .no_drag()
                         .h(px(chrome::target()))
                         .min_w_0()
@@ -2427,6 +2414,18 @@ impl Workspace {
                 )
                 .child(div().flex_none().w(px(chrome::TITLE_GAP)))
                 .into_any_element()
+        } else if phone {
+            // The phone list keeps the sidebar toggle in its one place
+            // (DESIGN.md: the toggle never moves between screens); the
+            // one exit, Back to note, sits beside it. A page's leading
+            // control above goes back to this list.
+            div()
+                .flex()
+                .items_center()
+                .gap(chrome::gap())
+                .child(chrome::leading(self, toggle, false, false, group_dx, cx))
+                .child(self.settings_back_button(cx))
+                .into_any_element()
         } else {
             chrome::leading(self, toggle, !phone, true, group_dx, cx).into_any_element()
         };
@@ -2457,9 +2456,11 @@ impl Workspace {
                     .gap(chrome::gap())
                     .title_bar()
                     .child(chrome::by(group_dx, leading))
+                    .when(!phone, |d| {
+                        d.child(chrome::by(group_dx, self.settings_back_button(cx)))
+                    })
                     .child(chrome::by(group_dx, title))
-                    .child(div().flex_1())
-                    .child(chrome::close(self, "settings-close", cx)),
+                    .child(div().flex_1()),
             )
             .into_any_element()
     }

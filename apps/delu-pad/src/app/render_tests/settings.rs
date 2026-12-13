@@ -185,7 +185,17 @@ fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
         let at = format!("{w} wide, sidebar {sidebar}");
         let b = cx
             .debug_bounds("settings-close")
-            .unwrap_or_else(|| panic!("the close at {at}"));
+            .or_else(|| {
+                // Phone: the page's leading control goes to the list first; the
+                // one exit (Back to note) lives on the list's bar.
+                let back = cx
+                    .debug_bounds("settings-back")
+                    .unwrap_or_else(|| panic!("phone page back at {at}"));
+                cx.simulate_click(back.center(), gpui::Modifiers::none());
+                draw(cx, &ws, (w, h));
+                cx.debug_bounds("settings-close")
+            })
+            .unwrap_or_else(|| panic!("the exit at {at}"));
         assert!(f32::from(b.size.width) >= 28., "a button at {at}");
         assert!(
             b.origin.x >= px(0.) && b.right() <= px(w),
@@ -709,11 +719,6 @@ fn settings_close_fades_out_from_where_it_was(cx: &mut TestAppContext) {
         if w >= 1000. {
             assert!(open_nav.is_some(), "{at}: the section column is drawn");
         }
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
-            Some("Parking".to_owned()),
-            "{at}: the exit row names the note"
-        );
         // close, held on the first frame of the exit: the whole surface is still there, at its place
         crate::design::motion::freeze(Some(Duration::ZERO));
         ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
@@ -726,11 +731,6 @@ fn settings_close_fades_out_from_where_it_was(cx: &mut TestAppContext) {
         assert!(
             cx.debug_bounds("page-text").is_some(),
             "{at}: the note is drawn underneath"
-        );
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
-            Some("Parking".to_owned()),
-            "{at}: the exit row keeps the note's name while the page fades"
         );
         assert_eq!(
             ws.read_with(cx, |v, _| v.settings_fade.p()),

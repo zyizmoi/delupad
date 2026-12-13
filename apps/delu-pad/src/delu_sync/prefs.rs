@@ -20,8 +20,11 @@ thread_local! {
 pub(crate) fn set_meaning_for_test(value: Option<bool>) {
     TEST_MEANING.with(|c| c.set(value));
 }
-/// The sync and earlier-note-search settings. Both are off until the person turns them on.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// The sync and earlier-note-search settings. Git sync is off until turned
+/// on; earlier-note search defaults on for new saves (Option A: the wish
+/// defaults on, the download waits for an explicit tap — see `embed_armed`).
+/// Saved files keep whatever they saved, including an explicit off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SyncPrefs {
     /// Built-in git sync of one library folder.
@@ -60,6 +63,39 @@ pub(crate) struct SyncPrefs {
     pub(crate) delu_last_sync_secs: u64,
     /// The vault on the server is soft-deleting (7-day grace; mockup section 4b).
     pub(crate) delu_deleting: bool,
+}
+
+impl Default for SyncPrefs {
+    fn default() -> Self {
+        Self {
+            meaning_search: true,
+            ..Self::zero()
+        }
+    }
+}
+
+impl SyncPrefs {
+    fn zero() -> Self {
+        Self {
+            enabled: false,
+            root: String::new(),
+            remote: String::new(),
+            user: String::new(),
+            device: String::new(),
+            last_sync_secs: 0,
+            meaning_search: false,
+            delu_enabled: false,
+            delu_root: String::new(),
+            delu_vault_id: String::new(),
+            delu_vault_origin: String::new(),
+            delu_server_own: String::new(),
+            delu_paused: false,
+            delu_keep_both: false,
+            delu_keep_external: false,
+            delu_last_sync_secs: 0,
+            delu_deleting: false,
+        }
+    }
 }
 
 impl SyncPrefs {
@@ -183,9 +219,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn off_by_default_and_old_files_still_load() {
+    fn meaning_search_on_by_default_and_old_files_still_load() {
         let d = SyncPrefs::default();
-        assert!(!d.enabled && !d.meaning_search);
+        assert!(!d.enabled && d.meaning_search);
         let p: SyncPrefs =
             serde_json::from_str(r#"{"enabled":true,"remote":"https://h/x.git","future":1}"#)
                 .unwrap();

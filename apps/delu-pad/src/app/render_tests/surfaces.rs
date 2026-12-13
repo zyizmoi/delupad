@@ -892,7 +892,15 @@ fn a_note_layer_is_no_layer_on_settings_or_the_graph(cx: &mut TestAppContext) {
         );
         let b = cx
             .debug_bounds("settings-close")
-            .unwrap_or_else(|| panic!("{what}: the close is drawn"));
+            .or_else(|| {
+                let back = cx
+                    .debug_bounds("settings-back")
+                    .unwrap_or_else(|| panic!("{what}: phone page back is drawn"));
+                cx.simulate_click(back.center(), gpui::Modifiers::none());
+                draw(cx, &ws, (390., 844.));
+                cx.debug_bounds("settings-close")
+            })
+            .unwrap_or_else(|| panic!("{what}: the exit is drawn"));
         cx.simulate_click(b.center(), gpui::Modifiers::none());
         draw_until_view(
             cx,

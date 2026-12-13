@@ -784,7 +784,7 @@ impl Workspace {
                 self.graph_push_embedder(cx);
                 cx.notify();
             }
-            (true, EmbedPhase::Off) => {
+            (true, EmbedPhase::Off) if self.sync.embed_armed => {
                 // Checking the cache (30 MB of reads and hashes), downloading and
                 // loading the model all run on the background executor: the foreground
                 // thread must never wait on any of them, and a model that cannot load
@@ -823,6 +823,10 @@ impl Workspace {
                 .detach();
                 cx.notify();
             }
+            // On by default but never asked this session: no cache check, no
+            // network, no spawn — the Download button arms it (tests stay
+            // deterministic and offline).
+            (true, EmbedPhase::Off) => {}
             (true, EmbedPhase::Ready) => {
                 self.sync_embed_push();
                 self.graph_push_embedder(cx);
@@ -987,6 +991,7 @@ impl Workspace {
             // hits and the armed paragraph dropped, the counter frozen.
             self.gx_live_clear();
         }
+        self.sync.embed_armed = on;
         let _ = prefs::update(|p| p.meaning_search = on);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;

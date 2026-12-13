@@ -15,8 +15,9 @@ const MAX_TOKENS: usize = 512;
 /// is quality: it knows words, not word order.
 ///
 /// Build it from the two files of a model2vec model such as `minishlab/potion-base-8M`
-/// (MIT, 30 MB): `model.safetensors` and `vocab.txt`. This crate never reads files or the
-/// network; the platform loader passes the bytes in.
+/// (MIT): an int8-quantised `model.safetensors` (about 7 MB, per-row scales) or the
+/// original f32 files (30 MB); both load here and on wasm32. This crate never reads
+/// files or the network; the platform loader passes the bytes in.
 ///
 /// ```
 /// use delu_embed::{Embedder, StaticModel};
@@ -39,10 +40,21 @@ const MAX_TOKENS: usize = 512;
 /// assert_eq!(model.embed("Cats"), vec![1.0, 0.0]);
 /// # Ok::<(), delu_embed::EmbedError>(())
 /// ```
+#[derive(Debug, Clone)]
+enum Table {
+    F32(Vec<f32>),
+    /// Per-row symmetric int8: value = q * scales[row]. Stays quantised in RAM.
+    I8 {
+        q: Vec<i8>,
+        scales: Vec<f32>,
+    },
+}
+
+/// A static embedding model (see the crate-level example above).
 #[derive(Debug)]
 pub struct StaticModel {
     tokens: WordPiece,
-    table: Vec<f32>,
+    table: Table,
     dim: usize,
     scratch: std::sync::Mutex<Scratch>,
 }
@@ -93,8 +105,38 @@ fn weights_err(msg: impl Into<String>) -> EmbedError {
     EmbedError::Weights(msg.into())
 }
 
-/// Reads the `embeddings` tensor of a safetensors file as `(table, dim)`.
-fn read_table(bytes: &[u8]) -> Result<(Vec<f32>, usize, usize), EmbedError> {
+fn tensor_nums(t: &serde_json::Value, key: &str) -> Vec<usize> {
+    t.get(key).and_then(|s| s.as_array()).map_or_default(|a| {
+        a.iter()
+            .filter_map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
+            .collect()
+    })
+}
+
+fn tensor_raw<'a>(
+    json: &'a serde_json::Value,
+    name: &str,
+    data: &'a [u8],
+) -> Result<(Vec<usize>, &'a str, &'a [u8]), EmbedError> {
+    let t = json
+        .get(name)
+        .ok_or_else(|| weights_err(format!("no \"{name}\" tensor")))?;
+    let [start, end] = tensor_nums(t, "data_offsets")[..] else {
+        return Err(weights_err("bad data_offsets"));
+    };
+    let raw = data
+        .get(start..end)
+        .ok_or_else(|| weights_err("tensor data runs past the end of the file"))?;
+    Ok((
+        tensor_nums(t, "shape"),
+        t.get("dtype").and_then(|d| d.as_str()).unwrap_or_default(),
+        raw,
+    ))
+}
+
+/// Reads the `embeddings` tensor of a safetensors file as `(table, rows, dim)`.
+/// F32/F16/BF16 expand to f32; I8 stays quantised with its `scales` tensor.
+fn read_table(bytes: &[u8]) -> Result<(Table, usize, usize), EmbedError> {
     let len_bytes: [u8; 8] = bytes
         .get(..8)
         .and_then(|b| b.try_into().ok())
@@ -110,38 +152,14 @@ fn read_table(bytes: &[u8]) -> Result<(Vec<f32>, usize, usize), EmbedError> {
     let data = bytes.get(header_end..).unwrap_or_default();
     let json: serde_json::Value =
         serde_json::from_slice(header).map_err(|e| weights_err(format!("header: {e}")))?;
-    let t = json
-        .get("embeddings")
-        .ok_or_else(|| weights_err("no \"embeddings\" tensor"))?;
-    let dims: Vec<usize> = t
-        .get("shape")
-        .and_then(|s| s.as_array())
-        .map_or_default(|a| {
-            a.iter()
-                .filter_map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
-                .collect()
-        });
+    let (dims, dtype, raw) = tensor_raw(&json, "embeddings", data)?;
     let [rows, dim] = dims[..] else {
         return Err(weights_err("\"embeddings\" must have two dimensions"));
     };
-    let offsets: Vec<usize> = t
-        .get("data_offsets")
-        .and_then(|s| s.as_array())
-        .map_or_default(|a| {
-            a.iter()
-                .filter_map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
-                .collect()
-        });
-    let [start, end] = offsets[..] else {
-        return Err(weights_err("bad data_offsets"));
-    };
-    let raw = data
-        .get(start..end)
-        .ok_or_else(|| weights_err("tensor data runs past the end of the file"))?;
-    let dtype = t.get("dtype").and_then(|d| d.as_str()).unwrap_or_default();
     let width = match dtype {
         "F32" => 4,
         "F16" | "BF16" => 2,
+        "I8" => 1,
         other => return Err(weights_err(format!("unsupported dtype {other:?}"))),
     };
     let count = rows
@@ -151,24 +169,43 @@ fn read_table(bytes: &[u8]) -> Result<(Vec<f32>, usize, usize), EmbedError> {
         return Err(weights_err("shape does not match the data size"));
     }
     let table = match dtype {
-        "F32" => raw
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| f32::from_le_bytes(*c))
-            .collect(),
-        "F16" => raw
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| f16_to_f32(u16::from_le_bytes(*c)))
-            .collect(),
-        _ => raw
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| f32::from_bits(u32::from(u16::from_le_bytes(*c)) << 16))
-            .collect(),
+        "F32" => Table::F32(
+            raw.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect(),
+        ),
+        "F16" => Table::F32(
+            raw.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| f16_to_f32(u16::from_le_bytes(*c)))
+                .collect(),
+        ),
+        "I8" => {
+            let (sdims, sdtype, sraw) = tensor_raw(&json, "scales", data)?;
+            if sdtype != "F32" || sdims[..] != [rows] || sraw.len() != rows.saturating_mul(4) {
+                return Err(weights_err("\"scales\" must be F32 with one value per row"));
+            }
+            let scales = sraw
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect();
+            Table::I8 {
+                q: raw.iter().map(|b| b.cast_signed()).collect(),
+                scales,
+            }
+        }
+        _ => Table::F32(
+            raw.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| f32::from_bits(u32::from(u16::from_le_bytes(*c)) << 16))
+                .collect(),
+        ),
     };
     Ok((table, rows, dim))
 }
@@ -199,9 +236,34 @@ impl StaticModel {
         })
     }
 
-    fn row(&self, id: u32) -> Option<&[f32]> {
-        let i = usize::try_from(id).ok()?;
-        self.table.get(i * self.dim..(i + 1) * self.dim)
+    /// Adds token `id`'s row into `out` (dequantising int8 rows on the fly).
+    fn add_row(&self, id: u32, out: &mut [f32]) -> bool {
+        let Ok(i) = usize::try_from(id) else {
+            return false;
+        };
+        match &self.table {
+            Table::F32(table) => {
+                let Some(row) = table.get(i * self.dim..(i + 1) * self.dim) else {
+                    return false;
+                };
+                for (s, v) in out.iter_mut().zip(row) {
+                    *s += v;
+                }
+                true
+            }
+            Table::I8 { q, scales } => {
+                let Some(row) = q.get(i * self.dim..(i + 1) * self.dim) else {
+                    return false;
+                };
+                let Some(scale) = scales.get(i) else {
+                    return false;
+                };
+                for (s, v) in out.iter_mut().zip(row) {
+                    *s += f32::from(*v) * scale;
+                }
+                true
+            }
+        }
     }
 }
 
@@ -244,10 +306,7 @@ impl Embedder for StaticModel {
             if Some(*id) == self.tokens.unk || Some(*id) == self.tokens.pad {
                 continue;
             }
-            if let Some(row) = self.row(*id) {
-                for (s, v) in out.iter_mut().zip(row) {
-                    *s += v;
-                }
+            if self.add_row(*id, out) {
                 used += 1;
             }
         }
@@ -356,7 +415,65 @@ pub(crate) mod tests {
         );
     }
 
+    fn int8_safetensors(
+        rows: usize,
+        dim: usize,
+        q: &[i8],
+        scales: &[f32],
+        with_scales: bool,
+    ) -> Vec<u8> {
+        use std::fmt::Write as _;
+        let mut header = format!(
+            r#"{{"embeddings":{{"dtype":"I8","shape":[{rows},{dim}],"data_offsets":[0,{}]}}"#,
+            q.len()
+        );
+        let mut data: Vec<u8> = q.iter().map(|v| v.cast_unsigned()).collect();
+        if with_scales {
+            let start = data.len();
+            let _ = write!(
+                header,
+                r#","scales":{{"dtype":"F32","shape":[{rows}],"data_offsets":[{start},{}]}}"#,
+                start + scales.len() * 4
+            );
+            data.extend(scales.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        header.push('}');
+        let mut out = (header.len() as u64).to_le_bytes().to_vec();
+        out.extend(header.bytes());
+        out.extend(data);
+        out
+    }
+
     #[test]
+    fn int8_tables_load_and_pool_like_f32() {
+        // Rows [1, 0] and [0, 1] as int8 with different scales: direction is exact.
+        let w = int8_safetensors(2, 2, &[100, 0, 0, 50], &[0.01, 0.02], true);
+        let m = StaticModel::from_parts(&w, "a\nb\n").unwrap();
+        assert_eq!(m.embed("a"), vec![1.0, 0.0]);
+        assert_eq!(m.embed("b"), vec![0.0, 1.0]);
+        let both = m.embed("a b");
+        let r = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            (both[0] - r).abs() < 1e-6 && (both[1] - r).abs() < 1e-6,
+            "{both:?}"
+        );
+    }
+
+    #[test]
+    fn int8_without_scales_is_an_error_not_a_panic() {
+        let w = int8_safetensors(2, 2, &[100, 0, 0, 50], &[], false);
+        assert!(matches!(
+            StaticModel::from_parts(&w, "a\nb\n"),
+            Err(EmbedError::Weights(_))
+        ));
+        let short = int8_safetensors(2, 2, &[100, 0, 0, 50], &[0.01], true);
+        assert!(matches!(
+            StaticModel::from_parts(&short, "a\nb\n"),
+            Err(EmbedError::Weights(_))
+        ));
+    }
+    #[test]
+
     fn f16_conversion_cases() {
         assert_eq!(f16_to_f32(0x0000), 0.0);
         assert_eq!(f16_to_f32(0xc000), -2.0);

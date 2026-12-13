@@ -35,6 +35,14 @@ Measured on an Apple Silicon laptop (release build, one thread, `cargo test -p d
 
 Similarity on sentences, same model: on one topic 0.50 to 0.69, unrelated 0.04 to 0.12. The reader keeps a block only when similarity is at least **0.4** (`MIN_SIMILARITY` in `delu-reader`); two notes are "the same" above **0.9** (`DEDUPE_THRESHOLD`).
 
+## Int8 form (loader-ready, not yet the download)
+
+`tools/convert_potion_int8.py` converts the f32 safetensors to per-row symmetric int8 (one f32 scale per token row): 7,677,440 bytes total (SHA-256 `54c4a6cecc8eb7ad04670de722d7b9f73ee605be6a6bebdb362bd857865f7d35`, 14 Dec 2026), vocab unchanged. `delu-embed` reads both forms on native and wasm32 and keeps int8 rows quantised in RAM (7.7 MB table instead of 30 MB); f16/f32 files, including caches downloaded by older builds, keep working.
+
+Rechecked on the real model (14 Dec 2026, ignored test above plus a Python probe over 12 sentences): related pair 0.511 (f32) → 0.510 (int8), unrelated 0.079 → 0.080; pairwise cosine drift mean 0.0001, max 0.0004; first-component drift vs the f32 reference up to ~6e-4. The 0.4 gate and 0.9 dedupe threshold are unchanged — drift is two orders below either margin. Int8 parse measured 6.8 ms (f32: 27 ms on the same run).
+
+**Switching the download pin to int8 (once a host exists).** Owner decision 14 Dec 2026: keep downloading the 30 MB f32 files from `minishlab/potion-base-8M` for now; no upload was made and no new pin was set. To switch: (1) upload `model-int8.safetensors` (7,677,440 B, SHA above) and the unchanged `vocab.txt` to a Delupad-controlled public HTTPS host; (2) in `apps/delu-pad/src/delu_sync/embed.rs` replace `MODEL_FILES` with the int8 safetensors pin (new bytes + SHA-256, new URL) and the same vocab pin; (3) change every "30 MB" copy site to "7 MB" (Settings graph page and Delu AI row, graph notice, web stub row); (4) old installs re-download once — the pinned bytes change, so the cached f32 file fails the check and is replaced by the 7.9 MB int8 file; the loader itself needs no change. Never pin the beta downloads Worker URL in shipped code.
+
 What a static model cannot do: it knows words, not word order or negation. "Parking mandates raise rents" and "Parking mandates do not raise rents" are almost the same vector. That is fine here, because the embedding only picks *which earlier notes to show the language model*; the model then decides whether there is a contradiction. It is also why dedupe uses a high threshold.
 
 ## How it is wired
@@ -51,4 +59,4 @@ No test downloads anything. Unit tests build a tiny safetensors file in memory; 
 ## Not done yet
 
 - (Done) The desktop app has the setting (Settings > Vault and files > Earlier-note search) and downloads the model on first use from a pinned URL with a SHA-256 check (apps/delu-pad/src/delu_sync/embed.rs). The web build still uses keywords.
-- An int8 table inside the model (the model is f32), and a persisted index on disk. The index is rebuilt in memory when the reader first needs it; at the measured speed that is about a second per 100,000 blocks.
+- A persisted index on disk. The int8 table form is done in the loader (above); switching the download pin waits for a host. The index is rebuilt in memory when the reader first needs it; at the measured speed that is about a second per 100,000 blocks.

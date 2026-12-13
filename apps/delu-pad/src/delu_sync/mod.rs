@@ -37,7 +37,7 @@ mod native;
 mod scan;
 #[cfg(target_family = "wasm")]
 mod stub;
-mod ui;
+pub(crate) mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
 #[cfg(target_family = "wasm")]
@@ -92,6 +92,11 @@ pub(crate) struct SyncState {
     /// Bumped on every download start and stop, so a progress ticker from an
     /// older download never writes into a newer one.
     pub(crate) embed_gen: u64,
+    /// True once the person has explicitly asked for the download this
+    /// session (Download button, Turn on, or the switch). The saved
+    /// preference defaults on (Option A), but the network waits for this:
+    /// at startup an unarmed on-switch only loads an already-cached model.
+    pub(crate) embed_armed: bool,
     /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]
