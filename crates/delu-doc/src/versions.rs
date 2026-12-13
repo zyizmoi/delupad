@@ -322,6 +322,83 @@ pub fn snapshot_unbudgeted(
     write_snapshot(internal_dir, id, ext, previous, ms, limit, force).map(|_| ())
 }
 
+/// Save `previous` as a pinned snapshot for `reason`, with no interval
+/// throttle. Content-deduplicated: when the newest snapshot already
+/// holds these bytes it is pinned instead of copied (a
+/// [`PinReason::PreSync`] pin is never downgraded). The library budget
+/// is left to the caller (`fit_budget` once per round), like
+/// [`snapshot_unbudgeted`].
+///
+/// # Errors
+/// An invalid `ext`, or any filesystem failure writing the snapshot or
+/// its pin. Callers on a sync path must treat an error as refusal.
+pub fn snapshot_pinned(
+    internal_dir: &Path,
+    id: &str,
+    ext: &str,
+    previous: &[u8],
+    ms: u64,
+    limit: u32,
+    reason: PinReason,
+) -> Result<SnapshotOutcome> {
+    anyhow::ensure!(valid_ext(ext), "Not a snapshot extension");
+    if previous.is_empty() {
+        return Ok(SnapshotOutcome::Empty);
+    }
+    let mut versions = list_with(internal_dir, id, false, false);
+    let dir = history_dir(internal_dir).join(id);
+    if let Some(last) = versions.first()
+        && read_bytes(internal_dir, id, &last.name, false).is_ok_and(|s| s == previous)
+    {
+        crate::vfs::create_dir_all(&dir)?;
+        if pin_reason(&dir, &last.name) != Some(PinReason::PreSync) {
+            crate::store::write_atomic(&pin_path(&dir, &last.name), reason.as_bytes())?;
+        }
+        return Ok(SnapshotOutcome::AlreadyNewest);
+    }
+    let ms = versions
+        .first()
+        .map_or(ms, |last| ms.max(last.ms.saturating_add(1)));
+    crate::vfs::create_dir_all(&dir)?;
+    let name = format!("{ms:013}-{}.{ext}", &uuid::Uuid::new_v4().to_string()[..8]);
+    crate::store::write_atomic(&dir.join(&name), previous)?;
+    crate::store::write_atomic(&pin_path(&dir, &name), reason.as_bytes())?;
+    versions.insert(
+        0,
+        Version {
+            name,
+            ms,
+            size: previous.len() as u64,
+            label: None,
+        },
+    );
+    trim(internal_dir, id, &mut versions, limit, ms);
+    Ok(SnapshotOutcome::Written)
+}
+
+/// Save `previous` as a pre-sync snapshot: the on-device version of a
+/// file a sync round is about to change, delete or rename. The snapshot
+/// is pinned [`PinReason::PreSync`], so pruning protects it (see
+/// [`snapshot_pinned`]); a failed snapshot must refuse the change.
+pub fn snapshot_presync(
+    internal_dir: &Path,
+    id: &str,
+    ext: &str,
+    previous: &[u8],
+    ms: u64,
+    limit: u32,
+) -> Result<SnapshotOutcome> {
+    snapshot_pinned(
+        internal_dir,
+        id,
+        ext,
+        previous,
+        ms,
+        limit,
+        PinReason::PreSync,
+    )
+}
+
 /// `snapshot_unbudgeted`, saying whether a snapshot was written.
 fn write_snapshot(
     internal_dir: &Path,
@@ -486,14 +563,41 @@ fn trim_library(internal_dir: &Path) {
                     continue;
                 }
                 let size = f.metadata().map_or(0, |m| m.len());
-                all.push((trashed, ms, size, f.path(), named(&name)));
+                let parent = f
+                    .path()
+                    .parent()
+                    .map_or_else(PathBuf::new, Path::to_path_buf);
+                let pin = if sibling(&name, ".pin") {
+                    crate::vfs::read(d.path().join(format!("{name}.pin")))
+                        .ok()
+                        .and_then(|b| PinReason::from_bytes(b.trim_ascii()))
+                } else {
+                    None
+                };
+                all.push((
+                    trashed,
+                    ms,
+                    size,
+                    f.path(),
+                    sibling(&name, ".name"),
+                    pin,
+                    parent,
+                ));
             }
         }
     }
-    let total: u64 = all.iter().map(|(_, _, n, _, _)| *n).sum();
-    let mut over = total.saturating_sub(LIBRARY_BUDGET);
-    if over == 0 {
-        return;
+    let newest_overall = all
+        .iter()
+        .map(|(_, ms, _, _, _, _, _)| *ms)
+        .max()
+        .unwrap_or(0);
+    let mut newest_presync: std::collections::BTreeMap<PathBuf, u64> =
+        std::collections::BTreeMap::new();
+    for (_, ms, _, _, _, pin, parent) in &all {
+        if *pin == Some(PinReason::PreSync) {
+            let slot = newest_presync.entry(parent.clone()).or_insert(0);
+            *slot = (*slot).max(*ms);
+        }
     }
     let young_pin = |ms: u64, pin: Option<PinReason>| {
         pin.is_some() && newest_overall.saturating_sub(ms) < PIN_KEEP_MS
@@ -520,8 +624,12 @@ fn trim_library(internal_dir: &Path) {
         if protected(*ms, *named, *pin, parent) {
             continue;
         }
-        if crate::vfs::remove_file(&path).is_ok() {
-            over = over.saturating_sub(size)
+        if crate::vfs::remove_file(path).is_ok() {
+            over = over.saturating_sub(*size);
+            if let Some(file_name) = path.file_name() {
+                let pin_file = path.with_file_name(format!("{}.pin", file_name.to_string_lossy()));
+                let _ = crate::vfs::remove_file(&pin_file);
+            }
         }
     }
 }
@@ -773,6 +881,210 @@ mod tests {
         move_to_trash(&internal_dir, "a");
         purge(&internal_dir, "a");
         assert!(list(&internal_dir, "a", true).is_empty());
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn presync_snapshot_survives_the_document_limit() {
+        let internal_dir = lib();
+        let base = 1_700_000_000_000;
+        // The on-device version a sync is about to overwrite.
+        snapshot_presync(&internal_dir, "a", "md", b"before sync", base, 2).unwrap();
+        // Later autosaves push past the limit of 2.
+        for i in 0..5 {
+            snapshot(
+                &internal_dir,
+                "a",
+                "md",
+                &format!("after {i}"),
+                base + (i + 1) * MIN_INTERVAL * 1000,
+                2,
+                true,
+            )
+            .unwrap();
+        }
+        let v = list(&internal_dir, "a", false);
+        // The marker file is not a version of its own, and the pre-sync
+        // copy outlives the plain limit.
+        assert!(
+            v.iter()
+                .any(|x| read(&internal_dir, "a", &x.name, false).unwrap() == "before sync")
+        );
+        assert!(
+            v.len() <= 4,
+            "plain kept {} plus the pre-sync one: {}",
+            2,
+            v.len()
+        );
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn presync_snapshot_deduplicates_and_marks_the_newest() {
+        let internal_dir = lib();
+        let base = 1_700_000_000_000;
+        snapshot(&internal_dir, "a", "md", "same bytes", base, 20, true).unwrap();
+        let out =
+            snapshot_presync(&internal_dir, "a", "md", b"same bytes", base + 1_000, 20).unwrap();
+        assert_eq!(out, SnapshotOutcome::AlreadyNewest);
+        assert_eq!(list(&internal_dir, "a", false).len(), 1);
+        // Marked now: it survives the limit like any pre-sync snapshot.
+        for i in 0..3 {
+            snapshot(
+                &internal_dir,
+                "a",
+                "md",
+                &format!("later {i}"),
+                base + (i + 2) * MIN_INTERVAL * 1000,
+                1,
+                true,
+            )
+            .unwrap();
+        }
+        let v = list(&internal_dir, "a", false);
+        assert!(
+            v.iter()
+                .any(|x| read(&internal_dir, "a", &x.name, false).unwrap() == "same bytes")
+        );
+        // Empty bytes lose nothing and write nothing.
+        assert_eq!(
+            snapshot_presync(&internal_dir, "a", "md", b"", base + 9_000_000, 20).unwrap(),
+            SnapshotOutcome::Empty
+        );
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn presync_keeps_a_sidecar_extension_and_name_rules() {
+        let internal_dir = lib();
+        let base = 1_700_000_000_000;
+        let out = snapshot_presync(
+            &internal_dir,
+            "p-0123456789abcdef",
+            "jsonl",
+            b"{\"event\":1}\n",
+            base,
+            20,
+        )
+        .unwrap();
+        assert_eq!(out, SnapshotOutcome::Written);
+        let v = list(&internal_dir, "p-0123456789abcdef", false);
+        assert_eq!(v.len(), 1);
+        assert_eq!(
+            read_bytes(&internal_dir, "p-0123456789abcdef", &v[0].name, false).unwrap(),
+            b"{\"event\":1}\n"
+        );
+        // Sidecar files of a snapshot are not snapshots themselves.
+        assert!(safe_name("1700000000000-abcd1234.jsonl"));
+        assert!(!safe_name("1700000000000-abcd1234.md.name"));
+        assert!(!safe_name("1700000000000-abcd1234.md.pin"));
+        assert!(!safe_name("../index.json"));
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn budget_pruning_keeps_the_presync_copy() {
+        let internal_dir = lib();
+        let base = 1_700_000_000_000;
+        snapshot_presync(&internal_dir, "a", "md", b"only copy", base, 20).unwrap();
+        // Another document's history pushes the library over budget (a
+        // sparse file keeps the test light; pruning reads sizes only).
+        let filler_dir = history_dir(&internal_dir).join("b");
+        crate::vfs::create_dir_all(&filler_dir).unwrap();
+        let filler = filler_dir.join("1700000001000-abcd1234.md");
+        let file = std::fs::File::create(&filler).unwrap();
+        file.set_len(LIBRARY_BUDGET + 1).unwrap();
+        fit_budget(&internal_dir);
+        let v = list(&internal_dir, "a", false);
+        assert_eq!(v.len(), 1);
+        assert_eq!(
+            read(&internal_dir, "a", &v[0].name, false).unwrap(),
+            "only copy"
+        );
+        assert!(list(&internal_dir, "b", false).is_empty());
+        crate::vfs::remove_dir_all(&internal_dir).unwrap();
+    }
+
+    #[test]
+    fn overwritten_pins_release_when_history_opens_but_presync_pins_stay() {
+        let internal_dir = lib();
+        let base = 1_700_000_000_000;
+        // Text an outside program overwrote (the M4 rescue), pinned.
+        snapshot_pinned(
+            &internal_dir,
+            "a",
+            "md",
+            b"rescued text",
+            base,
+            1,
+            PinReason::Overwritten,
+        )
+        .unwrap();
+        // A pre-sync pin on another document, same behaviour expected
+        // to differ: it is never released early.
+        snapshot_presync(&internal_dir, "b", "md", b"before sync", base, 1).unwrap();
+        // Later saves push both past their limit of 1.
+        for i in 0..3 {
+            snapshot(
+                &internal_dir,
+                "a",
+                "md",
+                &format!("later a{i}"),
+                base + (i + 1) * MIN_INTERVAL * 1000,
+                1,
+                true,
+            )
+            .unwrap();
+            snapshot(
+                &internal_dir,
+                "b",
+                "md",
+                &format!("later b{i}"),
+                base + (i + 1) * MIN_INTERVAL * 1000,
+                1,
+                true,
+            )
+            .unwrap();
+        }
+        let has = |id: &str, text: &str| {
+            list(&internal_dir, id, false)
+                .iter()
+                .any(|x| read(&internal_dir, id, &x.name, false).unwrap() == text)
+        };
+        assert!(has("a", "rescued text"), "pinned rescued text survives");
+        assert!(has("b", "before sync"), "pinned pre-sync text survives");
+        assert_eq!(
+            pinned_bytes(&internal_dir),
+            "rescued text".len() as u64 + "before sync".len() as u64
+        );
+        // Opening History releases Overwritten pins only.
+        unpin_for_doc(&internal_dir, "a");
+        unpin_for_doc(&internal_dir, "b");
+        snapshot(
+            &internal_dir,
+            "a",
+            "md",
+            "later a3",
+            base + 4 * MIN_INTERVAL * 1000,
+            1,
+            true,
+        )
+        .unwrap();
+        snapshot(
+            &internal_dir,
+            "b",
+            "md",
+            "later b3",
+            base + 4 * MIN_INTERVAL * 1000,
+            1,
+            true,
+        )
+        .unwrap();
+        assert!(
+            !has("a", "rescued text"),
+            "released: ordinary limit applies"
+        );
+        assert!(has("b", "before sync"), "pre-sync pin keeps its window");
         crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 }

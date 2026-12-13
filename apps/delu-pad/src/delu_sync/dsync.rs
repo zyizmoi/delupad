@@ -596,6 +596,7 @@ impl Vault for VfsVault {
 /// (the same store git sync's clash snapshots use). A `.md` path with no
 /// snapshot refuses the write (the path stays dirty); other files have no
 /// version history to keep.
+#[derive(Clone)]
 pub(crate) struct AppHistory {
     store: Option<std::sync::Arc<std::sync::Mutex<delu_doc::store::Store>>>,
     internal: PathBuf,
@@ -639,14 +640,25 @@ impl AppHistory {
         let store = store
             .lock()
             .map_err(|_| format!("library store locked for {path}"))?;
-        let Some(id) = store.ids_at(path).into_iter().next() else {
-            return Ok(());
-        };
         let limit = store.settings().history_limit();
+        let (id, ext) = if path.ends_with(".md") {
+            match store.ids_at(path).into_iter().next() {
+                Some(id) => (id, "md".to_owned()),
+                None => (derived_id(path), "md".to_owned()),
+            }
+        } else {
+            (derived_id(path), ext_of(path))
+        };
         let now = delu_doc::time::now_ms();
-        delu_doc::versions::snapshot_bytes(&self.internal, &id, "md", old_bytes, now, limit, true)
+        delu_doc::versions::snapshot_presync(&self.internal, &id, &ext, old_bytes, now, limit)
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    /// Bring the library's History back under its budget once, after a
+    /// round took pre-sync snapshots (young ones sit outside the budget).
+    pub(crate) fn fit_budget(&self) {
+        delu_doc::versions::fit_budget(&self.internal);
     }
 }
 
@@ -659,11 +671,11 @@ impl HistoryHook for AppHistory {
             self.clash_local_done = None;
             return Ok(());
         }
-        self.snapshot(path, old_bytes)
+        self.snapshot_presync_path(path, old_bytes)
     }
 
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
-        self.snapshot(path, old_bytes)
+        self.snapshot_presync_path(path, old_bytes)
     }
 
     fn on_clash(
@@ -838,6 +850,30 @@ pub(crate) fn external_sync_signals(
         }
     }
     out
+}
+
+/// The History id for a file with no document id: stable per path, so
+/// every pre-sync snapshot of one sidecar lands in one History folder.
+fn derived_id(path: &str) -> String {
+    format!("p-{}", &delu_crypt::sha256_hex(path.as_bytes())[..16])
+}
+
+/// The snapshot extension for `path`: its own extension when it is a
+/// short lowercase one History accepts, else `dat`.
+fn ext_of(path: &str) -> String {
+    let valid = |ext: &str| {
+        !ext.is_empty()
+            && ext.len() <= 8
+            && ext != "name"
+            && ext != "presync"
+            && ext
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    path.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| valid(ext))
+        .unwrap_or_else(|| "dat".to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -1155,12 +1191,14 @@ pub(crate) async fn run_round(
         &state,
         &ports.clock,
         &mut rng,
-        history,
+        history.clone(),
         config,
         session,
         false,
     );
-    engine.sync_round().await
+    let result = engine.sync_round().await;
+    history.fit_budget();
+    result
 }
 
 // ---------------------------------------------------------------------------

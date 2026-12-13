@@ -321,13 +321,13 @@ impl GitVault {
             Err(_) => return Ok(()), // An empty remote.
         };
         let Some(ours) = head_commit(&self.repo)? else {
-            return self.fast_forward(&theirs, report);
+            return self.fast_forward(&theirs, ctx, report);
         };
         if ours.id() == theirs.id() || self.repo.graph_descendant_of(ours.id(), theirs.id())? {
             return Ok(()); // We are ahead (or level): nothing to take.
         }
         if self.repo.graph_descendant_of(theirs.id(), ours.id())? {
-            return self.fast_forward(&theirs, report);
+            return self.fast_forward(&theirs, ctx, report);
         }
 
         let base = self
@@ -364,7 +364,7 @@ impl GitVault {
         if merged.tree == theirs.tree_id() {
             // Everything we had is already in their version (a new device whose only change is
             // the attributes file, say): take theirs as it is, without a merge commit.
-            return self.fast_forward(&theirs, report);
+            return self.fast_forward(&theirs, ctx, report);
         }
         report.clashes = merged.clashes.iter().map(|(p, _, _)| p.clone()).collect();
         if let Some(on_clash) = ctx.on_clash {
@@ -378,14 +378,19 @@ impl GitVault {
         let id = self
             .repo
             .commit(None, &sig, &sig, &message, &tree, &[&ours, &theirs])?;
-        self.checkout_and_move(&tree, id, "merge")?;
+        self.checkout_and_move(&tree, id, "merge", ctx.on_presync)?;
         report.pulled = Pulled::Merged;
         absorb(report, merged.paths, merged.conflicts);
         Ok(())
     }
 
-    fn fast_forward(&self, theirs: &Commit<'_>, report: &mut SyncReport) -> Result<(), Error> {
-        self.checkout_and_move(&theirs.tree()?, theirs.id(), "fast-forward")?;
+    fn fast_forward(
+        &self,
+        theirs: &Commit<'_>,
+        ctx: &SyncContext<'_>,
+        report: &mut SyncReport,
+    ) -> Result<(), Error> {
+        self.checkout_and_move(&theirs.tree()?, theirs.id(), "fast-forward", ctx.on_presync)?;
         report.pulled = Pulled::Updated;
         Ok(())
     }
@@ -394,18 +399,87 @@ impl GitVault {
     ///
     /// The checkout is the safe kind: a file the person changed since the last commit is not
     /// overwritten (the call fails with [`Error::Busy`] and the branch does not move).
+    /// Before it, `on_presync` snapshots the current bytes of every file
+    /// the checkout will overwrite or delete (and any untracked file it
+    /// would replace); a failed snapshot fails the sync with
+    /// [`Error::History`] and the branch does not move either.
     fn checkout_and_move(
         &self,
         tree: &git2::Tree<'_>,
         commit: git2::Oid,
         why: &str,
+        on_presync: Option<crate::PresyncHook<'_>>,
     ) -> Result<(), Error> {
+        self.presync_affected(tree, on_presync)?;
         self.repo
             .checkout_tree(tree.as_object(), Some(CheckoutBuilder::new().safe()))?;
         let branch = self.branch_ref();
         self.repo
             .reference(&branch, commit, true, &format!("delu sync: {why}"))?;
         self.repo.set_head(&branch)?;
+        Ok(())
+    }
+
+    /// Calls `on_presync` with this device's current bytes for each file
+    /// checking out `target` would overwrite or delete, in path order.
+    /// Bytes come from the working file when it can be read (it is
+    /// the version on the device), else from the HEAD blob. A file the
+    /// target adds is snapshotted only when an untracked working file
+    /// already sits at its path with different bytes. Paths are walked
+    /// from the trees, so a path that is not valid UTF-8 never reaches
+    /// the hook (it cannot be a vault path either).
+    fn presync_affected(
+        &self,
+        target: &git2::Tree<'_>,
+        on_presync: Option<crate::PresyncHook<'_>>,
+    ) -> Result<(), Error> {
+        let Some(hook) = on_presync else {
+            return Ok(());
+        };
+        fn oids(
+            tree: Option<&git2::Tree<'_>>,
+        ) -> Result<std::collections::BTreeMap<String, git2::Oid>, Error> {
+            let mut out = std::collections::BTreeMap::new();
+            let Some(tree) = tree else { return Ok(out) };
+            tree.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
+                if entry.kind() == Some(git2::ObjectType::Blob)
+                    && let Ok(name) = entry.name()
+                {
+                    out.insert(format!("{root}{name}"), entry.id());
+                }
+                git2::TreeWalkResult::Ok
+            })?;
+            Ok(out)
+        }
+        let head = head_commit(&self.repo)?;
+        let head_tree = head.as_ref().map(|c| c.tree()).transpose()?;
+        let ours = oids(head_tree.as_ref())?;
+        let theirs = oids(Some(target))?;
+        let workdir = self.repo.workdir().map(std::path::Path::to_path_buf);
+        let working = |path: &str| -> Option<Vec<u8>> {
+            let dir = workdir.as_deref()?;
+            std::fs::read(dir.join(path)).ok()
+        };
+        for (path, oid) in &ours {
+            if theirs.get(path) == Some(oid) {
+                continue;
+            }
+            let bytes = match working(path) {
+                Some(b) => b,
+                None => self.repo.find_blob(*oid)?.content().to_vec(),
+            };
+            hook(path, &bytes).map_err(|_| Error::History(path.clone()))?;
+        }
+        for (path, oid) in &theirs {
+            if ours.contains_key(path) {
+                continue;
+            }
+            if let Some(bytes) = working(path)
+                && bytes != self.repo.find_blob(*oid)?.content()
+            {
+                hook(path, &bytes).map_err(|_| Error::History(path.clone()))?;
+            }
+        }
         Ok(())
     }
 
@@ -547,7 +621,7 @@ mod tests {
         // The person types meanwhile.
         std::fs::write(&plan, "typed\n").unwrap();
         let err = v
-            .checkout_and_move(&tree, theirs, "fast-forward")
+            .checkout_and_move(&tree, theirs, "fast-forward", None)
             .unwrap_err();
         assert!(matches!(err, Error::Busy), "{err:?}");
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), "typed\n");
