@@ -1796,7 +1796,7 @@ impl Workspace {
             .set_place_by_hand(self.folder_page.sort == PageSort::Manual);
     }
 
-    fn save_page_view(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_page_view(&mut self, cx: &mut Context<Self>) {
         let mut s = self.store.settings();
         s.page_folders_first = self.folder_page.folders_first;
         (s.page_list, s.page_sort) = (

@@ -1615,6 +1615,45 @@ fn clicking_the_top_bars_folder_crumb_opens_the_folder(cx: &mut TestAppContext) 
     });
 }
 
+/// QA 45/46: at phone widths the folder page's breadcrumb must keep the current folder's
+/// name on screen — ellipsized into the room left, never squeezed to nothing behind the
+/// folded "…" and the header actions.
+#[gpui::test]
+fn the_folder_crumb_title_keeps_room_at_phone_widths(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Essays/Untitled folder/Deep note".to_owned(),
+            "# Deep note\n\nWords.\n".to_owned(),
+        ),
+        (
+            "Essays/Top note".to_owned(),
+            "# Top note\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let sub = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title == "Untitled folder")
+            .map(|e| e.id.clone())
+            .expect("the subfolder")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.open_folder(&sub, window, cx);
+    });
+    // The macOS test host reserves the traffic-light inset (92px) that the web build
+    // does not, so these widths understate a phone's room; the regression guarded is
+    // the collapse to padding-only (8px) where the name was invisible.
+    for (width, min) in [(360., 24.), (390., 40.)] {
+        draw(cx, &ws, (width, 800.));
+        draw(cx, &ws, (width, 800.));
+        let w = cx
+            .debug_bounds("folder-crumb-title")
+            .map_or(0., |b| f32::from(b.size.width));
+        assert!(w >= min, "crumb title width {w} at {width}");
+    }
+}
+
 /// QA 47 item 7: deleting the open note left its crumb, `saved`, `0 words` and `Markdown` in the
 /// bar and the status bar (and the editor gone): the window was between notes. A neighbour opens
 /// and the bars are its own.
