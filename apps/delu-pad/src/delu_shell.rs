@@ -189,6 +189,10 @@ pub(crate) struct BarPlan {
     /// The mic button, and whether it keeps its word ("Speak").
     pub mic: bool,
     pub mic_label: bool,
+    /// The palette trigger (empty-states §6): field form, else icon form; only with the
+    /// sidebar closed, and only from leftover room (asked last).
+    pub palette_field: bool,
+    pub palette_icon: bool,
 }
 
 /// The widths of the optional right-hand controls, 0 where the bar has none to offer.
@@ -196,6 +200,8 @@ pub(crate) struct BarPlan {
 pub(crate) struct Extras {
     pub mic_icon: f32,
     pub mic_label: f32,
+    pub palette_field: f32,
+    pub palette_icon: f32,
 }
 
 /// The widest title the bar keeps whole before it takes anything else away.
@@ -345,12 +351,19 @@ fn bar_plan_for(
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
     }
     let words = take(&mut room, words_extra);
+    // The palette trigger last: leftover room only, field form first, icon form when only
+    // that fits (widths are 0 beside the sidebar, where its field is the entry).
+    let palette_field = extras.palette_field > 0. && take(&mut room, extras.palette_field);
+    let palette_icon =
+        !palette_field && extras.palette_icon > 0. && take(&mut room, extras.palette_icon);
     BarPlan {
         folder: keep_folder,
         links,
         words,
         mic,
         mic_label,
+        palette_field,
+        palette_icon,
     }
 }
 
@@ -1210,7 +1223,7 @@ impl Workspace {
             .text_size(px(UI))
             .text_color(ink3)
             .child(glyph("dl-search", ink3))
-            .child(div().child("Search or jump to\u{2026}"))
+            .child(div().child("Search or do anything\u{2026}"))
             .child(
                 div()
                     .ml_auto()
@@ -1658,12 +1671,25 @@ impl Workspace {
             );
         let scroll = self.quick_scroll.clone();
         let list: AnyElement = if n == 0 {
+            // Inbox has an honest next step (specs/empty-states.md §5); Today and Pinned
+            // have none a page button can honestly offer, so they stay text-only.
             div()
                 .px(px(40.))
                 .pt(px(20.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(10.))
                 .text_size(px(14.))
                 .text_color(ink3)
                 .child("Nothing here yet")
+                .children(matches!(kind, Quick::Inbox).then(|| {
+                    crate::design::Button::ghost("quick-empty-new")
+                        .debug_name("quick-empty-new")
+                        .sized(crate::design::ButtonSize::Sm)
+                        .label(crate::settings::tr("新建笔记", "New note"))
+                        .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx)))
+                }))
                 .into_any_element()
         } else {
             div()
@@ -2128,14 +2154,23 @@ impl Workspace {
             0.
         };
         let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
-        let extras = if reader && !compact {
+        let mut extras = if reader && !compact {
             Extras {
                 mic_icon: mic_icon + gap,
                 mic_label: mic_full - mic_icon,
+                palette_field: 0.,
+                palette_icon: 0.,
             }
         } else {
             Extras::default()
         };
+        // The palette trigger (docs/spec/specs/empty-states.md §6): only with the sidebar
+        // closed (beside the page, its field is the one labelled entry), never on the phone
+        // bar. The plan asks for it last, from leftover room only.
+        if !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open) {
+            extras.palette_field = (if touch { 200. } else { 216. }) + gap;
+            extras.palette_icon = bh + gap;
+        }
         // At 1100 and up the title may give up its slack so the folder stays (QA 45 item 1).
         // Below that, and on touch layouts, the whole title still wins (QA 24 item 7).
         let title_slack = if !touch {
@@ -2199,6 +2234,32 @@ impl Workspace {
         // The Links button: 26 high, pill, --paper-3, the graph glyph and the word "Links" —
         // no counts, no tension tile. Open, it keeps an inset 1.5 px --rule-3 outline so
         // nothing moves; pressed, it sits 1 px lower. A narrow bar drops it whole.
+        // The palette trigger in the plan's form: field when the room allows, else the
+        // search glyph at bar height. Absent beside the sidebar and on the phone bar.
+        let palette_el: Option<AnyElement> = if plan.palette_field {
+            Some(crate::folder_page::header::palette_trigger(cx))
+        } else if plan.palette_icon {
+            Some(
+                div()
+                    .id("palette-trigger-icon")
+                    .debug_selector(|| "palette-trigger-icon".into())
+                    .no_drag()
+                    .flex_none()
+                    .size(px(bh))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(ink3)
+                    .hover(|s| s.bg(c(Token::Paper3)))
+                    .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
+                    .child(glyph("dl-search", ink3))
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let links_el = (has_links && plan.links).then(|| {
             let on = self.gx.note_connections;
             div()
@@ -2330,6 +2391,9 @@ impl Workspace {
             ))
             // 16 px stay between the title and the reader status
             .child(div().flex_none().w(px(BAR_GAP)))
+            // Outside the reader block below: the palette entry must not vanish with the
+            // reader off (specs/empty-states.md §6).
+            .children(palette_el)
             .when(reader, |d| {
                 d.child(
                     div()
@@ -2886,7 +2950,9 @@ mod tests {
                 links: false,
                 words: true,
                 mic: false,
-                mic_label: false
+                mic_label: false,
+                palette_field: false,
+                palette_icon: false,
             }
         );
         // desktop-note (pane 1190, left 86, "Reading notes", Links): everything
@@ -2906,7 +2972,9 @@ mod tests {
                 links: true,
                 words: true,
                 mic: false,
-                mic_label: false
+                mic_label: false,
+                palette_field: false,
+                palette_icon: false,
             }
         );
         // the folder is asked first (QA 45 item 1: it shows whenever it fits), then Links,
@@ -2927,7 +2995,9 @@ mod tests {
                 links: true,
                 words: true,
                 mic: false,
-                mic_label: false
+                mic_label: false,
+                palette_field: false,
+                palette_icon: false,
             }
         );
         // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") beside Links
@@ -2956,7 +3026,9 @@ mod tests {
                 links: false,
                 words: true,
                 mic: false,
-                mic_label: false
+                mic_label: false,
+                palette_field: false,
+                palette_icon: false,
             }
         );
         // tablet-portrait-note (pane 820, left 160, right with the counter; the cadence
@@ -3011,6 +3083,7 @@ mod tests {
         let extras = Extras {
             mic_icon: 38.,
             mic_label: 60.,
+            ..Default::default()
         };
         let links = links_w();
         // room for Speak with its word and Links, and one pixel less
@@ -3036,6 +3109,7 @@ mod tests {
         let extras = Extras {
             mic_icon: 38.,
             mic_label: 60.,
+            ..Default::default()
         };
         let links = links_w();
         // plenty of room: everything

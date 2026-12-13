@@ -91,22 +91,35 @@ pub(crate) fn phone_bottom_bar(
         .border_color(delu::color(Token::Rule))
         .font_family(crate::theme::UI_FONT)
         .child(
+            // Labelled pill, not an icon-only circle (specs/empty-states.md §6): on touch
+            // there is no tooltip, so the dock's palette entry says its name.
             div()
                 .id("bb-search")
                 .debug_selector(|| "bb-search".into())
                 .relative()
                 .flex_none()
-                .size(px(CONTROL))
+                .h(px(CONTROL))
+                .px(px(14.))
                 .rounded_full()
                 .border_1()
                 .border_color(delu::color(Token::Rule2))
                 .bg(delu::color(Token::Raised))
                 .flex()
                 .items_center()
-                .justify_center()
+                .gap(px(6.))
                 .cursor_pointer()
+                .text_size(px(14.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(delu::color(Token::Ink))
                 .on_click(move |_, w, cx| s(w, cx))
-                .child(crate::design::icon("search", 20., delu::color(Token::Ink))),
+                .child(crate::design::icon("search", 20., delu::color(Token::Ink)))
+                .child(
+                    div()
+                        .debug_selector(|| "bb-search-label".into())
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(crate::settings::tr("搜索", "Search")),
+                ),
         )
         .child(
             div()
