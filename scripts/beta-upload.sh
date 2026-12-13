@@ -25,8 +25,9 @@
 # a disk image that is not uploaded yet. No secret is printed or stored
 # by this script: cf uses its own signed-in session (see hosting.md;
 # DELU_BETA_CF_PROFILE selects a cf profile). cf r2 objects put cannot set
-# per-object Cache-Control, so the plan prints the Cache Rules to create
-# once for the hostname (releases: 1 year; install.sh/SHA256SUMS: 60s).
+# per-object Cache-Control, so the plan prints the cache headers the beta
+# downloads Worker sets per response (releases: 1 year immutable;
+# install.sh/SHA256SUMS/tester-guide.md: 60s). No Cache Rules to create.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -39,17 +40,17 @@ DMGS=()
 
 die() { echo "beta-upload.sh: $*" >&2; exit 1; }
 
-# cf r2 objects put has no per-object Cache-Control flag, so caching for the
-# hostname is set by Cache Rules (create once; see docs/beta/hosting.md for
-# the exact expressions and the API shape). Printed in the plan and after
-# every --go upload so the step is never silently skipped.
-print_cache_rules() {
+# cf r2 objects put has no per-object Cache-Control flag, so caching for
+# the hostname is set by the beta downloads Worker per response (see
+# docs/beta/hosting.md). Printed in the plan and after every --go upload
+# so the headers are never silently skipped.
+print_cache_note() {
   cat <<'EOF'
-beta-upload.sh: Cache Rules to create once for hostname beta.example.com
-  (zone example.com -> Caching -> Cache Rules; docs/beta/hosting.md):
-  - path contains /releases/            -> Edge TTL override 1 year, Browser TTL 1 year
-  - path is /install.sh or /SHA256SUMS   -> Edge TTL override 60 seconds
-  Until these exist, objects are served with Cloudflare's default caching.
+beta-upload.sh: caching is set by the beta downloads Worker per response
+  (platforms/beta-host/worker/, docs/beta/hosting.md):
+  - /releases/<version>/<dmg>                              -> Cache-Control: public, max-age=31536000, immutable
+  - /install.sh, /SHA256SUMS, /tester-guide.md             -> Cache-Control: public, max-age=60
+No Cache Rules to create for beta.example.com.
 EOF
 }
 
@@ -171,7 +172,7 @@ puts+=("SHA256SUMS|$stage/SHA256SUMS|text/plain; charset=utf-8")
 puts+=("install.sh|$INSTALLER|text/plain; charset=utf-8")
 
 printf 'Delupad beta upload plan\n'
-printf '  bucket:   %s (served at beta.example.com once the owner attaches the domain)\n' "$BUCKET"
+printf '  bucket:   %s (served at beta.example.com once the owner deploys the Worker route)\n' "$BUCKET"
 printf '  version:  %s\n' "$VERSION"
 printf '  mode:     %s\n' "$([ "$GO" = 1 ] && echo UPLOAD || echo 'DRY RUN (nothing is uploaded; pass --go to upload)')"
 for row in "${puts[@]}"; do  # nonempty-array
@@ -183,7 +184,7 @@ for row in "${puts[@]}"; do  # nonempty-array
 done
 printf '  sums file:\n'
 printf '    %s\n' "${SUM_LINES[@]}"  # nonempty-array
-print_cache_rules
+print_cache_note
 
 if [ "$GO" = 0 ]; then
   echo "dry run: nothing was uploaded."
@@ -205,4 +206,4 @@ for row in "${puts[@]}"; do  # nonempty-array
   cf ${CFARGS[@]+"${CFARGS[@]}"} r2 objects put "$key" --bucket-name "$BUCKET" --file="$src" --content-type="$ctype" --content-length="$size"
 done
 printf 'Uploaded %s to %s; testers install with: curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh\n' "$VERSION" "$BUCKET"
-print_cache_rules
+print_cache_note

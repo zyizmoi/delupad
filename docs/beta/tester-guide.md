@@ -98,10 +98,12 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
   (and, for earlier-note search, up to five matched passages from earlier
   notes) go to that provider. That is the only way note text leaves this
   device, and only when you set it up.
-- **No telemetry and no update check.** The other network fetches happen only
-  when you turn them on or click: the earlier-note search model (about
-  30 MB, downloaded once from huggingface.co, then used on this device) and
-  web images in notes (off by default; clicking one loads it).
+- **No telemetry and no update check.** The download site counts downloads
+  (file, version, country, curl or browser); the app sends nothing. The
+  other network fetches happen only when you turn them on or click: the
+  earlier-note search model (about 30 MB, downloaded once from
+  huggingface.co, then used on this device) and web images in notes (off
+  by default; clicking one loads it).
   **Settings → General → Network and privacy → Every network path** lists
   each path in full.
 - Windows, Android and web are not part of this beta package.

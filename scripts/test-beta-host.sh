@@ -205,7 +205,7 @@ make_sidecar "$SRV/$NAME_HOST"
 OUT=$(scripts/beta-upload.sh "$SRV/$NAME_HOST" 2>&1) || fail "clean numbered-beta upload dry run failed: $OUT"
 printf '%s' "$OUT" | grep -q "key scan passed" || fail "clean upload dry run did not report the key scan: $OUT"
 printf '%s' "$OUT" | grep -q "cf r2 objects put" || fail "upload plan does not show the cf commands: $OUT"
-printf '%s' "$OUT" | grep -q "Cache Rules to create" || fail "upload plan does not print the Cache Rules step: $OUT"
+printf '%s' "$OUT" | grep -q "caching is set by the beta downloads Worker" || fail "upload plan does not print the Worker caching step: $OUT"
 pass "upload dry run accepts a clean numbered beta image after the key scan"
 
 cp "$SRV/$NAME_HOST" "$UP/delu-pad-0.2.0+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
