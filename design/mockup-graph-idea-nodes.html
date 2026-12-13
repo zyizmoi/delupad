@@ -1,0 +1,1099 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad: idea nodes mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>document.documentElement.dataset.theme=new URLSearchParams(location.search).get('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
+<style>
+/* Companion to mockup.html, mockup-ideas.html and mockup-graph-zoom.html.
+ * Tokens copied from mockup-ideas.html unchanged (design-notes.md §3 and §12.1);
+ * graph aliases --g-* follow §12.1. Rules: docs/plans/graph-idea-nodes.md §6.
+ * Idea discs: fill --paper, stroke --ink-3; selected idea pear (the selected
+ * note treatment); loose idea hollow --rule-3; idea label Newsreader 12 --ink-2
+ * with a 4 px canvas halo. No new hues. Nothing loops; at rest no frames. */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85); --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
+  --caret:oklch(21% 0.012 70); --focus:oklch(21% 0.012 70); --sel:oklch(86% 0.022 85);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70);
+  --k-contra:oklch(54% 0.18 330); --k-contra-tint:oklch(94.5% 0.03 330); --k-contra-ink:oklch(39% 0.14 330);
+  --k-counter:oklch(56% 0.14 240); --k-counter-tint:oklch(94.5% 0.028 240); --k-counter-ink:oklch(38% 0.11 240);
+  --destructive:oklch(57.7% 0.245 27.3);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80); --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
+  --caret:oklch(88% 0.16 108); --focus:oklch(88% 0.16 108); --sel:oklch(35% 0.018 80);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80);
+  --k-contra:oklch(73% 0.15 330); --k-contra-tint:oklch(27% 0.055 330); --k-contra-ink:oklch(86% 0.08 330);
+  --k-counter:oklch(74% 0.12 240); --k-counter-tint:oklch(27% 0.045 240); --k-counter-ink:oklch(85% 0.08 240);
+  --destructive:oklch(70.4% 0.191 22.2);
+}
+/* forced-theme wrappers so the light/dark pair always reads both ways */
+.th-light{--board:oklch(93.2% 0.012 85);--paper:oklch(97.5% 0.008 85);--paper-2:oklch(95% 0.010 85);--paper-3:oklch(91.6% 0.013 85);--well:oklch(95% 0.010 85);--raised:oklch(99% 0.005 85);--rule:oklch(89% 0.012 85);--rule-2:oklch(80% 0.014 85);--rule-3:oklch(62.5% 0.014 82);--ink:oklch(21% 0.012 70);--ink-2:oklch(37% 0.012 70);--ink-3:oklch(49.5% 0.012 75);--ink-4:oklch(68% 0.012 80);--hl:oklch(91% 0.17 108);--hl-edge:oklch(80% 0.17 108);--hl-mark:oklch(92.5% 0.14 106);--hl-ink:oklch(27% 0.05 108);--caret:oklch(21% 0.012 70);--focus:oklch(21% 0.012 70);--sel:oklch(86% 0.022 85);--shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);--shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);--bezel:oklch(24% 0.012 70);--k-contra:oklch(54% 0.18 330);--k-contra-tint:oklch(94.5% 0.03 330);--k-contra-ink:oklch(39% 0.14 330);--k-counter:oklch(56% 0.14 240);--k-counter-tint:oklch(94.5% 0.028 240);--k-counter-ink:oklch(38% 0.11 240);--destructive:oklch(57.7% 0.245 27.3)}
+.th-dark{--board:oklch(12% 0.008 80);--paper:oklch(18.5% 0.008 80);--paper-2:oklch(15.5% 0.008 80);--paper-3:oklch(24% 0.010 80);--well:oklch(22.5% 0.010 80);--raised:oklch(22.5% 0.010 80);--rule:oklch(26.5% 0.010 80);--rule-2:oklch(36% 0.012 80);--rule-3:oklch(52% 0.012 80);--ink:oklch(93% 0.008 85);--ink-2:oklch(80% 0.008 85);--ink-3:oklch(66% 0.010 85);--ink-4:oklch(48% 0.010 85);--hl:oklch(88% 0.16 108);--hl-edge:oklch(88% 0.16 108);--hl-mark:oklch(44% 0.095 108);--hl-ink:oklch(24% 0.05 108);--caret:oklch(88% 0.16 108);--focus:oklch(88% 0.16 108);--sel:oklch(35% 0.018 80);--shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);--shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);--bezel:oklch(30% 0.010 80);--k-contra:oklch(73% 0.15 330);--k-contra-tint:oklch(27% 0.055 330);--k-contra-ink:oklch(86% 0.08 330);--k-counter:oklch(74% 0.12 240);--k-counter-tint:oklch(27% 0.045 240);--k-counter-ink:oklch(85% 0.08 240);--destructive:oklch(70.4% 0.191 22.2)}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --r-xs:4px; --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* ---------- board ---------- */
+.board{max-width:1560px;margin:0 auto;padding:48px 32px 72px}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:end;padding-bottom:24px;border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:64px;line-height:1;letter-spacing:-0.045em;overflow-wrap:anywhere;min-width:0}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .12em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:var(--ink-2);max-width:46ch;margin-top:16px}
+.voices{display:grid;gap:8px;font-size:14px;color:var(--ink-2)}
+.voices li{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid var(--rule)}
+.voices li:first-child{border-top:0}
+.voices .v-serif{font-family:var(--font-prose);font-size:18px;color:var(--ink)}
+.voices .v-sans{font-weight:650;color:var(--ink)}
+.voices .v-mono{font-family:var(--font-mono);font-size:12.5px;color:var(--ink)}
+.board-tools{display:flex;gap:12px;align-items:center;margin-top:24px;flex-wrap:wrap}
+.shot{margin-top:72px}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:24px;align-items:baseline;margin-bottom:24px}
+.shot h2{overflow-wrap:anywhere;min-width:0;font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot figcaption p{color:var(--ink-2);font-size:15px;max-width:72ch}
+.stage{overflow-x:auto;padding-bottom:8px}
+.pair{display:flex;gap:48px;width:max-content;padding:8px;align-items:flex-start}
+.mono{font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+@media (max-width:900px){
+  .board{padding:24px 16px 48px}
+  .board-head,.shot figcaption{grid-template-columns:minmax(0,1fr);gap:16px}
+  .wordmark{font-size:44px}
+}
+
+/* ---------- shared atoms ---------- */
+.kbd{font:500 10.5px/1 var(--font-mono);padding:3px 5px;border:1px solid var(--rule-2);border-radius:var(--r-xs);color:var(--ink-3);background:var(--paper);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);font-weight:600;font-size:13px;text-decoration:none}
+.btn:hover{background:var(--paper-3)}
+.btn--primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.btn--primary:hover{background:var(--ink-2)}
+.btn--hl{background:var(--hl);border-color:var(--hl-edge);color:var(--hl-ink)}
+.btn--ghost{background:transparent;border-color:transparent;color:var(--ink-2);font-weight:500}
+.btn--danger-text{color:var(--destructive);border-color:transparent;background:transparent;font-weight:600}
+.btn--danger-text:hover{background:var(--paper-3)}
+mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.wl{background:var(--paper-3);border-radius:var(--r-xs);padding:1px 5px;color:var(--ink);text-decoration:none;white-space:nowrap}
+.sel{background:var(--sel);border-radius:3px;padding:2px 1px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.caret{display:inline-block;width:2px;height:1.05em;background:var(--caret);vertical-align:-0.16em;margin-left:1px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ink-4);flex:none}
+.dot--on{background:var(--ink)}
+.kg{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:var(--r-sm);flex:none;font-size:12px}
+.kg-contra{background:var(--k-contra-tint);color:var(--k-contra-ink)}
+.kg-counter{background:var(--k-counter-tint);color:var(--k-counter-ink)}
+.sw{display:inline-block;width:30px;height:18px;border-radius:var(--r-pill);background:var(--rule-3);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--raised)}
+.sw.is-on{background:var(--ink)}
+.sw.is-on::after{left:14px;background:var(--paper)}
+
+/* ---------- window frame ---------- */
+.win{background:var(--paper);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-note);overflow:hidden;color:var(--ink)}
+.win-bar{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-bottom:1px solid var(--rule);background:var(--paper-2)}
+.win-bar .tb-title{font-weight:650;font-size:13px}
+.win-bar .grow{flex:1}
+.win-bar .crumb{font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.tl{display:flex;gap:6px}
+.tl i{width:10px;height:10px;border-radius:50%;background:var(--rule-2);border:1px solid var(--rule-3)}
+.search{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--raised);color:var(--ink-3);font-size:12px;min-width:170px}
+
+/* ---------- editor with ideas inside the page ---------- */
+.ed-layout{display:grid;grid-template-columns:210px minmax(0,1fr) 300px;min-height:520px}
+.ed-side{border-right:1px solid var(--rule);background:var(--paper-2);padding:12px 8px;font-size:13px}
+.ed-side .side-h{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);padding:4px 8px 8px}
+.ed-side li{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm);color:var(--ink-2)}
+.ed-side li.is-here{background:var(--paper-3);color:var(--ink);font-weight:650}
+.ed-page{padding:28px 40px 32px;min-width:0}
+.ed-page .folder{font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.ed-page h3{font-size:30px;font-weight:700;letter-spacing:-0.02em;margin:4px 0 4px}
+.ed-meta{display:flex;gap:12px;align-items:center;font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-bottom:18px}
+.ed-page h4{font-size:20px;font-weight:650;letter-spacing:-0.01em;margin:20px 0 6px}
+.ed-page p{font-family:var(--font-prose);font-size:18px;line-height:1.55;color:var(--ink);margin:0 0 12px;max-width:62ch}
+.ed-page p.body-dim{color:var(--ink-2)}
+.ed-page ul.li{font-family:var(--font-prose);font-size:17px;line-height:1.5;margin:0 0 12px 20px}
+.ed-page ul.li li{margin-bottom:4px}
+.idea-gutter{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--ink-3);background:var(--paper);color:var(--ink-2);font:500 10px var(--font-mono);vertical-align:-4px;margin-right:8px}
+.idea-gutter.is-sel{background:var(--hl);border-color:var(--hl-edge);color:var(--hl-ink);font-weight:700}
+.idea-gutter.is-loose{border-color:var(--rule-3);color:var(--ink-3)}
+.ed-rail{border-left:1px solid var(--rule);background:var(--paper);padding:14px 14px 16px}
+.ed-rail .rail-h{display:flex;align-items:baseline;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--rule);margin-bottom:10px}
+.ed-rail .rail-h b{font-size:13px;font-weight:700}
+.idea-row{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:start;width:100%;text-align:left;padding:8px 8px;border-radius:var(--r-sm);border:1px solid transparent;background:none}
+.idea-row:hover{background:var(--paper-3)}
+.idea-row.is-sel{background:var(--paper-3);border-color:var(--rule-2)}
+.idea-row .ir-label{font-family:var(--font-prose);font-size:14.5px;line-height:1.35;color:var(--ink)}
+.idea-row .ir-sec{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3);margin-top:2px}
+.idea-row .ir-n{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-4);padding-top:3px}
+.rail-foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule);display:flex;flex-direction:column;gap:8px}
+.rail-foot .mono{line-height:1.5}
+
+/* ---------- extraction states ---------- */
+.extract-card{background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-note);max-width:860px;color:var(--ink)}
+.extract-card .ec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:14px 18px;border-bottom:1px solid var(--rule)}
+.extract-card .ec-head b{font-size:15px;font-weight:700}
+.flow{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 18px;border-bottom:1px solid var(--rule);background:var(--paper-2);font-size:12.5px;color:var(--ink-2)}
+.flow .step{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--ink)}
+.flow .arr{color:var(--ink-4)}
+.state-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 18px;border-bottom:1px solid var(--rule)}
+.state-row:last-child{border-bottom:0}
+.state-ic{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1px solid var(--rule-2);background:var(--paper);color:var(--ink-3)}
+.state-row h3{font-size:14px;font-weight:700;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.state-row .st-note{font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.state-row p{font-size:13px;color:var(--ink-2);margin-top:2px;max-width:62ch}
+.state-row .st-meta{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);text-align:right;line-height:1.6;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 8px;border-radius:var(--r-pill);border:1px solid var(--rule-2);background:var(--paper);font:600 11px var(--font-ui);color:var(--ink-2)}
+.pill--dash{border-style:dashed;color:var(--ink-3)}
+.prog{height:4px;border-radius:2px;background:var(--paper-3);margin-top:8px;max-width:300px}
+.prog i{display:block;height:100%;width:38%;border-radius:2px;background:var(--ink-3)}
+
+/* ---------- graph canvas ---------- */
+.graph-win{display:grid;grid-template-columns:minmax(0,1fr) 320px;width:1120px;max-width:none}
+.graph-main{min-width:0}
+.graph-top{display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;border-bottom:1px solid var(--rule);background:var(--paper-2);flex-wrap:nowrap;overflow:hidden}
+.graph-top .scope{font-weight:700;font-size:13px;white-space:nowrap}
+.seg{display:inline-flex;border:1px solid var(--rule-2);border-radius:var(--r-sm);overflow:hidden;background:var(--raised);flex:none}
+.seg span{padding:4px 10px;font-size:12px;font-weight:600;color:var(--ink-3)}
+.seg span.is-on{background:var(--ink);color:var(--paper)}
+.chips{display:flex;gap:8px;align-items:center;height:36px;padding:0 12px;border-bottom:1px solid var(--rule);overflow:hidden;background:var(--paper)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border:1px solid var(--rule-2);border-radius:var(--r-pill);background:var(--raised);font-size:12px;font-weight:600;color:var(--ink-2);white-space:nowrap}
+.chip.is-off{color:var(--ink-4);border-style:dashed}
+.chip .sample{width:22px;border-top:2px solid var(--ink-3)}
+.chip .sample.dash{border-top-style:dashed}
+.chip .sample.dots{border-top-style:dotted}
+.chip .sample.dbl{border-top:none;height:6px;border-bottom:2px solid var(--k-contra);border-top:2px solid var(--k-contra)}
+.canvas{position:relative;background:var(--paper)}
+.canvas svg{display:block;width:100%;height:auto}
+.nlbl{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--ink-2);paint-order:stroke;stroke:var(--paper);stroke-width:4px;stroke-linejoin:round}
+.nlbl--cur{font-weight:650;fill:var(--ink)}
+.ilbl{font-family:var(--font-prose);font-size:12.5px;fill:var(--ink-2);paint-order:stroke;stroke:var(--paper);stroke-width:4px;stroke-linejoin:round}
+.ilbl--sel{font-weight:600;fill:var(--ink)}
+.elbl{font-family:var(--font-mono);font-size:10px;fill:var(--ink-3);paint-order:stroke;stroke:var(--paper);stroke-width:4px}
+.count-chip{font-family:var(--font-mono);font-size:11px;fill:var(--ink-3)}
+.side-panel{border-left:1px solid var(--rule);background:var(--paper);display:flex;flex-direction:column;min-height:0}
+.sp-head{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-bottom:1px solid var(--rule)}
+.sp-head b{font-size:13px;font-weight:700}
+.sp-body{padding:12px 14px 16px;display:flex;flex-direction:column;gap:12px}
+.sp-sec{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3);letter-spacing:.04em}
+.idea-detail{background:var(--paper-3);border:1px solid var(--rule-2);border-radius:var(--r-md);padding:10px 12px}
+.idea-detail .id-label{font-family:var(--font-prose);font-size:17px;line-height:1.4}
+.idea-detail .id-path{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:4px}
+.edge-row{display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid var(--rule);font-size:13px}
+.edge-row:last-child{border-bottom:0}
+.edge-row .er-title{font-weight:600}
+.edge-row .er-idea{font-family:var(--font-prose);font-size:13px;color:var(--ink-2);display:block}
+.edge-row .mono{margin-left:auto;flex:none}
+
+/* ---------- connections ---------- */
+.conn-win{width:920px;max-width:none}
+.conn-layout{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:480px}
+.conn-list{border-right:1px solid var(--rule);padding:10px 8px;background:var(--paper)}
+.conn-group-h{display:flex;align-items:center;gap:8px;padding:8px 8px 4px;font-weight:700;font-size:13px}
+.conn-group-h .mono{margin-left:auto}
+.conn-row{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:start;width:100%;text-align:left;padding:8px;border-radius:var(--r-sm);border:1px solid transparent;background:none}
+.conn-row:hover{background:var(--paper-3)}
+.conn-row.is-sel{background:var(--paper-3);border-color:var(--rule-2)}
+.conn-row .cr-idea{font-family:var(--font-prose);font-size:14px;line-height:1.35;color:var(--ink)}
+.conn-row .cr-note{font-family:var(--font-ui);font-size:12px;font-weight:600;color:var(--ink-2)}
+.conn-row .cr-rel{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3)}
+.conn-detail{padding:16px 18px;background:var(--paper);min-width:0}
+.prop-card{background:var(--raised);border:1px dashed var(--ink-4);border-radius:var(--r-md);padding:12px 14px;max-width:560px}
+.prop-card .pc-rel{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:650;color:var(--ink-2)}
+.prop-card .pc-rel .mono{margin-left:auto}
+.prop-card .pc-title{font-size:15px;font-weight:700;margin-top:6px}
+.prop-card .pc-wells{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.prop-card .pc-well{background:var(--well);border:1px solid var(--rule);border-radius:var(--r-sm);padding:8px 10px}
+.prop-card .pc-well .mono{display:block;margin-bottom:4px}
+.prop-card .pc-well p{font-family:var(--font-prose);font-size:14.5px;line-height:1.45}
+.prop-card .pc-check{display:flex;gap:6px;align-items:center;font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:8px}
+.prop-card .pc-reason{font-size:13px;line-height:1.45;color:var(--ink-2);margin-top:8px;padding-top:8px;border-top:1px solid var(--rule)}
+.prop-card .pc-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.prop-card .pc-will{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:8px}
+.prop-card .pc-will b{color:var(--ink-2);font-weight:500}
+.conn-detail h3{font-size:15px;font-weight:700;margin:18px 0 6px}
+.conn-detail .cd-note{font-size:13px;color:var(--ink-2);max-width:60ch}
+
+/* ---------- rename / merge / reject ---------- */
+.idea-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;width:max-content;max-width:none}
+.act-card{background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-md);box-shadow:var(--shadow-note);width:340px;padding:14px 16px;color:var(--ink)}
+.act-card .ac-h{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}
+.act-card .ac-h b{font-size:14.5px;font-weight:700}
+.act-card .ac-h .mono{margin-left:auto}
+.act-card p{font-size:13px;color:var(--ink-2);line-height:1.5}
+.act-card .ac-idea{font-family:var(--font-prose);font-size:15px;color:var(--ink);background:var(--well);border:1px solid var(--rule);border-radius:var(--r-sm);padding:8px 10px;margin:10px 0}
+.name-field{display:flex;align-items:center;gap:8px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--paper);padding:0 10px;height:34px;margin-top:10px}
+.name-field input{border:0;outline:0;background:none;font-family:var(--font-prose);font-size:15px;color:var(--ink);width:100%}
+.name-field input::placeholder{color:var(--ink-3)}
+.ac-foot{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.merge-opt{display:flex;gap:8px;align-items:flex-start;width:100%;text-align:left;padding:9px 10px;border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--paper);margin-top:8px}
+.merge-opt.is-picked{border-color:var(--ink);background:var(--paper-3)}
+.merge-opt .radio{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--ink-3);flex:none;margin-top:2px}
+.merge-opt.is-picked .radio{border-color:var(--ink);background:var(--ink);box-shadow:inset 0 0 0 2.5px var(--paper)}
+.merge-opt b{font-size:13px}
+.merge-opt .mo-preview{font-family:var(--font-prose);font-size:13.5px;color:var(--ink-2);display:block;margin-top:2px}
+.reject-list{margin-top:10px;display:grid;gap:6px;font-size:13px;color:var(--ink-2)}
+.reject-list li{display:flex;gap:8px;align-items:baseline}
+.reject-list .arr{color:var(--ink-4)}
+
+/* ---------- phone 390 ---------- */
+.phone{width:390px;background:var(--bezel);border-radius:40px;padding:10px;box-shadow:var(--shadow-pop);flex:none}
+.phone-screen{background:var(--paper);border-radius:32px;overflow:hidden;position:relative;color:var(--ink)}
+.ph-bar{display:flex;align-items:center;gap:8px;height:48px;padding:0 12px;border-bottom:1px solid var(--rule);background:var(--paper-2)}
+.ph-bar .tb-title{font-weight:700;font-size:14px}
+.ph-bar .grow{flex:1}
+.ph-chips{display:flex;gap:8px;padding:8px 12px;border-bottom:1px solid var(--rule);overflow:hidden}
+.zoom-ctl{position:absolute;right:12px;top:118px;display:flex;flex-direction:column;gap:8px;z-index:3}
+.zoom-ctl button{width:48px;height:48px;border-radius:50%;border:1px solid var(--rule-2);background:var(--raised);font-size:18px;font-weight:600;color:var(--ink);box-shadow:var(--shadow-note)}
+.ph-sheet{border-top:1px solid var(--rule-2);background:var(--raised);border-radius:22px 22px 0 0;margin-top:-14px;position:relative;z-index:2;padding:8px 16px 18px;box-shadow:0 -8px 24px -12px oklch(21% 0.02 70 / 0.25)}
+.ph-grab{width:36px;height:4px;border-radius:2px;background:var(--rule-2);margin:2px auto 10px}
+.ph-sheet .ps-label{font-family:var(--font-prose);font-size:19px;line-height:1.35}
+.ph-sheet .ps-path{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:4px}
+.ph-actions{display:flex;gap:8px;margin-top:12px}
+.ph-actions .btn{height:44px;padding:0 14px;font-size:13.5px}
+.ph-rows{margin-top:10px}
+.ph-row-item{display:flex;align-items:center;gap:10px;min-height:48px;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--rule);font-size:14px;font-weight:600;padding:0 2px}
+.ph-row-item .mono{margin-left:auto}
+.ph-row-item.is-danger{color:var(--destructive);font-weight:650}
+.ph-dock{display:flex;align-items:center;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--paper-2);border-top:1px solid var(--rule)}
+.ph-dock .dock-pill{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:var(--r-pill);border:1px solid var(--rule-2);background:var(--raised);font-size:12.5px;font-weight:650}
+
+/* ---------- zoom sequence (frame 7) ---------- */
+.zseq{display:flex;flex-wrap:wrap;gap:20px;width:auto;max-width:1640px;padding:4px;align-items:flex-start}
+.zfrm{flex:0 1 520px;width:auto;min-width:0}
+.zfrm .win{overflow:hidden}
+.zcap{display:grid;grid-template-columns:24px minmax(0,1fr);gap:2px 8px;margin-top:10px;align-items:baseline;color:var(--b-ink2)}
+.zcap .zn{font:600 12px var(--font-mono);color:var(--b-ink3)}
+.zcap h4{font-size:13.5px;font-weight:700;color:var(--b-ink)}
+.zcap h4 .zval{font-family:var(--font-mono);font-size:11px;font-weight:500;color:var(--b-ink3);margin-left:6px}
+.zcap p{font-size:12.5px;line-height:1.5;color:var(--b-ink2);grid-column:2}
+.zcanvas{background:var(--paper);position:relative}
+.zcanvas svg{display:block;width:100%;height:auto}
+.zcard{background:var(--raised);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-note);margin:26px 34px;padding:18px 22px 14px}
+.zcard .zc-fold{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-4);margin-bottom:8px}
+.zcard p,.zpage p{font-family:var(--font-prose);font-size:15.5px;line-height:1.52;margin:0 0 9px;color:var(--ink)}
+.zcard p.dim,.zpage p.dim{color:var(--ink-3)}
+.zpage{padding:16px 22px}
+.zpage h4{font-size:19px;font-weight:700;letter-spacing:-0.01em;margin:2px 0 2px}
+.zpage .folder{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3)}
+.zstrip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:auto;max-width:1180px;margin-top:18px;padding:10px 14px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper-2);color:var(--ink-2);font-size:13px}
+.zstrip b{color:var(--ink)}
+.zstrip .arr{color:var(--ink-4)}
+:root{--b-ink:var(--ink);--b-ink2:var(--ink-2);--b-ink3:var(--ink-3)}
+</style>
+</head>
+<body>
+<div class="board">
+
+  <header class="board-head">
+    <div>
+      <div class="wordmark">Idea <mark>nodes</mark></div>
+      <p class="lede">One note, several points. Extraction finds the ideas inside a page;
+      the Graph draws them on a ring around their note, and Connections lists them
+      under the note they belong to.</p>
+      <div class="board-tools">
+        <button class="btn" type="button" onclick="document.documentElement.dataset.theme='light'">Light</button>
+        <button class="btn" type="button" onclick="document.documentElement.dataset.theme='dark'">Dark</button>
+        <span class="mono">?theme=dark also works · spec: docs/plans/graph-idea-nodes.md</span>
+      </div>
+    </div>
+    <ul class="voices">
+      <li><span class="v-serif">the bill arrives monthly</span><span>Serif: the writer&rsquo;s words. An idea label is a slice of the note, never new text.</span></li>
+      <li><span class="v-sans">Ideas in the Graph</span><span>Sans: the app. Toggles, states and actions.</span></li>
+      <li><span class="v-mono">Parking.md › The bill</span><span>Mono: the file. Note, section and counts.</span></li>
+      <li><span class="v-sans">Discs, no new hues</span><span>Paper fill, ink-3 stroke. Pear = selected, as for notes. Plum only for tensions.</span></li>
+    </ul>
+  </header>
+
+  <!-- 1 · Ideas inside a page -->
+  <figure class="shot">
+    <figcaption>
+      <h2>1 · Ideas inside a page</h2>
+      <p>Extraction reads the note&rsquo;s structure and marks each idea in the margin gutter (1, 2, 3…).
+      The rail lists them in reading order with their section. Selecting one selects its range in the
+      text&rsquo;s own selection colour &mdash; the same range &ldquo;Open at this idea&rdquo; lands on.
+      The words stay exactly as written; nothing is inserted.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win" style="width:1180px;max-width:none">
+        <div class="win-bar">
+          <span class="tl"><i></i><i></i><i></i></span>
+          <span class="crumb">Essays / Parking and the bill</span>
+          <span class="grow"></span>
+          <span class="search">Search notes&hellip; <span class="kbd">⌘K</span></span>
+          <button class="btn btn--hl" type="button">Check me</button>
+        </div>
+        <div class="ed-layout">
+          <aside class="ed-side">
+            <div class="side-h">LIBRARY</div>
+            <ul>
+              <li><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>Today</li>
+              <li><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg>Inbox · 3</li>
+              <li class="is-here"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/></svg>Parking and the bill</li>
+              <li><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/></svg>Rent control, honestly</li>
+              <li><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/></svg>City budget notes</li>
+              <li><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/></svg>Transit fares</li>
+            </ul>
+            <div class="side-h" style="margin-top:16px">GRAPH</div>
+            <ul><li><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/></svg>Graph <span class="kbd">⇧⌘G</span></li></ul>
+          </aside>
+          <main class="ed-page">
+            <div class="folder">Essays</div>
+            <h3>Parking and the bill</h3>
+            <div class="ed-meta"><span>412 words</span><span>·</span><span>saved 2 min ago</span><span>·</span><span style="color:var(--ink-2)">7 ideas extracted</span></div>
+            <h4>The bill</h4>
+            <p><span class="idea-gutter is-sel" aria-hidden="true">1</span><span class="sel">The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem: the cost does not follow the use, so nothing pushes back when driving stops making sense.</p>
+            <p><span class="idea-gutter" aria-hidden="true">2</span>Rent is the honest comparison. A lease you can leave; a car you can also leave, but the resale price punishes the leaving as <span class="wl">[[Rent control, honestly]]</span> punishes staying.</p>
+            <h4>Numbers I trust</h4>
+            <ul class="li">
+              <li><span class="idea-gutter" aria-hidden="true">3</span>Insurance: $214 a month, up twice this year.</li>
+              <li><span class="idea-gutter" aria-hidden="true">4</span>Fuel and parking together: about $160.</li>
+              <li><span class="idea-gutter is-loose" aria-hidden="true">5</span>Ask about the permit.</li>
+            </ul>
+            <p class="body-dim"><span class="idea-gutter" aria-hidden="true">6</span>If the numbers hold, selling the car frees the same money the rent rise would take &mdash; which is why the two notes belong in one place.</p>
+          </main>
+          <aside class="ed-rail" aria-label="Ideas in this note">
+            <div class="rail-h"><b>Ideas in this note</b><span class="mono">7 · extracted just now</span></div>
+            <button class="idea-row is-sel" type="button">
+              <span class="idea-gutter is-sel">1</span>
+              <span><span class="ir-label">The bill arrives monthly, and it arrives whether…</span><span class="ir-sec">The bill · ¶1</span></span>
+              <span class="ir-n">2 edges</span>
+            </button>
+            <button class="idea-row" type="button">
+              <span class="idea-gutter">2</span>
+              <span><span class="ir-label">Rent is the honest comparison. A lease you can…</span><span class="ir-sec">The bill · ¶2</span></span>
+              <span class="ir-n">1 edge</span>
+            </button>
+            <button class="idea-row" type="button">
+              <span class="idea-gutter">3</span>
+              <span><span class="ir-label">Insurance: $214 a month, up twice this year.</span><span class="ir-sec">Numbers I trust · list</span></span>
+              <span class="ir-n">0 edges</span>
+            </button>
+            <button class="idea-row" type="button">
+              <span class="idea-gutter">4</span>
+              <span><span class="ir-label">Fuel and parking together: about $160.</span><span class="ir-sec">Numbers I trust · list</span></span>
+              <span class="ir-n">1 edge</span>
+            </button>
+            <button class="idea-row" type="button">
+              <span class="idea-gutter is-loose">5</span>
+              <span><span class="ir-label">Ask about the permit.</span><span class="ir-sec">Numbers I trust · list</span></span>
+              <span class="ir-n">loose</span>
+            </button>
+            <button class="idea-row" type="button">
+              <span class="idea-gutter">6</span>
+              <span><span class="ir-label">If the numbers hold, selling the car frees…</span><span class="ir-sec">Numbers I trust · ¶3</span></span>
+              <span class="ir-n">2 edges</span>
+            </button>
+            <div class="rail-foot">
+              <span class="mono">Labels are the note&rsquo;s own first words,<br>trimmed. Renaming never edits the note.</span>
+              <span style="display:flex;gap:8px"><button class="btn" type="button">Rename&hellip;</button><button class="btn btn--ghost" type="button">Merge&hellip;</button><button class="btn btn--danger-text" type="button">Reject idea</button></span>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 2 · Extraction states -->
+  <figure class="shot">
+    <figcaption>
+      <h2>2 · Extraction: pending, done, failed, stale</h2>
+      <p>Extraction is local and deterministic &mdash; no model call, no tokens. It runs when a note is
+      saved or changed on disk, never per keystroke. Each note carries one state, shown as text with an
+      icon (never colour alone): pending while it waits its turn, done when its ideas are in the Graph
+      and Connections, failed when reading broke (the note itself is untouched), stale when the text
+      changed after extraction and the ideas refresh at the next build.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="extract-card">
+        <div class="ec-head"><b>Idea extraction</b><span class="mono">runs on save · 0 tokens · on this device</span></div>
+        <div class="flow">
+          <span class="step"><svg class="i" viewBox="0 0 24 24"><path d="M12 20h9M16 4l4 4-10.5 10.5L5 20l1.5-4.5z"/></svg>Note saved</span>
+          <span class="arr">→</span><span class="step"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg>Pending</span>
+          <span class="arr">→</span><span class="step"><svg class="i" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>Done</span>
+          <span class="arr">→</span><span>appears in the Graph ring and in Connections</span>
+          <span style="flex:1"></span><span class="arr">edited again →</span><span class="step">Stale → re-extract</span>
+        </div>
+
+        <div class="state-row">
+          <span class="state-ic"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg></span>
+          <div>
+            <h3>Pending <span class="pill pill--dash">waiting</span> <span class="st-note">Essays/Transit fares.md</span></h3>
+            <p>Changed on disk a moment ago. Extraction waits for the current build to finish, then runs in its place &mdash; a few milliseconds for a few thousand characters.</p>
+            <div class="prog" aria-hidden="true"><i></i></div>
+          </div>
+          <div class="st-meta">queued 12 s ago<br>runs at next build</div>
+        </div>
+
+        <div class="state-row">
+          <span class="state-ic"><svg class="i" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg></span>
+          <div>
+            <h3>Done <span class="pill"><span class="dot dot--on"></span>7 ideas</span> <span class="st-note">Essays/Parking and the bill.md</span></h3>
+            <p>Ideas are live: the ring in the Graph, the rows in Connections and &ldquo;Open at this idea&rdquo; all read this extraction. Two ideas carry edges; one is loose.</p>
+          </div>
+          <div class="st-meta">just now<br>0 tokens</div>
+        </div>
+
+        <div class="state-row">
+          <span class="state-ic"><svg class="i" viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg></span>
+          <div>
+            <h3>Failed <span class="pill pill--dash">note unchanged</span> <span class="st-note">Essays/Old scan.md</span></h3>
+            <p>The file could not be read as text (it holds scanned images, no prose to split). The note still appears in the Graph as a plain note &mdash; extraction failing never hides a note, and never touches its words.</p>
+          </div>
+          <div class="st-meta">2 min ago<br><button class="btn" type="button" style="margin-top:4px">Retry</button></div>
+        </div>
+
+        <div class="state-row">
+          <span class="state-ic"><svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg></span>
+          <div>
+            <h3>Stale <span class="pill">text changed</span> <span class="st-note">Essays/City budget notes.md</span></h3>
+            <p>A paragraph was edited after extraction. Its idea keeps its place but its label is dropped rather than guessed, its edges wait, and only the changed blocks re-extract at the next build &mdash; unchanged ideas keep theirs.</p>
+          </div>
+          <div class="st-meta">edited 1 min ago<br><button class="btn" type="button" style="margin-top:4px">Refresh now</button></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 3 · Graph expanded, light + dark -->
+  <figure class="shot">
+    <figcaption>
+      <h2>3 · The Graph, one note expanded</h2>
+      <p>Past the excerpt zoom, the selected note opens into a ring of idea discs in reading order &mdash;
+      no line from note to ideas; the ring says it. The selected idea is pear with a serif label; a loose
+      idea is hollow. Idea edges use the same line styles as notes (solid links, dashed similar,
+      double plum for tensions). Over the cap, one mono count chip (&ldquo;+9 more&rdquo;) stands in for
+      the rest. Collapsing the note restores today&rsquo;s graph exactly.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="pair">
+        <div class="th-light">
+          <div class="win graph-win">
+            <div class="graph-main">
+              <div class="graph-top">
+                <span class="scope">Graph</span>
+                <span class="search" style="min-width:130px">Find in graph&hellip;</span>
+                <span class="seg"><span class="is-on">Links</span><span>Meaning</span><span>Table</span></span>
+                <span style="flex:1"></span>
+                <button class="btn" type="button">Proposed 2</button>
+                <button class="btn" type="button">Tensions 1</button>
+              </div>
+              <div class="chips">
+                <span class="chip"><span class="sample"></span>Links</span>
+                <span class="chip"><span class="sample dash"></span>Similar</span>
+                <span class="chip"><span class="sample"></span>? Same question</span>
+                <span class="chip"><span class="sample dots"></span># Tags</span>
+                <span class="chip"><span class="sample dbl"></span>Pulls against</span>
+                <span class="chip is-off"><span class="sample dash"></span>Expands on</span>
+              </div>
+              <div class="canvas">
+                <svg viewBox="0 0 780 430" role="img" aria-label="Graph with Parking and the bill expanded into seven idea discs">
+                  <!-- note-to-note lines (collapsed picture underneath) -->
+                  <line x1="560" y1="96" x2="616" y2="262" stroke="var(--rule-3)" stroke-width="1" stroke-dasharray="2 3"/>
+                  <line x1="616" y1="262" x2="492" y2="336" stroke="var(--rule-2)" stroke-width="1"/>
+                  <line x1="150" y1="92" x2="272" y2="176" stroke="var(--rule-2)" stroke-width="1"/>
+                  <!-- idea edges -->
+                  <line x1="352" y1="150" x2="548" y2="108" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <line x1="388" y1="210" x2="548" y2="108" stroke="var(--k-contra)" stroke-width="1.5"/>
+                  <line x1="388" y1="224" x2="548" y2="116" stroke="var(--k-contra)" stroke-width="1.5"/>
+                  <line x1="340" y1="282" x2="604" y2="264" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                  <line x1="300" y1="298" x2="486" y2="328" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <!-- tension tile -->
+                  <g><rect x="452" y="148" width="20" height="20" rx="6" fill="var(--k-contra-tint)"/><text x="462" y="163" text-anchor="middle" font-size="13" fill="var(--k-contra-ink)" font-weight="700">≠</text></g>
+                  <!-- idea discs on the ring around (300,215) -->
+                  <circle cx="300" cy="122" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="352" cy="150" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="373" cy="205" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="340" cy="282" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="300" cy="298" r="4.4" fill="var(--paper)" stroke="var(--rule-3)"/>
+                  <circle cx="241" cy="282" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="227" cy="205" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <!-- parent note (pear, the note you are in) -->
+                  <circle cx="300" cy="215" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <!-- other notes -->
+                  <circle cx="560" cy="96" r="7" fill="var(--ink-3)"/>
+                  <circle cx="616" cy="262" r="8" fill="var(--ink-3)"/>
+                  <circle cx="492" cy="336" r="6" fill="var(--ink-3)"/>
+                  <circle cx="150" cy="92" r="6" fill="var(--rule-2)" stroke="var(--rule-3)"/>
+                  <circle cx="470" cy="352" r="5" fill="var(--ink-3)"/>
+                  <!-- labels -->
+                  <text class="nlbl nlbl--cur" x="300" y="246" text-anchor="middle">Parking and the bill</text>
+                  <text class="ilbl ilbl--sel" x="300" y="108" text-anchor="middle">The bill arrives monthly…</text>
+                  <text class="ilbl" x="362" y="136">Rent is the honest…</text>
+                  <text class="ilbl" x="386" y="200">selling the car frees…</text>
+                  <text class="ilbl" x="488" y="352">loose idea</text>
+                  <text class="count-chip" x="300" y="268" text-anchor="middle">+9 more</text>
+                  <text class="nlbl" x="560" y="80" text-anchor="middle">Rent control, honestly</text>
+                  <text class="nlbl" x="616" y="288" text-anchor="middle">City budget notes</text>
+                  <text class="nlbl" x="492" y="360" text-anchor="middle">Housing costs</text>
+                  <text class="nlbl" x="150" y="76" text-anchor="middle">Transit fares</text>
+                  <text class="elbl" x="486" y="170">pulls against</text>
+                </svg>
+              </div>
+            </div>
+            <aside class="side-panel" aria-label="Selected idea">
+              <div class="sp-head"><b>Parking and the bill</b><span class="mono" style="margin-left:auto">7 ideas · 1 loose</span></div>
+              <div class="sp-body">
+                <div>
+                  <div class="sp-sec">SELECTED IDEA</div>
+                  <div class="idea-detail" style="margin-top:6px">
+                    <div class="id-label">The bill arrives monthly, and it arrives whether the car moved or not.</div>
+                    <div class="id-path">Essays/Parking and the bill.md › The bill › ¶1</div>
+                  </div>
+                </div>
+                <div>
+                  <div class="sp-sec">THIS IDEA&rsquo;S EDGES</div>
+                  <div class="edge-row"><span class="kg kg-counter" aria-hidden="true">→</span><span><span class="er-title">Rent control, honestly</span><span class="er-idea">Rent is the honest comparison…</span></span><span class="mono">links</span></div>
+                  <div class="edge-row"><span class="kg kg-contra" aria-hidden="true">≠</span><span><span class="er-title">Rent control, honestly</span><span class="er-idea">a lease you can leave…</span></span><span class="mono">pulls against</span></div>
+                  <div class="edge-row"><span class="kg" style="background:var(--paper-3);color:var(--ink-2)" aria-hidden="true">≈</span><span><span class="er-title">City budget notes</span><span class="er-idea">fixed costs that do not follow use…</span></span><span class="mono">similar</span></div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn btn--primary" type="button">Open at this idea</button>
+                  <button class="btn" type="button">Rename&hellip;</button>
+                  <button class="btn" type="button">Merge&hellip;</button>
+                </div>
+                <span class="mono">Enter on an idea = Open at this idea.<br>Range selected on landing; caret at its start.</span>
+              </div>
+            </aside>
+          </div>
+          <p class="mono" style="margin-top:10px">LIGHT · expanded note at excerpt zoom and past · idea labels serif, note labels sans</p>
+        </div>
+
+        <div class="th-dark">
+          <div class="win graph-win">
+            <div class="graph-main">
+              <div class="graph-top">
+                <span class="scope">Graph</span>
+                <span class="search" style="min-width:130px">Find in graph&hellip;</span>
+                <span class="seg"><span class="is-on">Links</span><span>Meaning</span><span>Table</span></span>
+                <span style="flex:1"></span>
+                <button class="btn" type="button">Proposed 2</button>
+                <button class="btn" type="button">Tensions 1</button>
+              </div>
+              <div class="chips">
+                <span class="chip"><span class="sample"></span>Links</span>
+                <span class="chip"><span class="sample dash"></span>Similar</span>
+                <span class="chip"><span class="sample"></span>? Same question</span>
+                <span class="chip"><span class="sample dots"></span># Tags</span>
+                <span class="chip"><span class="sample dbl"></span>Pulls against</span>
+                <span class="chip is-off"><span class="sample dash"></span>Expands on</span>
+              </div>
+              <div class="canvas">
+                <svg viewBox="0 0 780 430" role="img" aria-label="Graph with Parking and the bill expanded into seven idea discs, dark">
+                  <line x1="560" y1="96" x2="616" y2="262" stroke="var(--rule-3)" stroke-width="1" stroke-dasharray="2 3"/>
+                  <line x1="616" y1="262" x2="492" y2="336" stroke="var(--rule-2)" stroke-width="1"/>
+                  <line x1="150" y1="92" x2="272" y2="176" stroke="var(--rule-2)" stroke-width="1"/>
+                  <line x1="352" y1="150" x2="548" y2="108" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <line x1="388" y1="210" x2="548" y2="108" stroke="var(--k-contra)" stroke-width="1.5"/>
+                  <line x1="388" y1="224" x2="548" y2="116" stroke="var(--k-contra)" stroke-width="1.5"/>
+                  <line x1="340" y1="282" x2="604" y2="264" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                  <line x1="300" y1="298" x2="486" y2="328" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <g><rect x="452" y="148" width="20" height="20" rx="6" fill="var(--k-contra-tint)"/><text x="462" y="163" text-anchor="middle" font-size="13" fill="var(--k-contra-ink)" font-weight="700">≠</text></g>
+                  <circle cx="300" cy="122" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="352" cy="150" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="373" cy="205" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="340" cy="282" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="300" cy="298" r="4.4" fill="var(--paper)" stroke="var(--rule-3)"/>
+                  <circle cx="241" cy="282" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="227" cy="205" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="300" cy="215" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="560" cy="96" r="7" fill="var(--ink-3)"/>
+                  <circle cx="616" cy="262" r="8" fill="var(--ink-3)"/>
+                  <circle cx="492" cy="336" r="6" fill="var(--ink-3)"/>
+                  <circle cx="150" cy="92" r="6" fill="var(--rule-2)" stroke="var(--rule-3)"/>
+                  <circle cx="470" cy="352" r="5" fill="var(--ink-3)"/>
+                  <text class="nlbl nlbl--cur" x="300" y="246" text-anchor="middle">Parking and the bill</text>
+                  <text class="ilbl ilbl--sel" x="300" y="108" text-anchor="middle">The bill arrives monthly…</text>
+                  <text class="ilbl" x="362" y="136">Rent is the honest…</text>
+                  <text class="ilbl" x="386" y="200">selling the car frees…</text>
+                  <text class="ilbl" x="488" y="352">loose idea</text>
+                  <text class="count-chip" x="300" y="268" text-anchor="middle">+9 more</text>
+                  <text class="nlbl" x="560" y="80" text-anchor="middle">Rent control, honestly</text>
+                  <text class="nlbl" x="616" y="288" text-anchor="middle">City budget notes</text>
+                  <text class="nlbl" x="492" y="360" text-anchor="middle">Housing costs</text>
+                  <text class="nlbl" x="150" y="76" text-anchor="middle">Transit fares</text>
+                  <text class="elbl" x="486" y="170">pulls against</text>
+                </svg>
+              </div>
+            </div>
+            <aside class="side-panel" aria-label="Selected idea, dark">
+              <div class="sp-head"><b>Parking and the bill</b><span class="mono" style="margin-left:auto">7 ideas · 1 loose</span></div>
+              <div class="sp-body">
+                <div>
+                  <div class="sp-sec">SELECTED IDEA</div>
+                  <div class="idea-detail" style="margin-top:6px">
+                    <div class="id-label">The bill arrives monthly, and it arrives whether the car moved or not.</div>
+                    <div class="id-path">Essays/Parking and the bill.md › The bill › ¶1</div>
+                  </div>
+                </div>
+                <div>
+                  <div class="sp-sec">THIS IDEA&rsquo;S EDGES</div>
+                  <div class="edge-row"><span class="kg kg-counter" aria-hidden="true">→</span><span><span class="er-title">Rent control, honestly</span><span class="er-idea">Rent is the honest comparison…</span></span><span class="mono">links</span></div>
+                  <div class="edge-row"><span class="kg kg-contra" aria-hidden="true">≠</span><span><span class="er-title">Rent control, honestly</span><span class="er-idea">a lease you can leave…</span></span><span class="mono">pulls against</span></div>
+                  <div class="edge-row"><span class="kg" style="background:var(--paper-3);color:var(--ink-2)" aria-hidden="true">≈</span><span><span class="er-title">City budget notes</span><span class="er-idea">fixed costs that do not follow use…</span></span><span class="mono">similar</span></div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn btn--primary" type="button">Open at this idea</button>
+                  <button class="btn" type="button">Rename&hellip;</button>
+                  <button class="btn" type="button">Merge&hellip;</button>
+                </div>
+                <span class="mono">Enter on an idea = Open at this idea.<br>Range selected on landing; caret at its start.</span>
+              </div>
+            </aside>
+          </div>
+          <p class="mono" style="margin-top:10px">DARK · mid-grey notes on warm paper; only pear and plum saturated</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 4 · Connections with idea rows -->
+  <figure class="shot">
+    <figcaption>
+      <h2>4 · Connections: idea rows, and a proposed idea pair</h2>
+      <p>Under each note group, its ideas appear as rows &mdash; the other idea&rsquo;s first words in serif,
+      its note in sans. A relation check still proposes between <em>notes</em>, but it checks the best
+      idea pair inside them, and the card shows both quotes word for word. Confirm writes the same
+      frontmatter key as today; the idea pinpoint lives in the decision log only.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win conn-win">
+        <div class="win-bar">
+          <span class="tl"><i></i><i></i><i></i></span>
+          <span class="tb-title">Parking and the bill</span>
+          <span class="crumb">Connections</span>
+          <span class="grow"></span>
+          <span class="mono">12 connections · 1 tension · 2 proposed</span>
+        </div>
+        <div class="conn-layout">
+          <aside class="conn-list" aria-label="Connections list">
+            <div style="padding:4px 8px 10px;border-bottom:1px solid var(--rule)">
+              <div style="font-weight:700;font-size:14px">Rent control, honestly</div>
+              <div class="mono">Essays · 3 ideas linked here</div>
+            </div>
+            <button class="conn-row is-sel" type="button">
+              <span class="kg kg-counter" aria-hidden="true">→</span>
+              <span><span class="cr-idea">Rent is the honest comparison. A lease you can leave…</span><br><span class="cr-note">Parking and the bill</span> <span class="cr-rel">backs up · this note</span></span>
+              <span class="mono">¶2</span>
+            </button>
+            <button class="conn-row" type="button">
+              <span class="kg kg-contra" aria-hidden="true">≠</span>
+              <span><span class="cr-idea">the resale price punishes the leaving…</span><br><span class="cr-note">Parking and the bill</span> <span class="cr-rel">pulls against</span></span>
+              <span class="mono">¶2</span>
+            </button>
+            <div style="padding:12px 8px 4px;border-top:1px solid var(--rule);margin-top:8px">
+              <div style="font-weight:700;font-size:14px">City budget notes</div>
+              <div class="mono">Finance · similar idea</div>
+            </div>
+            <button class="conn-row" type="button">
+              <span class="kg" style="background:var(--paper-3);color:var(--ink-2)" aria-hidden="true">≈</span>
+              <span><span class="cr-idea">fixed costs that do not follow use…</span><br><span class="cr-note">City budget notes</span> <span class="cr-rel">similar to ¶1</span></span>
+              <span class="mono">¶4</span>
+            </button>
+            <button class="conn-row" type="button">
+              <span class="kg" style="background:var(--paper-3);color:var(--ink-2)" aria-hidden="true">?</span>
+              <span><span class="cr-idea">Is the permit cheaper than the car?</span><br><span class="cr-note">Transit fares</span> <span class="cr-rel">same question</span></span>
+              <span class="mono">¶1</span>
+            </button>
+          </aside>
+          <main class="conn-detail">
+            <div class="prop-card">
+              <div class="pc-rel"><span class="sample" style="display:inline-block;width:22px;border-top:2px dashed var(--ink-4)"></span>This idea backs up <span class="mono">proposed · 2 min ago</span></div>
+              <div class="pc-title">Rent control, honestly</div>
+              <div class="pc-wells">
+                <div class="pc-well"><span class="mono">THIS IDEA · PARKING ¶1</span><p>&ldquo;The bill arrives monthly, and it arrives whether the car moved or not.&rdquo;</p></div>
+                <div class="pc-well"><span class="mono">THEIRS · RENT ¶3</span><p>&ldquo;Rent arrives monthly whether anyone sleeps there or not.&rdquo;</p></div>
+              </div>
+              <div class="pc-check"><svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px"><path d="m5 13 4 4L19 7"/></svg>both passages found word for word, inside their ideas</div>
+              <p class="pc-reason">Both notes make the same point about fixed monthly costs &mdash; is the shape of the bill the argument, or just the example?<br><span class="mono">Delu · shown here only, never inserted</span></p>
+              <div class="pc-actions">
+                <button class="btn btn--primary" type="button">Confirm <span class="kbd">A</span></button>
+                <button class="btn" type="button">Not related <span class="kbd">D</span></button>
+                <button class="btn" type="button">Open <span class="kbd">↵</span></button>
+              </div>
+              <p class="pc-will">Confirm adds <b>supports:</b> to this note&rsquo;s frontmatter &mdash; the idea pinpoint stays in the log.</p>
+            </div>
+            <h3>Why idea rows, not only notes</h3>
+            <p class="cd-note">One note pair still shows one edge in the Graph when collapsed. Expanding it, or opening
+            Connections, names the exact ideas &mdash; so a dismissal can be scoped to one idea pair, and a
+            confirmation says which passages it was confirmed about.</p>
+          </main>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 5 · Rename, merge, reject -->
+  <figure class="shot">
+    <figcaption>
+      <h2>5 · Rename, merge or reject an extracted idea</h2>
+      <p>Extraction is automatic, but the writer stays in charge of the grouping. <strong>Rename</strong> sets
+      your own name for the idea (shown in the Graph and Connections; the note text is never edited).
+      <strong>Merge</strong> joins this idea with its neighbour into one &mdash; edges follow the merged range.
+      <strong>Reject</strong> removes the idea from the Graph and Connections; the words stay in the note,
+      and Undo brings it back. All three are offered wherever an idea is selected: page rail, Graph
+      inspector, phone sheet.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="idea-actions">
+
+        <div class="act-card">
+          <div class="ac-h"><b>Rename this idea</b><span class="mono">¶1 · extracted label below</span></div>
+          <p>Your name replaces the trimmed first words in the Graph, Connections and this rail. The note itself is not touched.</p>
+          <div class="ac-idea">The bill arrives monthly, and it arrives whether&hellip;</div>
+          <label class="mono" for="idea-name">NAME SHOWN IN THE GRAPH</label>
+          <div class="name-field"><input id="idea-name" type="text" value="The monthly bill" placeholder="Name this idea&hellip;"></div>
+          <div class="ac-foot">
+            <button class="btn btn--primary" type="button">Save name</button>
+            <button class="btn btn--ghost" type="button">Use extracted words</button>
+          </div>
+          <p class="mono" style="margin-top:10px">Clearing the field restores the extracted label.<br>Your name is yours &mdash; never Delu&rsquo;s words in serif.</p>
+        </div>
+
+        <div class="act-card">
+          <div class="ac-h"><b>Merge with a neighbour</b><span class="mono">one idea, one range</span></div>
+          <p>Pick the idea this one joins. The merged idea keeps the earlier words as its label; edges from both sides follow it.</p>
+          <button class="merge-opt is-picked" type="button">
+            <span class="radio" aria-hidden="true"></span>
+            <span><b>Merge with the next idea</b><span class="mo-preview">&ldquo;Rent is the honest comparison. A lease you can leave&hellip;&rdquo; becomes part of ¶1.</span></span>
+          </button>
+          <button class="merge-opt" type="button">
+            <span class="radio" aria-hidden="true"></span>
+            <span><b>Merge with the previous idea</b><span class="mo-preview">Joins the idea above, in the section before.</span></span>
+          </button>
+          <div class="ac-foot">
+            <button class="btn btn--primary" type="button">Merge ideas</button>
+            <button class="btn btn--ghost" type="button">Cancel</button>
+          </div>
+          <p class="mono" style="margin-top:10px">After merging: 6 ideas in this note.<br>Undo for 8 s; splits re-extract from the text.</p>
+        </div>
+
+        <div class="act-card">
+          <div class="ac-h"><b>Reject this idea</b><span class="mono">¶5 · &ldquo;Ask about the permit.&rdquo;</span></div>
+          <p>This idea leaves the Graph and Connections. Nothing is deleted from the page &mdash; rejecting a grouping is not rejecting the words.</p>
+          <ul class="reject-list">
+            <li><span class="arr">→</span><span>Disc and label leave the ring; counts drop by one.</span></li>
+            <li><span class="arr">→</span><span>Its edges go with it. Note-level edges are unchanged.</span></li>
+            <li><span class="arr">→</span><span>Re-extracting after a text edit may offer it again, once.</span></li>
+          </ul>
+          <div class="ac-foot">
+            <button class="btn btn--danger-text" type="button">Reject idea</button>
+            <button class="btn btn--ghost" type="button">Keep it</button>
+          </div>
+          <p class="mono" style="margin-top:10px">Undo for 8 s, bottom centre &mdash; the one<br>toast this feature uses, because it reports your action.</p>
+        </div>
+
+      </div>
+    </div>
+  </figure>
+
+  <!-- 6 · Phone 390 -->
+  <figure class="shot">
+    <figcaption>
+      <h2>6 · Phone, 390 wide</h2>
+      <p>One note expands at a time and at most 16 idea discs draw; only the selected idea&rsquo;s label
+      shows. The peek sheet carries the full serif label, its section path, and the same actions as
+      desktop &mdash; Open at this idea, Rename, Merge, Reject &mdash; at 48 px touch rows. Zoom buttons stay
+      on the canvas, so nothing depends on a pinch.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="pair">
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="ph-bar">
+              <svg class="i" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg>
+              <span class="tb-title">Graph</span>
+              <span class="grow"></span>
+              <span class="mono">Parking and the bill</span>
+              <svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg>
+            </div>
+            <div class="ph-chips">
+              <span class="chip"><span class="sample"></span>Links</span>
+              <span class="chip"><span class="sample dash"></span>Similar</span>
+              <span class="chip"><span class="sample dbl"></span>Pulls against</span>
+            </div>
+            <div class="canvas" style="position:relative">
+              <svg viewBox="0 0 370 320" role="img" aria-label="Phone graph with one expanded note">
+                <line x1="262" y1="84" x2="300" y2="196" stroke="var(--rule-2)" stroke-width="1"/>
+                <line x1="250" y1="120" x2="262" y2="84" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="252" y1="132" x2="264" y2="94" stroke="var(--k-contra)" stroke-width="1.5"/>
+                <line x1="262" y1="84" x2="300" y2="196" stroke="var(--k-contra)" stroke-width="0"/>
+                <line x1="228" y1="196" x2="300" y2="196" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                <line x1="120" y1="70" x2="168" y2="150" stroke="var(--rule-2)" stroke-width="1"/>
+                <circle cx="185" cy="178" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="185" cy="96" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="232" cy="118" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="250" cy="162" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="228" cy="214" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="185" cy="260" r="4.4" fill="var(--paper)" stroke="var(--rule-3)"/>
+                <circle cx="140" cy="228" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="122" cy="176" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="262" cy="84" r="8" fill="var(--ink-3)"/>
+                <circle cx="120" cy="70" r="6" fill="var(--ink-3)"/>
+                <circle cx="310" cy="250" r="7" fill="var(--ink-3)"/>
+                <text class="nlbl nlbl--cur" x="185" y="212" text-anchor="middle" font-size="13">Parking and the bill</text>
+                <text class="ilbl ilbl--sel" x="185" y="80" text-anchor="middle">The bill arrives monthly…</text>
+                <text class="nlbl" x="262" y="68" text-anchor="middle">Rent control</text>
+                <text class="count-chip" x="185" y="296" text-anchor="middle">+9 more</text>
+              </svg>
+              <div class="zoom-ctl">
+                <button type="button" aria-label="Zoom in">+</button>
+                <button type="button" aria-label="Zoom out">−</button>
+              </div>
+            </div>
+            <div class="ph-sheet">
+              <div class="ph-grab" aria-hidden="true"></div>
+              <div class="ps-label">The bill arrives monthly, and it arrives whether the car moved or not.</div>
+              <div class="ps-path">Parking and the bill › The bill › ¶1 · 2 edges</div>
+              <div class="ph-actions">
+                <button class="btn btn--primary" type="button">Open at this idea</button>
+                <button class="btn" type="button">Rename&hellip;</button>
+              </div>
+              <div class="ph-rows">
+                <button class="ph-row-item" type="button">Merge with next idea<span class="mono">¶2 joins ¶1</span></button>
+                <button class="ph-row-item" type="button">Reject this idea<span class="mono">words stay in the note</span></button>
+                <button class="ph-row-item is-danger" type="button">Not related<span class="mono">dismiss proposal</span></button>
+              </div>
+            </div>
+            <div class="ph-dock">
+              <span class="dock-pill"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><circle cx="12" cy="12" r="3.2"/></svg>Parking · 7 ideas</span>
+              <span style="flex:1"></span>
+              <span class="mono">ideas on</span><span class="sw is-on" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+        <div style="max-width:430px;padding-top:24px">
+          <h3 style="font-size:19px;font-weight:700;letter-spacing:-0.01em;margin-bottom:8px">What the phone keeps, what it folds</h3>
+          <ul style="display:grid;gap:10px;font-size:14.5px;color:var(--ink-2);line-height:1.55">
+            <li><strong style="color:var(--ink)">Kept:</strong> the ring, the selected idea&rsquo;s serif label, its edges, and every action &mdash; rename, merge, reject &mdash; as 48 px rows. Nothing hides behind a gesture; pinch only zooms the canvas.</li>
+            <li><strong style="color:var(--ink)">Folded:</strong> other idea labels (selected only), the side inspector (becomes this sheet), and drawn ideas past 16 (one &ldquo;+9 more&rdquo; chip).</li>
+            <li><strong style="color:var(--ink)">Off switch:</strong> &ldquo;Ideas in the Graph&rdquo; in the dock menu removes expansion everywhere and draws today&rsquo;s graph exactly.</li>
+          </ul>
+          <p class="mono" style="margin-top:16px">390 × 844 · compact class · dock + safe area<br>caps: 1 expanded note · 16 discs · 32 edges</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 7 · Zooming into an idea -->
+  <figure class="shot">
+    <figcaption>
+      <h2>7 · Zooming into an idea&rsquo;s passage, and back</h2>
+      <p>The approved zoom grows a note disc into its page (<span class="mono">mockup-graph-zoom.html</span>).
+      With an expanded note, the same growth can start from one of its idea discs instead: the idea nearest
+      the zoom focus becomes the target, the card opens at that idea&rsquo;s block rather than the top of the
+      note, and landing is still the normal note page &mdash; scrolled to the range, selected, caret at its
+      start. Back, Esc and the Back swipe reverse the growth to the pre-zoom camera, idea still selected,
+      note still expanded. Zooming to a note disc, not an idea, behaves exactly as today.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="zseq">
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span class="search" style="min-width:120px">Find in graph&hellip;</span><span style="flex:1"></span><span class="mono">zoom 2.4×</span></div>
+            <div class="zcanvas">
+              <svg viewBox="0 0 520 300" role="img" aria-label="Zooming toward the selected idea disc of Parking and the bill">
+                <line x1="326" y1="110" x2="440" y2="95" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="150" y1="60" x2="230" y2="120" stroke="var(--rule-2)"/>
+                <line x1="300" y1="240" x2="440" y2="230" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                <circle cx="260" cy="150" r="17" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="260" cy="88" r="7" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="260" cy="88" r="13" fill="none" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="3 3"/>
+                <circle cx="320" cy="112" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="352" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="330" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="260" cy="224" r="5.5" fill="var(--paper)" stroke="var(--rule-3)"/>
+                <circle cx="196" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="172" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="448" cy="92" r="8" fill="var(--ink-3)"/>
+                <circle cx="150" cy="60" r="6" fill="var(--rule-2)" stroke="var(--rule-3)"/>
+                <text class="nlbl nlbl--cur" x="260" y="182" text-anchor="middle">Parking and the bill</text>
+                <text class="ilbl ilbl--sel" x="260" y="66" text-anchor="middle">The bill arrives monthly…</text>
+                <text class="ilbl" x="332" y="106">Rent is the honest…</text>
+                <text class="elbl" x="278" y="80">target</text>
+                <text class="count-chip" x="260" y="252" text-anchor="middle">+9 more</text>
+              </svg>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">1</span><h4>Aim at the idea<span class="zval">excerpt zoom 1.6 → PAGE_ZOOM 4.0</span></h4><p>The ring arrives with the excerpt band. The idea disc nearest the zoom focus is the target &mdash; pear, with a dashed target ring. It stays the target until zoom falls below PAGE_ZOOM.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span style="flex:1"></span><span class="mono">zoom 6.0× · card growing</span></div>
+            <div class="zcanvas" style="padding-bottom:20px">
+              <div class="zcard">
+                <div class="zc-fold">↑ above: title, section “The bill” — card starts at the idea&rsquo;s block, not ¶1 of the note</div>
+                <p><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem: the cost does not follow the use, so nothing pushes back when driving stops making sense.</p>
+                <p class="dim">Rent is the honest comparison. A lease you can leave; a car you can also leave, but the resale price punishes the leaving…</p>
+              </div>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">2</span><h4>The card opens at the idea&rsquo;s block<span class="zval">past PAGE_ZOOM 4.0</span></h4><p>The disc grows into its note&rsquo;s card, prepared from the block that holds the idea. The idea&rsquo;s passage carries the selection colour, caret at its start &mdash; exactly where landing will put them.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="win-bar" style="border-bottom:1px solid var(--rule)"><span class="tl"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking and the bill</span><span class="grow"></span><span class="mono">landed · zoom 12.0</span></div>
+            <div class="zpage">
+              <div class="folder">Essays</div>
+              <h4>Parking and the bill</h4>
+              <p class="dim" style="margin-top:8px">The bill</p>
+              <p><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem: the cost does not follow the use, so nothing pushes back when driving stops making sense.</p>
+              <p>Rent is the honest comparison. A lease you can leave; a car you can also leave, but the resale price punishes the leaving.</p>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">3</span><h4>Landing is the normal note page<span class="zval">LAND_ZOOM 12.0</span></h4><p>Same bar, same sidebar, no special chrome &mdash; scrolled so the idea&rsquo;s range is the first screen, the range selected and the caret at its start. Typing replaces from a known state.</p></div>
+        </div>
+      </div>
+
+      <div class="zseq" style="margin-top:26px">
+        <div class="zfrm th-dark">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span style="flex:1"></span><span class="mono">zoom 6.0× · dark</span></div>
+            <div class="zcanvas" style="padding-bottom:20px">
+              <div class="zcard">
+                <div class="zc-fold">↑ above: title, section “The bill”</div>
+                <p><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem…</p>
+                <p class="dim">Rent is the honest comparison. A lease you can leave…</p>
+              </div>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">2′</span><h4>Same card, dark<span class="zval">past PAGE_ZOOM 4.0</span></h4><p>One step lighter than the canvas, as every raised surface is. The selection colour is the neutral warm grey &mdash; never pear, which means your own highlight.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span class="search" style="min-width:120px">Find in graph&hellip;</span><span style="flex:1"></span><span class="mono">back at pre-zoom camera</span></div>
+            <div class="zcanvas">
+              <svg viewBox="0 0 520 300" role="img" aria-label="Back in the graph after leaving the idea, idea still selected">
+                <line x1="320" y1="112" x2="448" y2="86" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="300" y1="240" x2="440" y2="230" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                <circle cx="260" cy="150" r="17" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="260" cy="88" r="7" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="320" cy="112" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="352" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="330" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="260" cy="224" r="5.5" fill="var(--paper)" stroke="var(--rule-3)"/>
+                <circle cx="196" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="172" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="448" cy="92" r="8" fill="var(--ink-3)"/>
+                <circle cx="150" cy="60" r="6" fill="var(--rule-2)" stroke="var(--rule-3)"/>
+                <text class="nlbl nlbl--cur" x="260" y="182" text-anchor="middle">Parking and the bill</text>
+                <text class="ilbl ilbl--sel" x="260" y="66" text-anchor="middle">The bill arrives monthly…</text>
+                <text class="count-chip" x="260" y="252" text-anchor="middle">+9 more</text>
+              </svg>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">4</span><h4>Back, Esc or swipe reverses it<span class="zval">no pinch-out</span></h4><p>The page shrinks into its card and the camera returns to where the zoom began &mdash; idea still selected (pear), its note still expanded. The note page&rsquo;s prior selection is restored from history.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span style="flex:1"></span><span class="mono">zoom 12.0 · landed at top</span></div>
+            <div class="zpage">
+              <div class="folder">Essays</div>
+              <h4>Rent control, honestly</h4>
+              <p style="margin-top:8px">Rent arrives monthly whether anyone sleeps there or not. That is not a bug in the lease; it is the lease. The question is only what the fixed shape buys.</p>
+              <p class="dim">Caps made the honest part easy to say and hard to keep…</p>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">5</span><h4>Zooming to a note behaves as today<span class="zval">note disc is the target</span></h4><p>Aim at the note disc itself (or at a collapsed note) and nothing changes: the card grows from the top of the note and landing opens at its first lines, no range selected.</p></div>
+        </div>
+      </div>
+
+      <div class="zstrip th-light" style="background:var(--paper-2)">
+        <b>Motion Off</b><span class="mono">same stages, by zoom value</span>
+        <span class="arr">→</span><span><b>1.6</b> ring arrives, target ring drawn</span>
+        <span class="arr">→</span><span><b>4.0</b> card at the idea&rsquo;s block</span>
+        <span class="arr">→</span><span><b>12.0</b> landed, range selected</span>
+        <span class="arr">·</span><span>leaving <b>cuts</b> at once &mdash; no growth, no reverse play</span>
+      </div>
+
+      <div class="zseq" style="margin-top:26px">
+        <div class="th-light" style="flex:none">
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="ph-bar"><svg class="i" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg><span class="tb-title">Graph</span><span class="grow"></span><span class="mono">zoom 3.1×</span></div>
+              <div class="zcanvas">
+                <svg viewBox="0 0 370 300" role="img" aria-label="Phone graph zooming toward an idea disc">
+                  <line x1="250" y1="120" x2="300" y2="84" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <line x1="228" y1="186" x2="300" y2="190" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                  <circle cx="185" cy="168" r="12" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="185" cy="96" r="6" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="185" cy="96" r="12" fill="none" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="3 3"/>
+                  <circle cx="238" cy="122" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="246" cy="168" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="124" cy="122" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="130" cy="200" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="185" cy="238" r="5" fill="var(--paper)" stroke="var(--rule-3)"/>
+                  <circle cx="312" cy="78" r="8" fill="var(--ink-3)"/>
+                  <text class="nlbl nlbl--cur" x="185" y="220" text-anchor="middle">Parking and the bill</text>
+                  <text class="ilbl ilbl--sel" x="185" y="74" text-anchor="middle">The bill arrives monthly…</text>
+                  <text class="count-chip" x="185" y="268" text-anchor="middle">+9 more</text>
+                </svg>
+                <div class="zoom-ctl" style="top:16px"><button type="button" aria-label="Zoom in">+</button><button type="button" aria-label="Zoom out">−</button></div>
+              </div>
+              <div class="ph-dock"><span class="dock-pill">Parking · 7 ideas</span><span style="flex:1"></span><span class="mono">1 expanded · 16 max</span></div>
+            </div>
+          </div>
+          <div class="zcap" style="width:390px"><span class="zn">6a</span><h4>Phone: aim at the idea<span class="zval">1.6 → 4.0</span></h4><p>Same rule, one expanded note. The dashed target ring marks the idea; the zoom buttons stay visible, so nothing needs a pinch to start or to leave.</p></div>
+        </div>
+
+        <div class="th-dark" style="flex:none">
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="ph-bar"><svg class="i" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg><span class="tb-title">Parking and the bill</span><span class="grow"></span><span class="mono">12.0 · landed</span></div>
+              <div class="zpage" style="padding:18px 20px 8px">
+                <div class="folder">Essays</div>
+                <p class="dim" style="margin-top:8px;font-size:14px">The bill</p>
+                <p style="font-size:17px"><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem…</p>
+                <p style="font-size:17px">Rent is the honest comparison. A lease you can leave…</p>
+              </div>
+              <div class="ph-dock"><span class="dock-pill"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="m14 6-6 6 6 6"/></svg>Graph</span><span style="flex:1"></span><span class="mono">Back → idea selected, note expanded</span></div>
+            </div>
+          </div>
+          <div class="zcap" style="width:390px"><span class="zn">6b</span><h4>Phone, landed (dark)<span class="zval">LAND_ZOOM 12.0</span></h4><p>The normal note page at 390: scrolled to the range, selected, caret at its start, keyboard toolbar would sit here. Back or the swipe returns to the graph at the pre-zoom camera.</p></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+  <figure class="shot">
+    <figcaption><h2>Notes for the build</h2></figcaption>
+    <p style="color:var(--ink-2);font-size:15px;max-width:78ch;line-height:1.6">
+      Frames 1&ndash;7 follow <span class="mono">docs/plans/graph-idea-nodes.md</span> §6 and
+      <span class="mono">design-notes.md</span> §12: no new hues, serif only for the writer&rsquo;s words, no motion at rest.
+      Frame 7 draws §6.4: zoom landing on an idea, staged as in <span class="mono">mockup-graph-zoom.html</span>.
+      Extraction states (frame 2) ride the existing build &mdash; pending, done, failed and stale are words in the
+      status surfaces the app already has, not new chrome. Rename stores the writer&rsquo;s own name for an idea;
+      merge and reject change the grouping only, never the note text. Caps: 4 expanded notes in the global Graph,
+      96 idea discs, 256 idea edges; 1 / 32 / 64 locally; 1 / 16 / 32 on the phone.
+      Turning &ldquo;Ideas in the Graph&rdquo; off restores today&rsquo;s graph byte for byte.
+    </p>
+  </figure>
+
+</div>
+</body>
+</html>
