@@ -82,31 +82,6 @@ fn keep_offered(mut notes: Vec<NoteText>, s: &Suggestion) -> Vec<NoteText> {
     notes
 }
 
-/// Replaces a note's bytes whole: a sibling temporary file, synced, then renamed over the note,
-/// so a crash or a sync tool reading mid-write finds the old note or the new one, never a cut
-/// one (X03-06). The same steps as `delu_doc::store::write_atomic_with`, which is crate-private
-/// until the document engine has a public atomic writer.
-pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", new_id()));
-    let tmp = PathBuf::from(tmp);
-    let result = (|| {
-        let mut f = delu_doc::vfs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        delu_doc::vfs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = delu_doc::vfs::remove_file(&tmp);
-    }
-    result
-}
-
 pub(super) fn now_ms() -> i64 {
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
@@ -779,6 +754,38 @@ impl Workspace {
             .map(|e| e.id.clone())
     }
 
+    /// Writes `text` over note `id` exactly, checked against the text it
+    /// was computed from: under the library write lock, keeping the
+    /// replaced text as a version first, refusing when the file moved on
+    /// since that read (L1: a direct write could overwrite a sync apply
+    /// or a sibling window's save made in between). Returns the written
+    /// document.
+    fn voice_write_checked(
+        &self,
+        id: &str,
+        text: &str,
+        expect_current: &str,
+    ) -> Option<crate::model::Document> {
+        self.store
+            .with(Some(id), |s| s.replace_text(id, text, expect_current))
+            .ok()
+    }
+
+    /// The open editor (and every peer showing the note) takes the filed
+    /// document: `replace_text` already left it as the library baseline,
+    /// so a refresh would read it as already shown and the next save
+    /// would write the pre-filing text back over it.
+    fn voice_install_filed(
+        &mut self,
+        id: &str,
+        doc: crate::model::Document,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current.as_deref() == Some(id) {
+            self.adopt_external(id, doc, cx);
+        }
+    }
+
     /// Files the words into the note `rel` at the taken spot. The note is read from and written to
     /// its file, exactly like confirming a relation, and the editor reloads when it is the open one.
     fn voice_file_into(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -804,10 +811,10 @@ impl Workspace {
             Ok(f) => f.clone(),
             Err(_) => return self.voice_fail("That spot has moved. Pick another.", cx),
         };
-        if write_whole(&path, filed.text.as_bytes()).is_err() {
+        let Some(doc) = self.voice_write_checked(&id, &filed.text, &src) else {
             return self.voice_fail("Couldn't write to the note.", cx);
-        }
-        self.voice_reload_open(&id, 0, cx);
+        };
+        self.voice_install_filed(&id, doc, cx);
         let title = crate::settings::display_title(
             &self
                 .entries
@@ -948,10 +955,10 @@ impl Workspace {
             Ok(f) => f.clone(),
             Err(_) => return self.voice_fail("Couldn't put it in Inbox.", cx),
         };
-        if write_whole(&path, filed.text.as_bytes()).is_err() {
+        let Some(doc) = self.voice_write_checked(&id, &filed.text, &src) else {
             return self.voice_fail("Couldn't write to Inbox.", cx);
-        }
-        self.voice_reload_open(&id, 0, cx);
+        };
+        self.voice_install_filed(&id, doc, cx);
         self.log_filed(rel, Some(Spot::EndOfNote), &filed);
         self.voice.undo = Some(Undo {
             id: id.clone(),
@@ -1134,15 +1141,15 @@ impl Workspace {
         };
         match delu_voice::take_back(&current, &undo.filed) {
             Ok(text) => {
-                if write_whole(&path, text.as_bytes()).is_err() {
+                let Some(doc) = self.voice_write_checked(&undo.id, &text, &current) else {
                     return self
                         .voice_trouble_toast("Couldn't write to the note, so I left it.", cx);
-                }
+                };
                 // the card state only follows when the session still holds this filing
                 if self.voice.session.filed() == Some(&undo.filed) {
                     let _ = self.voice.session.undo(&current);
                 }
-                self.voice_reload_open(&undo.id, 0, cx);
+                self.voice_install_filed(&undo.id, doc, cx);
                 // the voice note this Undo belongs to, not the one on screen now (A12-01)
                 if let (Some(root), Some(v)) = (self.voice_root(), undo.voice.clone()) {
                     store::append(
@@ -1161,22 +1168,6 @@ impl Workspace {
             Err(_) => self.voice_trouble_toast("You edited that paragraph, so I left it.", cx),
         }
         cx.notify();
-    }
-
-    /// The open editor takes the file's new bytes after a filing or an undo. A reload that has to
-    /// wait (a save, a move or a file task in flight) is tried again a few times, so the editor
-    /// never keeps showing, or saving back, the text the file no longer has.
-    fn voice_reload_open(&mut self, id: &str, tries: u8, cx: &mut Context<Self>) {
-        if self.current.as_deref() != Some(id) || self.refresh_external(None, cx) || tries >= 20 {
-            return;
-        }
-        let id = id.to_owned();
-        self.voice.tasks.push(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(150))
-                .await;
-            let _ = this.update(cx, |w, cx| w.voice_reload_open(&id, tries + 1, cx));
-        }));
     }
 
     /// Re-reads how many voice notes are unfiled (the sidebar row): from the folded log alone, so

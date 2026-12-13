@@ -3746,7 +3746,12 @@ impl Workspace {
 
     /// All live views share the store's save baseline, so install the accepted
     /// revision in each of them before a sibling's pending autosave can run.
-    fn adopt_external(&mut self, id: &str, doc: crate::model::Document, cx: &mut Context<Self>) {
+    pub(crate) fn adopt_external(
+        &mut self,
+        id: &str,
+        doc: crate::model::Document,
+        cx: &mut Context<Self>,
+    ) {
         let core = crate::editor::core::Core::new(doc);
         let install = |w: &mut Self, cx: &mut Context<Self>| {
             if let Some(p) = &mut w.preview {

@@ -99,6 +99,35 @@ fn a_new_note_after_a_filing_does_not_undo_the_filing(cx: &mut TestAppContext) {
     put_into(&ws, cx, is_note);
     let filed = std::fs::read_to_string(&path).expect("read");
     assert!(filed.contains("nobody checks the numbers"), "{filed}");
+    // L1: the filing went through the checked store write: what it
+    // replaced is a version first, and the open editor shows the filing.
+    let id = ws.read_with(cx, |w, _| w.current.clone()).expect("open");
+    let kept: Vec<String> = ws.read_with(cx, |w, _| {
+        w.store
+            .versions(&id)
+            .iter()
+            .map(|v| w.store.version_text(&id, &v.name).unwrap_or_default())
+            .collect()
+    });
+    assert!(
+        kept.iter()
+            .any(|t| t.contains("Cities copy the same parking quota.")
+                && !t.contains("nobody checks")),
+        "the pre-filing text is kept: {kept:?}"
+    );
+    let shown = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the editor")
+            .read(cx)
+            .core
+            .doc
+            .plain_text()
+    });
+    assert!(
+        shown.contains("nobody checks"),
+        "the editor shows the filing: {shown}"
+    );
 
     ws.update(cx, |w, cx| {
         w.voice_test_card("Second thought about kerbs and curb cuts.", cx)
