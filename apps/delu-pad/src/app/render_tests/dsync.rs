@@ -362,6 +362,14 @@ fn epoch_raise_prompt_behind_the_gate(cx: &mut TestAppContext) {
         cx.debug_bounds("epoch-raise-dialog").is_some(),
         "the sheet stands at phone width"
     );
+    let update = cx
+        .debug_bounds("epoch-raise-update")
+        .expect("the sheet's Update button is drawn");
+    assert!(
+        (f32::from(update.size.height) - 48.).abs() < 0.5,
+        "sheet buttons are 48 tall at 15pt (frame 2), got {}",
+        f32::from(update.size.height)
+    );
     draw(cx, &ws, (1100., 820.));
     // "Not now" puts it off for this launch.
     let b = cx
