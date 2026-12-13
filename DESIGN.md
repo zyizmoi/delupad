@@ -416,7 +416,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 
 ### Settings rows
 
-- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu page; the table below has the other page shapes.
+- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu AI page; the table below has the other page shapes.
 - Section label: 12.5/650 `--ink-3`, 8 below.
 - Option row: label 13 ink, hint 12 `--ink-3`, control at the end of the row and centred on it. A hint of a few words sits beside the label and the row is min 30 high. A hint that is a sentence sits under the label and the row is min 44 high, padding 7 0. On touch every row is at least 48 and the hint is always under. Rows in a group are separated by a `--rule` hairline.
 - Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right ("Connected" is a 13 px check icon and ink text; "Add key" is `--ink-3`). Selected: `--paper-3` row and an ink tile.
@@ -425,7 +425,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Stepper: bordered `--rule-3`, mono 12.5, 28 × 26 keys.
 - Kind rows show a sample: the label, then "underlined like this" in serif with that kind's underline.
 - A privacy line with a lock icon sits under the provider list and names where the key lives.
-- Do: put cost-related settings beside the key. The Delu page is two tiers (owner, ux-simplify slice 10): providers, key, model, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one Advanced disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
+- Do: put cost-related settings beside the key. The Delu AI page is two tiers (owner, ux-simplify slice 10; three connect choices — ChatGPT, OpenAI, OpenCode — and the "More" disclosure renamed 13 Dec 2026, see `docs/spec/specs/delu-ai-settings.md`): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
 
 <a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu settings"></a>
 
@@ -434,7 +434,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 | Page shape | Columns | Pages |
 |---|---|---|
 | One list of rows | One column, 620 wide (the page measure), from the page's left padding. Not centred, so the heading stays put from page to page | General (its Editing and Vault-and-files groups included), Shortcuts, About (the section column's footer row, not a page) |
-| A list and its detail | 300 + rest, gap 48 | Delu |
+| A list and its detail | 300 + rest, gap 48 | Delu AI |
 | Rows and a preview | 460 + rest, gap 48. The sample page stays in view while the rows scroll | Appearance |
 | More rows than one screen holds | Two columns of rows (560 + 470, gap 56 in Connections and graph) | Connections and graph, Voice |
 
