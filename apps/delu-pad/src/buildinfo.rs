@@ -72,6 +72,15 @@ thread_local! {
     /// raise behind the gate.
     static TEST_CHANNEL: std::cell::Cell<Option<delu_annot::Channel>> =
         const { std::cell::Cell::new(None) };
+    /// Test-only override of [`ships_demo`]: a test build is a debug build, so
+    /// the beta and release gates need this to be exercised.
+    static TEST_SHIPS_DEMO: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Overrides [`ships_demo`] for one test thread. None restores the build's own answer.
+#[cfg(test)]
+pub(crate) fn set_ships_demo_for_test(ships: Option<bool>) {
+    TEST_SHIPS_DEMO.with(|c| c.set(ships));
 }
 
 /// Overrides the format channel for one test thread. None restores the
@@ -90,15 +99,25 @@ pub(crate) fn format_channel() -> delu_annot::Channel {
     delu_annot::Channel::of_version(&version())
 }
 
-/// Whether this build is a beta (the hosted closed-beta channel): its version names it
-/// (`0.2.0-beta.1`). Alpha and nightly builds are not beta.
-pub(crate) fn is_beta() -> bool {
-    is_beta_version(&version())
+fn is_alpha_version(version: &str) -> bool {
+    let core = version.split('+').next().unwrap_or(version);
+    core.contains("-alpha")
 }
 
-fn is_beta_version(version: &str) -> bool {
-    let core = version.split('+').next().unwrap_or(version);
-    core.contains("-beta")
+/// Whether this build ships the Demo library: alpha builds (the owner's channel), dev
+/// (debug) builds and the web build do; beta and release builds do not (owner,
+/// 13 Dec 2026).
+pub(crate) fn ships_demo() -> bool {
+    #[cfg(test)]
+    if let Some(ships) = TEST_SHIPS_DEMO.with(std::cell::Cell::get) {
+        return ships;
+    }
+    cfg!(target_family = "wasm") || ships_demo_for(&version(), cfg!(debug_assertions))
+}
+
+/// [`ships_demo`] for a version, and whether this is a dev (debug) build.
+fn ships_demo_for(version: &str, dev: bool) -> bool {
+    dev || is_alpha_version(version)
 }
 
 /// The stamp this build shows: the page's (the build actually served), else the compile-time stamp,
@@ -266,12 +285,29 @@ mod tests {
         );
     }
 
+    /// The Demo library is alpha-only (owner, 13 Dec 2026): beta and release ship
+    /// none; a dev (debug) build keeps it.
     #[test]
-    fn beta_versions_only() {
-        assert!(is_beta_version("0.2.0-beta.1"));
-        assert!(is_beta_version("0.2.0-beta.12+20261213T1200Z.abc1234"));
-        assert!(!is_beta_version("0.2.0-alpha.1"));
-        assert!(!is_beta_version("0.1.0-nightly.20261204"));
-        assert!(!is_beta_version("0.1.0"));
+    fn the_demo_is_alpha_and_dev_only() {
+        assert!(ships_demo_for("0.2.0-alpha.1", false));
+        assert!(ships_demo_for(
+            "0.2.0-alpha.1+20261213T1200Z.abc1234",
+            false
+        ));
+        assert!(ships_demo_for("0.2.0-beta.1", true), "a dev build keeps it");
+        assert!(!ships_demo_for("0.2.0-beta.1", false));
+        assert!(!ships_demo_for("0.1.0", false), "a release");
+        assert!(!ships_demo_for("0.1.0-nightly.20261204", false));
+    }
+
+    #[test]
+    fn the_demo_test_hook_overrides_the_channel() {
+        let baked = ships_demo();
+        set_ships_demo_for_test(Some(false));
+        assert!(!ships_demo());
+        set_ships_demo_for_test(Some(true));
+        assert!(ships_demo());
+        set_ships_demo_for_test(None);
+        assert_eq!(ships_demo(), baked);
     }
 }

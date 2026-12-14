@@ -41,6 +41,145 @@ impl Store {
         Ok(folder)
     }
 
+    /// The tour note's id: `files` (`welcome::tour_files`) into the top-level `folder`,
+    /// made when missing, unless a page called `title` is there already. A tour already in
+    /// the library is kept as it is: nothing is overwritten or merged into.
+    pub fn import_tutorial(
+        &mut self,
+        files: &[(&str, &[u8])],
+        folder: &str,
+        title: &str,
+    ) -> Result<String> {
+        if let Some(id) = self.page_named(title) {
+            return Ok(id);
+        }
+        let existing = self
+            .index
+            .iter()
+            .find(|(_, m)| m.parent.is_none() && m.folder.is_some() && m.rel == folder)
+            .map(|(k, _)| k.clone());
+        let Some(folder_id) = existing else {
+            // No welcome folder yet: the whole import makes it, first at the top.
+            self.import_welcome(files, folder)?;
+            return self
+                .page_named(title)
+                .ok_or_else(|| anyhow::anyhow!("the tour was not written"));
+        };
+        self.begin_batch()?;
+        let mut made = vec![];
+        let r = self.put_tutorial(files, &folder_id, folder, &mut made);
+        let ids = match &r {
+            Ok(ids) => ids.clone(),
+            Err(_) => vec![],
+        };
+        let saved = self.end_batch();
+        if r.is_err() || saved.is_err() {
+            // Nothing half there: what was written goes again.
+            if saved.is_err() {
+                self.index.retain(|k, _| !ids.contains(k));
+            }
+            for p in made.iter().rev() {
+                let _ = if p.fs_is_dir() {
+                    crate::vfs::remove_dir_all(p)
+                } else {
+                    crate::vfs::remove_file(p)
+                };
+            }
+        }
+        let ids = r?;
+        saved?;
+        for id in &ids {
+            self.record_file_change(id, None);
+        }
+        self.page_named(title)
+            .ok_or_else(|| anyhow::anyhow!("the tour was not written"))
+    }
+
+    /// The tour's files into an existing top-level folder `dir` (id `folder`): the page,
+    /// its picture in the library's `.assets/`, and their index entries after the folder's
+    /// last child. Every entry made is in `made`; the page ids.
+    fn put_tutorial(
+        &mut self,
+        files: &[(&str, &[u8])],
+        folder: &str,
+        dir: &str,
+        made: &mut Vec<PathBuf>,
+    ) -> Result<Vec<String>> {
+        let top = self.abs(dir);
+        let pages: Vec<&(&str, &[u8])> = files
+            .iter()
+            .filter(|(n, _)| !n.starts_with('.') && n.ends_with(".md"))
+            .collect();
+        for (n, b) in &pages {
+            let p = top.join(n);
+            if p.fs_exists() {
+                continue;
+            }
+            if let Some(up) = p.parent() {
+                crate::vfs::create_dir_all(up)?;
+            }
+            self.write_file(&p, b)?;
+            made.push(p);
+        }
+        // Pictures the note embeds: the library's own `.assets/`, never indexed as pages,
+        // and only when the name is free there (an earlier import's copy stays).
+        for (n, b) in files.iter().filter(|(n, _)| {
+            (!n.starts_with('.') || n.starts_with(".assets/"))
+                && ["png", "jpg", "jpeg", "gif", "webp"]
+                    .iter()
+                    .any(|ext| n.to_ascii_lowercase().ends_with(&format!(".{ext}")))
+        }) {
+            let name = n.rsplit('/').next().unwrap_or(n);
+            let p = Self::assets_in(&self.top_dir).join(name);
+            if p.fs_is_file() {
+                continue;
+            }
+            crate::vfs::create_dir_all(p.parent().expect("an assets path has a parent directory"))?;
+            self.write_file(&p, b)?;
+            made.push(p);
+        }
+        let t = now();
+        let mut order = self
+            .index
+            .values()
+            .filter(|m| m.parent.as_deref() == Some(folder))
+            .map(|m| m.order)
+            .max()
+            .unwrap_or(0);
+        let mut ids = vec![];
+        for (n, _) in &pages {
+            let rel = join_rel(dir, n);
+            if self.index.values().any(|m| m.rel == rel) {
+                continue;
+            }
+            order += 1;
+            let id = uuid::Uuid::new_v4().to_string();
+            self.index.insert(
+                id.clone(),
+                Meta {
+                    rel,
+                    created: t,
+                    modified: t,
+                    order,
+                    ..Default::default()
+                },
+            );
+            ids.push(id);
+        }
+        derive_tree(&mut self.index);
+        self.save_index()?;
+        Ok(ids)
+    }
+
+    /// The first page whose file name is `title`'s.
+    fn page_named(&self, title: &str) -> Option<String> {
+        let file = format!("{}.md", file_name_for(title));
+        self.index
+            .iter()
+            .find(|(_, m)| m.folder.is_none() && m.rel.rsplit('/').next() == Some(file.as_str()))
+            .map(|(k, _)| k.clone())
+    }
+
     /// `put_welcome` inside its batch, undone when it fails: (the folder, every entry made).
     fn put_welcome_batch(
         &mut self,
@@ -326,6 +465,60 @@ mod tests {
         let mut s = Store::open_at(root.clone()).unwrap();
         s.import_welcome(FILES, FOLDER).unwrap();
         assert_eq!(crate::vfs::read(root.join("old.xml")).unwrap(), b"<doc/>");
+        crate::vfs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The tutorial alone: one note and its picture in the welcome folder, and a second
+    /// import finds it instead of writing another (owner, 14 Dec 2026).
+    #[test]
+    fn the_tutorial_imports_exactly_once() {
+        use crate::vfs::PathExt as _;
+        use crate::welcome::{TOUR, tour_files};
+        let root = library();
+        let mut s = Store::open_at(root.clone()).unwrap();
+        let a = s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap();
+        let journal = s.track_file_changes();
+        let b = s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap();
+        assert_eq!(a, b, "the note there is the one found");
+        assert!(journal.take().is_empty(), "nothing is written twice");
+        let list = s.list();
+        let pages: Vec<&Entry> = list.iter().filter(|e| e.meta.folder.is_none()).collect();
+        assert_eq!(pages.len(), 1, "exactly one note");
+        assert_eq!(pages[0].title, TOUR);
+        assert_eq!(pages[0].meta.rel, format!("{FOLDER}/{TOUR}.md"));
+        let folder = list
+            .iter()
+            .find(|e| e.id == pages[0].meta.parent.clone().unwrap())
+            .unwrap();
+        assert_eq!(folder.title, FOLDER);
+        assert!(
+            root.join(".assets").join("harbour-bench.png").fs_is_file(),
+            "the tour's picture came with it"
+        );
+        crate::vfs::remove_dir_all(&root).unwrap();
+    }
+
+    /// "Open the tutorial" in a library that already imported the welcome notes puts the
+    /// tour in that folder instead of making a second welcome folder.
+    #[test]
+    fn the_tutorial_joins_the_welcome_folder_there() {
+        use crate::welcome::{TOUR, tour_files};
+        let root = library();
+        let mut s = Store::open_at(root.clone()).unwrap();
+        let folder = s.import_welcome(FILES, FOLDER).unwrap();
+        let before = s.list().len();
+        let id = s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap();
+        let list = s.list();
+        assert_eq!(list.len(), before, "no entry was added: the tour is there");
+        let tour = list.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(tour.meta.parent.as_deref(), Some(folder.as_str()));
+        assert_eq!(
+            list.iter()
+                .filter(|e| e.meta.folder.is_some() && e.title == FOLDER)
+                .count(),
+            1,
+            "one welcome folder"
+        );
         crate::vfs::remove_dir_all(&root).unwrap();
     }
 }

@@ -506,10 +506,10 @@ pub(crate) fn init_app(cx: &mut App) {
 
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 /// Whether a first launch opens the Demo library: a first launch that is not scripted,
-/// not fixed by `DELU_HOME`, and not a beta build (owner, 13 Dec 2026: beta ships no
-/// demo; dev and alpha keep it, and the web demo is its own path).
-fn first_run_opens_demo(existed: bool, scripted: bool, fixed: bool, beta: bool) -> bool {
-    !existed && !scripted && !fixed && !beta
+/// not fixed by `DELU_HOME`, on a build that ships the demo (owner, 13 Dec 2026: it is
+/// alpha and dev only; beta and release ship none, and the web demo is its own path).
+fn first_run_opens_demo(existed: bool, scripted: bool, fixed: bool, demo: bool) -> bool {
+    !existed && !scripted && !fixed && demo
 }
 
 #[cfg(target_family = "wasm")]
@@ -560,11 +560,12 @@ fn main() {
         || welcome::seeded(&root).unwrap_or(false);
     // A first launch opens the Demo library, a library of its own (`Demo` in the user's
     // Documents): a library that is there is never touched, merged into or overwritten. A run
-    // given `DELU_HOME` (tests, dev scripts) seeds that folder instead. A beta build opens
-    // no demo at all: its first run creates nothing until Getting started is answered.
-    let beta = crate::buildinfo::is_beta();
-    let first = first_run_opens_demo(existed, scripted, fixed, beta);
-    let beta_first = !existed && !scripted && !fixed && beta;
+    // given `DELU_HOME` (tests, dev scripts) seeds that folder instead. A beta or release
+    // build opens no demo: its first run creates nothing until Getting started is answered
+    // (which seeds the tutorial note).
+    let demo = crate::buildinfo::ships_demo();
+    let first = first_run_opens_demo(existed, scripted, fixed, demo);
+    let first_without_demo = !existed && !scripted && !fixed && !demo;
     if first {
         root = store::Store::demo_dir();
     }
@@ -574,7 +575,7 @@ fn main() {
     // top-level folder; the window opens on its first note (`open_start`). That and opening
     // the top-level folders run beside GPUI's own start-up, which takes longer; `start` waits
     // for them.
-    let seed = (fixed || !existed) && (!scripted || selftest::active()) && !beta_first;
+    let seed = (fixed || !existed) && (!scripted || selftest::active()) && !first_without_demo;
     let opening = std::thread::spawn(move || {
         if seed && let Err(err) = welcome::initialize(&root) {
             logging::fatal(
@@ -647,14 +648,14 @@ mod first_run_tests {
     use super::first_run_opens_demo;
 
     #[test]
-    fn beta_builds_open_no_demo_on_first_run() {
+    fn demo_builds_open_the_demo_on_first_run() {
         assert!(
-            first_run_opens_demo(false, false, false, false),
+            first_run_opens_demo(false, false, false, true),
             "dev and alpha: demo"
         );
         assert!(
-            !first_run_opens_demo(false, false, false, true),
-            "beta: no demo"
+            !first_run_opens_demo(false, false, false, false),
+            "beta and release: no demo"
         );
         assert!(
             !first_run_opens_demo(true, false, false, false),

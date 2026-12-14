@@ -1,16 +1,35 @@
 //! The welcome notes built into the binaries (apps/delu-pad/welcome, embedded by
 //! crates/delu-doc/build.rs): `delu guide import` and Settings › About put them into a
-//! folder of their own (`Store::import_welcome`). A new library starts from the demo seed
-//! instead (apps/delu-pad/src/welcome.rs, apps/delu-pad/demo).
+//! folder of their own (`Store::import_welcome`), and "Open the tutorial" puts the tour
+//! back (`Store::import_tutorial`). A new library starts from the demo seed (alpha and
+//! dev) or from the tour alone (beta and release): apps/delu-pad/src/welcome.rs,
+//! apps/delu-pad/demo.
 
 include!(concat!(env!("OUT_DIR"), "/welcome.rs"));
 
 /// The folder an import makes.
 pub const FOLDER: &str = "Delupad Welcome";
 
+/// The tutorial note: a one-page playground of the editor, the one note a first run
+/// without the Demo library opens (owner, 14 Dec 2026).
+pub const TOUR: &str = "A short tour of the editor";
+
+/// What [`tour_files`] brings: the tour and the picture it embeds.
+const TOUR_FILES: &[&str] = &["A short tour of the editor.md", ".assets/harbour-bench.png"];
+
+/// The tour's files from [`FILES`]: the note and its picture, for a library that gets
+/// the tutorial alone (`Store::import_tutorial`).
+pub fn tour_files() -> Vec<(&'static str, &'static [u8])> {
+    FILES
+        .iter()
+        .copied()
+        .filter(|(name, _)| TOUR_FILES.contains(name))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::FILES;
+    use super::{FILES, TOUR, tour_files};
 
     /// A `[[target]]` in `text`, each target without its `|label` or `#heading`.
     fn wikilinks(text: &str) -> Vec<&str> {
@@ -69,5 +88,26 @@ mod tests {
         assert!(titles.contains(&"Welcome to Delupad"));
         let total: usize = FILES.iter().map(|(_, b)| b.len()).sum();
         assert!(total < 32 * 1024, "the welcome notes grew to {total} bytes");
+    }
+
+    /// The tutorial alone is that note and the picture it names, nothing else: a beta
+    /// first run gets exactly one note (owner, 14 Dec 2026).
+    #[test]
+    fn the_tour_brings_its_note_and_picture_only() {
+        let files = tour_files();
+        assert_eq!(
+            files.iter().map(|f| f.0).collect::<Vec<_>>(),
+            [".assets/harbour-bench.png", "A short tour of the editor.md"]
+        );
+        let note = files
+            .iter()
+            .find(|(name, _)| *name == "A short tour of the editor.md")
+            .expect("the tour note");
+        let text = std::str::from_utf8(note.1).expect("the tour is UTF-8");
+        assert_eq!(note.0.strip_suffix(".md"), Some(TOUR));
+        assert!(
+            text.contains("harbour-bench.png"),
+            "the tour no longer embeds the picture the import brings"
+        );
     }
 }
