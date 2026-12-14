@@ -486,6 +486,50 @@ fn squashed_starts(hay: &[char], needle: &[char]) -> Vec<usize> {
         .collect()
 }
 
+/// Case-sensitive squashed index of a text: its non-whitespace chars with
+/// their original char positions, built once per [`reanchor_all`] so every
+/// span comparison is a window scan over it. Case and punctuation stay
+/// significant (no `fold_char`): a split only inserts whitespace between
+/// blocks, so the quote's content chars remain contiguous and findable even
+/// where the fuzzy locator's span ends short (before a period the split put
+/// in the next block).
+struct Squashed {
+    chars: Vec<char>,
+    orig: Vec<usize>,
+}
+
+impl Squashed {
+    fn new(text: &[char]) -> Squashed {
+        let mut chars = Vec::new();
+        let mut orig = Vec::new();
+        for (i, c) in text.iter().enumerate() {
+            if !c.is_whitespace() {
+                chars.push(*c);
+                orig.push(i);
+            }
+        }
+        Squashed { chars, orig }
+    }
+
+    /// Whether `needle` (the stored quote's content chars) occurs in this
+    /// text with its original char range overlapping `start..end`: the true
+    /// squashed range may extend past a fuzzy span that dropped trailing
+    /// punctuation, but a match far from the located span must not mask an
+    /// edit at this location.
+    fn contains_overlapping(&self, needle: &[char], start: usize, end: usize) -> bool {
+        if needle.is_empty() || needle.len() > self.chars.len() {
+            return false;
+        }
+        self.chars.windows(needle.len()).enumerate().any(|(i, w)| {
+            w == needle && {
+                let lo = self.orig[i];
+                let hi = self.orig[i + needle.len() - 1] + 1;
+                lo < end && start < hi
+            }
+        })
+    }
+}
+
 /// Rebuilds a found anchor on the new text, applying the block-hash rule: a
 /// changed block hash is Stale unless the change is only a structural
 /// rewrap (split/merge), in which case the anchor stays live with a fresh
@@ -496,6 +540,7 @@ fn rebuild_found(
     new_text: &str,
     start: usize,
     end: usize,
+    squashed_new: &Squashed,
 ) -> (Anchor, bool) {
     let mut found = Anchor::from_range(new_text, start, end);
     let mut stale = false;
@@ -503,9 +548,27 @@ fn rebuild_found(
     // for hash-less seeded/imported anchors, whose slice of the new text
     // would bake the new blank line into the quote. The hash only gates the
     // Stale decision below.
-    let structural = stored_old_start(old_text, ann)
+    // The rewrap check compares the block the quote starts in, so a split
+    // quote edited in a later half still looks structural there. The stored
+    // quote's content chars must still occur contiguously (whitespace aside)
+    // overlapping this span, or the edit inside the quote is real and the
+    // note goes Stale below. The fuzzy span's own end is not trusted: it can
+    // drop a period the split moved into the next block.
+    let needle: Vec<char> = ann
+        .anchor
+        .exact
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let span_matches = squashed_new.contains_overlapping(&needle, start, end);
+    let rewrap = stored_old_start(old_text, ann)
         .is_some_and(|old_pos| structural_rewrap(old_text, old_pos, new_text, start));
-    if structural {
+    let structural = rewrap && span_matches;
+    // A rewrap whose span no longer matches was edited in a later half: keep
+    // the readable stored quote (so restoring the text can reopen it) and
+    // force Stale below, since the first block's hash cannot see the edit.
+    let edited_after_split = rewrap && !span_matches;
+    if structural || edited_after_split {
         found.exact.clone_from(&ann.anchor.exact);
     }
     if let Some(old_hash) = &ann.anchor.block_hash {
@@ -520,6 +583,9 @@ fn rebuild_found(
                 found.block_hash = Some(old_hash.clone());
             }
         }
+    }
+    if edited_after_split {
+        stale = true;
     }
     (found, stale)
 }
@@ -554,6 +620,7 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
     }
     let old: Vec<char> = old_text.chars().collect();
     let new: Vec<char> = new_text.chars().collect();
+    let squashed_new = Squashed::new(&new);
     let ops = capture_diff_slices(Algorithm::Myers, &old, &new);
     annotations
         .iter()
@@ -576,12 +643,14 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
             let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
             match locate_in(&new, &hint, min_score) {
                 Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
-                    let (found, stale) = rebuild_found(ann, old_text, new_text, start, end);
+                    let (found, stale) =
+                        rebuild_found(ann, old_text, new_text, start, end, &squashed_new);
                     set_state(if stale { State::Stale } else { State::Open });
                     out.anchor = found;
                 }
                 Located::Uncertain { start, end, .. } => {
-                    let (found, _) = rebuild_found(ann, old_text, new_text, start, end);
+                    let (found, _) =
+                        rebuild_found(ann, old_text, new_text, start, end, &squashed_new);
                     out.anchor = found;
                     set_state(State::Uncertain);
                 }

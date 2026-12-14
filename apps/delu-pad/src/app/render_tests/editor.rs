@@ -2249,3 +2249,181 @@ fn a_ctrl_wheel_over_text_neither_zooms_nor_scrolls_it(cx: &mut TestAppContext) 
         "a modifier wheel over the note scrolls nothing either: {centre:?} -> {after:?}"
     );
 }
+
+/// B2 (spec-beta2-seam-rootcause): a split taken, typed in, and deleted back
+/// to the seam snapshots keeps its seam space across a save, a reader sync,
+/// and an external adoption that replaces the whole Core with fresh block
+/// ids. The adoption is the step that drops the record without the carry.
+#[gpui::test]
+fn delayed_split_merge_restores_the_seam_space_after_a_save_reader_sync_and_adoption(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nPut a bench outside every third doorway and the street would look after itself.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    let bench_text =
+        "Put a bench outside every third doorway and the street would look after itself.";
+    let seam_at = bench_text.find("every ").expect("the seam") + 6;
+    let (path, bench_id) = ws.read_with(cx, |w, cx| {
+        let id = w.current.clone().expect("the note is open");
+        let path = w.store.file_path(&id).expect("the note's file");
+        let e = w.editor.as_ref().expect("the editor").read(cx);
+        let bench = e
+            .core
+            .doc
+            .blocks
+            .iter()
+            .find(|b| b.text.text == bench_text)
+            .expect("the bench paragraph")
+            .id;
+        (path, bench)
+    });
+    ws.update_in(cx, |w, _window, cx| {
+        let ed = w.editor.clone().expect("the editor");
+        ed.update(cx, |e, _| {
+            e.core.sel = Selection::caret(Pos::new(bench_id, seam_at));
+        });
+    });
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("zq");
+    cx.simulate_keystrokes("backspace backspace");
+    // Let the reader mirror sync and any autosave timer run, then flush so
+    // the saved file holds the two halves.
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(ws.update(cx, |w, cx| w.flush(cx)), "the save lands");
+    let halves_before: Vec<String> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the editor").read(cx);
+        e.core
+            .doc
+            .blocks
+            .iter()
+            .map(|b| b.text.text.clone())
+            .collect()
+    });
+    assert!(
+        halves_before
+            .iter()
+            .any(|t| t == "Put a bench outside every"),
+        "{halves_before:?}"
+    );
+    // An outside edit elsewhere in the file forces the fresh-Core adoption.
+    let mut saved = std::fs::read_to_string(&path).expect("the saved note");
+    saved.push_str("\nAn outside paragraph.\n");
+    std::fs::write(&path, saved).expect("written by another program");
+    assert!(ws.update(cx, |w, cx| w.refresh_external(None, cx)));
+    let (fresh_ids, caret) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the editor").read(cx);
+        let ids: Vec<_> = e.core.doc.blocks.iter().map(|b| b.id).collect();
+        (ids, e.core.sel.head)
+    });
+    assert!(
+        !fresh_ids.contains(&bench_id),
+        "the adoption replaced the Core with fresh block ids"
+    );
+    assert_eq!(caret.offset, 0, "caret still at the second half's start");
+    assert_ne!(caret.block, bench_id);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    let joined = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the editor").read(cx);
+        e.core
+            .doc
+            .blocks
+            .iter()
+            .map(|b| b.text.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    assert!(
+        joined.contains("Put a bench outside every third doorway"),
+        "the seam space restored after adoption: {joined}"
+    );
+    assert!(!joined.contains("everythird"), "{joined}");
+}
+
+/// B2 companion: the seam record also survives a sibling-window sync (the
+/// peer Core clone path through `receive_document`).
+#[gpui::test]
+async fn split_seam_survives_sibling_window_sync(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (a, cx) = open_with_text(
+        cx,
+        "# Parking\n\nPut a bench outside every third doorway and the street would look after itself.\n",
+    );
+    draw(cx, &a, (1360., 900.));
+    let id = a.read_with(cx, |w, _| w.current.clone().expect("open"));
+    let b = cx
+        .update(|_window, app| {
+            app.open_window(gpui::WindowOptions::default(), |window, app| {
+                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+            })
+        })
+        .await
+        .expect("a second window");
+    b.update(cx, |w, window, cx| w.open(&id, window, cx))
+        .expect("opened");
+    cx.run_until_parked();
+    // Split in A, type and delete back to the snapshots, then sync to B.
+    a.update_in(cx, |w, window, cx| {
+        let bench_text =
+            "Put a bench outside every third doorway and the street would look after itself.";
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let bench = e
+                .core
+                .doc
+                .blocks
+                .iter()
+                .find(|b| b.text.text == bench_text)
+                .expect("the bench paragraph")
+                .id;
+            let at = bench_text.find("every ").expect("the seam") + 6;
+            e.core.sel = Selection::caret(Pos::new(bench, at));
+            e.core.enter();
+            e.core.insert_text("zq");
+            e.core.backspace();
+            e.core.backspace();
+        });
+        w.sync_document(window, cx);
+    });
+    cx.run_until_parked();
+    // Merge in B: the seam space is restored there too.
+    b.update(cx, |w, _window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let second = e
+                .core
+                .doc
+                .blocks
+                .iter()
+                .find(|blk| blk.text.text.starts_with("third doorway"))
+                .expect("the second half")
+                .id;
+            e.core.sel = Selection::caret(Pos::new(second, 0));
+            e.core.backspace();
+        });
+        let ed = w.editor.as_ref().expect("editor").read(cx);
+        let joined = ed
+            .core
+            .doc
+            .blocks
+            .iter()
+            .map(|blk| blk.text.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("every third doorway") && !joined.contains("everythird"),
+            "sibling merge restored the seam space: {joined}"
+        );
+    })
+    .expect("merged in the sibling window");
+}

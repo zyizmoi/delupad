@@ -268,6 +268,14 @@ pub struct CompletionRequest {
     pub json_schema: Option<serde_json::Value>,
     /// Output token cap (`None`: provider default).
     pub max_output_tokens: Option<u32>,
+    /// Ceiling for the one raised retry after a reply truncated at
+    /// `max_output_tokens` (the client retries with the cap doubled, clamped
+    /// here). The tier/budget decision sets it per task: manual Check me and
+    /// Argue back opt in, the gate, voice titles and relation checks never do
+    /// (`None`). Both attempts' usage is summed into the reply, so the retry
+    /// is counted like any other billed call (CONSTITUTION Article 3).
+    #[serde(default)]
+    pub truncated_retry_ceiling: Option<u32>,
     /// Sampling temperature. `None` by default: new models reject non-default sampling.
     pub temperature: Option<f32>,
     /// Thinking or reasoning effort.
@@ -286,6 +294,7 @@ impl CompletionRequest {
             messages,
             json_schema: None,
             max_output_tokens: None,
+            truncated_retry_ceiling: None,
             temperature: None,
             thinking: Thinking::Off,
             session_key: None,
