@@ -415,6 +415,79 @@ fn paragraph_relative_seeded_anchor_split_inside_quote_keeps_readable_quote() {
 }
 
 #[test]
+fn split_inside_quote_then_edit_elsewhere_keeps_readable_quote() {
+    // Browser path, second sync: after the split-inside-quote sync above, a
+    // later edit in an earlier paragraph re-anchors again. The stored quote
+    // must stay readable through that sync too.
+    let p1 = "Intro paragraph stays here.";
+    let p2 = "The rent carries the bill for every shop on the street.";
+    let old = format!("{p1}\n\n{p2}\n");
+    let quote = "carries the bill for every shop";
+    let rel = p2.find(quote).unwrap();
+    let mut x = ann("a", &old, quote);
+    x.anchor = delu_annot::Anchor {
+        exact: quote.to_owned(),
+        prefix: p2[rel.saturating_sub(32)..rel].to_owned(),
+        suffix: p2[rel + quote.len()..].to_owned(),
+        start: rel,
+        end: rel + quote.chars().count(),
+        block_hash: None,
+    };
+    let split = format!("{p1}\n\nThe rent carries\n\nthe bill for every shop on the street.\n");
+    let step1 = reanchor_all(std::slice::from_ref(&x), &old, &split);
+    assert_eq!(
+        step1[0].anchor.exact, quote,
+        "step 1 (the split) is readable"
+    );
+    // A typed edit in the earlier paragraph, then the next sync.
+    let edited = "Intro paragraph stays here. Everybody claims nobody ever watches the street at night.\n\nThe rent carries\n\nthe bill for every shop on the street.\n";
+    let step2 = reanchor_all(&step1, &split, edited);
+    assert_eq!(step2[0].state, State::Open);
+    assert_eq!(
+        step2[0].anchor.exact, quote,
+        "step 2 (edit elsewhere) keeps the readable quote"
+    );
+    assert!(!step2[0].anchor.exact.contains("\n\n"));
+}
+
+#[test]
+fn seeded_bench_shape_split_then_edit_keeps_readable_quote() {
+    // The browser shape: frontmatter, several paragraphs before the quoted
+    // one, the quote starting at its paragraph's first word (seed-relative
+    // start 0), a split inside a word of the quote, then a typed edit in an
+    // earlier paragraph synced afterwards.
+    let front = "---\nid: 01JDEMO\nstatus: draft\n---\n\n# Title\n\n";
+    let filler = "Filler paragraph one stays put here.\n\nFiller paragraph two also stays.\n\n";
+    let who = "A street is watched by the people who use it, or it is not watched at all.";
+    let bench = "Put a bench outside every third doorway and the street would look after itself. It is the cheapest piece of public safety a council can buy.";
+    let old = format!("{front}{filler}{who}\n\n{bench}\n");
+    let quote = "Put a bench outside every third doorway and the street would look after itself.";
+    let mut x = ann("a", &old, quote);
+    x.anchor = delu_annot::Anchor {
+        exact: quote.to_owned(),
+        prefix: String::new(),
+        suffix: bench[quote.len()..].to_owned(),
+        start: 0,
+        end: quote.chars().count(),
+        block_hash: None,
+    };
+    let split = format!(
+        "{front}{filler}{who}\n\nPut a bench o\n\nutside every third doorway and the street would look after itself. It is the cheapest piece of public safety a council can buy.\n"
+    );
+    let step1 = reanchor_all(std::slice::from_ref(&x), &old, &split);
+    assert_eq!(step1[0].anchor.exact, quote, "step 1 (the split sync)");
+    let edited = format!(
+        "{front}{filler}{who} Everybody claims nobody ever watches the street at night and nobody can prove who was there.\n\nPut a bench o\n\nutside every third doorway and the street would look after itself. It is the cheapest piece of public safety a council can buy.\n"
+    );
+    let step2 = reanchor_all(&step1, &split, &edited);
+    assert_eq!(step2[0].state, State::Open);
+    assert_eq!(
+        step2[0].anchor.exact, quote,
+        "step 2 (the edit-elsewhere sync)"
+    );
+}
+
+#[test]
 fn word_edit_still_marks_stale() {
     // A split plus a changed word in the same old block is a real edit.
     let old =
