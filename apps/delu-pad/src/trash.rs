@@ -1199,8 +1199,8 @@ impl Workspace {
             Confirm::RemoveData(_) => (
                 crate::settings::tr("移除 Delupad 的数据？", "Remove Delupad's data?").to_string(),
                 crate::settings::tr(
-                    "设置和偏好、保存的登录和密钥、下载的搜索模型、索引和 Graph 缓存都会删除，然后 Delupad 退出。",
-                    "This deletes your settings and preferences, saved sign-ins and keys, the downloaded search model, indexes and the Graph cache, then quits Delupad.",
+                    "设置和偏好、保存的登录和密钥、下载的搜索模型都会删除，然后 Delupad 退出。勾选下方选项还会移除笔记旁的 .delu 文件夹。",
+                    "This deletes your settings and preferences, saved sign-ins and keys, and the downloaded search model, then quits Delupad. Tick the option below to also remove the .delu folders beside your notes.",
                 )
                 .to_string(),
                 crate::settings::tr("移除", "Remove"),
@@ -1376,8 +1376,8 @@ fn remove_data_details(ask: &crate::remove_data::Ask, cx: &mut Context<Workspace
                 .cursor_pointer()
                 .child(Checkbox::new(ask.sidecars))
                 .child(div().child(tr(
-                    "同时移除笔记旁的 Delu 评论（.delu 文件夹）",
-                    "Also remove Delu's comments saved beside your notes (.delu folders)",
+                    "同时移除笔记旁 .delu 文件夹里的 Delu 评论、Graph 数据、历史记录、索引和设置，以及 Delupad 回收站",
+                    "Also remove Delu's comments, Graph data, history, index and settings, and the Delupad Trash beside your notes (.delu folders)",
                 )))
                 .on_click(cx.listener(|w, _, _, cx| {
                     if let Some(Confirm::RemoveData(ask)) = &mut w.confirm {

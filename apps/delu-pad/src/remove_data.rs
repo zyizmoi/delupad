@@ -45,7 +45,8 @@ impl Plan {
         let sidecar_dirs = note_folders
             .iter()
             .map(|n| n.join(SIDECAR))
-            .filter(|d| d.is_dir())
+            // A `.delu` that is a link still counts: removal unlinks it, never its target.
+            .filter(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() || is_link(&m)))
             .collect();
         let kept_inside = note_folders
             .iter()
@@ -95,11 +96,10 @@ pub struct Keychain;
 
 impl Credentials for Keychain {
     fn delete_service(&self, service: &str) -> Result<usize, String> {
-        // No usable keychain on this machine: the app kept its secrets in memory, so there is
-        // nothing of Delupad's to remove here.
-        let Ok(store) = delu_native::KeyringSecretStore::platform(service) else {
-            return Ok(0);
-        };
+        // An unusable keychain is an error, not an empty one: entries may still be
+        // there, so the removal must not report success and quit over them.
+        let store =
+            delu_native::KeyringSecretStore::platform(service).map_err(|e| e.to_string())?;
         store.delete_all().map_err(|e| e.to_string())
     }
 }
@@ -156,27 +156,48 @@ pub fn remove(plan: &Plan, sidecars: bool, creds: &dyn Credentials) -> Report {
 /// Removes `path` and what is under it, but never a path in `protected` nor anything inside
 /// one. A path that is protected, or sits inside one, is left untouched.
 fn remove_tree(path: &Path, protected: &[PathBuf], report: &mut Report) {
-    let path = resolved(path);
-    if protected.iter().any(|p| same_or_inside(&path, p)) {
-        return;
-    }
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
         return; // nothing there
     };
-    if !meta.is_dir() {
-        match std::fs::remove_file(&path) {
-            Ok(()) => report.removed.push(path),
+    let target = resolved(path);
+    if is_link(&meta) {
+        // Never followed: the link goes, nothing behind it is touched. The one
+        // exception is a link that *is* a protected note folder (an alias for
+        // it): that entry stays, like the folder it names.
+        if protected.contains(&target) {
+            report.errors.push(format!(
+                "{}: kept because it is a note folder",
+                path.display()
+            ));
+            return;
+        }
+        match unlink_link(path) {
+            Ok(()) => report.removed.push(path.to_path_buf()),
             Err(e) => report.errors.push(format!("{}: {e}", path.display())),
         }
         return;
     }
-    let kept = remove_contents(&path, protected, report);
+    if protected.iter().any(|p| same_or_inside(&target, p)) {
+        report.errors.push(format!(
+            "{}: kept because it is a note folder",
+            path.display()
+        ));
+        return;
+    }
+    if !meta.is_dir() {
+        match std::fs::remove_file(&target) {
+            Ok(()) => report.removed.push(target),
+            Err(e) => report.errors.push(format!("{}: {e}", path.display())),
+        }
+        return;
+    }
+    let kept = remove_contents(&target, protected, report);
     if kept {
         // The notes inside stay, and the folder holding them with them.
         return;
     }
-    match std::fs::remove_dir(&path) {
-        Ok(()) => report.removed.push(path),
+    match std::fs::remove_dir(&target) {
+        Ok(()) => report.removed.push(target),
         Err(e) => report.errors.push(format!("{}: {e}", path.display())),
     }
 }
@@ -193,33 +214,98 @@ fn remove_contents(dir: &Path, protected: &[PathBuf], report: &mut Report) -> bo
         }
     };
     for entry in entries.flatten() {
-        let child = resolved(&entry.path());
-        if protected.contains(&child) {
+        let entry_path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&entry_path) else {
+            continue; // gone since the listing
+        };
+        if is_link(&meta) {
+            // Only the link itself goes. Its target is re-checked against the
+            // note folders so a link naming one exactly stays with it, but a
+            // link merely pointing into one is unlinked without touching the
+            // notes behind it.
+            let target = resolved(&entry_path);
+            if protected.contains(&target) {
+                kept = true;
+                continue;
+            }
+            match unlink_link(&entry_path) {
+                Ok(()) => report.removed.push(entry_path),
+                Err(e) => report.errors.push(format!("{}: {e}", entry_path.display())),
+            }
+            continue;
+        }
+        let child = resolved(&entry_path);
+        if protected.iter().any(|p| same_or_inside(&child, p)) {
             kept = true;
             continue;
         }
         if protected.iter().any(|p| p.starts_with(&child)) {
             // An ancestor of a note folder: go in and keep the notes, remove the rest.
-            let is_dir = std::fs::symlink_metadata(&child).is_ok_and(|m| m.is_dir());
-            if is_dir {
+            if meta.is_dir() {
                 kept |= remove_contents(&child, protected, report);
             } else {
                 kept = true;
             }
             continue;
         }
-        let is_dir = std::fs::symlink_metadata(&child).is_ok_and(|m| m.is_dir());
-        let done = if is_dir {
-            std::fs::remove_dir_all(&child)
-        } else {
-            std::fs::remove_file(&child)
-        };
-        match done {
+        match remove_entry_no_follow(&entry_path, &child) {
             Ok(()) => report.removed.push(child),
-            Err(e) => report.errors.push(format!("{}: {e}", child.display())),
+            Err(e) => report.errors.push(format!("{}: {e}", entry_path.display())),
         }
     }
     kept
+}
+
+/// Whether `meta` (from `symlink_metadata`, never `metadata`) is a link: a
+/// symlink, or on Windows any reparse point, junctions included.
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        /// `FILE_ATTRIBUTE_REPARSE_POINT`: the entry is a link of some kind.
+        const REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+/// Removes a link itself. On Windows a link to a folder comes off with
+/// `remove_dir`; a link to a file with `remove_file`.
+fn unlink_link(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::remove_file(path)
+    }
+}
+
+/// Removes `path` and, for a real folder, everything under it, without ever
+/// following a link: links met on the way are unlinked themselves, and a
+/// real entry whose resolved path escapes `root` is refused.
+fn remove_entry_no_follow(path: &Path, root: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if is_link(&meta) {
+        return unlink_link(path);
+    }
+    if !resolved(path).starts_with(root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to remove a path outside the folder being removed",
+        ));
+    }
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            remove_entry_no_follow(&entry?.path(), root)?;
+        }
+        std::fs::remove_dir(path)
+    } else {
+        std::fs::remove_file(path)
+    }
 }
 
 /// `path` is `other` or lives under it.
@@ -228,15 +314,35 @@ fn same_or_inside(path: &Path, other: &Path) -> bool {
 }
 
 /// Counts the unsaved recovery copies (`<uuid>.xml`, under one folder per library).
+/// Links are never followed, so a loop under `recovery/` cannot spin the count
+/// and a link out cannot inflate it; the depth bound covers the rest.
 fn count_recovery_copies(dir: &Path) -> usize {
+    count_recovery_in(dir, 0)
+}
+
+fn count_recovery_in(dir: &Path, depth: usize) -> usize {
+    if depth > 64 {
+        return 0;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return 0;
+    };
+    if is_link(&meta) || !meta.is_dir() {
+        return 0;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     let mut n = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            n += count_recovery_copies(&path);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_link(&meta) {
+            continue;
+        } else if meta.is_dir() {
+            n += count_recovery_in(&path, depth + 1);
         } else if path.extension().is_some_and(|x| x == "xml") {
             n += 1;
         }
@@ -245,12 +351,32 @@ fn count_recovery_copies(dir: &Path) -> usize {
 }
 
 /// A path as this system really names it: symlinks followed when it exists, `\\?\` stripped
-/// on Windows.
+/// on Windows. A path that does not exist yet (an unplugged disk, a denied
+/// folder) is joined onto its nearest existing ancestor, canonicalized, with
+/// `..` walked off lexically, so it matches the spelling an existing child
+/// enumerates with.
 fn resolved(path: &Path) -> PathBuf {
-    match std::fs::canonicalize(path) {
-        Ok(p) => delu_doc::top_folders::plain(p),
-        Err(_) => delu_doc::top_folders::plain(path.to_path_buf()),
+    use std::path::Component;
+    for ancestor in path.ancestors() {
+        let Ok(real) = std::fs::canonicalize(ancestor) else {
+            continue;
+        };
+        let Ok(rest) = path.strip_prefix(ancestor) else {
+            continue;
+        };
+        let mut out = delu_doc::top_folders::plain(real);
+        for part in rest.components() {
+            match part {
+                Component::Normal(name) => out.push(name),
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+            }
+        }
+        return out;
     }
+    delu_doc::top_folders::plain(path.to_path_buf())
 }
 
 /// The paths without repeats, first one kept.
@@ -345,6 +471,10 @@ mod tests {
         remove_tree(&note, &[resolved(&note)], &mut report);
         assert!(kept.exists(), "the note and its folder stay");
         assert!(report.removed.is_empty());
+        assert!(
+            !report.errors.is_empty(),
+            "a refused folder is reported, not silent"
+        );
     }
 
     #[test]
@@ -358,6 +488,10 @@ mod tests {
         remove_tree(&data, &[resolved(&note)], &mut report);
         assert!(file.exists(), "nothing inside a note folder goes");
         assert!(report.removed.is_empty());
+        assert!(
+            !report.errors.is_empty(),
+            "a refused folder is reported, not silent"
+        );
     }
 
     #[test]
@@ -462,5 +596,144 @@ mod tests {
         let plan = Plan::build([], [t.path().join("never-created")]);
         let report = remove(&plan, false, &FakeKeychain::default());
         assert!(report.ok(), "{:?}", report.errors);
+    }
+
+    #[test]
+    fn resolves_a_missing_path_onto_its_existing_parent() {
+        let t = Temp::new("resolved-missing");
+        let notes = t.dir("notes");
+        let missing = notes.join("gone/../other");
+        assert_eq!(resolved(&missing), resolved(&notes.join("other")));
+    }
+
+    #[cfg(unix)]
+    fn link_to(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn link_gone(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_err()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_file_loses_only_the_link() {
+        let t = Temp::new("link-file");
+        let note = t.dir("notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let data = t.dir("data");
+        link_to(&kept, &data.join("link.md"));
+        let plan = Plan::build([note], [data.clone()]);
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+        assert!(link_gone(&data.join("link.md")), "the link itself goes");
+        assert!(!data.exists(), "the data folder goes once emptied");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_into_the_notes_loses_only_the_link() {
+        let t = Temp::new("link-into-notes");
+        let note = t.dir("notes");
+        let sub = t.dir("notes/sub");
+        let kept = sub.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let data = t.dir("data");
+        t.dir("data/junk/inner");
+        link_to(&sub, &data.join("link"));
+        link_to(&sub, &data.join("junk/inner/nested-link"));
+        let plan = Plan::build([note], [data.clone()]);
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+        assert!(link_gone(&data.join("link")), "the top link goes");
+        assert!(!data.exists(), "the data folder goes once emptied");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_to_the_notes_parent_keeps_the_siblings() {
+        let t = Temp::new("link-to-parent");
+        let docs = t.dir("Documents");
+        let note = t.dir("Documents/notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let sibling = docs.join("other.txt");
+        std::fs::write(&sibling, b"mine").unwrap();
+        let data = t.dir("data");
+        link_to(&docs, &data.join("link"));
+        let plan = Plan::build([note], [data.clone()]);
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(std::fs::read(&sibling).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+        assert!(link_gone(&data.join("link")), "the link itself goes");
+        assert!(!data.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_sidecar_loses_only_the_link() {
+        let t = Temp::new("link-sidecar");
+        let note = t.dir("notes");
+        let sub = t.dir("notes/sub");
+        let kept = sub.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        link_to(&sub, &note.join(SIDECAR));
+        let plan = Plan::build([note.clone()], [t.dir("data")]);
+        assert_eq!(
+            plan.sidecar_dirs.len(),
+            1,
+            "a linked .delu is still offered"
+        );
+        let report = remove(&plan, true, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+        assert!(link_gone(&note.join(SIDECAR)), "the .delu link itself goes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_loop_is_unlinked_not_followed() {
+        let t = Temp::new("link-loop");
+        let note = t.dir("notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let data = t.dir("data");
+        t.file("data/recovery/lib/one.xml");
+        link_to(&data.join("recovery"), &data.join("recovery/loop"));
+        link_to(&data, &data.join("loop"));
+        let plan = Plan::build([note], [data.clone()]);
+        assert_eq!(plan.recovery_copies, 1, "the loop is not counted through");
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+        assert!(!data.exists(), "loop links go with the folder, unfollowed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_is_the_note_folder_itself_stays() {
+        let t = Temp::new("link-is-notes");
+        let note = t.dir("notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let data = t.dir("data");
+        let junk = data.join("junk.txt");
+        std::fs::write(&junk, b"{}").unwrap();
+        link_to(&note, &data.join("notes-link"));
+        let plan = Plan::build([note], [data.clone()]);
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+        assert!(
+            std::fs::symlink_metadata(data.join("notes-link")).is_ok(),
+            "an alias for the note folder itself stays"
+        );
+        assert!(!junk.exists(), "the rest of the data folder goes");
+        assert!(data.exists(), "the folder holding the kept link stays");
     }
 }

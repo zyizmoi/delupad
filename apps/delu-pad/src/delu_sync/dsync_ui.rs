@@ -2370,6 +2370,9 @@ impl Workspace {
     /// Window deactivated (the phone going to pocket is the same signal):
     /// flush pending Delu Sync changes at once instead of stranding them.
     pub(crate) fn dsync_background_flush(&mut self, cx: &mut Context<Self>) {
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return;
+        }
         if self.sync.native.delu_debounce.pending() && self.dsync_effective_root().is_some() {
             self.dsync_run(cx);
         }
