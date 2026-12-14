@@ -2812,9 +2812,12 @@ impl Workspace {
                             | State::Pinned
                     )
             } else {
+                // Stale stays visible (grey, "text changed"): BRIEF §4.3 and
+                // design-notes Anchoring. Hiding it made a typed edit inside
+                // the quote delete the card from the margin (beta.2 QA 2).
                 matches!(
                     a.state,
-                    State::Open | State::Uncertain | State::Accepted | State::Pinned
+                    State::Open | State::Stale | State::Uncertain | State::Accepted | State::Pinned
                 ) || undo.contains(&a.id.to_string())
             }
         };
@@ -3006,16 +3009,24 @@ impl Workspace {
                 continue;
             };
             for (i, r) in segs {
-                let Some((block, _)) = texts.get(*i) else {
+                let Some((block, text)) = texts.get(*i) else {
                     continue;
                 };
+                // The mark paints only where its block text still equals its
+                // quote, so a segment of a split quote carries its own slice:
+                // the whole quote would skip both halves (beta.2 QA 1).
+                let quote = text
+                    .get(r.clone())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| c.quote.clone());
                 by_block.entry(*block).or_default().push(Mark {
                     ann: c.id.clone(),
                     range: r.clone(),
                     kind: c.kind,
-                    quote: c.quote.clone(),
+                    quote,
                     at: c.at,
-                    uncertain: c.state == State::Uncertain,
+                    // Stale underlines grey and dashed, like Uncertain (BRIEF §4.3).
+                    uncertain: matches!(c.state, State::Uncertain | State::Stale),
                 });
             }
         }
@@ -3024,14 +3035,18 @@ impl Workspace {
                 continue;
             };
             for (i, r) in segs {
-                let Some((block, _)) = texts.get(*i) else {
+                let Some((block, text)) = texts.get(*i) else {
                     continue;
                 };
+                let quote = text
+                    .get(r.clone())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| h.quote.clone());
                 by_block.entry(*block).or_default().push(Mark {
                     ann: h.id.clone(),
                     range: r.clone(),
                     kind: Kind::Highlight,
-                    quote: h.quote.clone(),
+                    quote,
                     at: h.at,
                     uncertain: h.uncertain,
                 });

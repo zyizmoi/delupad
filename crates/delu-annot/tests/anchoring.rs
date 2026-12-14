@@ -691,3 +691,35 @@ fn fold_order_is_deterministic() {
     assert_eq!(f1, fold(&evs));
     assert_eq!(f1[0].id.as_str(), "b");
 }
+
+#[test]
+fn typing_inside_a_seeded_quote_stales_then_recovers() {
+    // Beta.2 QA 2 at the store layer, seeded bench shape: a paragraph-relative
+    // anchor that gained a block hash (a reattach after a merge) goes Stale
+    // when words inside its quote change, and Open again when they return.
+    let front = "---\nid: 01JDEMO\nstatus: draft\n---\n\n# Title\n\n";
+    let filler = "Filler paragraph one stays put here.\n\nFiller paragraph two also stays.\n\n";
+    let who = "A street is watched by the people who use it, or it is not watched at all.";
+    let bench = "Put a bench outside every third doorway and the street would look after itself. It is the cheapest piece of public safety a council can buy.";
+    let old = format!("{front}{filler}{who}\n\n{bench}\n");
+    let quote = "Put a bench outside every third doorway and the street would look after itself.";
+    let mut x = ann("a", &old, quote);
+    x.anchor = delu_annot::Anchor {
+        exact: quote.to_owned(),
+        prefix: String::new(),
+        suffix: bench[quote.len()..].to_owned(),
+        start: 0,
+        end: quote.chars().count(),
+        block_hash: Some(block_hash(&old, old.find(quote).unwrap())),
+    };
+    let typed = old.replace("doorway", "doorzqway");
+    let step1 = reanchor_all(std::slice::from_ref(&x), &old, &typed);
+    assert_eq!(
+        step1[0].state,
+        State::Stale,
+        "words inside the quote changed"
+    );
+    let back = reanchor_all(&step1, &typed, &old);
+    assert_eq!(back[0].state, State::Open, "the text restored");
+    assert_eq!(back[0].anchor.exact, quote);
+}
