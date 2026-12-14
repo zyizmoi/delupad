@@ -7,7 +7,7 @@ export const site = {
   betaUrl: "",
   title: "Delupad. The writing app that asks questions.",
   description:
-    "Delupad is a writing app with a reader built in. It asks hard questions about your draft and never writes a word. Plain Markdown files, no account.",
+    "Delupad is a writing app with a reader that pushes back. It asks hard questions about your draft and never writes a word. Plain Markdown files, no account.",
 } as const;
 
 /** Where the page counts anonymous clicks (POST /e, worker/index.ts). Anywhere else, such as a static preview, it sends nothing. */
