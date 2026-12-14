@@ -30,7 +30,7 @@ The coordinator's brief already answers Hallmark's three questions, so they are 
 - **Macrostructure** · bespoke: eight single-idea moments, scroll-led
 - **Theme** · custom (vibe: "paper pad, one highlighter, asleep and dreaming" · paper oklch(97.5% 0.008 85) · accent oklch(91% 0.17 108) pear · Bricolage Grotesque + Newsreader, Geist Mono for files)
 - **Enrichment** · real app captures as figures; two HTML recreations
-- **Sections** · Hero · Meet Delu · It never writes · Graph · Speed · Your files · Beta · Footer
+- **Sections** · Hero · Meet Delu (ends with the Add AI card) · It never writes · Graph · Speed · Your files · Beta · Footer
 - **Motion** · scrubbed scene · rise-in · drawn line
 - **Slop test** · all gates pass after the build, with the listed departures (see the end of this file)
 - **Diversification** · first Hallmark run in `site/`
@@ -119,5 +119,6 @@ The owner picked this page and asked for less copy: show, don't tell. What chang
 - Body copy cut from Meet Delu, It never writes, Graph and Speed; the scene, the struck buttons, the crossfade and the typing panel carry them. Every line kept is listed in COPY.md with the reason.
 - The four feature cards are gone, and so is the Focus section that briefly replaced them (a still of Focus mode reads as a broken, greyed-out page). The beta notes page and the long beta paragraph became a six-row table.
 - The Speed facts list is cut; the typing panel carries the section.
-- The desktop hero is framed to stop above the question card's meta line instead of painting over the word "mock" there. The phone pictures were retaken from a fresh origin.
+- Every capture was retaken from main 54108318e on a cleared origin, so the hero shows its whole frame again, meta line included.
+- Meet Delu ends with the app's Add AI rows rebuilt in HTML (five providers, all "Not connected") beside one line: "Use your own AI, or none. Nothing is sent until you say yes." It sits on the scene's paper, after the pinned draft, so it reads as part of meeting Delu rather than as a section of its own; on phones the line sits above the card and the status column drops below 384 px.
 - `.pad__title` is capped at 12vw so "everything." no longer breaks at 360 px.

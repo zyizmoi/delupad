@@ -53,9 +53,8 @@ betaUrl: "",
 
 ## Captures
 
-All captures come from a release web build of the app with its demo library, read from the canvas at 2x (desktop) or 3x (phone). To retake them, save new `captures/raw-*.png` files and run `bun run captures`. Things to know:
+All captures come from the quick (FAST=1) web build of main 54108318e with its demo library, read from the canvas at 2x (desktop) or 3x (phone). The release web build ships the demo without Delu's sample reads or relations, so it shows no questions and no tensions; the quick build adds only those sample reads, which name no model. Same app code, same notes. To retake them, save new `captures/raw-*.png` files and run `bun run captures`. Things to know:
 
-- Retake captures in a fresh browser origin (a new port, light colour scheme). An origin keeps the demo's edits, so an old one shows a changed library.
-- Nothing in a capture is painted over. The seeded demo questions currently name their model "mock" on the card's meta line, so the desktop `hero` is framed to end just above that line. Retake it full height once the demo seed is fixed on main.
-- The phone pictures (`phone-sheet`, `phone-focus`) were taken from a fresh origin on 14 Dec 2026.
+- Retake captures on a clean origin: `localhost` on a new port, with its storage cleared first (IndexedDB, OPFS, localStorage) and the light colour scheme set before the app loads. An origin keeps a copy of the library, and a browser can carry that copy across ports on `127.0.0.1`, so a new port alone is not enough.
+- Nothing in a capture is painted over. All four were retaken on 14 Dec 2026.
 - Captures are shown as plain figures: rounded corners and one soft shadow. No window or phone frame is drawn around them.
