@@ -30,7 +30,7 @@ The coordinator's brief already answers Hallmark's three questions, so they are 
 - **Macrostructure** · bespoke: eight single-idea moments, scroll-led
 - **Theme** · custom (vibe: "paper pad, one highlighter, asleep and dreaming" · paper oklch(97.5% 0.008 85) · accent oklch(91% 0.17 108) pear · Bricolage Grotesque + Newsreader, Geist Mono for files)
 - **Enrichment** · real app captures as figures; two HTML recreations
-- **Sections** · Hero · Meet Delu · It never writes · Graph · Speed · Your files · More features · Beta · Footer
+- **Sections** · Hero · Meet Delu · It never writes · Graph · Speed · Your files · Focus · Beta · Footer
 - **Motion** · scrubbed scene · rise-in · drawn line
 - **Slop test** · all gates pass after the build, with the listed departures (see the end of this file)
 - **Diversification** · first Hallmark run in `site/`
@@ -39,12 +39,12 @@ The coordinator's brief already answers Hallmark's three questions, so they are 
 
 1. **Hero.** "You write. It asks." in very large type, left-biased, the sleeping pad beside it. One sentence introduces the product. Below, the app itself: the editor with one question open and its three answers showing. Phones get the phone layout with the same question in a sheet.
 2. **Meet Delu.** Introduces Delu by name. A draft paragraph in the writer's serif stays in place while you scroll; five underlines are drawn under five claims, one at a time, and each brings its question. On phones and with reduced motion the same content is a still, finished page.
-3. **It never writes.** The pear pad at full size, with its turned corner and sleeping face. The buttons other tools have are struck out; the three answers Delupad does have are below.
+3. **It never writes.** The pear pad at full size, with its turned corner and sleeping face. The buttons other tools have are struck out. Nothing else: the hero picture already shows the three answers.
 4. **Graph.** Night background. The whole library as dots and lines, then the same view with only the tensions left.
 5. **Speed.** One claim and a command panel that finds a note as fast as the letters land. Three plain facts, no benchmark table.
 6. **Your files.** A folder listing in mono. No account, no telemetry.
-7. **More.** Focus mode, the phone layout, voice notes, Getting started: an uneven grid, each with its own picture.
-8. **Beta.** The platform line, word for word, and a next step that works today.
+7. **Focus.** "Just the page." and one Focus mode capture. The earlier grid of four feature cards (Focus, Phone layout, Voice notes, Getting started) was cut in the final pass: the phone layout is already the hero on phones, and the other two did not earn a picture of their own.
+8. **Beta.** "Where it runs." and a table: platform mark, name, status (Internal beta or Coming soon). No beta notes page. A download button appears only when `betaUrl` is set.
 
 ## Type
 
@@ -112,3 +112,12 @@ What was checked, and how:
 - **Motion (10 to 15, 27):** named properties only, no overshoot, focus rings appear at once, and reduced motion or no JS gives the complete still page (checked: nothing hidden, no pins, all marks drawn).
 
 Fixed during the test: the small glyph tiles now use each hue's ink for contrast; the quoted earlier note lost its tinted box (a card inside a card); the pinned draft scales with window height so it never runs past the fold.
+
+## Final pass (14 Dec 2026)
+
+The owner picked this page and asked for less copy: show, don't tell. What changed:
+
+- Body copy cut from Meet Delu, It never writes, Graph and Speed; the scene, the struck buttons, the crossfade and the typing panel carry them. Every line kept is listed in COPY.md with the reason.
+- The four feature cards became one Focus section; the beta notes page and the long beta paragraph became a six-row table.
+- The desktop hero is framed to stop above the question card's meta line instead of painting over the word "mock" there. The phone pictures were retaken from a fresh origin.
+- `.pad__title` is capped at 12vw so "everything." no longer breaks at 360 px.

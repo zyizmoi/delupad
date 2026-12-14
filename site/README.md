@@ -16,23 +16,23 @@ bun run check:copy # fails if a banned word reached the pages
 
 ## Opening the beta
 
-One value decides what every beta button does. It is in `src/config.ts`:
+The beta section is a table: each platform with its icon and status. The rows and the platform sentence live in `src/config.ts`. One more value there adds a download button:
 
 ```ts
 betaUrl: "",
 ```
 
-- **Empty (today):** the buttons say "Read the beta notes" and go to `/beta/`, a short page that says where the beta runs, who can get it and what happens to your files.
-- **Set to a URL:** the buttons say "Download the beta" and go there. The beta notes stay linked beside them.
+- **Empty (today):** no button. The nav's "Beta" and the hero's "Where it runs" scroll to the table.
+- **Set to a URL:** a "Download the beta" button appears under the table.
 
-`inviteEmail` in the same file adds an "Ask for an invite" link to the beta notes. `url` is the site's public address; set it to get a canonical link and a share picture.
+`url` is the site's public address; set it to get a canonical link and a share picture.
 
 ## Where things are
 
 | Path | What it holds |
 | --- | --- |
 | `src/pages/index.astro` | The page: eight sections, in order |
-| `src/pages/beta.astro` | The beta notes |
+| `src/components/OsIcon.astro` | The platform marks in the beta table (Apple, Android and Linux from Simple Icons, CC0) |
 | `src/layouts/Base.astro` | Head, nav, footer, and the small inline script that gates motion |
 | `src/components/Shot.astro` | One app capture as a responsive picture (AVIF and WebP, several widths, a phone version where there is one) |
 | `src/styles/tokens.css` | Every colour, face, size, space and easing. Nothing else defines one |
@@ -47,13 +47,15 @@ betaUrl: "",
 ## Rules the page keeps
 
 - **Copy.** Short, concrete, plain English. The product is "Delupad". Delu is introduced before it is used as a name. Three words are banned from the copy; `bun run check:copy` knows them.
-- **Platforms.** The platform sentence is one constant in `src/config.ts`. Change it there only.
+- **Platforms.** The platform rows and sentence are constants in `src/config.ts`. Change them there only. The sentence is the table's caption for screen readers.
 - **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. Pinned scenes run only in a window at least 60 rem wide and 35 rem tall.
 - **Tokens.** Colours are OKLCH custom properties. Type and space use a fluid (Utopia) scale from a 360 px phone to a 1440 px desktop.
 
 ## Captures
 
-All captures come from a release web build of the app with its demo library, read from the canvas at 2x. To retake them, save new `captures/raw-*.png` files and run `bun run captures`. Two things to know:
+All captures come from a release web build of the app with its demo library, read from the canvas at 2x (desktop) or 3x (phone). To retake them, save new `captures/raw-*.png` files and run `bun run captures`. Things to know:
 
-- `hero` covers a small label in the capture that named the test model; the script paints that patch with the surrounding colour.
+- Retake captures in a fresh browser origin (a new port, light colour scheme). An origin keeps the demo's edits, so an old one shows a changed library.
+- Nothing in a capture is painted over. The seeded demo questions currently name their model "mock" on the card's meta line, so the desktop `hero` is framed to end just above that line. Retake it full height once the demo seed is fixed on main.
+- The phone pictures (`phone-sheet`, `phone-focus`) were taken from a fresh origin on 14 Dec 2026.
 - Captures are shown as plain figures: rounded corners and one soft shadow. No window or phone frame is drawn around them.

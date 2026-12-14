@@ -8,7 +8,7 @@ import fileFont from "@fontsource/geist-mono/files/geist-mono-latin-400-normal.w
 import { getImage } from "astro:assets";
 import icon from "../assets/logo/app-icon.png";
 import Logo from "../components/Logo.astro";
-import { site, beta } from "../config";
+import { site } from "../config";
 
 interface Props { title?: string; description?: string; path?: string; home?: boolean }
 const { title = site.title, description = site.description, path = "/", home = false } = Astro.props;
@@ -56,7 +56,7 @@ const faces = [
     <header class="nav" data-nav>
       <div class="nav__inner">
         <a class="nav__home" href={top} aria-label="Delupad, home"><Logo class="nav__logo" /></a>
-        <a class="btn btn--ink btn--small" href={home ? "#beta" : beta.href}>{beta.open ? "Download" : "Get the beta"}</a>
+        <a class="btn btn--ink btn--small" href={home ? "#beta" : "/#beta"}>Beta</a>
       </div>
     </header>
     <main id="main">
@@ -69,7 +69,6 @@ const faces = [
           <a class="foot__home" href={top} aria-label="Delupad, home"><Logo class="foot__logo" /></a>
           <ul class="foot__links">
             <li>MIT licence</li>
-            <li><a href="/beta/">Beta notes</a></li>
             <li><a href="#top">Back to top</a></li>
           </ul>
         </div>

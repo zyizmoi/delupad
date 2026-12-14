@@ -3,7 +3,8 @@ import Base from "../layouts/Base.astro";
 import Logo from "../components/Logo.astro";
 import Shot from "../components/Shot.astro";
 import Glyph from "../components/Glyph.astro";
-import { beta, platforms } from "../config";
+import OsIcon from "../components/OsIcon.astro";
+import { beta, platforms, platformRows } from "../config";
 
 import hero from "../assets/shots/hero.png";
 import phoneSheet from "../assets/shots/phone-sheet.png";
@@ -12,8 +13,6 @@ import graphTensions from "../assets/shots/graph-tensions.png";
 import graphArea from "../assets/shots/graph-area.png";
 import focus from "../assets/shots/focus.png";
 import phoneFocus from "../assets/shots/phone-focus.png";
-import phoneHome from "../assets/shots/phone-home.png";
-import started from "../assets/shots/started.png";
 
 // The draft in the Delu scene is "Cities should build for the tired" from the demo library.
 // A string is plain text; an object is a claim Delu underlines.
@@ -71,11 +70,11 @@ const query = "bench".split("");
           <span class="hero__line" data-hero><span class="mark" data-mark>It asks.</span></span>
         </h1>
         <p class="lede" data-hero>
-          Delupad is a writing app with a reader built in. It reads your draft and asks what a sharp friend would. It never writes a word for you.
+          Delupad is a writing app. Delu, the reader inside, asks about your draft and never writes a word of it.
         </p>
         <div class="actions" data-hero>
-          <a class="btn btn--pear" href="#beta">Get the beta</a>
-          <a class="go" href="#delu">Meet the reader</a>
+          <a class="btn btn--pear" href="#beta">Where it runs</a>
+          <a class="go" href="#delu">Meet Delu</a>
         </div>
       </div>
       <div class="hero__pad" data-hero-pad aria-hidden="true">
@@ -101,9 +100,6 @@ const query = "bench".split("");
     <div class="wrap">
       <div class="head">
         <h2 class="head__title" data-rise>Meet <span class="mark" data-mark>Delu.</span></h2>
-        <p class="head__body" data-rise>
-          Delu is the reader inside Delupad. Finish a paragraph and Delu reads it, then asks about the weak spots. There are five kinds of question, and each has its own underline.
-        </p>
       </div>
     </div>
     <div class="scene" data-scene>
@@ -141,7 +137,6 @@ const query = "bench".split("");
         </ol>
       </div>
     </div>
-    <p class="wrap fine">Sample questions on a note from the demo library.</p>
   </section>
 
   <section class="promise" id="promise">
@@ -149,19 +144,10 @@ const query = "bench".split("");
       <span class="pad__fold" data-pad-fold aria-hidden="true"></span>
       <div class="pad__body">
         <h2 class="pad__title" data-rise>Writes nothing. Questions everything.</h2>
-        <p class="pad__text" data-rise>
-          Most AI writing tools offer to write for you. Delu can’t. There is no rewrite button and no autocomplete. It can only ask, so every word on the page is yours.
-        </p>
         <ul class="chips chips--gone" aria-label="Buttons Delupad does not have" data-rise>
           <li><s class="chip chip--gone" data-strike>Rewrite</s></li>
           <li><s class="chip chip--gone" data-strike>Continue writing</s></li>
           <li><s class="chip chip--gone" data-strike>Make it shorter</s></li>
-        </ul>
-        <p class="pad__label" data-rise>What you can say back</p>
-        <ul class="chips" data-rise>
-          <li><span class="chip chip--ink">Fair point</span></li>
-          <li><span class="chip">Argue back</span></li>
-          <li><span class="chip">Dismiss</span></li>
         </ul>
       </div>
       <svg class="pad__face" viewBox="58 86 140 110" aria-hidden="true" focusable="false">
@@ -174,9 +160,6 @@ const query = "bench".split("");
     <div class="wrap">
       <div class="head head--night">
         <h2 class="head__title" data-rise>See where your ideas <span class="mark mark--night" data-mark>disagree.</span></h2>
-        <p class="head__body" data-rise>
-          The Graph draws every note as a dot and every link as a line. When two notes pull against each other, the line between them is marked as a tension. Delu can suggest a link. It counts only if you confirm it.
-        </p>
       </div>
     </div>
     <div class="graph__stage" data-graph>
@@ -187,7 +170,7 @@ const query = "bench".split("");
           sizes="(min-width: 92em) 80rem, 92vw"
           alt="The Graph: about 150 notes as dots, gathered into named groups such as Sleep and The bench test, with lines for every link between them."
         />
-        <figcaption class="graph__cap"><span class="graph__cap-wide">Every link</span><span class="graph__cap-phone">One group of notes, with three tensions</span></figcaption>
+        <figcaption class="graph__cap graph__cap-wide">Every link</figcaption>
       </figure>
       <figure class="shot graph__shot graph__shot--tensions" data-graph-tensions>
         <Shot
@@ -204,11 +187,8 @@ const query = "bench".split("");
     <div class="wrap speed__grid">
       <div class="speed__text">
         <h2 class="head__title" data-rise>Opens before you lose the <span class="mark" data-mark>thought.</span></h2>
-        <p class="head__body" data-rise>
-          Delupad is a native app, written in Rust on GPUI, the engine that draws the Zed code editor. There is no web browser hiding inside it. It starts in a blink, keeps up with fast typing, and does nothing at all while you stop to think.
-        </p>
         <ul class="facts" data-rise>
-          <li>Native on every platform</li>
+          <li>Native, written in Rust</li>
           <li>Drawn by your graphics card</li>
           <li>Idle when you are</li>
         </ul>
@@ -231,7 +211,7 @@ const query = "bench".split("");
             ))}
           </ul>
         </div>
-        <figcaption class="fine">Press <kbd>⌘K</kbd>. Any note, as fast as you can type its name.</figcaption>
+        <figcaption class="fine">Press <kbd>⌘K</kbd></figcaption>
       </figure>
     </div>
   </section>
@@ -259,69 +239,38 @@ const query = "bench".split("");
       <div class="files__text">
         <h2 class="head__title" data-rise>Your notes are just files.</h2>
         <p class="head__body" data-rise>
-          Every note is a plain .md file in a folder you choose. Open it in any editor. Back it up however you like. There is no account and no telemetry, and nothing leaves your device unless you switch it on.
+          No account. No telemetry. Nothing leaves your device unless you turn it on.
         </p>
       </div>
     </div>
   </section>
 
-  <section class="more" id="more">
+  <section class="more" id="focus">
     <div class="wrap">
-      <h2 class="head__title more__title" data-rise>There’s more on the pad.</h2>
-      <div class="tiles">
-        <article class="tile tile--focus" data-rise>
-          <div class="tile__text">
-            <h3 class="tile__title">Focus mode</h3>
-            <p>Hide everything but the page. Delu naps until you’re done.</p>
-          </div>
-          <figure class="shot tile__shot">
-            <Shot src={focus} phone={phoneFocus} phoneSizes="78vw" sizes="(min-width: 78em) 70rem, 86vw" alt="Focus mode: one essay on an empty page, with the paragraph being written in dark ink and the rest faded." />
-          </figure>
-        </article>
-        <article class="tile tile--phone" data-rise>
-          <div class="tile__text">
-            <h3 class="tile__title">Phone layout</h3>
-            <p>The same app, sized for one hand.</p>
-          </div>
-          <figure class="shot tile__shot tile__shot--phone">
-            <Shot src={phoneHome} sizes="(min-width: 60em) 22rem, 78vw" alt="Delupad on a phone: the home screen with search, Today, Inbox, Pinned, Graph and a list of essays, with a New note button at the bottom." />
-          </figure>
-        </article>
-        <article class="tile tile--voice" data-rise>
-          <div class="tile__text">
-            <h3 class="tile__title">Voice notes</h3>
-            <p>Say it now. It’s filed as a note you can edit later.</p>
-          </div>
-          <p class="speak" aria-hidden="true">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="6" y="2" width="4" height="7.500" rx="2" /><path d="M3.500 7.500a4.500 4.500 0 0 0 9 0M8 12v2" /></svg>
-            Speak
-          </p>
-        </article>
-        <article class="tile tile--started" data-rise>
-          <div class="tile__text">
-            <h3 class="tile__title">Getting started</h3>
-            <p>A few short screens, then you’re writing.</p>
-          </div>
-          <figure class="shot tile__shot tile__shot--started">
-            <Shot src={started} sizes="(min-width: 60em) 36rem, 86vw" alt="The first Getting started screen. It says: You write. Delupad asks questions. It shows the sleeping pad and a sample sentence with a dashed underline." />
-          </figure>
-        </article>
-      </div>
+      <h2 class="head__title more__title" data-rise>Just the page.</h2>
+      <figure class="shot more__shot" data-rise>
+        <Shot src={focus} phone={phoneFocus} phoneSizes="78vw" sizes="(min-width: 92em) 88rem, 94vw" alt="Focus mode: one essay on an empty page, with the paragraph being written in dark ink and the rest faded." />
+      </figure>
     </div>
   </section>
 
   <section class="beta" id="beta">
     <div class="wrap beta__grid">
-      <h2 class="head__title" data-rise>The beta is <span class="mark" data-mark>small</span> for now.</h2>
+      <h2 class="head__title" data-rise>Where it <span class="mark" data-mark>runs.</span></h2>
       <div class="beta__text">
-        <p class="beta__platforms" data-rise>{platforms}</p>
-        <p class="head__body" data-rise>
-          Testers are invited by hand while the rough edges come off. The beta notes say what works today, what you need to bring, and what happens to your files.
-        </p>
-        <div class="actions" data-rise>
-          <a class="btn btn--pear" href={beta.href}>{beta.label}</a>
-          {beta.open && <a class="go" href="/beta/">Read the beta notes</a>}
-        </div>
+        <table class="os" data-rise>
+          <caption class="sr">{platforms}</caption>
+          <thead class="sr"><tr><th scope="col">Platform</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            {platformRows.map((row) => (
+              <tr class:list={["os__row", row.beta ? "is-beta" : "is-soon"]}>
+                <th scope="row"><OsIcon os={row.icon} /><span>{row.name}</span></th>
+                <td><span class="os__status">{row.beta ? "Internal beta" : "Coming soon"}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {beta.open && <a class="btn btn--pear" href={beta.href} data-rise>Download the beta</a>}
       </div>
     </div>
   </section>
