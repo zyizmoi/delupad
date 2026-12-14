@@ -2373,13 +2373,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (font_big, font_line) = if compact { (24., 20.) } else { (30., 33.6) };
+        // Screen 6 alone compacts its header at short phone heights (beta.2 QA F3).
+        let short_head = compact
+            && SCREENS[step].id == ScreenId::Looks
+            && f32::from(window.viewport_size().height) <= 650.;
         let eyebrow = div()
             .when(live, |d| d.debug_selector(|| "gs-eyebrow".into()))
             .font_family(crate::theme::MONO_FONT)
             .text_size(px(11.))
             .line_height(px(15.))
             .text_color(c(Token::Ink3))
-            .mb(px(12.))
+            .mb(px(if short_head { 4. } else { 12. }))
             .child(format!("{} of {SCREEN_COUNT}", step + 1));
         let title = (SCREENS[step].title)();
         let head = div().relative().child(eyebrow).child(
@@ -3275,9 +3279,9 @@ impl Workspace {
                     crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
                     false,
                 ))
-                // The full stop hugs the chip in the same text run: pulled
-                // into the chip's right padding so no gap reads before it.
-                .child(div().ml(px(-6.)).child(tr("。", ".")))
+                // The full stop sits right after the chip, outside its border, with
+                // no gap (beta.2 QA F4).
+                .child(div().child(tr("。", ".")))
         } else {
             div()
                 .text_size(line_size)
@@ -3490,11 +3494,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        // Short phone heights (360×640) compact this screen's tiles, gaps and copy
+        // spacing so every Page tile label shows without scrolling (beta.2 QA F3);
+        // taller phones and desktop keep the sizes above untouched.
+        let short = compact && f32::from(window.viewport_size().height) <= 650.;
         let line = div()
             .text_size(px(if compact { 15. } else { 16. }))
             .line_height(px(22.))
             .text_color(c(Token::Ink2))
-            .mt(px(8.))
+            .mt(px(if short { 0. } else { 8. }))
             .child(tr(
                 "之后可在设置中更改。",
                 "Change any of these later in Settings.",
@@ -3505,7 +3513,7 @@ impl Workspace {
                 .text_size(px(13.))
                 .font_weight(FontWeight(650.))
                 .text_color(c(Token::Ink))
-                .mb(px(8.))
+                .mb(px(if short { 4. } else { 8. }))
                 .child(t)
         };
         // Look.
@@ -3514,7 +3522,9 @@ impl Workspace {
             "dark" => 2,
             _ => 0,
         };
-        let seg_touch = if compact {
+        let seg_touch = if short {
+            Some(36.)
+        } else if compact {
             Some(48.)
         } else if medium {
             Some(44.)
@@ -3569,15 +3579,21 @@ impl Workspace {
             let bars = div()
                 .flex()
                 .flex_col()
-                .gap(px(5.))
-                .p(px(7.))
+                .gap(px(if short { 3. } else { 5. }))
+                .p(px(if short { 5. } else { 7. }))
                 .rounded(px(4.))
                 .bg(bg)
-                .child(div().h(px(5.)).rounded_full().bg(ink).opacity(0.55))
+                .child(
+                    div()
+                        .h(px(if short { 4. } else { 5. }))
+                        .rounded_full()
+                        .bg(ink)
+                        .opacity(0.55),
+                )
                 .child(
                     div()
                         .w(px(42.))
-                        .h(px(5.))
+                        .h(px(if short { 4. } else { 5. }))
                         .rounded_full()
                         .bg(ink)
                         .opacity(0.55),
@@ -3585,7 +3601,7 @@ impl Workspace {
                 .child(
                     div()
                         .w(px(30.))
-                        .h(px(5.))
+                        .h(px(if short { 4. } else { 5. }))
                         .rounded_full()
                         .bg(ink)
                         .opacity(0.55),
@@ -3596,7 +3612,7 @@ impl Workspace {
                 .flex_1()
                 .min_w_0()
                 .min_h(px(48.))
-                .p(px(6.))
+                .p(px(if short { 4. } else { 6. }))
                 .rounded(px(10.))
                 .bg(c(Token::Raised))
                 .border_1()
@@ -3613,7 +3629,7 @@ impl Workspace {
                 .child(bars)
                 .child(
                     div()
-                        .mt(px(5.))
+                        .mt(px(if short { 2. } else { 5. }))
                         .text_size(px(11.))
                         .font_weight(FontWeight(650.))
                         .text_color(c(Token::Ink))
@@ -3677,7 +3693,13 @@ impl Workspace {
         let groups = div()
             .flex()
             .flex_col()
-            .gap(px(if compact { 10. } else { 20. }))
+            .gap(px(if short {
+                4.
+            } else if compact {
+                10.
+            } else {
+                20.
+            }))
             .child(look)
             .child(page_group)
             .child(size_group)
@@ -3705,6 +3727,13 @@ impl Workspace {
         };
         let dim = |col: Hsla| mix(col, page_bg, crate::design::motion::FOG_ALPHA * fog);
         let (font, size, lh) = prose_face();
+        // At short heights the sample page itself compacts a step (beta.2 QA F3):
+        // three two-line paragraphs are the largest block above the Page tiles.
+        let (size, lh) = if short {
+            (size * 0.88, lh * 0.88)
+        } else {
+            (size, lh)
+        };
         let para = |text: &'static str, current: bool| {
             div()
                 .font_family(font.clone())
@@ -3716,7 +3745,13 @@ impl Workspace {
         let sample = div()
             .flex()
             .flex_col()
-            .gap(px(if compact { 8. } else { 12. }))
+            .gap(px(if short {
+                4.
+            } else if compact {
+                8.
+            } else {
+                12.
+            }))
             .child(
                 div()
                     .when(live, |d| d.debug_selector(|| "gs-sample".into()))
@@ -3724,10 +3759,22 @@ impl Workspace {
                     .border_1()
                     .border_color(c(Token::Rule2))
                     .rounded(px(10.))
-                    .p(px(if compact { 12. } else { 24. }))
+                    .p(px(if short {
+                        8.
+                    } else if compact {
+                        12.
+                    } else {
+                        24.
+                    }))
                     .flex()
                     .flex_col()
-                    .gap(px(if compact { 8. } else { 12. }))
+                    .gap(px(if short {
+                        4.
+                    } else if compact {
+                        8.
+                    } else {
+                        12.
+                    }))
                     .child(
                         div()
                             .font_family(
@@ -3795,7 +3842,13 @@ impl Workspace {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(if compact { 12. } else { 24. }))
+                .gap(px(if short {
+                    4.
+                } else if compact {
+                    12.
+                } else {
+                    24.
+                }))
                 .child(sample)
                 .child(groups)
         } else {
@@ -3809,7 +3862,13 @@ impl Workspace {
         };
         div().flex().flex_col().child(line).child(
             div()
-                .mt(px(if compact { 16. } else { 24. }))
+                .mt(px(if short {
+                    8.
+                } else if compact {
+                    16.
+                } else {
+                    24.
+                }))
                 .child(body_row),
         )
     }

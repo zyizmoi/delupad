@@ -1063,6 +1063,17 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
         crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
     });
     assert!(!reopened && !consent_open(&ws, cx));
+    // The decline is saved (privacy-ux §0): a later key save does not ask again either
+    // (beta.2 QA F2), but Review still opens the sheet.
+    assert!(
+        crate::settings::prefs().reader.consent_declined,
+        "Not now is saved as the answer"
+    );
+    ws.update(cx, crate::delu_consent::key_saved);
+    assert!(
+        !consent_open(&ws, cx),
+        "a later key save does not reopen the sheet"
+    );
     // A send the person asks for again does reopen it; Argue back is one of those.
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     assert!(consent_open(&ws, cx));

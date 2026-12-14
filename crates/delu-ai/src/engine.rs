@@ -470,6 +470,46 @@ impl ReaderEngine {
         }
     }
 
+    /// A pure split of an already-read paragraph (beta.2 QA F1): the parent text was read,
+    /// Enter divided it into `a` and `b` with no other text change, and neither half is new
+    /// words. Both halves become reviewed-through with their own text, so a later typed
+    /// change in either half reads as usual (against that half's text) while the split
+    /// itself makes no run. Does nothing unless the parent text was already read (its hash
+    /// is in the reviewed set, or `a` still carries it in the ledger).
+    pub fn note_pure_split(
+        &mut self,
+        a: &BlockId,
+        a_text: &str,
+        b: &BlockId,
+        b_text: &str,
+        parent: &str,
+    ) {
+        let parent_hash = content_hash(parent);
+        if !self.reviewed_hashes.contains(&parent_hash)
+            && self.ledger.get(a).is_none_or(|t| t != parent)
+        {
+            return;
+        }
+        for (id, text) in [(a, a_text), (b, b_text)] {
+            let hash = content_hash(text);
+            if self.reviewed_hashes.insert(hash) {
+                self.reviewed_hash_order.push_back(hash);
+                while self.reviewed_hash_order.len() > MAX_REVIEWED_HASHES {
+                    match self.reviewed_hash_order.pop_front() {
+                        Some(old) => {
+                            self.reviewed_hashes.remove(&old);
+                        }
+                        None => break,
+                    }
+                }
+            }
+            self.ledger.insert(id.clone(), text.to_owned());
+            self.gate_skipped.remove(id);
+            self.remote.remove(id);
+            self.related.remove(id);
+        }
+    }
+
     /// The run failed; blocks stay unreviewed (the cooldown and hourly cap bound retries).
     pub fn run_failed(&mut self, run_id: u64) -> bool {
         self.in_flight.take_if(|p| p.run_id == run_id).is_some()
@@ -1097,6 +1137,56 @@ mod tests {
         assert!(
             e.tick(500_000, ENV).is_some(),
             "edited words read as before"
+        );
+    }
+
+    #[test]
+    fn a_pure_split_of_a_read_paragraph_reads_nothing() {
+        // Beta.2 QA F1: Enter alone in a read paragraph is structural. Neither half
+        // reads; a typed change in either half reads as usual.
+        let mut e = engine();
+        let first = words(30, "w");
+        let second = words(30, "v");
+        let text = format!("{first} {second}");
+        e.on_block_edited(&b("a"), &text, 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let plan = e.tick(0, ENV).unwrap();
+        assert!(e.run_completed(plan.run_id));
+        e.on_block_edited(&b("a"), first.as_str(), 200_000);
+        e.on_block_edited(&b("b"), second.as_str(), 200_000);
+        e.note_pure_split(&b("a"), &first, &b("b"), &second, &text);
+        e.on_cursor_left_block(&b("a"), 200_000);
+        e.on_cursor_left_block(&b("b"), 200_000);
+        assert_eq!(e.next_wake(200_000), None, "a pure split schedules no read");
+        assert!(
+            e.tick(300_000, ENV).is_none(),
+            "neither half of a pure split is read"
+        );
+        // Typed words in the second half read as usual.
+        e.on_block_edited(&b("b"), &format!("{second} {}", words(25, "n")), 400_000);
+        e.on_cursor_left_block(&b("b"), 400_000);
+        assert!(
+            e.tick(500_000, ENV).is_some(),
+            "typed words in a split half still read"
+        );
+    }
+
+    #[test]
+    fn a_pure_split_of_an_unread_paragraph_still_reads() {
+        // The split half of a paragraph never read is new text to the reader: the
+        // note_pure_split no-op leaves the ordinary dirty path in charge.
+        let mut e = engine();
+        let first = words(30, "w");
+        let second = words(30, "v");
+        let text = format!("{first} {second}");
+        e.on_block_edited(&b("a"), &text, 0);
+        e.on_block_edited(&b("a"), first.as_str(), 1_000);
+        e.on_block_edited(&b("b"), second.as_str(), 1_000);
+        e.note_pure_split(&b("a"), &first, &b("b"), &second, &text);
+        e.on_cursor_left_block(&b("a"), 1_000);
+        assert!(
+            e.tick(2_000, ENV).is_some(),
+            "an unread paragraph's split half still reads"
         );
     }
 
