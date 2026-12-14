@@ -777,6 +777,12 @@ pub struct ReaderPrefs {
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
     /// other local preferences; removing a key or “Forget consent” clears it.
     pub consent_once: bool,
+    /// “Not now” on the consent sheet (privacy-ux §0): no consent, the hold stays, and the
+    /// sheet never reopens by itself — not on a later key save, provider change or automatic
+    /// read. Only the user's own send (Check me) or Review opens it again. Confirming or
+    /// forgetting the choice clears it.
+    #[serde(default)]
+    pub consent_declined: bool,
     /// The per-provider answers from before consent was asked once ever. Read once at load,
     /// migrated into `consent_once`, then dropped: never saved again.
     #[serde(default, skip_serializing)]
@@ -811,6 +817,7 @@ impl Default for ReaderPrefs {
             opencode_not_available: None,
             key_hints: Vec::new(),
             consent_once: false,
+            consent_declined: false,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
             dev: false,
@@ -949,6 +956,13 @@ impl ReaderPrefs {
     /// Records the sheet's answer.
     pub fn confirm(&mut self) {
         self.consent_once = true;
+        self.consent_declined = false;
+    }
+
+    /// Records a “Not now”: the hold stays, and nothing opens the sheet by itself again
+    /// (privacy-ux §0). An explicit send or Review still can.
+    pub fn decline(&mut self) {
+        self.consent_declined = true;
     }
 
     /// Whether `account` has seen the ChatGPT first-use confirmation. Stored as a hash
@@ -970,6 +984,7 @@ impl ReaderPrefs {
     /// The key was removed, or the user asked to answer again: the sheet returns.
     pub fn forget(&mut self) {
         self.consent_once = false;
+        self.consent_declined = false;
     }
 
     /// Load-time migration (ux-simplify slice 13): any per-provider answer in an old file
