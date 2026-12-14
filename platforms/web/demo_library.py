@@ -27,7 +27,9 @@ import datetime, hashlib, json, os, re, shutil, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "delu-demo")
-MODEL = "mock"
+# No model: the demo's reads are not credited to any model, and a stand-in name would show in
+# every card's meta line on a fresh install (guard no-mock, demo_bundle.py --verify).
+MODEL = ""
 MIN, HOUR, DAY = 60_000, 3_600_000, 86_400_000
 
 ESSAY = "Essays/A street is a room without a ceiling.md"

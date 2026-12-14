@@ -947,6 +947,25 @@ mod tests {
     }
 
     #[test]
+    fn a_seeded_read_with_no_model_names_only_the_time() {
+        let mut a = Annotation::new(
+            "a",
+            "n",
+            Kind::Counterpoint,
+            Author::Ai {
+                model: String::new(),
+            },
+            Anchor::from_range("Some words here.", 0, 4),
+            0,
+        );
+        a.created_at = 0;
+        assert_eq!(
+            Card::from_annotation(&a, &|_| None).meta(6 * 86_400_000),
+            "read 6 d ago"
+        );
+    }
+
+    #[test]
     fn the_meta_line_names_the_model_that_answered_last() {
         let mut a = Annotation::new(
             "a",
