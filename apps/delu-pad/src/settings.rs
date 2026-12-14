@@ -5014,7 +5014,17 @@ impl Workspace {
             // Builds before the sandbox kept it here, and the sandboxed app's container is
             // another copy of the same data.
             data.push(home.join("Library/Application Support/delu-pad"));
+            // The log folder (redacted, but Delupad's data all the same).
+            data.push(home.join("Library/Logs/delu-pad"));
             if let Some(container) = delu_doc::app_dirs::macos_container_data_dir(&home) {
+                // <container>/Data/Library/Logs/delu-pad (the sandboxed log folder).
+                if let Some(data_root) = container
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::parent)
+                {
+                    data.push(data_root.join("Library/Logs/delu-pad"));
+                }
                 data.push(container);
             }
         }
@@ -5026,15 +5036,83 @@ impl Workspace {
     /// items, then quits. Stays open with the error when something could not go.
     #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
     pub(crate) fn remove_data(&mut self, ask: crate::remove_data::Ask, cx: &mut Context<Self>) {
-        let report =
-            crate::remove_data::remove(&ask.plan, ask.sidecars, &crate::remove_data::Keychain);
-        if report.ok() {
-            // The quit hooks must not write the data folder back.
-            cx.set_global(crate::app::DataRemoved);
+        if self.remove_data_now(ask, &crate::remove_data::Keychain, cx) {
             cx.quit();
+        }
+    }
+
+    /// The removal itself, without the quit: flush everything that writes
+    /// under the app data folder, set the flag that keeps the quit hooks from
+    /// writing it back, then remove. False (and nothing removed, or the flag
+    /// cleared again) when a flush or the removal itself failed.
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+    pub(crate) fn remove_data_now(
+        &mut self,
+        ask: crate::remove_data::Ask,
+        creds: &dyn crate::remove_data::Credentials,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.store.file_task_busy() {
+            self.show_toast_kind(
+                crate::ui::ToastKind::Info,
+                tr(
+                    "正在处理文件，请稍候再试",
+                    "Still working on files — please try again in a moment",
+                ),
+                cx,
+            );
+            return false;
+        }
+        self.settle_tree_writes(cx);
+        // The open note saves beside itself now, while its folder still exists.
+        if !self.flush(cx) {
+            self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                tr(
+                    "保存失败，尚未移除任何数据",
+                    "Could not save, so nothing was removed",
+                ),
+                cx,
+            );
+            return false;
+        }
+        if !self.flush_view_state(cx) {
+            self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                tr(
+                    "阅读位置保存失败，尚未移除任何数据",
+                    "Could not save the reading position, so nothing was removed",
+                ),
+                cx,
+            );
+            return false;
+        }
+        if !self.sync_on_quit(cx) {
+            self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                tr(
+                    "同步提交失败，尚未移除任何数据",
+                    "Could not commit the pending sync, so nothing was removed",
+                ),
+                cx,
+            );
+            return false;
+        }
+        // Set before anything is deleted, so no writer runs under the data
+        // folder afterwards; cleared again if the removal fails and the app
+        // stays open.
+        cx.set_global(crate::app::DataRemoved);
+        // Rebuilt here, not the sheet's plan: a note folder moved or added
+        // while the sheet was open is protected at its new place.
+        let plan = self.remove_data_plan();
+        let report = crate::remove_data::remove(&plan, ask.sidecars, creds);
+        if report.ok() {
+            true
         } else {
+            cx.remove_global::<crate::app::DataRemoved>();
             let msg = report.errors.join("; ");
             self.show_toast_kind(crate::ui::ToastKind::Error, &msg, cx);
+            false
         }
     }
 }

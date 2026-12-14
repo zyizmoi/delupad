@@ -376,7 +376,7 @@ impl Workspace {
         }) {
             return;
         }
-        self.flush_view_state();
+        self.flush_view_state(cx);
         // Queued moves and renames name pages by id, but are written under the folder's path.
         self.settle_tree_writes(cx);
         for peer in Self::other_workspaces(cx) {

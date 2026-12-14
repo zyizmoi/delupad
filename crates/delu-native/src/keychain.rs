@@ -99,6 +99,16 @@ impl KeyringSecretStore {
         let entries = Entry::search_in_store(&self.store, &spec).map_err(keychain_error)?;
         let mut deleted = 0;
         for entry in entries {
+            // Windows' pattern is a suffix match, so it can also reach an
+            // entry of another app whose service ends the same way. Verify
+            // each hit really is `<key>.<this service>` before deleting it:
+            // the stored specifiers rebuild the target name (the store splits
+            // it at the last dot, so the pieces are recombined first), and
+            // the key is the entry's user name.
+            #[cfg(target_os = "windows")]
+            if !entry_is_ours(&entry, &self.service) {
+                continue;
+            }
             match entry.delete_credential() {
                 Ok(()) => deleted += 1,
                 Err(keyring_core::Error::NoEntry) => {}
@@ -155,6 +165,23 @@ impl SecretStore for KeyringSecretStore {
     fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move { self.remove(key) })
     }
+}
+
+/// On Windows, whether `entry`'s target name is exactly `<key>.<service>` for
+/// its stored key: another app's `<key>.x.<service>` must not be deleted on a
+/// suffix match.
+#[cfg(target_os = "windows")]
+fn entry_is_ours(entry: &Entry, service: &str) -> bool {
+    let Some((parsed_service, parsed_user)) = entry.get_specifiers() else {
+        return false;
+    };
+    let Ok(attributes) = entry.get_attributes() else {
+        return false;
+    };
+    let Some(key) = attributes.get("username") else {
+        return false;
+    };
+    format!("{parsed_user}.{parsed_service}") == format!("{key}.{service}")
 }
 
 /// Escapes the regex characters of `text`: Windows' credential search takes a regex.

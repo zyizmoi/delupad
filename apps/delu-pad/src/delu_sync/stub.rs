@@ -361,7 +361,9 @@ impl Workspace {
             self.sync.items = items;
         }
     }
-    pub(crate) fn sync_on_quit(&mut self) {}
+    pub(crate) fn sync_on_quit(&mut self, _cx: &mut Context<Self>) -> bool {
+        true
+    }
     /// `__delu.dsyncOpen(name)`: shows one Delu Sync screen in the web build
     /// for pixel checks (quick builds only, never release), through the same
     /// shared sheets the desktop draws.

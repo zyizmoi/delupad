@@ -1335,7 +1335,7 @@ impl Workspace {
                 if cx.try_global::<DataRemoved>().is_none() {
                     crate::quick_note::persist(cx);
                 }
-                this.flush_view_state();
+                this.flush_view_state(cx);
                 #[cfg(not(target_family = "wasm"))]
                 {
                     // Drop the watcher task (V02-12): its executor clones
@@ -1347,11 +1347,13 @@ impl Workspace {
                 if !this.store.file_task_busy() {
                     this.settle_tree_writes(cx);
                 }
-                // After a data removal the note still saves beside itself; only the
-                // recovery copy (in the removed folder) is skipped.
-                if !this.store.file_task_busy()
+                // After a data removal this save is skipped whole: the removal
+                // flushed the note beside itself first, and saving again here
+                // would write its lock and `.delu` skeleton back into the
+                // folder that was just removed.
+                if cx.try_global::<DataRemoved>().is_none()
+                    && !this.store.file_task_busy()
                     && !this.flush(cx)
-                    && cx.try_global::<DataRemoved>().is_none()
                     && let Some(ed) = &this.editor
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
                 {
@@ -1363,7 +1365,7 @@ impl Workspace {
                 {
                     this.store.forget_loaded(id);
                 }
-                this.sync_on_quit();
+                this.sync_on_quit(cx);
                 async {}
             }),
         ];
@@ -1374,7 +1376,7 @@ impl Workspace {
             }
             this.update(cx, |w, cx| {
                 w.cancel_shortcut_recording(cx);
-                w.flush_view_state();
+                w.flush_view_state(cx);
                 let saved = w.save_before(cx, |w, window, cx| {
                     w.drop_blank_quick_note(cx);
                     window.remove_window()
@@ -3453,14 +3455,25 @@ impl Workspace {
             cx.background_executor()
                 .timer(Duration::from_millis(600))
                 .await;
-            let _ = this.update(cx, |w, _| w.flush_view_state());
+            let _ = this.update(cx, |w, cx| {
+                w.flush_view_state(cx);
+            });
         }));
     }
 
-    pub(crate) fn flush_view_state(&mut self) {
+    /// False when the save failed. After a data removal this writes nothing:
+    /// the removal flushed first, and writing here would recreate the folder.
+    pub(crate) fn flush_view_state(&mut self, cx: &mut Context<Self>) -> bool {
+        if cx.try_global::<DataRemoved>().is_some() {
+            return true;
+        }
         self.view_state_task = None;
-        if let Err(e) = self.store.flush_view_state() {
-            crate::logging::write(&format!("Could not save the reading position: {e:#}"));
+        match self.store.flush_view_state() {
+            Ok(()) => true,
+            Err(e) => {
+                crate::logging::write(&format!("Could not save the reading position: {e:#}"));
+                false
+            }
         }
     }
 
