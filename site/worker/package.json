@@ -1,0 +1,12 @@
+{
+  "name": "delupad-site-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "cf": "^1.1.0",
+    "wrangler": "^4.173.1"
+  }
+}

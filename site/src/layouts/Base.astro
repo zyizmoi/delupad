@@ -1,0 +1,107 @@
+---
+import "../styles/tokens.css";
+import "../styles/global.css";
+// Latin subsets only: the page is English. Declared here so the HTML can preload the display face.
+import displayFont from "@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2?url";
+import draftFont from "@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?url";
+import fileFont from "@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2?url";
+import { getImage } from "astro:assets";
+import icon from "../assets/logo/app-icon.png";
+import Logo from "../components/Logo.astro";
+import { site } from "../config";
+import { SHARE, SHARE_ALT } from "../og/share";
+
+interface Props { title?: string; description?: string; path?: string; home?: boolean }
+const { title = site.title, description = site.description, path = "/", home = false } = Astro.props;
+const touch = await getImage({ src: icon, width: 180, format: "png" });
+const canonical = site.url ? site.url + path : undefined;
+// The link preview picture: dist/og.png, drawn at build time by src/og/share.ts. Previews need an absolute URL.
+const shareImage = site.url ? site.url + "/og.png" : undefined;
+const top = home ? "#top" : "/";
+const faces = [
+  `@font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${displayFont}) format("woff2-variations")}`,
+  `@font-face{font-family:"Newsreader Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${draftFont}) format("woff2-variations")}`,
+  `@font-face{font-family:"Geist Mono";font-style:normal;font-display:swap;font-weight:400;src:url(${fileFont}) format("woff2")}`,
+  // Local stand-ins sized to the web fonts' metrics, so text takes the same room before and after the swap and
+  // nothing reflows when a face arrives late on a slow phone. Numbers from @capsizecss/unpack (average width,
+  // ascent and descent of each face against Times New Roman and Arial).
+  `@font-face{font-family:"Newsreader Fallback";src:local("Times New Roman"),local("TimesNewRomanPSMT"),local("Times");size-adjust:105.48%;ascent-override:69.68%;descent-override:25.12%;line-gap-override:0%}`,
+  `@font-face{font-family:"Bricolage Fallback";src:local("Arial"),local("ArialMT"),local("Helvetica");size-adjust:111.04%;ascent-override:83.76%;descent-override:24.32%;line-gap-override:0%}`,
+].join("");
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#f9f6f1" />
+    {canonical && <link rel="canonical" href={canonical} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={site.name} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {canonical && <meta property="og:url" content={canonical} />}
+    {shareImage && <meta property="og:image" content={shareImage} />}
+    {shareImage && <meta property="og:image:type" content="image/png" />}
+    {shareImage && <meta property="og:image:width" content={String(SHARE.width)} />}
+    {shareImage && <meta property="og:image:height" content={String(SHARE.height)} />}
+    {shareImage && <meta property="og:image:alt" content={SHARE_ALT} />}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    {shareImage && <meta name="twitter:image" content={shareImage} />}
+    {shareImage && <meta name="twitter:image:alt" content={SHARE_ALT} />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="apple-touch-icon" href={touch.src} />
+    <link rel="preload" href={displayFont} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={draftFont} as="font" type="font/woff2" crossorigin />
+    <style is:inline set:html={faces}></style>
+    <script is:inline>
+      // Motion is an extra. The page hides things before a reveal only while this class is set,
+      // and the timer takes it away again if the motion script never arrives.
+      (function () {
+        var d = document.documentElement;
+        d.classList.add("js"); // CSS lays the page out for its scripted state from the first paint
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        d.classList.add("motion");
+        window.__motionGuard = setTimeout(function () { d.classList.remove("motion"); }, 4000);
+      })();
+    </script>
+  </head>
+  <body id="top">
+    <a class="skip" href="#main" data-ev="skip_link">Skip to the page</a>
+    <header class="nav" data-nav>
+      <div class="nav__inner">
+        <a class="nav__home" href={top} aria-label="Delupad, home" data-ev="nav_home"><Logo class="nav__logo" /></a>
+        <a class="btn btn--ink btn--small" href={home ? "#beta" : "/#beta"} data-ev="nav_beta">Beta</a>
+      </div>
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="foot">
+      <div class="wrap">
+        <p class="foot__line" data-rise>Go on. Write something worth <span class="mark mark--late">arguing with.</span></p>
+        {home && <a class="go go--up foot__next" href="#beta" data-ev="foot_where_it_runs">Where it runs</a>}
+        <div class="foot__meta">
+          <a class="foot__home" href={top} aria-label="Delupad, home" data-ev="foot_home"><Logo class="foot__logo" /></a>
+          <ul class="foot__links">
+            <li>MIT licence</li>
+            <li>Made by&nbsp;<a href="https://example.com" data-ev="credit_link">Delupad contributors</a></li>
+            <li><a href="#top" data-ev="foot_top">Back to top</a></li>
+          </ul>
+        </div>
+        <p class="foot__note">This site counts anonymous clicks. The app sends nothing unless you turn on AI.</p>
+      </div>
+    </footer>
+    <script>
+      import "../scripts/motion.ts";
+    </script>
+    <script>
+      import "../scripts/clicks.ts";
+    </script>
+  </body>
+</html>

@@ -1,0 +1,638 @@
+---
+import Base from "../layouts/Base.astro";
+import Logo from "../components/Logo.astro";
+import Shot from "../components/Shot.astro";
+import Glyph from "../components/Glyph.astro";
+import OsIcon from "../components/OsIcon.astro";
+import { beta, platforms, platformRows } from "../config";
+
+import hero from "../assets/shots/hero.png";
+import realPara from "../assets/shots/real-para.png";
+import realSheet from "../assets/shots/real-sheet.png";
+import graph from "../assets/shots/graph.png";
+import graphTensions from "../assets/shots/graph-tensions.png";
+
+// The draft in the Delu scene is "Write the first draft by hand". Delu questions its reasoning, never the idea itself.
+// A string is plain text; an object is a claim Delu underlines.
+type Kind = "assume" | "counter" | "contra" | "steel" | "fallacy";
+type Part = string | { kind: Kind; n: number; text: string };
+const draft: Part[][] = [
+  [
+    { kind: "assume", n: 0, text: "Obviously a first draft written by hand will be better than one typed." },
+    " Typing is too fast: the fingers outrun the thinking, and the screen invites you to fix every sentence before the next one exists.",
+  ],
+  [
+    "If you draft ",
+    { kind: "contra", n: 1, text: "every essay by hand," },
+    " you will finish sooner, because the second draft needs half the work. ",
+    { kind: "steel", n: 2, text: "Typing the pages up afterwards takes a few minutes and saves hours," },
+    " which makes a notebook the best tool a writer can own.",
+  ],
+  [
+    "Of course ",
+    { kind: "fallacy", n: 3, text: "people who defend typing have just never tried a good pen," },
+    " and a week with one would change their minds.",
+  ],
+];
+const words = (text: string) => text.split(" ").map((w, i, all) => (i < all.length - 1 ? w + " " : w));
+
+// The hero already shows a Counterpoint, so the scene shows the other kinds, each argued back once (COPY.md has the options).
+const notes: { kind: Kind; label: string; sub?: string; quote?: { text: string; from: string }; q: string; reply?: { you: string; delu: string } }[] = [
+  {
+    kind: "assume",
+    label: "Unstated assumption",
+    q: "Better for whom? This assumes one way of drafting suits every writer.",
+    reply: { you: "For anyone who rewrites a lot. I cut less when I revise a handwritten draft.", delu: "Does your first sentence say that, or does it still say every first draft?" },
+  },
+  {
+    kind: "contra",
+    label: "Contradicts an earlier note",
+    quote: { text: "“Draft the long pieces on screen. Keep the notebook for ideas.”", from: "Notes on my writing setup · 18 Nov" },
+    q: "Every essay, or only the short ones?",
+    reply: { you: "I changed my mind since November.", delu: "What changed your mind? Anyone who reads both notes will ask." },
+  },
+  {
+    kind: "steel",
+    label: "Strongest opposing view",
+    q: "Someone could argue that typing up a long draft takes an hour, and that the hour is better spent revising. Can you answer that?",
+    reply: { you: "I revise while I type it up, so the hour is not lost.", delu: "Is that typing up, or a second draft? The essay should say which." },
+  },
+  {
+    kind: "fallacy",
+    label: "Fallacy",
+    sub: "ad hominem",
+    q: "Whether they have tried a pen doesn’t make their reasons wrong. What are their reasons, and do they hold?",
+    reply: { you: "Mostly that typing is faster and easier to edit.", delu: "Does a first draft need speed? That is the claim to answer." },
+  },
+];
+
+const results = [
+  { pre: "First ", post: " by hand", folder: "Essays", date: "24 Oct" },
+  { pre: "The ", post: " that stalled", folder: "Daily", date: "18 Oct" },
+  { pre: "Second ", post: " checklist", folder: "Writing", date: "16 Oct" },
+  { pre: "One ", post: " a week", folder: "Writing", date: "14 Oct" },
+];
+const query = "draft".split("");
+
+---
+<Base home>
+  <section class="hero" id="hero">
+    <div class="wrap hero__top">
+      <div class="hero__text">
+        <h1 class="hero__title">
+          <span class="hero__line" data-hero>You write.</span>
+          <span class="hero__line" data-hero><span class="mark" data-mark>It asks.</span></span>
+        </h1>
+        <p class="lede" data-hero>
+          A writing app with a reader that pushes back. Your ideas get sharper, and every word stays yours.
+        </p>
+        <div class="actions" data-hero>
+          <a class="btn btn--pear" href="#beta" data-ev="hero_where_it_runs">Where it runs</a>
+          <a class="go" href="#delu" data-ev="hero_meet_delu">Meet Delu</a>
+        </div>
+      </div>
+      <div class="hero__pad" data-hero-pad aria-hidden="true">
+        <span class="zed zed--1">z</span>
+        <span class="zed zed--2">z</span>
+        <span class="zed zed--3">z</span>
+        <Logo variant="symbol" class="hero__symbol" />
+      </div>
+    </div>
+  </section>
+
+  <section class="delu" id="delu">
+    <div class="wrap">
+      <div class="head">
+        <h2 class="head__title" data-rise>Meet <span class="mark" data-mark>Delu.</span></h2>
+        <p class="head__body" data-rise>The reader in Delupad. It asks the questions a good editor would, and never writes for you.</p>
+      </div>
+    </div>
+    <div class="scene" data-scene>
+      <div class="wrap scene__grid">
+        <article class="draft" aria-label="A sample draft" data-enter>
+          {draft.map((para) => (
+            <p class:list={["draft__p", para.some((part) => typeof part !== "string" && part.n === 0) && "is-shown"]} data-para>
+              {para.map((part) =>
+                typeof part === "string" ? part : (
+                  <a class:list={["u", `u--${part.kind}`]} data-u={part.n} href={`#q-${part.n}`} aria-label={`${notes[part.n]?.label ?? "Question"}: see Delu’s question`} data-ev="underline_to_card" data-ev-label={part.kind}>{words(part.text).map((w) => <span class="w">{w}</span>)}</a>
+                ),
+              )}
+            </p>
+          ))}
+        </article>
+        <div class="asks" id="questions" data-asks data-enter role="region" aria-label="Delu’s questions about the draft">
+          <div class="asks__panel" data-asks-panel>
+            <div class="asks__bar" data-asks-bar>
+              <div class="asks__head">
+                <p class="asks__pos" data-asks-pos aria-hidden="true">1 of {notes.length}</p>
+                <div class="asks__ctl">
+                  <button type="button" class="asks__btn" data-play aria-label="Pause" data-ev="questions_play" data-ev-label="pause">
+                    <svg class="asks__icon asks__icon--pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9" /></svg>
+                    <svg class="asks__icon asks__icon--play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6L12.8 8Z" /></svg>
+                  </button>
+                  <button type="button" class="asks__btn" data-next aria-label="Next question" data-ev="next_click">
+                    <svg class="asks__icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M8.5 4l4 4-4 4" /></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="asks__tabs" role="tablist" aria-label="Questions">
+                {notes.map((note, i) => (
+                  <button type="button" role="tab" class:list={["seg", `seg--${note.kind}`]} id={`t-${i}`} aria-controls={`q-${i}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1} aria-label={note.label} data-tab={i} data-ev="question_tab" data-ev-label={note.kind}>
+                    <span class="seg__chip"><Glyph kind={note.kind} /></span>
+                    <span class="seg__bar" aria-hidden="true"><span class="seg__fill"></span></span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div class="notes" data-notes>
+              {notes.map((note, i) => (
+                <div class:list={["note", `note--${note.kind}`, i === 0 && "is-active"]} id={`q-${i}`} data-note={i} tabindex="-1" aria-label={note.sub ? `${note.label}: ${note.sub}` : note.label}>
+                  <p class="note__kind">
+                    <Glyph kind={note.kind} />
+                    {note.sub && <span class="sr">{`${note.label}: ${note.sub}`}</span>}
+                    <span class="note__label" aria-hidden={note.sub ? "true" : undefined}>{note.label}</span>
+                    {note.sub && <span class="note__sub" aria-hidden="true">{note.sub}</span>}
+                  </p>
+                  {note.quote && (
+                    <blockquote class="note__quote">
+                      <p>{note.quote.text}</p>
+                      <cite>{note.quote.from}</cite>
+                    </blockquote>
+                  )}
+                  <p class="note__q">{note.q}</p>
+                  {note.reply && (
+                    <div class="thread" data-thread aria-label="Argued back">
+                      <div class="thread__you"><p class="thread__who">You</p><p>{note.reply.you}</p></div>
+                      <div class="thread__them"><p class="thread__who">Delu</p><p>{note.reply.delu}</p></div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <figure class="shot real" id="in-app" data-real>
+      <div class="real__full" data-rise>
+        <Shot
+          src={hero}
+          sizes="(min-width: 92em) 88rem, 94vw"
+          alt="Delupad with the essay Write the first draft by hand open. One sentence is underlined in blue, and beside it a question labelled Counterpoint asks whether drafting on screen without stopping to fix would solve the same problem, with three answers: Fair point, Dismiss and Argue back. Delu's other questions are listed below it."
+        />
+      </div>
+      <div class="collage">
+        <div class="collage__a" data-collage><Shot src={realPara} sizes="92vw" alt="Delupad on a phone: the essay's first paragraph, one sentence underlined in blue with the Counterpoint mark beside it." /></div>
+        <div class="collage__b" data-collage><Shot src={realSheet} sizes="88vw" alt="The question sheet: Counterpoint. This sentence names two problems: fast fingers, and a screen that invites fixing. A pen slows both down. Would drafting on screen without stopping to fix solve the second one? Below, an Argue back field and the buttons Fair point, Dismiss, Argue back and a pin." /></div>
+      </div>
+      <figcaption class="real__cap">In Delupad</figcaption>
+    </figure>
+    <div class="wrap byo">
+      <p class="byo__line" data-rise>Use your own AI, or none. Nothing is sent until you say yes.</p>
+      <p class="works" data-rise>Works with <b>OpenAI</b>, <b>Anthropic</b> and <b>OpenCode</b>. <span class="works__more">More coming soon.</span></p>
+    </div>
+  </section>
+
+  <section class="promise" id="promise">
+    <div class="pad" data-pad>
+      <span class="pad__fold" data-pad-fold aria-hidden="true"></span>
+      <div class="pad__body">
+        <ul class="chips chips--gone" aria-label="Buttons Delupad does not have" data-rise>
+          <li><s class="chip chip--gone" data-strike>Rewrite</s></li>
+          <li><s class="chip chip--gone" data-strike>Continue writing</s></li>
+          <li><s class="chip chip--gone" data-strike>Make it shorter</s></li>
+        </ul>
+      </div>
+      <svg class="pad__face" viewBox="58 86 140 110" aria-hidden="true" focusable="false">
+        <path d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z" />
+      </svg>
+    </div>
+  </section>
+
+  <section class="graph" id="graph">
+    <div class="wrap">
+      <div class="head head--night">
+        <h2 class="head__title" data-rise>See where your ideas <span class="mark mark--night" data-mark>disagree.</span></h2>
+      </div>
+    </div>
+    <div class="graph__stage" data-graph>
+      <figure class="graph__phone" data-graph-phone data-mode="tensions">
+        <div class="modes" role="group" aria-label="Graph view" data-modes hidden>
+          <button type="button" class="modes__btn" data-mode-btn="all" aria-pressed="false" data-ev="graph_mode" data-ev-label="all">Every link</button>
+          <button type="button" class="modes__btn" data-mode-btn="tensions" aria-pressed="true" data-ev="graph_mode" data-ev-label="tensions">Only tensions</button>
+        </div>
+        <svg viewBox="0 0 360 400" role="img" aria-labelledby="tension-title">
+          <title id="tension-title">Two notes in the Graph joined by a plum line with a not-equal sign: "Notes on my writing setup" pulls against "Write the first draft by hand". Each has a few grey links to other notes.</title>
+          <g class="tn__links" data-tn-links>
+            <path d="M92 128 L34 186 M92 128 L74 222 M92 128 L158 76 M92 128 L26 104" />
+            <path d="M268 286 L330 246 M268 286 L212 342 M268 286 L322 334 M268 286 L300 196" />
+            <path d="M92 128 L268 286 M158 76 L300 196 M74 222 L212 342" />
+          </g>
+          <g class="tn__dots" data-tn-dots>
+            <circle cx="34" cy="186" r="6" /><circle cx="74" cy="222" r="5" /><circle cx="158" cy="76" r="6" /><circle cx="26" cy="104" r="4.5" />
+            <circle cx="330" cy="246" r="5" /><circle cx="212" cy="342" r="6" /><circle cx="322" cy="334" r="4.5" /><circle cx="300" cy="196" r="5.5" />
+          </g>
+          <path class="tn__line" data-tn-line d="M92 128 L268 286" pathLength="1" />
+          <g class="tn__chip" data-tn-chip><rect x="162" y="189" width="36" height="30" rx="8" /><text x="180" y="210">≠</text></g>
+          <circle class="tn__note" cx="92" cy="128" r="10" />
+          <circle class="tn__note" cx="268" cy="286" r="10" />
+          <text class="tn__label" x="24" y="38"><tspan x="24">Notes on my</tspan><tspan x="24" dy="21">writing setup</tspan></text>
+          <text class="tn__label" x="336" y="356" text-anchor="end"><tspan x="336">Write the first</tspan><tspan x="336" dy="21">draft by hand</tspan></text>
+        </svg>
+        <figcaption class="sr">Only tensions</figcaption>
+      </figure>
+      <figure class="shot graph__shot graph__shot--all" data-graph-all>
+        <Shot
+          src={graph}
+          sizes="(min-width: 92em) 80rem, 92vw"
+          alt="The Graph: notes as dots, gathered into named groups such as Drafting, Tools and One draft a week, with lines for every link between them. A plum line runs from Write the first draft by hand to a note in One draft a week."
+        />
+        <figcaption class="graph__cap graph__cap-wide">Every link</figcaption>
+      </figure>
+      <figure class="shot graph__shot graph__shot--tensions" data-graph-tensions>
+        <Shot
+          src={graphTensions}
+          sizes="(min-width: 92em) 80rem, 92vw"
+          alt="The same Graph with only tensions showing: the links are gone, and one plum line with a not-equal sign joins Write the first draft by hand and Notes on my writing setup."
+        />
+        <figcaption class="graph__cap">Only tensions</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="speed" id="speed">
+    <div class="wrap speed__grid">
+      <div class="speed__text">
+        <h2 class="head__title" data-rise>Opens before you lose the <span class="mark" data-mark>thought.</span></h2>
+        <div class="built" data-rise>
+          <p class="built__lead">Stays smooth on older laptops, and light on battery.</p>
+          <p class="built__how">Built in Rust on GPUI, the UI framework behind the <a href="https://zed.dev" rel="noopener" data-ev="zed_link">Zed</a> editor.</p>
+        </div>
+      </div>
+      <figure class="speed__demo" data-rise>
+        <div class="panel" data-panel role="img" aria-label="The command panel. The word draft is typed in, and four notes with draft in their names are listed.">
+          <div class="panel__search" aria-hidden="true">
+            <svg class="panel__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
+            <span class="panel__typed">{query.map((c) => <span class="panel__key" data-key>{c}</span>)}<span class="panel__caret"></span></span>
+          </div>
+          <p class="panel__group" aria-hidden="true">Notes</p>
+          <ul class="panel__rows" aria-hidden="true">
+            {results.map((r, i) => (
+              <li class:list={["panel__row", i === 0 && "is-first"]} data-row>
+                <svg class="panel__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 2h5.5L12 4.500V14H4Z" /><path d="M6 8h4M6 10.500h4" stroke-linecap="round" /></svg>
+                <span class="panel__name">{r.pre}<span class="panel__hit">{query.map((c) => <span data-hit>{c}</span>)}</span>{r.post}</span>
+                <span class="panel__folder">{r.folder}</span>
+                <span class="panel__date">{r.date}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <figcaption class="fine">Press <kbd>⌘K</kbd></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="files" id="files">
+    <div class="wrap files__grid">
+      <div class="tree" data-rise aria-label="A notes folder">
+        <p class="tree__dir">Field Notes/</p>
+        <ul>
+          <li class="tree__dir">Essays/
+            <ul>
+              <li>The blank page is a myth.md</li>
+              <li class="tree__hit"><span class="mark mark--file" data-mark>First drafts by hand.md</span></li>
+              <li>On revision.md</li>
+            </ul>
+          </li>
+          <li class="tree__dir">Daily/
+            <ul>
+              <li>2026-12-10.md</li>
+            </ul>
+          </li>
+          <li>Start here.md</li>
+        </ul>
+      </div>
+      <div class="files__text">
+        <h2 class="head__title" data-rise>Your notes are plain Markdown files.</h2>
+        <p class="head__body" data-rise>
+          There's no account and no tracking, and your files stay on your device.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="beta" id="beta">
+    <div class="wrap beta__grid">
+      <h2 class="head__title" data-rise>Where it <span class="mark" data-mark>runs.</span></h2>
+      <div class="beta__text">
+        <table class="os" data-rise>
+          <caption class="sr">{platforms}</caption>
+          <thead class="sr"><tr><th scope="col">Platform</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            {platformRows.map((row) => (
+              <tr class:list={["os__row", row.beta ? "is-beta" : "is-soon"]}>
+                <th scope="row"><OsIcon os={row.icon} /><span>{row.name}</span></th>
+                <td><span class="os__status">{row.beta ? "Closed beta, by invitation" : "Coming soon"}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {beta.open && <a class="btn btn--pear" href={beta.href} data-rise data-ev="beta_download">Download the beta</a>}
+      </div>
+    </div>
+  </section>
+  <script>
+    // Meet Delu: one question at a time, as in the app, played like a short story. Each step: the card arrives,
+    // there is time to read the question, your reply fades in, a beat, Delu's answer, then time to read it.
+    // Timings follow reading speed (about 230 words a minute):
+    //   read the card   100 ms a word of label, quote and question, at least 1 s, at most 1.8 s
+    //   your reply      comes in over 0.24 s; Delu answers 0.45 s plus 80 ms a word of your reply later
+    //   hold            180 ms a word of Delu's answer plus 0.8 s, then the next kind
+    // That is about 5.5 to 7.5 s a kind, a third less than the first cut (COPY.md has the table).
+    // A kind plays its sequence the first time it opens (by a tab, Next or the player); once it has finished, it is
+    // "seen" for this visit (in memory only) and opens finished. The player moves on to the next unseen kind and stops
+    // when all four are seen. Off screen or paused, nothing moves; the pointer on a card or focus on a card or tab
+    // only holds the move to the next kind. With reduced motion every kind opens finished and the bars are plain tabs.
+    const asks = document.querySelector<HTMLElement>("[data-asks]");
+    const asksBar = asks?.querySelector<HTMLElement>("[data-asks-bar]");
+    if (asks && asksBar) {
+      const bootPlayer = () => {
+      const panel = asks.querySelector<HTMLElement>("[data-asks-panel]")!;
+      const tabs = Array.from(asks.querySelectorAll<HTMLButtonElement>("[role=tab]"));
+      const cards = Array.from(asks.querySelectorAll<HTMLElement>("[data-note]"));
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]"));
+      const paras = Array.from(document.querySelectorAll<HTMLElement>("[data-para]"));
+      const draftEl = paras[0]?.parentElement ?? null;
+      const play = asks.querySelector<HTMLButtonElement>("[data-play]")!;
+      const next = asks.querySelector<HTMLButtonElement>("[data-next]")!;
+      const pos = asks.querySelector<HTMLElement>("[data-asks-pos]");
+      const tablist = asks.querySelector<HTMLElement>("[role=tablist]")!;
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const beside = matchMedia("(min-width: 60em)");
+      const words = (el: Element | null | undefined) => (el?.textContent ?? "").trim().split(/\s+/).filter(Boolean).length;
+      const clamp = (lo: number, v: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      const plan = cards.map((card) => {
+        const read = clamp(1000, 100 * (words(card.querySelector(".note__kind")) + words(card.querySelector(".note__quote")) + words(card.querySelector(".note__q"))), 1800);
+        const you = card.querySelector(".thread__you p:last-child");
+        const them = card.querySelector(".thread__them p:last-child");
+        const youAt = read;
+        const deluAt = youAt + 240 + 450 + 80 * words(you);
+        const end = deluAt + 240 + 180 * words(them) + 800;
+        return { youAt, deluAt, end, thread: card.querySelector<HTMLElement>("[data-thread]") };
+      });
+      asks.classList.add("is-stepper");
+      asks.closest("[data-scene]")?.classList.add("has-player");
+      if (still) asks.classList.add("is-still");
+      asksBar.hidden = false;
+      cards.forEach((card, i) => { card.setAttribute("role", "tabpanel"); card.setAttribute("aria-labelledby", `t-${i}`); card.removeAttribute("aria-label"); });
+
+      let at = 0;
+      let t = 0;
+      let wanted = !still; // the reader's play or pause
+      const seen = new Set<number>();
+      let dwell = 0; // after a pick, the player waits at least this long before it moves on
+      // The entrance may have landed before the player was set up (motion.ts leaves a mark).
+      const held = { hover: false, focus: false, away: true, intro: !("asksReady" in document.documentElement.dataset) };
+      // The section's entrance (motion.ts) says when it has landed; with no motion there is nothing to wait for.
+      const motionOn = () => document.documentElement.classList.contains("motion");
+      document.addEventListener("delu:asks-ready", () => { held.intro = false; maybeStart(); kick(); }, { once: true });
+
+      // The question area keeps the tallest finished step's height, so the page below never moves; each card fits its content.
+      const notesBox = asks.querySelector<HTMLElement>("[data-notes]")!;
+      // The card's surface fits what is on it; the card's box always holds the tallest kind (CSS stacks them), so
+      // nothing on the page moves while it plays. This only sets custom properties that a pseudo-element and a
+      // transform read: no layout changes.
+      let surfaceT = 0;
+      const measure = () => {
+        const card = cards[at];
+        if (!card) return;
+        const parts = Array.from(card.querySelectorAll<HTMLElement>(".note__kind, .note__quote, .note__q, .thread__you, .thread__them"))
+          .filter((el) => getComputedStyle(el).visibility !== "hidden");
+        const bottom = Math.max(...parts.map((el) => el.getBoundingClientRect().bottom));
+        if (beside.matches) {
+          const pad = parseFloat(getComputedStyle(card).paddingBottom) || 0;
+          card.style.setProperty("--card-h", `${Math.round(bottom - card.getBoundingClientRect().top + pad)}px`);
+        } else {
+          // The essay card fits the paragraph on show, and the question card rides up under it.
+          const p = paras.find((el) => el.classList.contains("is-shown"));
+          if (draftEl && p) {
+            const db = draftEl.getBoundingClientRect();
+            const dh = Math.round(p.getBoundingClientRect().bottom - db.top + (parseFloat(getComputedStyle(draftEl).paddingBottom) || 0));
+            draftEl.style.setProperty("--draft-h", `${dh}px`);
+            panel.style.setProperty("--draft-lift", `${Math.max(0, Math.round(db.height - dh))}px`);
+          }
+          const box = panel.getBoundingClientRect();
+          const h = Math.round(bottom - box.top + 52);
+          panel.style.setProperty("--card-h", `${h}px`);
+          panel.style.setProperty("--card-lift", `${Math.max(0, Math.round(box.height - h))}px`);
+        }
+      };
+      const surface = () => {
+        measure();
+        // Cards and replies slide a few px as they come in; measure again once they have landed.
+        window.clearTimeout(surfaceT);
+        surfaceT = window.setTimeout(measure, 300);
+      };
+      const place = () => {
+        if (!beside.matches) { panel.style.removeProperty("--y"); return; }
+        const link = links.find((l) => Number(l.dataset.u) === at);
+        if (!link) return;
+        const head = asksBar.offsetHeight + 8;
+        const room = asks.clientHeight - head - (cards[at]?.offsetHeight ?? 0);
+        const y = link.getBoundingClientRect().top - asks.getBoundingClientRect().top - head;
+        panel.style.setProperty("--y", `${Math.round(Math.max(0, Math.min(room, y)))}px`);
+      };
+      const paint = () => {
+        const step = plan[at]!;
+        const phase = (t >= step.deluAt ? 2 : t >= step.youAt ? 1 : 0);
+        if (step.thread && Number(step.thread.dataset.phase ?? -1) !== phase) {
+          const th = step.thread;
+          th.dataset.phase = String(phase);
+          th.classList.toggle("is-you", phase >= 1);
+          th.classList.toggle("is-delu", phase >= 2);
+          surface();
+          place();
+        }
+        tabs.forEach((tab, n) => tab.style.setProperty("--p", seen.has(n) ? "1" : n === at ? String(Math.min(1, t / step.end)) : "0"));
+      };
+      const show = (i: number, how: { user?: boolean; focus?: "tab" | "card" } = {}) => { open(i, how); surface(); };
+      const open = (i: number, how: { user?: boolean; focus?: "tab" | "card" } = {}) => {
+        at = (i + cards.length) % cards.length;
+        // A kind the reader picks shows its whole exchange at once; a kind the player reaches starts from the top.
+        // An unseen kind plays from the top; a seen one, or any kind while paused or still, opens finished.
+        if (still || !wanted) seen.add(at);
+        t = seen.has(at) ? plan[at]!.end : 0;
+        tabs.forEach((tab, n) => { const on = n === at; tab.setAttribute("aria-selected", String(on)); tab.tabIndex = on ? 0 : -1; });
+        cards.forEach((c, n) => { const on = n === at; c.classList.toggle("is-active", on); c.inert = !on; });
+        links.forEach((l) => l.classList.toggle("is-on", Number(l.dataset.u) === at));
+        if (pos) pos.textContent = `${at + 1} of ${cards.length}`;
+        // On phones only the paragraph that holds the open kind's underline shows, so the card sits right under it.
+        const link = links.find((l) => Number(l.dataset.u) === at);
+        paras.forEach((p) => p.classList.toggle("is-shown", !!link && p.contains(link)));
+        plan.forEach((p, n) => { if (n !== at && p.thread) { p.thread.classList.remove("is-you", "is-delu"); delete p.thread.dataset.phase; } });
+        paint();
+        place();
+        if (how.focus === "tab") tabs[at]?.focus();
+        if (how.focus === "card") cards[at]?.focus({ preventScroll: true });
+        kick();
+        if (how.user) {
+          touched = true;
+          dwell = performance.now() + 2500;
+          const card = cards[at]!;
+          card.classList.remove("is-pulse"); void card.offsetWidth; card.classList.add("is-pulse");
+          window.setTimeout(() => card.classList.remove("is-pulse"), 1400);
+        }
+      };
+      const setWanted = (on: boolean) => {
+        wanted = on;
+        asks.classList.toggle("is-paused", !on);
+        play.setAttribute("aria-label", on ? "Pause" : "Play");
+        play.dataset.evLabel = on ? "play" : "pause"; // what this click did, read by the click counter after this handler
+        if (!on) { t = plan[at]!.end; seen.add(at); }
+        touched = true;
+        paint();
+        kick();
+      };
+      // After a pick the player carries on from the next kind once the reader moves on.
+      // The clock only runs while something can move: on screen, entrance landed, not paused. Nothing runs before the
+      // card first comes into view, and the frame loop stops itself whenever it has nothing to do.
+      let last = 0, raf = 0, started = false, touched = false;
+      const live = () => wanted && !held.away && !(held.intro && motionOn());
+      const kick = () => { if (!raf && started && live()) { last = performance.now(); raf = requestAnimationFrame(tick); } };
+      // The first time the card is in view (after the entrance), the player starts at kind 1 from the top, whatever
+      // happened before, unless the reader has already picked something.
+      const maybeStart = () => {
+        if (started || still || held.away || (held.intro && motionOn())) return;
+        started = true;
+        if (!touched) { seen.clear(); show(0); }
+        kick();
+      };
+      const tick = (now: number) => {
+        raf = 0;
+        if (!live()) return;
+        const dt = Math.min(100, now - last);
+        last = now;
+        const step = plan[at]!;
+        let again = true;
+        if (t < step.end) {
+          t = Math.min(step.end, t + dt);
+          if (t >= step.end) seen.add(at);
+          paint();
+        } else if (seen.size >= cards.length || held.hover || held.focus) {
+          again = false; // all seen, or the reader is holding it: wait for them
+        } else if (now > dwell) {
+          const nextUnseen = [1, 2, 3, 4].map((d) => (at + d) % cards.length).find((n) => !seen.has(n));
+          if (nextUnseen !== undefined) show(nextUnseen);
+        }
+        if (again) raf = requestAnimationFrame(tick);
+      };
+
+      tabs.forEach((tab, n) => tab.addEventListener("click", () => show(n, { user: true })));
+      asks.querySelector("[role=tablist]")?.addEventListener("keydown", (e) => {
+        const k = (e as KeyboardEvent).key;
+        if (k === "ArrowRight" || k === "ArrowDown") { e.preventDefault(); skip("tab"); return; } // same as Next
+        const to = k === "ArrowLeft" || k === "ArrowUp" ? at - 1 : k === "Home" ? 0 : k === "End" ? cards.length - 1 : null;
+        if (to === null) return;
+        e.preventDefault();
+        show(to, { user: true, focus: "tab" });
+      });
+      links.forEach((link) => link.addEventListener("click", (e) => {
+        e.preventDefault();
+        touched = true;
+        show(Number(link.dataset.u), { user: true, focus: "card" });
+        panel.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "nearest" });
+      }));
+      // Next finishes the open kind (it counts as seen) and opens the next one, which plays if it is new.
+      const skip = (focus?: "tab") => { touched = true; t = plan[at]!.end; seen.add(at); show(at + 1, focus ? { focus } : {}); };
+      next.addEventListener("click", () => skip());
+      if (still) {
+        play.hidden = true;
+      } else {
+        play.addEventListener("click", () => setWanted(!wanted));
+        // Reading holds it: the pointer on a card, or focus on a card or a tab. The play and Next buttons do not.
+        const notesHold = asks.querySelector<HTMLElement>("[data-notes]")!;
+        notesHold.addEventListener("pointerenter", (e) => { if ((e as PointerEvent).pointerType === "mouse") held.hover = true; });
+        notesHold.addEventListener("pointerleave", () => { held.hover = false; kick(); });
+        const holds = (n: EventTarget | null) => n instanceof Node && (notesHold.contains(n) || tablist.contains(n));
+        asks.addEventListener("focusin", (e) => { held.focus = holds(e.target); });
+        asks.addEventListener("focusout", (e) => { if (!holds((e as FocusEvent).relatedTarget)) { held.focus = false; kick(); } });
+        if ("IntersectionObserver" in window) {
+          // Watch the card itself, not the whole column: scrolling on past it pauses at once.
+          // "In view" means most of the card the reader sees: the box below it holds room for longer kinds that is
+          // empty, so the box's own ratio would wait for a scroll nobody makes.
+          new IntersectionObserver((entries) => {
+            for (const e of entries) {
+              const r = e.boundingClientRect;
+              const h = parseFloat(panel.style.getPropertyValue("--card-h")) || r.height;
+              const vh = e.rootBounds?.height ?? innerHeight;
+              held.away = !e.isIntersecting || Math.min(r.top + h, vh) - Math.max(r.top, 0) < Math.min(h, vh) * 0.5;
+            }
+            maybeStart(); kick();
+          }, { threshold: Array.from({ length: 41 }, (_, i) => i / 40) }).observe(panel);
+        } else { held.away = false; maybeStart(); }
+        // A page restored from the back/forward cache starts over at kind 1.
+        addEventListener("pageshow", (e) => {
+          if (!(e as PageTransitionEvent).persisted) return;
+          started = false; touched = false; seen.clear(); show(0); maybeStart();
+        });
+      }
+      // Phones: a swipe across the card steps to the next or previous kind.
+      const notesEl = asks.querySelector<HTMLElement>("[data-notes]")!;
+      let sx = 0, sy = 0, sid = -1;
+      notesEl.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; sx = e.clientX; sy = e.clientY; sid = e.pointerId; });
+      notesEl.addEventListener("pointerup", (e) => {
+        if (e.pointerId !== sid) return;
+        sid = -1;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) show(at + (dx < 0 ? 1 : -1), { user: true });
+      });
+      // Always kind 1 at first. (No start from a #q-n link: an old link or a reload would open on any kind.)
+      show(0);
+      const settle = () => { surface(); place(); };
+      // Width decides line breaks, so measure again whenever the column changes width (not height: the reserve
+      // itself changes that).
+      let lastW = 0;
+      new ResizeObserver(([e]) => { const w = Math.round(e!.contentRect.width); if (w !== lastW) { lastW = w; settle(); } }).observe(notesBox);
+      addEventListener("resize", settle, { passive: true });
+      document.fonts?.ready.then(settle);
+      document.fonts?.addEventListener("loadingdone", settle);
+      addEventListener("load", settle);
+      settle();
+      };
+      // Set up at once (a few ms): the cards are measured long before anyone scrolls to them, so the first frame they
+      // are seen in is already the final one, and the player can start the moment the entrance lands.
+      bootPlayer();
+    }
+
+    // Phone Graph: two views, like the desktop crossfade. Until the first tap it shows both in turn.
+    const fig = document.querySelector<HTMLElement>("[data-graph-phone]");
+    const bar = fig?.querySelector<HTMLElement>("[data-modes]");
+    if (fig && bar) {
+      bar.hidden = false;
+      const btns = Array.from(bar.querySelectorAll<HTMLButtonElement>("[data-mode-btn]"));
+      const cap = fig.querySelector("figcaption");
+      const set = (mode: string) => {
+        fig.dataset.mode = mode;
+        for (const b of btns) b.setAttribute("aria-pressed", String(b.dataset.modeBtn === mode));
+        if (cap) cap.textContent = mode === "all" ? "Every link" : "Only tensions";
+      };
+      let timer = 0;
+      const stop = () => { window.clearInterval(timer); timer = 0; };
+      for (const b of btns) b.addEventListener("click", () => { stop(); set(b.dataset.modeBtn ?? "tensions"); });
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!still && "IntersectionObserver" in window) {
+        set("all");
+        let touched = false;
+        bar.addEventListener("pointerdown", () => { touched = true; }, { once: true });
+        new IntersectionObserver((entries, io) => {
+          for (const e of entries) {
+            if (e.isIntersecting && !touched && !timer) {
+              window.setTimeout(() => { if (!touched) set("tensions"); }, 900);
+              timer = window.setInterval(() => { if (touched) return stop(); set(fig.dataset.mode === "all" ? "tensions" : "all"); }, 3200);
+            } else if (!e.isIntersecting) { stop(); if (touched) io.disconnect(); }
+          }
+        }, { threshold: 0.6 }).observe(fig);
+      }
+    }
+  </script>
+</Base>
