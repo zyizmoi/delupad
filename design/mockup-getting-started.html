@@ -555,22 +555,48 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                     <span class="st" data-ai-state>Not connected</span>
                   </button>
                   <div class="aidetail">
-                    <div class="aifield"><span class="grow" data-ai-field><span class="ph">Paste your key</span></span></div>
+                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-…4f2a"><span class="ph">Paste your key</span></span></div>
                     <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved hidden>Saved in your keychain · Saved, not tested.</p>
+                    <p class="aistatus" data-ai-saved data-works="Works · GPT-6.1 Terra" hidden>Checking… Nothing from your notes is sent.</p>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">A</span>
+                    <span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-ant-…3f9a"><span class="ph">Paste your key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved data-works="Works · claude-haiku-5-5" hidden>Checking… Nothing from your notes is sent.</p>
                   </div>
                 </div>
                 <div class="airow" data-airow>
                   <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
                     <span class="aitile">Oc</span>
-                    <span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span>
+                    <span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span>
                     <span class="st" data-ai-state>Not connected</span>
                   </button>
                   <div class="aidetail">
                     <p class="aihelp" style="margin-top:0">Use a personal Console API key with Models access.</p>
-                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field><span class="ph">Paste your key</span></span></div>
+                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
                     <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved hidden>Saved in your keychain · Saved, not tested.</p>
+                    <p class="aistatus" data-ai-saved data-works="Works · muse-ember-1.1-free" hidden>Checking… Nothing from your notes is sent.</p>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">Go</span>
+                    <span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <p class="aihelp" style="margin-top:0">Paste the oc_sk_ key from the account that has Go.</p>
+                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved data-works="Works · deepseek-v4.1-flash" hidden>Checking… Nothing from your notes is sent.</p>
+                    <p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p>
                   </div>
                 </div>
               </div>
@@ -702,7 +728,9 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
               <div class="mp-row">ChatGPT <span>Continue with ChatGPT</span></div>
               <div class="mp-row">OpenAI <span>API key</span></div>
-              <div class="mp-row">OpenCode <span>API key</span></div>
+              <div class="mp-row">Anthropic <span>API key</span></div>
+              <div class="mp-row">OpenCode Zen <span>API key</span></div>
+              <div class="mp-row">OpenCode Go <span>API key</span></div>
             </div>
             <div class="mp-screen" data-mp="6">
               <p class="gs-eyebrow">6 of 6</p><h3 class="gs-title">How it looks</h3>
@@ -853,7 +881,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -974,7 +1008,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <div class="gs-graph">
               <svg viewBox="0 0 340 195">
                 <line x1="140" y1="105" x2="268" y2="40" stroke="var(--ink-3)" stroke-width="1.5"/>
-                <line x1="90" y1="50" x2="268" y2="160" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
+                <line x1="40" y1="170" x2="268" y2="160" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
                 <line x1="90" y1="105" x2="268" y2="160" stroke="var(--rule-2)" stroke-width="1"/>
                 <circle cx="90" cy="50" r="4.4" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
                 <circle cx="140" cy="105" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
@@ -1016,7 +1050,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div><span class="btn" style="margin-top:8px">Paste</span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -1169,9 +1209,16 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   document.querySelectorAll("[data-ai-paste]").forEach(function(b){
     b.addEventListener("click",function(){
       var row=b.closest("[data-airow]");
-      row.querySelector("[data-ai-field]").textContent="sk-••••••••••4f2a";
-      row.querySelector("[data-ai-saved]").hidden=false;
-      row.querySelector("[data-ai-state]").textContent="Connected";
+      var field=row.querySelector("[data-ai-field]");
+      field.textContent=field.getAttribute("data-hint")||"sk-…";
+      var saved=row.querySelector("[data-ai-saved]");
+      saved.hidden=false;
+      saved.textContent="Checking… Nothing from your notes is sent.";
+      row.querySelector("[data-ai-state]").textContent="Checking";
+      setTimeout(function(){
+        saved.textContent=saved.getAttribute("data-works")||"Works";
+        row.querySelector("[data-ai-state]").textContent="Connected";
+      },900);
     });
   });
   document.querySelectorAll("[data-ai-signin]").forEach(function(b){

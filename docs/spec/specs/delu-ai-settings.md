@@ -124,8 +124,9 @@ daily line, More.
 
 Phone (Compact): the existing pushed Settings screens. Page list
 row "Delu AI"; the page stacks: heading, provider cards two by two
-(ChatGPT, OpenAI, then OpenCode Zen and OpenCode Go across the
-second row; in alpha builds OpenCode Go arrives connected),
+(ChatGPT, OpenAI, then Anthropic and OpenCode Zen, then OpenCode
+Go across the next row; in alpha builds OpenCode Go arrives
+connected),
 connection detail, cadence,
 daily line, More. Touch sizes as today (48 px rows, key field 48
 high).
@@ -245,8 +246,8 @@ the change. Nothing was saved; try again.").
 |---|---|
 | Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one to check it." |
 | Connecting (saving) | Saving the key is local; a shared automatic check then verifies it with the provider's lightest authenticated call (the model list: no note text, no tokens, no consent sheet — the same no-user-content call the picker already makes). The field reads "Checking… Nothing from your notes is sent." while it runs; Continue is never blocked |
-| Connected (saved) | Status reads "Works · <model>" when the check answers, or "Saved in your keychain. Not checked yet." before any check ran this session; the row sub becomes the model name. The answer shows once, in the field, never also on the row |
-| Error or limit | Store failure line above. A refused key reads "That key was refused. Paste a new key, or try again." at once, with Try again beside it; no internet reads "No internet. The key is saved; try again when you are back online."; a timeout or busy service names itself the same way |
+| Connected (saved) | Status reads "Works · <model>" when the check answers, or "Saved in your keychain. Not checked yet." before any check ran this session; the row sub becomes the model name. The answer shows once, in the field, never also on the row. Picking a row runs no check: it shows the last stored result for that provider |
+| Error or limit | Store failure line above. A refused key reads "That key was refused. Paste a new key, or try again." at once, with Try again beside it; no internet reads "No internet. The key is saved; try again when you are back online."; a timeout or busy service names itself the same way. An answered-but-empty model list (200, no models) never reads as Works: it reads "Saved, but Delupad could not confirm this key. Try again." and keeps the wrong-service offer |
 
 Privacy note (tier 1): "Billed by OpenAI per token, separately from
 ChatGPT. OpenAI does not train on what you send; abuse-monitoring
@@ -265,8 +266,10 @@ not distinguish them, the workspace's entitlements do. What each
 row can use is settled by its own model-list check: Zen at
 `GET https://opencode.ai/inference/v1/models`, Go at
 `GET https://opencode.ai/inference/go/v1/models` (the published Go
-list, `https://opencode.ai/docs/console/go`). A refusal on either
-row shows "This key may not include OpenCode <plan>." with a
+list, `https://opencode.ai/docs/console/go`). A refusal — or an
+answered-but-empty list, which leaves the key unconfirmed rather
+than refused — on either row shows "This key may not include
+OpenCode <plan>." with a
 one-press switch to the other row. Inference rides the per-model
 roots under `https://opencode.ai/inference/…` (Zen) and
 `…/inference/go/…` (Go). Precedent for the key shape:
