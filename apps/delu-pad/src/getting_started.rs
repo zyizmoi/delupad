@@ -3250,10 +3250,10 @@ impl Workspace {
                 .line_height(px(22.))
                 .text_color(c(Token::Ink2))
                 .mt(px(2.))
-                .child(tr(
+                .child(div().mr(px(4.)).child(tr(
                     "在侧边栏的 Graph 行打开，或按",
                     "Open it from the sidebar's Graph row, or",
-                ))
+                )))
                 .child(mono_chip(
                     crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
                     false,

@@ -218,7 +218,8 @@ impl Workspace {
                 EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
                 EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
                 EmbedPhase::Off => {
-                    "On \u{b7} the search model is not downloaded yet \u{2014} tap Download to start (30 MB, once).".to_owned()
+                    "The search model is not downloaded yet. Tap Download to start (30 MB, once)."
+                        .to_owned()
                 }
             }
         };

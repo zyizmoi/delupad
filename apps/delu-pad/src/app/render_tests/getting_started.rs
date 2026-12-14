@@ -264,6 +264,59 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Beta.2 QA 1: loading or restoring routes never sets the flag. The Back ladder
+/// (what a browser popstate off the card's layer entry, system Back, and the app's
+/// own Back all run) closes the card without writing `seen`; a further route step
+/// with the card already closed writes nothing either; and an explicit close still
+/// writes it, so the flow is shown once per device, not never.
+#[gpui::test]
+fn loading_or_restoring_routes_never_write_seen(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("gs-card").is_some(), "the flow is up");
+
+    // The route-restore step: popstate lands, the ladder closes the card layer.
+    ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "a restore step writes no seen");
+    assert!(!ws.read_with(cx, |w, _| w.getting_started.open));
+    assert!(cx.debug_bounds("gs-card").is_none());
+
+    // A further Back with no card up is a plain history step: still no write,
+    // and the card does not come back on its own.
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "a history step writes no seen");
+    assert!(
+        cx.debug_bounds("gs-card").is_none(),
+        "the card stays closed"
+    );
+
+    // Reopen the latest note (the card draws over a note only; the Back step
+    // above landed on the library).
+    ws.update_in(cx, |w, window, cx| {
+        if let Some(id) = w.shell_latest() {
+            w.open(&id, window, cx);
+        }
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "restoring the note writes no seen either");
+
+    // An explicit close still marks the flow seen.
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-close-x");
+    draw(cx, &ws, (1440., 900.));
+    assert!(seen(), "an explicit close writes seen");
+    crate::design::motion::set_test_level(None);
+}
+
 /// Owner, 14 Dec 2026: with the download folded into the Graph screen, Skip there
 /// is the ordinary Skip again — it advances to Add AI and does not finish the flow,
 /// on phone and desktop alike, through the one shared footer handler.
