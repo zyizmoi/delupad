@@ -31,7 +31,7 @@ betaUrl: "",
 
 | Path | What it holds |
 | --- | --- |
-| `src/pages/index.astro` | The page: eight sections, in order |
+| `src/pages/index.astro` | The page: seven sections, in order |
 | `src/components/OsIcon.astro` | The platform marks in the beta table (Apple, Android and Linux from Simple Icons, CC0) |
 | `src/layouts/Base.astro` | Head, nav, footer, and the small inline script that gates motion |
 | `src/components/Shot.astro` | One app capture as a responsive picture (AVIF and WebP, several widths, a phone version where there is one) |

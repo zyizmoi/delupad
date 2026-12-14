@@ -19,9 +19,7 @@ for (const [src, name] of [["raw-graph.png", "graph"], ["raw-graph-tensions.png"
   const m = await sharp(IN + src).metadata();
   await save(name, sharp(IN + src).extract({ left: 498, top: 0, width: m.width - 498, height: m.height }));
 }
-await save("focus", sharp(IN + "raw-focus.png"));
-// Phones get their own, readable pictures: one Graph area, Focus mode on a phone (cut in the gap above the next heading) and the question sheet.
+// Phones get their own, readable pictures: one Graph area and the question sheet.
 await save("graph-area", sharp(IN + "raw-graph-tensions.png").extract({ left: 819, top: 936, width: 675, height: 504 }));
-await save("phone-focus", sharp(IN + "raw-phone-focus.png").extract({ left: 0, top: 0, width: 1170, height: 1730 }));
 await save("phone-sheet", sharp(IN + "raw-phone-sheet.png"));
 console.log(done.join("\n"));

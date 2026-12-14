@@ -14,16 +14,16 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Hero buttons | **Where it runs** · **Meet Delu** | Two jumps. "Get the beta" went: nobody can get it yet. |
 | Delu scene | **Meet Delu.** | The name, once, as a heading. The underlines and question cards do the rest. |
 | Delu scene | The sample draft and five questions | They are the picture. The labels are the app's own. |
+| Your own AI (end of Meet Delu) | **Use your own AI, or none. Nothing is sent until you say yes.** | The one line the Add AI card cannot say: the app works with no AI, and nothing leaves before consent. Candidates: "Use your own AI: sign in with your ChatGPT plan, or add a key." (the card already shows that), "Bring your own AI." (sounds like jargon to a first-time reader), "Your AI, your key." (says nothing about using none). |
+| Add AI card | **Add AI** · ChatGPT, *Sign in with your ChatGPT plan* · OpenAI, *Add a key* · Anthropic, *Add a key* · OpenCode Zen, *Add a key, pay as you go* · OpenCode Go, *Your Go plan* · *Not connected* | The app's own connect rows (Settings › Delu AI, Getting started), rebuilt in HTML. Names are plain text with the app's letter tiles, no logos. No prices. |
 | Pad | **Writes nothing. Questions everything.** | The claim the struck buttons prove. |
 | Pad | ~~Rewrite~~ · ~~Continue writing~~ · ~~Make it shorter~~ | The picture. |
 | Graph | **See where your ideas disagree.** | Tensions are what only Delupad has. |
 | Graph captions (wide screens) | **Every link** · **Only tensions** | Name the two states of the crossfade, two words each. |
 | Speed | **Opens before you lose the thought.** | "Fast" in the writer's terms. |
-| Speed facts | **Native, written in Rust** · **Drawn by your graphics card** · **Idle when you are** | Speed and idle power do not show in a still or a scroll. |
 | Speed panel | **Press ⌘K** | The shortcut the panel answers to. |
 | Files | **Your notes are just files.** | The tree shows the files. |
 | Files | **No account. No telemetry. Nothing leaves your device unless you turn it on.** | Absences cannot be pictured. |
-| Focus | **Just the page.** | The capture shows the rest. |
 | Beta | **Where it runs.** | Heading for the table. |
 | Beta table | macOS, Windows, Linux, Android: **Internal beta** · iOS, Web: **Coming soon** | Status from the brief. Screen readers also get the exact sentence as the table caption: "macOS, Windows, Linux and Android are in internal beta; iOS and web are coming soon." |
 | Footer | **Go on. Write something worth arguing with.** · MIT licence · Back to top | The sign-off and two facts. |
@@ -45,7 +45,14 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Speed | "Native on every platform" | Replaced by "Native, written in Rust", which carries the cut paragraph's one fact. |
 | Speed panel | "Any note, as fast as you can type its name." | The panel types "bench" and the notes appear. |
 | Files | "Every note is a plain .md file in a folder you choose. Open it in any editor. Back it up however you like." | The folder tree of .md files shows it. |
-| More | "There's more on the pad." and the four cards: Focus mode ("Hide everything but the page. Delu naps until you're done."), Phone layout ("The same app, sized for one hand."), Voice notes ("Say it now. It's filed as a note you can edit later."), Getting started ("A few short screens, then you're writing.") | The owner asked for the cards to go. Focus keeps its capture under "Just the page."; the capture's own status line says Delu is napping. The phone layout is already the hero picture on phones. Voice notes and Getting started had no picture worth keeping. |
+| More | "There's more on the pad." and the four cards: Focus mode ("Hide everything but the page. Delu naps until you're done."), Phone layout ("The same app, sized for one hand."), Voice notes ("Say it now. It's filed as a note you can edit later."), Getting started ("A few short screens, then you're writing.") | The owner asked for the cards to go. The phone layout is already the hero picture on phones. Voice notes and Getting started had no picture worth keeping. |
 | Beta | "The beta is small for now.", the platform sentence as a paragraph, "Testers are invited by hand while the rough edges come off. The beta notes say what works today, what you need to bring, and what happens to your files.", the "Read the beta notes" button | The owner asked for a plain platform table and no beta notes. |
 | Beta notes page (/beta/) | The whole page: "The beta, in plain words." and its five items | Same. |
 | Footer | "Beta notes" link | The page it pointed to is gone. |
+
+## Cut in the last pass (14 Dec 2026, after the owner's review)
+
+| Where | Cut | Why |
+| --- | --- | --- |
+| Focus section | "Just the page." and the Focus mode capture | Owner: "what even is the point of this". As a still, the faded paragraphs read as a broken page and the small labels can't be read. Nothing replaces it. |
+| Speed | "Native, written in Rust" · "Drawn by your graphics card" · "Idle when you are" | Words explaining the section. The typing panel carries it: the note is found as the letters land. |

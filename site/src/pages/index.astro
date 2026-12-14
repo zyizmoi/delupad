@@ -11,8 +11,6 @@ import phoneSheet from "../assets/shots/phone-sheet.png";
 import graph from "../assets/shots/graph.png";
 import graphTensions from "../assets/shots/graph-tensions.png";
 import graphArea from "../assets/shots/graph-area.png";
-import focus from "../assets/shots/focus.png";
-import phoneFocus from "../assets/shots/phone-focus.png";
 
 // The draft in the Delu scene is "Cities should build for the tired" from the demo library.
 // A string is plain text; an object is a claim Delu underlines.
@@ -60,6 +58,15 @@ const results = [
   { pre: "The ", post: " test", folder: "Cities", date: "14 Oct" },
 ];
 const query = "bench".split("");
+
+// The app's own Add AI rows (Settings › Delu AI and the Getting started AI step): letter tiles, names as plain text.
+const providers = [
+  { tile: "C", name: "ChatGPT", sub: "Sign in with your ChatGPT plan" },
+  { tile: "O", name: "OpenAI", sub: "Add a key" },
+  { tile: "A", name: "Anthropic", sub: "Add a key" },
+  { tile: "Oc", name: "OpenCode Zen", sub: "Add a key, pay as you go" },
+  { tile: "Oc", name: "OpenCode Go", sub: "Your Go plan" },
+];
 ---
 <Base home>
   <section class="hero">
@@ -137,6 +144,21 @@ const query = "bench".split("");
         </ol>
       </div>
     </div>
+    <div class="wrap byo">
+      <p class="byo__line" data-rise>Use your own AI, or none. Nothing is sent until you say yes.</p>
+      <div class="connect" data-rise role="img" aria-label="The Add AI screen. ChatGPT: sign in with your ChatGPT plan. OpenAI, Anthropic and OpenCode Zen: add a key. OpenCode Go: your Go plan. None is connected.">
+        <p class="connect__title" aria-hidden="true">Add AI</p>
+        <ul class="connect__rows" aria-hidden="true">
+          {providers.map((p) => (
+            <li class="connect__row">
+              <span class="connect__tile">{p.tile}</span>
+              <span class="connect__name">{p.name}<small>{p.sub}</small></span>
+              <span class="connect__state">Not connected</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   </section>
 
   <section class="promise" id="promise">
@@ -187,11 +209,6 @@ const query = "bench".split("");
     <div class="wrap speed__grid">
       <div class="speed__text">
         <h2 class="head__title" data-rise>Opens before you lose the <span class="mark" data-mark>thought.</span></h2>
-        <ul class="facts" data-rise>
-          <li>Native, written in Rust</li>
-          <li>Drawn by your graphics card</li>
-          <li>Idle when you are</li>
-        </ul>
       </div>
       <figure class="speed__demo" data-rise>
         <div class="panel" data-panel role="img" aria-label="The command panel. The word bench is typed in, and four notes with bench in their names are listed.">
@@ -242,15 +259,6 @@ const query = "bench".split("");
           No account. No telemetry. Nothing leaves your device unless you turn it on.
         </p>
       </div>
-    </div>
-  </section>
-
-  <section class="more" id="focus">
-    <div class="wrap">
-      <h2 class="head__title more__title" data-rise>Just the page.</h2>
-      <figure class="shot more__shot" data-rise>
-        <Shot src={focus} phone={phoneFocus} phoneSizes="78vw" sizes="(min-width: 92em) 88rem, 94vw" alt="Focus mode: one essay on an empty page, with the paragraph being written in dark ink and the rest faded." />
-      </figure>
     </div>
   </section>
 
