@@ -105,6 +105,24 @@ impl LlmClient for RigClient {
                             Err((e, _)) => Err(e),
                         };
                     }
+                    // A reply cut off at the output cap (a reasoning model can
+                    // spend the whole cap thinking) retries once with the cap
+                    // doubled: beta.2 QA 3, Hy4 Flash Check me.
+                    if e == LlmError::Truncated
+                        && let Some(raised) = raised_request(&first)
+                    {
+                        return match self.send(&raised).await {
+                            Ok(reply) => {
+                                log::debug!(
+                                    "raised-cap retry answered (cap {} -> {})",
+                                    first.max_output_tokens.unwrap_or_default(),
+                                    raised.max_output_tokens.unwrap_or_default()
+                                );
+                                Ok(reply)
+                            }
+                            Err((e, _)) => Err(e),
+                        };
+                    }
                     Err(e)
                 }
             }
@@ -175,7 +193,7 @@ impl RigClient {
         Box::pin(async move {
             match self.attempt_stream(&req, sink).await {
                 Ok(reply) => Ok(reply),
-                Err((e, unavailable, emitted)) => {
+                Err((e, unavailable, emitted, text_emitted)) => {
                     if unavailable
                         && emitted == 0
                         && let Some(fallback) = fallback_request(&req)
@@ -192,7 +210,26 @@ impl RigClient {
                                 );
                                 Ok(reply)
                             }
-                            Err((e, _, _)) => Err(e),
+                            Err((e, _, _, _)) => Err(e),
+                        };
+                    }
+                    // Cut off at the cap before any answer text arrived (the
+                    // reasoning-only truncation): retry once with the cap
+                    // doubled. Text already streamed is never replayed.
+                    if e == LlmError::Truncated
+                        && text_emitted == 0
+                        && let Some(raised) = raised_request(&req)
+                    {
+                        return match self.attempt_stream(&raised, sink).await {
+                            Ok(reply) => {
+                                log::debug!(
+                                    "raised-cap retry answered (cap {} -> {})",
+                                    req.max_output_tokens.unwrap_or_default(),
+                                    raised.max_output_tokens.unwrap_or_default()
+                                );
+                                Ok(reply)
+                            }
+                            Err((e, _, _, _)) => Err(e),
                         };
                     }
                     Err(e)
@@ -201,13 +238,14 @@ impl RigClient {
         })
     }
 
-    /// One streamed attempt, reporting how many events reached the sink before any failure.
+    /// One streamed attempt, reporting how many events (and answer-text chars)
+    /// reached the sink before any failure.
     async fn attempt_stream(
         &self,
         req: &CompletionRequest,
         sink: &mut delu_ai::StreamSink<'_>,
-    ) -> Result<CompletionResponse, (LlmError, bool, usize)> {
-        let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0))?;
+    ) -> Result<CompletionResponse, (LlmError, bool, usize, usize)> {
+        let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0, 0))?;
         let provider = req.model.provider.clone();
         let model = req.model.model.clone();
         #[cfg(not(target_family = "wasm"))]
@@ -218,10 +256,15 @@ impl RigClient {
             // executor, where the sink is called.
             let emitted = std::sync::Arc::new(AtomicUsize::new(0));
             let counter = std::sync::Arc::clone(&emitted);
+            let text_seen = std::sync::Arc::new(AtomicUsize::new(0));
+            let text_counter = std::sync::Arc::clone(&text_seen);
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
             let task = offload(async move {
                 drive(built, provider, model, move |e| {
                     counter.fetch_add(1, Ordering::SeqCst);
+                    if let delu_ai::StreamEvent::Text(t) = &e {
+                        text_counter.fetch_add(t.len(), Ordering::SeqCst);
+                    }
                     let _ = tx.unbounded_send(e);
                 })
                 .await
@@ -233,26 +276,45 @@ impl RigClient {
             };
             let (done, ()) = futures::join!(task, forward);
             let seen = emitted.load(Ordering::SeqCst);
+            let text_chars = text_seen.load(Ordering::SeqCst);
             match done {
                 Ok(Ok(reply)) => Ok(reply),
-                Ok(Err((e, unavailable))) => Err((e, unavailable, seen)),
-                Err(e) => Err((e, false, seen)),
+                Ok(Err((e, unavailable))) => Err((e, unavailable, seen, text_chars)),
+                Err(e) => Err((e, false, seen, text_chars)),
             }
         }
         #[cfg(target_family = "wasm")]
         {
             let emitted = std::cell::Cell::new(0usize);
+            let text_chars = std::cell::Cell::new(0usize);
             let result = drive(built, provider, model, |e| {
                 emitted.set(emitted.get() + 1);
+                if let delu_ai::StreamEvent::Text(t) = &e {
+                    text_chars.set(text_chars.get() + t.len());
+                }
                 sink(e);
             })
             .await;
             match result {
                 Ok(reply) => Ok(reply),
-                Err((e, unavailable)) => Err((e, unavailable, emitted.get())),
+                Err((e, unavailable)) => Err((e, unavailable, emitted.get(), text_chars.get())),
             }
         }
     }
+}
+
+/// The one retry for a reply cut off at the output cap: the same request with
+/// the cap doubled, up to a ceiling. `None` when the request set no cap (the
+/// provider's own default binds, and raising nothing changes nothing) or the
+/// cap is already at the ceiling.
+fn raised_request(req: &CompletionRequest) -> Option<CompletionRequest> {
+    let cap = req.max_output_tokens?;
+    let raised = cap.saturating_mul(2).min(32_768);
+    (raised > cap).then(|| {
+        let mut raised_req = req.clone();
+        raised_req.max_output_tokens = Some(raised);
+        raised_req
+    })
 }
 
 /// The one retry for a call the provider refused at the model level: the same request on the
@@ -389,7 +451,7 @@ mod tests {
 
     use futures::FutureExt;
 
-    use super::{CompletionRequest, fallback_request, offload};
+    use super::{CompletionRequest, fallback_request, offload, raised_request};
 
     /// Failure guard only: the test never waits this long when it passes.
     const GUARD: Duration = Duration::from_secs(60);
@@ -426,6 +488,41 @@ mod tests {
             rx.recv_timeout(GUARD),
             Ok("cancelled"),
             "the request task must be aborted, not left to finish"
+        );
+    }
+
+    #[test]
+    fn a_truncated_reply_retries_with_the_cap_doubled_once() {
+        use delu_ai::{Message, ModelRef, ProviderKind, Role};
+        let req = |cap: Option<u32>| {
+            let mut r = CompletionRequest::new(
+                ModelRef {
+                    provider: ProviderKind::OpenCodeGo,
+                    model: "hy4-flash".into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            );
+            r.max_output_tokens = cap;
+            r
+        };
+        assert_eq!(
+            raised_request(&req(Some(7168))).and_then(|r| r.max_output_tokens),
+            Some(14_336),
+            "the Check me cap (1024 + high headroom) doubles"
+        );
+        assert_eq!(
+            raised_request(&req(Some(20_000))).and_then(|r| r.max_output_tokens),
+            Some(32_768),
+            "clamped at the ceiling"
+        );
+        assert!(
+            raised_request(&req(Some(32_768))).is_none(),
+            "already at the ceiling: no retry"
+        );
+        assert!(
+            raised_request(&req(None)).is_none(),
+            "no cap set: nothing to raise"
         );
     }
 
