@@ -286,8 +286,8 @@ impl Provider {
     }
 
     /// The providers this build lists, in order, easiest first: ChatGPT (sign in),
-    /// OpenAI (your own key), OpenCode Zen (your own key, pay as you go) and
-    /// OpenCode Go (your Go plan), each only where it can run here (ChatGPT is
+    /// OpenAI (your own key), Anthropic (your own key), OpenCode Zen (your own
+    /// key, pay as you go) and OpenCode Go (your Go plan), each only where it can run here (ChatGPT is
     /// hidden on the web build; both OpenCode rows are hidden there until their
     /// inference CORS checks pass), then the
     /// dev-only rows under the dev options (see [`dev_options`]). Every other provider
@@ -300,9 +300,10 @@ impl Provider {
     /// such variants and `dev_options` is false there, so a saved dev-proxy choice read
     /// by a release build runs with no provider (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
-        const SHOWN: [Provider; 4] = [
+        const SHOWN: [Provider; 5] = [
             Provider::ChatGpt,
             Provider::OpenAi,
+            Provider::Anthropic,
             Provider::OpenCode,
             Provider::OpenCodeGo,
         ];
@@ -314,7 +315,7 @@ impl Provider {
     }
 
     /// The extra row for a saved provider the list hides: a library saved on a hidden
-    /// provider keeps reading with it, and its row still appears after the three so the
+    /// provider keeps reading with it, and its row still appears after the shown rows so the
     /// user can see what is connected and switch away deliberately. `None` when there is
     /// no selection, when the saved provider is already listed, when it cannot
     /// run in this build (ChatGPT on the web stays hidden), or when it is a dev-only row
@@ -1497,6 +1498,22 @@ fn key_check_http() -> crate::delu_egress::HttpArc {
     std::sync::Arc::new(FailingHttp)
 }
 
+/// The provider a refused key most likely belongs to, by its well-known
+/// prefix: Anthropic keys start `sk-ant-`, OpenRouter `sk-or-`, OpenAI `sk-`
+/// (the other two excluded). Prefix only — this runs inside the key check,
+/// the one reader of the secret besides the request path.
+fn wrong_service_for(p: Provider, key: &str) -> Option<Provider> {
+    let anthropic = key.starts_with("sk-ant-");
+    let openrouter = key.starts_with("sk-or-");
+    let openai = key.starts_with("sk-") && !anthropic && !openrouter;
+    match (p, anthropic, openrouter, openai) {
+        (Provider::Anthropic, false, false, true) => Some(Provider::OpenAi),
+        (Provider::OpenAi, true, _, _) => Some(Provider::Anthropic),
+        (Provider::OpenAi, _, true, _) => Some(Provider::OpenRouter),
+        _ => None,
+    }
+}
+
 /// The live `/models` ids already fetched for `provider` this session, if any.
 fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
     if !cx.has_global::<ReaderUi>() {
@@ -1642,6 +1659,9 @@ pub(crate) struct ReaderUi {
     /// a slower earlier check never overwrites a newer key's answer.
     key_checks: std::collections::HashMap<Provider, KeyCheck>,
     check_gens: std::collections::HashMap<Provider, u64>,
+    /// On a refused check, the provider whose key this looks like by prefix
+    /// (set by the check path only; the key itself never reaches a view).
+    wrong_service: std::collections::HashMap<Provider, Provider>,
     /// Saving or removing a key failed: the secret store refused it. Shown in the
     /// key field until the next save succeeds.
     store_failed: bool,
@@ -1848,6 +1868,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         editing: false,
         key_checks: std::collections::HashMap::new(),
         check_gens: std::collections::HashMap::new(),
+        wrong_service: std::collections::HashMap::new(),
         store_failed: false,
         local_test: None,
         removing: false,
@@ -2076,6 +2097,8 @@ pub(crate) const MANAGE_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 pub(crate) const CHATGPT_PRIVACY_NOTE: &str = "On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls. ChatGPT and API billing are separate.";
 /// OpenAI tier-1 privacy note (spec §4.2).
 pub(crate) const OPENAI_PRIVACY_NOTE: &str = "Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.";
+/// Anthropic tier-1 privacy note (spec §4.4).
+pub(crate) const ANTHROPIC_PRIVACY_NOTE: &str = "Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API.";
 /// OpenCode Zen tier-1 privacy note (spec §4.3, §8.4 shortened).
 pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.";
 /// OpenCode Go tier-1 privacy note (spec §4.3): the plan passes requests on.
@@ -2086,6 +2109,7 @@ fn provider_privacy_note(p: Provider) -> Option<&'static str> {
     match p {
         Provider::ChatGpt => Some(CHATGPT_PRIVACY_NOTE),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
+        Provider::Anthropic => Some(ANTHROPIC_PRIVACY_NOTE),
         Provider::OpenCode => Some(OPENCODE_PRIVACY_NOTE),
         Provider::OpenCodeGo => Some(OPENCODE_GO_PRIVACY_NOTE),
         _ => None,
@@ -2103,6 +2127,9 @@ fn provider_privacy_full(p: Provider) -> Option<&'static str> {
             "OpenCode \u{2014} you bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes.",
         ),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
+        Provider::Anthropic => Some(
+            "Anthropic \u{2014} your own API key, stored in your device keychain and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password.",
+        ),
         Provider::OpenCodeGo => Some(
             "OpenCode Go \u{2014} your Go plan key, stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted.",
         ),
@@ -2216,7 +2243,7 @@ fn provider_tile_copy(
             }
         }
         Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
-        Provider::OpenAi if !keyed => "Your own API key".into(),
+        Provider::OpenAi | Provider::Anthropic if !keyed => "Your own API key".into(),
         Provider::OpenCode if !keyed && !builtin::present(q) => {
             "Your own key, pay as you go".into()
         }
@@ -2732,6 +2759,7 @@ impl Workspace {
         };
         let p = prefs.provider;
         let check = cx.global::<ReaderUi>().key_checks.get(&p).cloned();
+        let looks_like = cx.global::<ReaderUi>().wrong_service.get(&p).copied();
 
         let layout = delu_mobile::metrics::current();
         // The two-column page needs room for the provider list, the gutter and the fields.
@@ -2762,7 +2790,7 @@ impl Workspace {
             );
         // touch layouts list the key providers first, as the design does; the dev ones follow
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
-        // A saved hidden provider still shows its row after the three (spec §5).
+        // A saved hidden provider still shows its row after the shown rows (spec §5).
         if let Some(hidden) = Provider::saved_hidden_row(&prefs, &order) {
             order.push(hidden);
         }
@@ -2794,6 +2822,7 @@ impl Workspace {
             &secrets,
             editing,
             check,
+            looks_like,
             store_failed,
             local_test,
             removing,
@@ -3284,12 +3313,13 @@ impl Workspace {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
         let p = effective_provider(&prefs);
-        let (secrets, editing, check, store_failed, local_test, removing, field) = {
+        let (secrets, editing, check, looks_like, store_failed, local_test, removing, field) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
                 ui.editing,
                 ui.key_checks.get(&p).cloned(),
+                ui.wrong_service.get(&p).copied(),
                 ui.store_failed,
                 ui.local_test,
                 ui.removing,
@@ -3302,6 +3332,7 @@ impl Workspace {
             &secrets,
             editing,
             check,
+            looks_like,
             store_failed,
             local_test,
             removing,
@@ -3320,6 +3351,7 @@ impl Workspace {
         secrets: &Secrets,
         editing: bool,
         check: Option<KeyCheck>,
+        looks_like: Option<Provider>,
         store_failed: bool,
         local_test: Option<bool>,
         removing: bool,
@@ -3460,13 +3492,17 @@ impl Workspace {
         // Wrong-service hint: the same oc_sk_ key type opens both OpenCode
         // rows, so a refusal may mean the workspace lacks the other plan
         // rather than a bad key. Offered as a possibility, with the switch.
-        let wrong_service: Option<(Provider, &'static str)> = match (&check, p) {
+        let wrong_service: Option<(Provider, String)> = match (&check, p) {
             (Some(KeyCheck::Refused), Provider::OpenCode) => Some((
                 Provider::OpenCodeGo,
-                "This key may not include OpenCode Zen.",
+                "This key may not include OpenCode Zen.".into(),
             )),
-            (Some(KeyCheck::Refused), Provider::OpenCodeGo) => {
-                Some((Provider::OpenCode, "This key may not include OpenCode Go."))
+            (Some(KeyCheck::Refused), Provider::OpenCodeGo) => Some((
+                Provider::OpenCode,
+                "This key may not include OpenCode Go.".into(),
+            )),
+            (Some(KeyCheck::Refused), _) => {
+                looks_like.map(|other| (other, format!("This looks like an {} key.", other.name())))
             }
             _ => None,
         };
@@ -3822,6 +3858,7 @@ impl Workspace {
                                     ui.store_failed = false;
                                     ui.key_checks.remove(&p);
                                     ui.check_gens.remove(&p);
+                                    ui.wrong_service.remove(&p);
                                     w.reader_apply_prefs(cx);
                                     cx.notify();
                                 },
@@ -4098,9 +4135,13 @@ impl Workspace {
             let gen_now = ui.check_gens.entry(provider).or_insert(0);
             *gen_now += 1;
             ui.key_checks.insert(provider, KeyCheck::Checking);
+            ui.wrong_service.remove(&provider);
             *gen_now
         };
         let mut auth = delu_llm::Auth::default();
+        // The check path may look at the key's prefix to name a likely wrong
+        // service on refusal; nothing else about the key leaves this function.
+        let key_text = key.expose().to_owned();
         auth.api_key = Some(key);
         let config =
             delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
@@ -4122,7 +4163,18 @@ impl Workspace {
                         );
                     }
                     Err(e) => {
+                        let refused = matches!(e, delu_llm::KeyCheckError::Refused);
                         ui.key_checks.insert(provider, KeyCheck::from(e));
+                        if refused {
+                            match wrong_service_for(provider, &key_text) {
+                                Some(other) => {
+                                    ui.wrong_service.insert(provider, other);
+                                }
+                                None => {
+                                    ui.wrong_service.remove(&provider);
+                                }
+                            }
+                        }
                     }
                 }
                 cx.notify();
@@ -5538,12 +5590,12 @@ mod tests {
                 && Provider::LmStudio.is_local()
                 && !Provider::OpenAi.is_local()
         );
-        // The list is the three connect choices where they can run (the web build
-        // hides ChatGPT, and OpenCode until its inference CORS check passes); the dev
-        // server and proxy entries stay behind the dev options.
+        // The list is the connect choices where they can run (the web build
+        // hides ChatGPT and both OpenCode rows until their inference CORS checks
+        // pass); the dev server and proxy entries stay behind the dev options.
         assert_eq!(
             Provider::listed(false).count(),
-            if cfg!(target_family = "wasm") { 1 } else { 3 }
+            if cfg!(target_family = "wasm") { 2 } else { 5 }
         );
         let proxies = Provider::ALL
             .iter()
@@ -5686,7 +5738,7 @@ mod tests {
         let (_, state) = provider_tile_copy(Provider::Ollama, false, false, false, "");
         assert_eq!(state, "Not running");
         let (sub, state) = provider_tile_copy(Provider::Anthropic, false, false, false, "c");
-        assert_eq!(sub, "No key yet");
+        assert_eq!(sub, "Your own API key");
         assert_eq!(state, "No key yet");
     }
 
@@ -5697,13 +5749,14 @@ mod tests {
     fn shown_rows_are_the_connect_choices() {
         let listed: Vec<Provider> = Provider::listed(false).collect();
         if cfg!(target_family = "wasm") {
-            assert_eq!(listed, [Provider::OpenAi]);
+            assert_eq!(listed, [Provider::OpenAi, Provider::Anthropic]);
         } else {
             assert_eq!(
                 listed,
                 [
                     Provider::ChatGpt,
                     Provider::OpenAi,
+                    Provider::Anthropic,
                     Provider::OpenCode,
                     Provider::OpenCodeGo
                 ]
@@ -5714,7 +5767,7 @@ mod tests {
             "no selection is its shape"
         );
         assert!(
-            !listed.contains(&Provider::Anthropic),
+            !listed.contains(&Provider::Google),
             "hidden for now, code kept"
         );
         assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
@@ -5723,7 +5776,7 @@ mod tests {
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
     #[test]
     fn hidden_provider_code_still_runs() {
-        for hidden in [Provider::Anthropic, Provider::Ollama, Provider::OpenCodeGo] {
+        for hidden in [Provider::Google, Provider::Ollama, Provider::OpenRouter] {
             let prefs = ReaderPrefs {
                 provider: hidden,
                 ..ReaderPrefs::default()
@@ -5733,7 +5786,7 @@ mod tests {
             assert_eq!(
                 Provider::saved_hidden_row(&prefs, &listed),
                 Some(hidden),
-                "{hidden:?} shows one extra row after the three"
+                "{hidden:?} shows one extra row after the shown rows"
             );
         }
         let fresh = ReaderPrefs::default();
@@ -5933,6 +5986,43 @@ mod tests {
         );
     }
 
+    /// The restored Anthropic row's frozen facts: keychain name, host, consent
+    /// naming and the justified default model (cheapest, fastest tier).
+    #[test]
+    fn anthropic_row_facts() {
+        assert_eq!(Provider::Anthropic.secret_key(), "reader.anthropic");
+        assert_eq!(Provider::Anthropic.host(), "api.anthropic.com");
+        assert_eq!(Provider::Anthropic.disclosure_name(), "Anthropic");
+        assert_eq!(Provider::Anthropic.models()[0], "claude-haiku-5-5");
+        assert_eq!(
+            Provider::Anthropic.kind(),
+            Some(delu_ai::ProviderKind::Anthropic)
+        );
+    }
+
+    /// A refused key that looks like another service's key names that service.
+    #[test]
+    fn wrong_service_detected_by_prefix() {
+        assert_eq!(
+            wrong_service_for(Provider::Anthropic, "sk-proj-abc"),
+            Some(Provider::OpenAi)
+        );
+        assert_eq!(
+            wrong_service_for(Provider::OpenAi, "sk-ant-api03-abc"),
+            Some(Provider::Anthropic)
+        );
+        assert_eq!(
+            wrong_service_for(Provider::OpenAi, "sk-or-v1-abc"),
+            Some(Provider::OpenRouter)
+        );
+        assert_eq!(
+            wrong_service_for(Provider::Anthropic, "sk-ant-api03-abc"),
+            None
+        );
+        assert_eq!(wrong_service_for(Provider::OpenAi, "sk-proj-abc"), None);
+        assert_eq!(wrong_service_for(Provider::OpenCode, "oc_sk_abc"), None);
+    }
+
     /// Spec §9.10: the section reads "Delu AI" at its one rename point.
     #[test]
     fn rename_reads_delu_ai_everywhere() {
@@ -5945,9 +6035,14 @@ mod tests {
 
     /// Spec §9.11: consent still holds each shown provider ready to send.
     #[test]
-    fn consent_still_holds_all_three() {
+    fn consent_still_holds_every_shown_key_provider() {
         let secrets = Secrets::Memory(MemorySecretStore::new());
-        for p in [Provider::OpenAi, Provider::OpenCode] {
+        for p in [
+            Provider::OpenAi,
+            Provider::Anthropic,
+            Provider::OpenCode,
+            Provider::OpenCodeGo,
+        ] {
             let mut prefs = ReaderPrefs {
                 provider: p,
                 ..ReaderPrefs::default()

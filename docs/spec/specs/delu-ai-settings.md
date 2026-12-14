@@ -1,4 +1,4 @@
-# Delu AI settings: three ways to connect
+# Delu AI settings: the ways to connect
 
 Status: spec for owner approval, 13 Dec 2026. No app code changes in
 this step. Mockup:
@@ -151,11 +151,13 @@ ship them verbatim or come back through this spec.
 | List label | Connect |
 | Row: ChatGPT | ChatGPT |
 | Row: OpenAI | OpenAI |
+| Row: Anthropic | Anthropic |
 | Row: OpenCode Zen | OpenCode Zen |
 | Row: OpenCode Go | OpenCode Go |
 | Saved hidden provider row (§5) | The provider's existing name, plus state text as today |
 | Detail title: ChatGPT | ChatGPT |
 | Detail title: OpenAI | OpenAI API key |
+| Detail title: Anthropic | Anthropic API key |
 | Detail title: OpenCode Zen | OpenCode Zen API key |
 | Detail title: OpenCode Go | OpenCode Go API key |
 | Detail title: OpenCode Go, alpha built-in form | OpenCode Go |
@@ -170,7 +172,7 @@ api.openai.com." and its per-platform variants) and the held lines
 ("Delu is held. Confirm where your draft goes." / "No draft leaves
 this device until you choose.") are unchanged.
 
-## 4. The three ways to connect
+## 4. The ways to connect
 
 State vocabulary is the same four states everywhere: **Not
 connected**, **Connecting**, **Connected**, **Error or limit**.
@@ -388,6 +390,49 @@ send depends on the model. Check the note beside each model." The
 full §8.4 paragraph, updated to the one OpenCode option, is the
 More privacy block's form.
 
+### 4.4 Anthropic (the user's own API key)
+
+Restored 14 Dec 2026 (owner). The row was removed 13 Dec 2026 by
+the three-choice redesign (`440e2ffeb`, decision 2 below at its
+first form): the shown set was cut to ChatGPT, OpenAI and OpenCode,
+and Anthropic's code, key name and tests stayed behind the
+saved-hidden rule. Nothing else was missing — kind, models, host
+(`api.anthropic.com`, already in `cicd/network-allowlist.txt` and
+the web CSP), and the consent sheet's naming (`disclosure_name`)
+all survived — so the restore is listing plus row copy.
+
+- **Row order (easiest first, §4):** ChatGPT (sign in), OpenAI
+  (your own key), **Anthropic** (your own key), OpenCode Zen,
+  OpenCode Go. Authenticate with the least machinery first; the
+  two OpenCode rows last because they need a workspace plan and,
+  for Go, a terms gate.
+- **Key:** `reader.anthropic` in the device keychain, frozen name
+  as before (A06-12). Never a Claude subscription password.
+- **Default model `claude-haiku-5-5`:** the cheapest and fastest
+  Anthropic tier in the bundled price table (`delu-ai` cost
+  catalogue), which fits the reader's light, automatic critique;
+  `claude-sonnet-5-5` is one picker press away for Check me.
+- **Check:** the shared automatic check — `GET
+  https://api.anthropic.com/v1/models` with `x-api-key` and
+  `anthropic-version: 2023-06-01` (Anthropic's documented lightest
+  authenticated call, https://docs.anthropic.com/en/api/models-list),
+  sent by `delu-llm::list_models` on every platform with no
+  web-specific headers (task D).
+- **Refusals name a likely wrong service:** a refused key starting
+  `sk-` (but not `sk-ant-`/`sk-or-`) reads "This looks like an
+  OpenAI key." with a switch offer; the symmetric hints run on
+  the OpenAI row. Only the prefix is classified, inside the check.
+- **Privacy note (tier 1):** "Billed by Anthropic per token,
+  separately from Claude subscriptions. Anthropic does not train
+  on what you send through the API." The More block carries the
+  fuller form (§4.4 in code: `provider_privacy_full`).
+
+| State | Copy |
+|---|---|
+| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one to check it." |
+| Connected (saved key) | The shared check's answer, as §4.2 |
+| Error or limit | Store failure line as §4.2; a refused key adds the wrong-service line above when its prefix names another service |
+
 ## 5. Hidden for now: the rows that leave the list
 
 Code, key names, tests and saved preferences for every provider
@@ -398,7 +443,7 @@ sheet and the reader keep working for a saved hidden provider.
 
 | Hidden row | Code that stays | Bring back by |
 |---|---|---|
-| Anthropic | `Provider::Anthropic`, `ProviderKind::Anthropic`, key field, models | Add to the shown set; row copy exists in `provider_tile_copy` |
+| Anthropic (restored 14 Dec 2026, §4.4) | — | — |
 | Google | `Provider::Google`, `ProviderKind::Google` | Same |
 | OpenRouter (reseller/aggregator class) | `Provider::OpenRouter`, upstream-vendor privacy lines | Same; re-check §8-style privacy copy for its model list first |
 | Vercel AI Gateway (reseller class) | `Provider::VercelAiGateway` | Same; web support is still Unknown, so it stays off web either way |

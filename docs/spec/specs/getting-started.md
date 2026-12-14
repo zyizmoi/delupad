@@ -5,7 +5,8 @@ one-time model download on one screen (owner decision
 14 Dec 2026, [`connections-settings.md`](connections-settings.md) §11),
 and screen 5 is Add AI (built 13 Dec 2026, reusing the Delu AI
 connect rows from [`delu-ai-settings.md`](delu-ai-settings.md):
-ChatGPT, OpenAI and OpenCode). Screen 6 is appearance. The
+ChatGPT, OpenAI, Anthropic, OpenCode Zen and OpenCode Go).
+Screen 6 is appearance. The
 folder step is on screen 1 (§11). Picking a provider on
 screen 5 saves the credential only: no consent answer is
 written in the flow, so consent is still asked just in time
@@ -193,7 +194,7 @@ What each preview shows, and why no more words are needed:
    Idea words are a sample note's own, trimmed (§5.4). Under the
    picture, the similar-notes switch's row (§5.4a).
 5. **Add AI.** Connect rows in easiest-first order (ChatGPT, OpenAI,
-   OpenCode Zen, OpenCode Go; rows that cannot run here are absent,
+   Anthropic, OpenCode Zen, OpenCode Go; rows that cannot run here are absent,
    and in internal alpha builds OpenCode Go arrives connected with
    the built-in key), each a row like Settings › Delu AI's list.
    Tapping a row selects it and opens its
@@ -479,7 +480,7 @@ would put a key field inside the teaching image.
   Zen and Go key fields work everywhere they can run; alpha builds
   arrive with OpenCode Go already connected (built-in key, no
   field, `delu-ai-settings.md` §4.3). On web the screen shows
-  OpenAI, never ChatGPT or an OpenCode row.
+  OpenAI and Anthropic, never ChatGPT or an OpenCode row.
 - **Reopen.** Starting at screen 2 (§5.2), the flow passes through
   this screen with the current connection preselected — unless a
   provider is already connected, when reopen skips this screen
