@@ -34,6 +34,10 @@ describe("POST /e", () => {
     expect((await handleClicks(post("{}", { "content-length": String(MAX_BODY + 1) }), e)).status).toBe(413);
     expect(points).toHaveLength(0);
   });
+  test("an underline click keeps its kind", () => {
+    expect(parseClicks(beacon([{ n: "underline_to_card", l: "contra", s: "delu" }]))?.[0]?.label).toBe("contra");
+    expect(parseClicks(beacon([{ n: "underline_to_card", l: "other", s: "delu" }]))).toBeNull();
+  });
   test("a bad referrer is blanked, not stored", () => {
     expect(parseClicks(beacon([{ n: "nav_beta", s: "nav" }], { r: "https://x.com/path?q=1" }))?.[0]?.referrer).toBe("");
   });

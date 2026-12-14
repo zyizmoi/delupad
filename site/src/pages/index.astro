@@ -121,7 +121,7 @@ const providers = [
             <p class="draft__p">
               {para.map((part) =>
                 typeof part === "string" ? part : (
-                  <span class:list={["u", `u--${part.kind}`]} data-u={part.n}>{words(part.text).map((w) => <span class="w">{w}</span>)}</span>
+                  <a class:list={["u", `u--${part.kind}`]} data-u={part.n} href={`#q-${part.n}`} aria-label={`${notes[part.n]?.label ?? "Question"}: see Delu’s question`} data-ev="underline_to_card" data-ev-label={part.kind}>{words(part.text).map((w) => <span class="w">{w}</span>)}</a>
                 ),
               )}
             </p>
@@ -130,7 +130,7 @@ const providers = [
         <div class="carousel" role="region" aria-label="Delu’s questions about the draft. On small screens, swipe or use the arrow keys for the next one.">
         <ol class="notes" data-notes>
           {notes.map((note, i) => (
-            <li class:list={["note", `note--${note.kind}`]} data-note={i} tabindex="0" aria-label={`${i + 1} of ${notes.length}: ${note.label}`}>
+            <li class:list={["note", `note--${note.kind}`]} id={`q-${i}`} data-note={i} tabindex="0" aria-label={`${i + 1} of ${notes.length}: ${note.label}`}>
               <p class="note__kind">
                 <Glyph kind={note.kind} />
                 <span class="note__label">{note.label}</span>
@@ -332,6 +332,34 @@ const providers = [
     </div>
   </section>
   <script>
+    // Underlines link to their questions: smooth scroll (instant with reduced motion), a short pulse, focus.
+    const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]").forEach((link) => {
+      link.addEventListener("click", (e) => {
+        const i = Number(link.dataset.u);
+        const card = document.getElementById(`q-${i}`);
+        if (!card) return;
+        e.preventDefault();
+        const behavior: ScrollBehavior = still() ? "auto" : "smooth";
+        const pinnedAt = (window as Window & { __deluNoteAt?: (n: number) => number | null }).__deluNoteAt?.(i);
+        if (typeof pinnedAt === "number") {
+          window.scrollTo({ top: pinnedAt, behavior });
+        } else {
+          card.scrollIntoView({ behavior, block: "center", inline: "start" });
+        }
+        history.replaceState(null, "", `#q-${i}`);
+        // Focus and pulse once the card is on show (in the pinned scene it fades in as the page arrives).
+        let tries = 0;
+        const land = () => {
+          if (getComputedStyle(card).visibility === "hidden" && tries++ < 20) { window.setTimeout(land, 120); return; }
+          card.focus({ preventScroll: true });
+          card.classList.remove("is-pulse"); void card.offsetWidth; card.classList.add("is-pulse");
+          window.setTimeout(() => card.classList.remove("is-pulse"), 1400);
+        };
+        window.setTimeout(land, behavior === "smooth" ? 600 : 0);
+      });
+    });
+
     // The question carousel (phones and tablets): dots follow the swipe, arrow keys move between cards.
     const row = document.querySelector<HTMLElement>("[data-notes]");
     const dots = document.querySelector<HTMLElement>("[data-dots]");

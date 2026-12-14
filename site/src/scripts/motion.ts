@@ -6,7 +6,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 gsap.registerPlugin(ScrollTrigger);
 
 declare global {
-  interface Window { __motionGuard?: number }
+  interface Window { __motionGuard?: number; __deluNoteAt?: (i: number) => number | null }
 }
 
 const root = document.documentElement;
@@ -71,8 +71,16 @@ if (root.classList.contains("motion")) {
           tl.to(all(".w", claim), { "--d": 1, duration: 0.2, stagger: 0.07 })
             .to(claim, { "--t": 1, duration: 0.3 }, ">-0.1")
             .to(note, { autoAlpha: 1, y: 0, duration: 0.4 }, "<")
+            .addLabel(`note${i}`)
             .to({}, { duration: 0.7 });
         });
+        // An underline link asks for the scroll position where its question is on show.
+        const st = tl.scrollTrigger;
+        window.__deluNoteAt = (i: number) => {
+          const at = tl.labels[`note${i}`];
+          return st && at !== undefined ? st.start + (st.end - st.start) * (at + 0.2) / tl.duration() : null;
+        };
+        cleanups.push(() => { window.__deluNoteAt = undefined; });
       } else {
         claims.forEach((claim) => {
           if (!claim) return;

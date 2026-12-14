@@ -162,6 +162,18 @@ html:not(.motion) .zed { opacity: 1; }
 .draft__file { font: 400 var(--step--1)/1.3 var(--font-file); color: var(--color-ink-3); overflow-wrap: anywhere; }
 .draft__p { font-family: var(--font-draft); font-size: var(--step-1); line-height: 1.5; color: var(--color-ink); font-variant-numeric: oldstyle-nums; }
 .u { --d: 1; --t: 0; }
+/* Each underline is a link to its question: the hit area grows to about 44 px without moving any text. */
+a.u { color: inherit; text-decoration: none; cursor: pointer; padding-block: 0.62em; border-radius: 4px; -webkit-tap-highlight-color: transparent; }
+a.u:focus-visible { outline: 2px solid var(--color-ink); outline-offset: -0.45em; }
+.note { scroll-margin-top: 6rem; }
+@keyframes note-pulse { 0% { box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), 0 0 0 0 var(--pulse); } 35% { box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), 0 0 0 6px var(--pulse); } 100% { box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), 0 0 0 0 var(--pulse); } }
+.note.is-pulse { animation: note-pulse 1.1s var(--ease-out); background: color-mix(in oklch, var(--pulse) 45%, var(--color-raised)); transition: background-color 1.2s var(--ease-out); }
+.note--assume { --pulse: var(--color-assume-tint); }
+.note--counter { --pulse: var(--color-counter-tint); }
+.note--contra { --pulse: var(--color-contra-tint); }
+.note--steel { --pulse: var(--color-steel-tint); }
+.note--fallacy { --pulse: var(--color-fallacy-tint); }
+@media (prefers-reduced-motion: reduce) { .note.is-pulse { animation: none; } }
 .w { position: relative; display: inline-block; white-space: pre; background-color: color-mix(in oklch, var(--tint) calc(var(--t) * 100%), transparent); }
 .w::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0.08em; height: 2px; clip-path: inset(0 calc((1 - var(--d)) * 100%) 0 0); }
 .u--counter { --tint: var(--color-counter-tint); }
