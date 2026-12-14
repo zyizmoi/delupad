@@ -3265,6 +3265,13 @@ impl Workspace {
         self.pref_menu = None;
         self.close_font_menu(cx);
         self.nav_menu = None;
+        // The folder page's own menus die with it too: left open (a press on its "+"
+        // in passing), their dismiss scrim stayed over the next page and ate every
+        // press on its top strip, window drags included.
+        self.create_menu = None;
+        self.crumb_menu = None;
+        self.doc_menu = false;
+        self.folder_page.view_menu = false;
         self.shell.lib_open = false;
         self.gx.scope.open = false;
         self.nav_here(cx);
@@ -5087,6 +5094,8 @@ impl Workspace {
                     })
                     .child(crate::design::motion::slide_x(tx, package))
             });
+            // The sliding panel stays live: drawn is what answers, mid-slide included
+            // (the touch sidebar answers where it paints through its slide).
             let overlay = |p: gpui::Div| div().absolute().top_0().left_0().h_full().child(p);
             if sb_shown && sb_p > 0. {
                 // Closing: the panel glides out over the page, and the page's paper runs under it

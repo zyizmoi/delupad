@@ -2,7 +2,7 @@ A sample library for looking around Delupad. Somebody is thinking, over one autu
 
 ## Where to look
 
-- **An essay with margin notes:** [[A street is a room without a ceiling]]. Delu has already read it.
+- **An essay with margin notes:** [[A street is a room without a ceiling]]. Connect a provider and Delu will read it.
 - **Something to argue with:** open [[Cities should build for the tired]] or [[Snailbox, who is it for]] and press ⌘↵ (Ctrl+Enter on Windows and Linux), or click **Check me**.
 - **Notes that pull against each other:** [[Sleep is not a debt you can repay]] and [[The weekend lie-in works]]. Open the Graph (⇧⌘G) and look at Tensions.
 - **A note that many others link to:** [[Ines]], or [[Snailbox, the idea]]. See "Linked here" in the sidebar.

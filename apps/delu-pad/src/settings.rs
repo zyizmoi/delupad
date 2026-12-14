@@ -1548,6 +1548,41 @@ pub(crate) fn desc(s: &'static str) -> Option<SharedString> {
     Some(s.into())
 }
 
+/// A miniature page in the colours it names — its surface, an ink line and a raised
+/// block (the style's Paper3) — so a style reads as itself in either look: a flat
+/// swatch of a near-black (or near-white) surface alone is the same blob in both
+/// (QA 25/33), and Warm vs Black differ most where the raised block meets the page
+/// (warm page, warm block vs black page, warm block).
+fn swatch(bg: gpui::Hsla, line: gpui::Hsla, block: gpui::Hsla) -> Div {
+    let mut faint = line;
+    faint.a = 0.5;
+    div()
+        .flex_none()
+        .relative()
+        .w(px(38.))
+        .h(px(26.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+        .bg(bg)
+        .child(
+            div()
+                .absolute()
+                .right(px(4.))
+                .bottom(px(4.))
+                .w(px(13.))
+                .h(px(10.))
+                .rounded(px(2.))
+                .bg(block),
+        )
+        .p(px(6.))
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(div().w(px(16.)).h(px(3.)).rounded(px(1.)).bg(line))
+        .child(div().w(px(10.)).h(px(3.)).rounded(px(1.)).bg(faint))
+}
+
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
     let id = id.into();
@@ -4544,8 +4579,8 @@ impl Workspace {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
                         div().flex().items_center().gap(px(8.))
-                            .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0x15120f)))
-                            .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0x000000)))
+                            .child(swatch(crate::delu_theme::dark(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
+                            .child(swatch(crate::delu_theme::black(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
                             .child(segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
                             !dark_look, None,
                             |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx))).into_any_element()
@@ -4569,8 +4604,8 @@ impl Workspace {
                     let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("自动", "Auto"), tr("开启", "On")], sel,
                         |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
                     div().flex().items_center().gap(px(8.))
-                        .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(gpui::rgb(0xffffff)))
-                        .child(div().flex_none().w(px(28.)).h(px(20.)).rounded(px(4.)).border_1().border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2)).bg(crate::delu_theme::color(crate::delu_theme::Token::Paper)))
+                        .child(swatch(crate::delu_theme::paper(crate::delu_theme::Token::Paper), crate::delu_theme::paper(crate::delu_theme::Token::Ink), crate::delu_theme::paper(crate::delu_theme::Token::Paper3)))
+                        .child(swatch(if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Ink) } else { crate::delu_theme::light(crate::delu_theme::Token::Ink) }, if crate::theme::dark() { crate::delu_theme::dark(crate::delu_theme::Token::Paper3) } else { crate::delu_theme::light(crate::delu_theme::Token::Paper3) }))
                         .child(control)
                 }).into_any_element(),
                 row(tr("标题滑入", "Title glides in"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {

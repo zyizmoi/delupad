@@ -596,10 +596,30 @@ impl Workspace {
 
     /// Reopen (palette, Settings › General): from screen 2, current preferences preselected
     /// (they are read live at draw), `getting_started_seen` untouched. From Settings the note
-    /// is one Back away, as the tour's replay did.
+    /// is one Back away, as the tour's replay did; from the library there is no note under
+    /// the card (it is shown over a note only), so the latest note opens first (QA 17).
     pub(crate) fn gs_reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view == View::Settings {
-            self.go(crate::nav_history::Dir::Back, window, cx);
+        // The card is shown over a note only, so land on one first. From Settings, peek
+        // where Back would go and open that note ourselves: stepping Back is deferred
+        // (and on the web it is a browser-history step), so a step followed by an open
+        // races itself and the load is dropped. From the library (no note behind
+        // Settings) the latest note opens instead (QA 17).
+        let note = if self.view == View::Settings {
+            match self.nav_dest(crate::nav_history::Dir::Back) {
+                Some(crate::nav_history::Place::Note(id)) => Some(id),
+                _ => self.shell_latest(),
+            }
+        } else if self.view != View::Doc || self.editor.is_none() {
+            self.shell_latest()
+        } else {
+            None
+        };
+        if let Some(id) = note {
+            self.open(&id, window, cx);
+        } else if self.view != View::Doc || self.editor.is_none() {
+            // No note to show it over: opening invisibly would leave it queued over
+            // whatever opens next, so say nothing and stay closed.
+            return;
         }
         self.gs_open_at(1, false, cx);
     }
@@ -3232,7 +3252,7 @@ impl Workspace {
             .mt(px(6.))
             .child(tr(
                 "点线 = 相似 · 实线上的 ? = 相同问题",
-                "Dotted line = similar · ? on a solid line = same question",
+                "Dotted: similar topic \u{b7} ? on solid: same question twice",
             ));
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
         let armed = self.sync.embed_armed;
@@ -3262,7 +3282,7 @@ impl Workspace {
             crate::delu_sync::EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
             crate::delu_sync::EmbedPhase::Off => tr(
                 "30 MB 一次 · 保留在此设备 · 之后离线可用",
-                "30 MB once · stays on this device · works offline after",
+                "30 MB once \u{b7} works offline after that",
             )
             .to_owned(),
         };
@@ -3324,6 +3344,8 @@ impl Workspace {
             .child(not_now_btn)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .text_size(px(12.5))
                     .text_color(c(Token::Ink3))
                     .child(tr(

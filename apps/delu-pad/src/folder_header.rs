@@ -112,6 +112,7 @@ impl Workspace {
         let ring = crate::design::focus::RING_REACH;
         let left = div()
             .relative()
+            .flex_grow(1.)
             .min_w_0()
             .m(px(-ring))
             .p(px(ring))
@@ -129,8 +130,11 @@ impl Workspace {
         // The palette's header entry exists only when the sidebar is not beside the page
         // (specs/empty-states.md §6): beside it, the sidebar field is the one labelled
         // entry and this header carries no second trigger. Field form at 1000 px pane and
-        // up, today's search icon below that (the phone folder header keeps its icon).
-        let search = (!crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open))
+        // up, today's search icon below that. Below the batch-bar width the header drops
+        // the icon instead (the drawer's search field and the palette stay): the folder
+        // name in the breadcrumb wins the room on a phone (QA 45/46).
+        let search = (!crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open)
+            && main >= crate::delu_mobile::size_class::BATCH_BAR_MIN)
             .then(|| {
                 if main >= 1000. {
                     palette_trigger(cx)
@@ -146,33 +150,38 @@ impl Workspace {
                         .into_any_element()
                 }
             });
-        let display = icon_btn(
-            "page-view",
-            if self.folder_page.grid {
-                "view-grid"
-            } else {
-                "view-list"
-            },
-        )
-        .relative()
-        .has_popup()
-        .selected(view_open)
-        .child(self.folder_page.track("page-view"))
-        .when(!view_open, |d| d.tip(tr("显示", "View"), None))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |w, _, _, cx| {
-                cx.stop_propagation();
-                w.folder_page.view_menu = !w.folder_page.view_menu;
-                cx.notify();
-            }),
-        )
-        .on_click(crate::design::focus::keyboard_click(cx.listener(
-            move |w, _, _, cx| {
-                w.folder_page.view_menu = !w.folder_page.view_menu;
-                cx.notify();
-            },
-        )));
+        // Below the batch-bar width the header drops this icon too: at phone widths the
+        // breadcrumb name wins the room (QA 45/46), and Grid/List move into the "…" menu
+        // (`folder_row_menu`), so nothing is lost.
+        let display = (main >= crate::delu_mobile::size_class::BATCH_BAR_MIN).then(|| {
+            icon_btn(
+                "page-view",
+                if self.folder_page.grid {
+                    "view-grid"
+                } else {
+                    "view-list"
+                },
+            )
+            .relative()
+            .has_popup()
+            .selected(view_open)
+            .child(self.folder_page.track("page-view"))
+            .when(!view_open, |d| d.tip(tr("显示", "View"), None))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |w, _, _, cx| {
+                    cx.stop_propagation();
+                    w.folder_page.view_menu = !w.folder_page.view_menu;
+                    cx.notify();
+                }),
+            )
+            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                move |w, _, _, cx| {
+                    w.folder_page.view_menu = !w.folder_page.view_menu;
+                    cx.notify();
+                },
+            )))
+        });
         // the folder's "…": its sidebar row's menu (`folder_row_menu`), 批量管理 first
         let more = {
             let (id, open) = (
@@ -257,7 +266,7 @@ impl Workspace {
             .items_center()
             .gap(px(crate::app::HEADER_ACTIONS_GAP))
             .child(primary)
-            .child(display)
+            .children(display)
             .children(search)
             .child(more)
             .child(self.folder_page.track("tb-right"));

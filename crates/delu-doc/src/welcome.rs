@@ -41,7 +41,11 @@ mod tests {
             .map(stem)
             .collect();
         for (name, bytes) in FILES {
-            assert!(!name.starts_with('.') && !name.contains("/."), "{name}");
+            assert!(
+                (!name.starts_with('.') || name.starts_with(".assets/"))
+                    && !name[1..].contains("/."),
+                "{name}"
+            );
             let picture = ["png", "jpg", "jpeg", "gif", "webp"]
                 .iter()
                 .any(|ext| name.to_ascii_lowercase().ends_with(&format!(".{ext}")));

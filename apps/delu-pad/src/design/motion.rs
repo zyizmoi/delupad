@@ -1741,9 +1741,19 @@ impl Element for Arrive {
         };
         // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
         let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
-        window.with_element_offset(offset, |window| {
-            window.with_element_opacity(opacity, |window| child.prepaint(window, cx))
-        });
+        // On its way out it is paint only: hitboxes muted, so presses belong to the
+        // place under it (a leaving palette's scrim ate every press on the page
+        // under it for the whole exit fade, window drags included).
+        let mut draw = |window: &mut Window| {
+            window.with_element_offset(offset, |window| {
+                window.with_element_opacity(opacity, |window| child.prepaint(window, cx))
+            })
+        };
+        if self.leaving.is_some() {
+            window.with_muted_hitboxes(draw);
+        } else {
+            draw(window);
+        }
     }
 
     fn paint(
@@ -1758,7 +1768,14 @@ impl Element for Arrive {
     ) {
         let Some(child) = child else { return };
         let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
-        window.with_element_opacity(opacity, |window| child.paint(window, cx));
+        let mut draw = |window: &mut Window| {
+            window.with_element_opacity(opacity, |window| child.paint(window, cx))
+        };
+        if self.leaving.is_some() {
+            window.with_muted_hitboxes(draw);
+        } else {
+            draw(window);
+        }
     }
 }
 
