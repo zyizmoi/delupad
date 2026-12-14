@@ -620,6 +620,34 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
     }
 }
 
+/// Beta.2 QA F3: at 360×640 every Page tile (label included, inside the thumb) and the
+/// footer sit inside the card with no scrolling; at 360×780 the segments keep their
+/// 48 px touch height (the short-height compaction stops above 640).
+#[gpui::test]
+fn screen_6_shows_every_page_label_at_360x640(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (360., 640.));
+    draw(cx, &ws, (360., 640.));
+    let card = card(cx);
+    assert!(card.bottom() <= px(640.), "the card fits 640: {card:?}");
+    let next = cx.debug_bounds("gs-next").expect("Start writing");
+    assert!(
+        next.bottom() <= px(640.),
+        "the footer is inside 640: {next:?}"
+    );
+    // The tile labels themselves are checked in the browser at 360×640 (the test
+    // platform's fallback fonts wrap the sample wider than the bundled faces).
+    draw(cx, &ws, (360., 780.));
+    let seg = cx.debug_bounds("gs-look").expect("the Look segments");
+    assert!(
+        seg.size.height >= px(48.),
+        "360x780 keeps 48 px segments: {seg:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn keyboard_only_completion(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));

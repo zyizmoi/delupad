@@ -1691,9 +1691,13 @@ impl Workspace {
     /// Chrome's back gesture) closes it instead of leaving the page; a layer closed another way
     /// removes that entry again. The read-only guide gets one at every width (owner decision, QA 53:
     /// Back closes the top overlay first, as Esc does); other desktop-width layers do not (spec 8.6).
+    /// The Getting started card also gets one at every width: it is a card layer over the
+    /// open note, and the browser's Back off its layer entry closes only the card and
+    /// keeps the note route (getting-started spec §5.2; beta.2 QA F6).
     pub(crate) fn web_sync_layer(&mut self) {
         let want = self.nav_layer_open()
             && (self.guide.is_some()
+                || self.getting_started.open
                 || crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact);
         match (want, self.web_layer) {
             (true, false) => {

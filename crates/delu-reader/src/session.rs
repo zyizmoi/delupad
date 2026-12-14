@@ -476,6 +476,11 @@ impl<L: LlmClient> ReaderSession<L> {
                 st.engine.on_block_edited(id, &b.text, now);
             }
         }
+        // Pure splits of already-read paragraphs make no read (beta.2 QA F1); the engine
+        // itself decides from the parent's reviewed state.
+        for (a, a_text, b, b_text, parent) in &report.splits {
+            st.engine.note_pure_split(a, a_text, b, b_text, parent);
+        }
         Ok(())
     }
 
