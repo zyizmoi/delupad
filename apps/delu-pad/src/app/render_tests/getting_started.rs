@@ -255,6 +255,27 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Beta.1 QA: Skip on the Download screen (screen 5) ends the flow on phone
+/// and desktop alike, through the one shared footer handler.
+#[gpui::test]
+fn skip_on_the_download_screen_finishes_at_desktop_and_phone_widths(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    for at in [(1440., 900.), (390., 844.)] {
+        open_flow(&ws, cx, 4);
+        draw(cx, &ws, at);
+        draw(cx, &ws, at);
+        click(cx, "gs-skip");
+        draw(cx, &ws, at);
+        assert!(seen(), "Skip on screen 5 writes seen at {at:?}");
+        assert!(
+            cx.debug_bounds("gs-card").is_none(),
+            "Skip on screen 5 closes the flow at {at:?}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));

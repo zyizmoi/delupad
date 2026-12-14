@@ -602,7 +602,7 @@ impl Workspace {
                 .px(px(4.))
                 .text_size(px(12.))
                 .text_color(delu::color(Token::Ink3))
-                .child("Sync copies .delu/ too: margin notes, the relation log and any kept voice transcripts.")
+                .child("Sync copies .delu/ too: Delu's notes, the relation log and any kept voice transcripts.")
                 .into_any_element(),
         ];
         groups.push(self.dsync_group(cx));

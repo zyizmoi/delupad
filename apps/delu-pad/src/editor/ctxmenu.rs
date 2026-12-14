@@ -276,7 +276,7 @@ impl Editor {
                             cx,
                             "ctx-margin-note",
                             "type",
-                            "Add margin note",
+                            "Add your note",
                             crate::delu_reader::MarginNote,
                         ))
                         .rule()

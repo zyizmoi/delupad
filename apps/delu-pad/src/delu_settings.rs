@@ -569,9 +569,9 @@ impl Provider {
                     .trim_end_matches('.')
                     .rsplit_once(" to ")
                     .map_or("the maker of the model you pick", |(_, v)| v);
-                format!("your draft \u{2192} {host} \u{2192} {vendor} \u{2192} notes in the margin")
+                format!("your draft \u{2192} {host} \u{2192} {vendor} \u{2192} Delu's notes")
             }
-            None => format!("your draft \u{2192} {host} \u{2192} notes in the margin"),
+            None => format!("your draft \u{2192} {host} \u{2192} Delu's notes"),
         }
     }
 
@@ -2848,7 +2848,7 @@ impl Workspace {
             .children(goes)
             .children(key_line)
             .children(provider_privacy_full(p))
-            .child("Delu never sends margin notes, highlights, the search index or the graph.")
+            .child("Delu never sends your own notes, highlights, the search index or the graph.")
             .child(
                 div()
                     .flex()

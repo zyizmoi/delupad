@@ -498,14 +498,58 @@ impl Workspace {
             .child(self.surface_close("graph-close", cx))
     }
 
-    pub(super) fn gx_filter_row(&self, ready: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn gx_filter_row(
+        &self,
+        ready: bool,
+        pane_w: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let keys = !self.gx_touch();
         let only = self.gx.only_tensions();
         let touch = self.gx_touch();
-        let scroll = self.gx.page.chips_scroll.clone();
-        // F04: the pill shows only while chips actually remain to the right (the scroll
-        // handle knows its overflow after the first layout), never as a bare chevron.
-        let more = scroll.max_offset().x - (-scroll.offset().x) > px(1.);
+        // Only chips that fit whole are shown; the rest wait behind "More",
+        // which pages the row forward (wrapping to the first). Widths are the
+        // drawn pills measured whole (padding, sample, label, key cap), so no
+        // chip is ever half cut behind the pill or "Only tensions".
+        let label_w =
+            |text: &str| crate::delu_shell::bar_text_w(window, text, 12., FontWeight(550.));
+        let kbd_w = if keys { 22. } else { 0. };
+        let widths: Vec<f32> = Filter::ALL
+            .iter()
+            .map(|f| 7. + 8. + 2. + 28. + 6. + label_w(f.label()) + kbd_w)
+            .collect();
+        let total: f32 = widths.iter().sum::<f32>() + 6. * (widths.len() - 1) as f32;
+        let only_w = 6. + 8. + 2. + 16. + 6. + label_w("Only tensions") + kbd_w;
+        let more_w = 10. + 7. + 2. + label_w("More") + 3. + 14.;
+        let avail_all = (pane_w - 34. - only_w - 12.).max(0.);
+        let all_fit = total <= avail_all;
+        let from = if all_fit {
+            0
+        } else {
+            self.gx.page.chips_from.min(Filter::ALL.len() - 1)
+        };
+        let avail = if all_fit {
+            avail_all
+        } else {
+            (avail_all - more_w - 6.).max(0.)
+        };
+        let mut take = 0usize;
+        let mut used = 0f32;
+        for w in &widths[from..] {
+            let need = if take == 0 { *w } else { *w + 6. };
+            if take > 0 && used + need > avail {
+                break;
+            }
+            used += need;
+            take += 1;
+        }
+        let next_from = if from + take >= Filter::ALL.len() {
+            0
+        } else {
+            from + take
+        };
+        let visible: Vec<Filter> = Filter::ALL[from..from + take].to_vec();
         div()
             .w_full()
             .h(px(super::page::chips_h(touch)))
@@ -519,33 +563,12 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .whitespace_nowrap()
-            // the relation chips scroll sideways when the canvas is narrow; "Only tensions" stays in view beside them
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(
-                        div()
-                            .id("gx-chips")
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .overflow_x_scroll()
-                            .track_scroll(&scroll)
-                            .on_scroll(cx.listener(|w, _, _, cx| w.gx.page.notify_chips(cx)))
-                            .children(Filter::ALL.into_iter().map(|f| {
-                                self.gx_chip_button(f, keys && ready, ready, cx)
-                                    .into_any_element()
-                            })),
-                    )
-                    // a chip is never cut without a sign: the edge that has more behind it fades to the row
-                    .child(edge_fades(scroll.clone())),
-            )
-            .when(more, |d| {
-                let s = scroll.clone();
+            .overflow_hidden()
+            .children(visible.into_iter().map(|f| {
+                self.gx_chip_button(f, keys && ready, ready, cx)
+                    .into_any_element()
+            }))
+            .when(!all_fit, |d| {
                 d.child(
                     div()
                         .id("gx-chip-more")
@@ -568,10 +591,8 @@ impl Workspace {
                         .whitespace_nowrap()
                         .child("More")
                         .child(icon("dl-chev-r", 14., c(Token::Ink3)))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            let at = -s.offset().x;
-                            let next = (f32::from(at) + 220.).min(f32::from(s.max_offset().x));
-                            s.set_offset(point(px(next), s.offset().y));
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.gx.page.chips_from = next_from;
                             cx.notify();
                         })),
                 )
@@ -2395,6 +2416,7 @@ impl Workspace {
                     lines,
                     focus,
                     small_no_areas: st.notes <= 10 && st.areas == 0,
+                    short: self.gx_touch_phone(),
                 }));
                 if let Some(line) = self.gx_scope_line() {
                     left.push(line);
@@ -3004,43 +3026,6 @@ fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
             .child(crate::shell::chrome::crumb_title(t)),
     }
 }
-
-/// The fades at the left and right edge of the chips: from the row's colour to nothing, over the chips, where more
-/// of them lie beyond. Read at paint, after the scroller has laid out, so the first frame is right too.
-fn edge_fades(scroll: ScrollHandle) -> impl IntoElement {
-    const W: f32 = 24.;
-    canvas(
-        |_, _, _| (),
-        move |b, _, window, _| {
-            let (off, max) = (
-                -f32::from(scroll.offset().x),
-                f32::from(scroll.max_offset().x),
-            );
-            let (from, to) = (c(Token::Paper), c(Token::Paper).opacity(0.));
-            let strip = |x: Pixels| Bounds::new(point(x, b.origin.y), size(px(W), b.size.height));
-            if off > 1. {
-                window.paint_quad(fill(
-                    strip(b.origin.x),
-                    linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)),
-                ));
-            }
-            if max - off > 1. {
-                window.paint_quad(fill(
-                    strip(b.right() - px(W)),
-                    linear_gradient(90., linear_color_stop(to, 0.), linear_color_stop(from, 1.)),
-                ));
-            }
-        },
-    )
-    // Pinned to all four edges: a canvas with `size_full` takes no size from its parent as an absolute child and
-    // paints nothing (QA 31: the fades never showed).
-    .absolute()
-    .top_0()
-    .left_0()
-    .right_0()
-    .bottom_0()
-}
-
 #[cfg(test)]
 mod empty_mark_tests {
     use super::empty_mark;
@@ -3062,20 +3047,28 @@ pub(crate) struct StatusLineState {
     /// Title, depth, unique neighbours and connections at that depth.
     pub(crate) focus: Option<(String, u8, usize, usize)>,
     pub(crate) small_no_areas: bool,
+    /// Phone strip: the long forms (the focus title, "shown of", the lines-drawn
+    /// sentence, and the library counts beside a focus) are dropped so the whole
+    /// line fits a 360 px strip without an ellipsis.
+    pub(crate) short: bool,
 }
 
 pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
     let mut left = Vec::new();
-    left.push(format!(
-        "{} note{}",
-        fmt_n(s.notes),
-        if s.notes == 1 { "" } else { "s" }
-    ));
-    if s.areas > 0 {
+    if !(s.short && s.focus.is_some()) {
+        left.push(format!(
+            "{} note{}",
+            fmt_n(s.notes),
+            if s.notes == 1 { "" } else { "s" }
+        ));
+    }
+    if s.areas > 0 && !s.short {
         left.push(format!("{} areas", fmt_n(s.areas)));
     }
     if let Some((title, depth, conn, notes)) = &s.focus {
-        left.push(format!("focus: {title}"));
+        if !s.short {
+            left.push(format!("focus: {title}"));
+        }
         left.push(format!("depth {depth}"));
         left.push(format!(
             "{} connection{}",
@@ -3089,7 +3082,7 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
         ));
         return left;
     }
-    if s.total > s.shown {
+    if s.total > s.shown && !s.short {
         left.push(format!(
             "{} connections shown of {}",
             fmt_n(s.shown),
@@ -3102,7 +3095,7 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
             if s.shown == 1 { "" } else { "s" }
         ));
     }
-    if s.small_no_areas && s.lines > 0 {
+    if s.small_no_areas && s.lines > 0 && !s.short {
         left.push(format!(
             "{} line{} drawn: a pair with several relations shares one line and a count",
             fmt_n(s.lines),
@@ -3126,6 +3119,7 @@ mod status_line_tests {
             lines: 9,
             focus: None,
             small_no_areas: false,
+            short: false,
         })
         .join(" \u{b7} ");
         assert_eq!(line, "412 notes \u{b7} 9 areas \u{b7} 12 connections");
@@ -3142,6 +3136,7 @@ mod status_line_tests {
             lines: 12,
             focus: None,
             small_no_areas: true,
+            short: false,
         })
         .join(" \u{b7} ");
         assert_eq!(
@@ -3160,6 +3155,7 @@ mod status_line_tests {
             lines: 1234,
             focus: Some(("Stop making cities build parking".into(), 1, 12, 9)),
             small_no_areas: false,
+            short: false,
         })
         .join(" \u{b7} ");
         assert_eq!(
@@ -3178,11 +3174,40 @@ mod status_line_tests {
             lines: 1234,
             focus: None,
             small_no_areas: false,
+            short: false,
         })
         .join(" \u{b7} ");
         assert_eq!(
             line,
             "2,014 notes \u{b7} 41 areas \u{b7} 6,880 connections shown of 19,210"
         );
+    }
+
+    #[test]
+    fn the_short_line_drops_the_focus_title_and_shown_of() {
+        let line = status_line(&StatusLineState {
+            notes: 2014,
+            areas: 41,
+            total: 19210,
+            shown: 6880,
+            lines: 1234,
+            focus: Some(("Stop making cities build parking".into(), 1, 12, 9)),
+            small_no_areas: false,
+            short: true,
+        })
+        .join(" \u{b7} ");
+        assert_eq!(line, "depth 1 \u{b7} 12 connections \u{b7} 9 notes");
+        let plain = status_line(&StatusLineState {
+            notes: 2014,
+            areas: 41,
+            total: 6880,
+            shown: 6880,
+            lines: 1234,
+            focus: None,
+            small_no_areas: false,
+            short: true,
+        })
+        .join(" \u{b7} ");
+        assert_eq!(plain, "2,014 notes \u{b7} 6,880 connections");
     }
 }

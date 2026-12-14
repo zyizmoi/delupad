@@ -3094,9 +3094,7 @@ impl Workspace {
                 .collect();
             blocks.dedup();
             if blocks.len() > 1 {
-                return Some(
-                    "A margin note sits on one passage. Select within one paragraph".into(),
-                );
+                return Some("Your note sits on one passage. Select within one paragraph".into());
             }
         }
         let portions: Vec<Portion> = targets
