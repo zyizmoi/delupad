@@ -1677,6 +1677,20 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
         crate::delu_settings::has_key(&secrets, crate::delu_settings::Provider::OpenAi)
     });
     assert!(saved, "the pasted key reached the secret store");
+    draw(cx, &ws, (1360., 900.));
+    // A saved key's only controls are Replace and Remove, on this screen too.
+    assert!(
+        cx.debug_bounds("Replace").is_some(),
+        "a saved key offers Replace, not Paste"
+    );
+    assert!(
+        cx.debug_bounds("Paste").is_none(),
+        "a saved key never offers Paste"
+    );
+    assert!(
+        cx.debug_bounds("reader-remove").is_some(),
+        "a saved key offers Remove on the AI step too"
+    );
     assert_eq!(mock.calls(), 0, "connecting made no AI call");
     assert!(http.seen().is_empty(), "connecting sent nothing over HTTP");
     assert!(!consent_open(&ws, cx), "no consent sheet over the flow");

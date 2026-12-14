@@ -97,6 +97,10 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
                     retry_after_ms: retry_after_ms(r.headers.as_ref()),
                 },
                 408 | 500..=599 => LlmError::Unavailable { status },
+                // Any other 4xx is the provider turning the request down, not a
+                // malformed answer: keep it typed apart from InvalidResponse so
+                // no copy blames the model for the refusal.
+                400..=499 => LlmError::ProviderRefused { status },
                 _ => LlmError::InvalidResponse(r.body.chars().take(300).collect()),
             }
         }
@@ -215,10 +219,20 @@ mod tests {
             map(&resp(529, "busy", None)),
             LlmError::Unavailable { status: 529 }
         );
-        assert!(matches!(
+        // A plain 4xx is the provider turning the request down, never a
+        // malformed answer: it must not read as InvalidResponse.
+        assert_eq!(
             map(&resp(400, "bad", None)),
-            LlmError::InvalidResponse(_)
-        ));
+            LlmError::ProviderRefused { status: 400 }
+        );
+        assert_eq!(
+            map(&resp(404, "no such route", None)),
+            LlmError::ProviderRefused { status: 404 }
+        );
+        assert_eq!(
+            map(&resp(422, "unprocessable", None)),
+            LlmError::ProviderRefused { status: 422 }
+        );
     }
 
     #[test]

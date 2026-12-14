@@ -645,12 +645,18 @@ mod tests {
             ("Accept-Encoding", "gzip"),
             ("Content-Length", "5"),
             ("X-Forwarded-For", "1.2.3.4"),
+            // OpenCode Go (and Zen) route by this header; the proxy must
+            // forward it untouched or upstream answers 400 MissingSessionID.
+            ("x-opencode-session", "delu-note-1"),
         ]);
         let kept: Vec<&str> = forwarded_headers(&headers)
             .iter()
             .map(|(n, _)| *n)
             .collect();
-        assert_eq!(kept, ["Content-Type", "anthropic-version"]);
+        assert_eq!(
+            kept,
+            ["Content-Type", "anthropic-version", "x-opencode-session"]
+        );
     }
 
     #[test]

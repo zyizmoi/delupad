@@ -68,6 +68,9 @@ impl ReaderError {
 /// use delu_reader::friendly_llm;
 /// assert!(friendly_llm(&delu_ai::LlmError::Auth).contains("Settings \u{203a} Delu AI"));
 /// assert!(friendly_llm(&delu_ai::LlmError::ModelRefused { model: "m".into() }).contains("Pick another"));
+/// let refused = friendly_llm(&delu_ai::LlmError::ProviderRefused { status: 400 });
+/// assert!(refused.contains("AI service turned the request down"), "{refused}");
+/// assert!(!refused.contains("answer didn't come through"), "{refused}");
 /// ```
 pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
     use delu_ai::LlmError as E;
@@ -81,9 +84,14 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
         E::Network(_) => {
             "Delu couldn't reach the model. Check your connection and try again.".into()
         }
-        E::Unavailable { .. } => "The model is busy right now. Try again in a minute.".into(),
+        E::Unavailable { .. } => {
+            "The AI service is unavailable right now. Try again in a minute.".into()
+        }
+        E::ProviderRefused { .. } => {
+            "The AI service turned the request down. Try again, or check Settings \u{203a} Delu AI.".into()
+        }
         E::QuotaExceeded(body) if body.to_ascii_lowercase().contains("subscription_sharing_usage_limit_exceeded") => {
-            "ChatGPT plan limit reached. Manage usage in ChatGPT settings \u{2014} the Manage usage link is in Settings \u{203a} Delu AI.".into()
+            "ChatGPT plan limit reached. Manage usage in ChatGPT settings. The Manage usage link is in Settings \u{203a} Delu AI.".into()
         }
         E::QuotaExceeded(_) => {
             "The model's limit was reached. Check your plan in Settings \u{203a} Delu AI.".into()

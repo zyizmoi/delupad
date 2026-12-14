@@ -689,6 +689,23 @@ fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
             cx.debug_bounds("cadence-held").is_some(),
             "{s:?}: the held hint is drawn"
         );
+        // While held, the lock sits on the saved cadence segment (the default
+        // here: After each paragraph), not on "Only when I ask".
+        let lock = cx.debug_bounds("cadence-lock").expect("the lock is drawn");
+        let saved = cx
+            .debug_bounds("reader-cadence-paragraph")
+            .expect("the saved segment is drawn");
+        let ask = cx
+            .debug_bounds("reader-cadence-ask")
+            .expect("the OnAsk segment is drawn");
+        let inside = |b: gpui::Bounds<gpui::Pixels>| {
+            lock.center().x >= b.origin.x
+                && lock.center().x <= b.origin.x + b.size.width
+                && lock.center().y >= b.origin.y
+                && lock.center().y <= b.origin.y + b.size.height
+        };
+        assert!(inside(saved), "{s:?}: the lock is on the saved segment");
+        assert!(!inside(ask), "{s:?}: the lock is not on Only when I ask");
     }
 }
 
@@ -938,6 +955,31 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
     assert!(
         cx.debug_bounds("reader-check-retry").is_some(),
         "a refused key offers Try again"
+    );
+    // An unchecked key (the web's opaque refusal) also offers Try again,
+    // beside a status that does not blame the connection.
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_key_check(cx, Provider::OpenAi, KeyCheck::Unchecked);
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-check-status").is_some(),
+        "an unchecked key shows its status in the field"
+    );
+    assert!(
+        cx.debug_bounds("reader-check-retry").is_some(),
+        "an unchecked key offers Try again"
+    );
+    assert!(
+        cx.debug_bounds("Could not check this key. Try again.")
+            .is_some(),
+        "an unchecked key says it could not be checked"
+    );
+    assert!(
+        cx.debug_bounds("No internet. The key is saved; try again when you are back online.")
+            .is_none(),
+        "an unchecked key never reads as no internet"
     );
 }
 

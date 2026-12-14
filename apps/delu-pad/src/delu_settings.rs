@@ -1712,6 +1712,9 @@ pub(crate) enum KeyCheck {
     TimedOut,
     /// The provider answered 5xx.
     Unavailable,
+    /// The check could not be run (on the web a refused key can surface as
+    /// an opaque transport failure): neither confirmed nor offline.
+    Unchecked,
     /// Anything else; the detail offers Try again.
     Failed,
 }
@@ -1724,6 +1727,7 @@ impl From<&delu_llm::KeyCheckError> for KeyCheck {
             delu_llm::KeyCheckError::NoNetwork => Self::NoNetwork,
             delu_llm::KeyCheckError::TimedOut => Self::TimedOut,
             delu_llm::KeyCheckError::Unavailable => Self::Unavailable,
+            delu_llm::KeyCheckError::Unchecked => Self::Unchecked,
             delu_llm::KeyCheckError::Other(_) | _ => Self::Failed,
         }
     }
@@ -2148,7 +2152,14 @@ fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(|s| s.bg(ink(Token::Paper3)))
-        .child(label)
+        .child(
+            div()
+                .debug_selector({
+                    let sel = label.clone();
+                    move || sel.to_string()
+                })
+                .child(label),
+        )
 }
 
 fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
@@ -2364,8 +2375,25 @@ fn provider_tile_copy(
     signed_in: bool,
     on: bool,
     model: &str,
+    check: Option<&KeyCheck>,
 ) -> (String, &'static str) {
     let first = q.models().first().copied().unwrap_or("");
+    // A failed check must not look connected: only a Works answer earns the
+    // model-name sub. Until then the row reads as it did with no key, and
+    // its state says the check never confirmed it. (No check yet keeps the
+    // saved-key shape: spec section 4.2 Connected (saved).)
+    let failed = matches!(
+        check,
+        Some(
+            KeyCheck::Refused
+                | KeyCheck::Unconfirmed
+                | KeyCheck::NoNetwork
+                | KeyCheck::Unchecked
+                | KeyCheck::TimedOut
+                | KeyCheck::Unavailable
+                | KeyCheck::Failed
+        )
+    ) && !builtin::present(q);
     let sub: String = match q {
         Provider::NotConnected => "No provider connected".into(),
         #[cfg(feature = "dev-proxy")]
@@ -2380,11 +2408,11 @@ fn provider_tile_copy(
             }
         }
         Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
-        Provider::OpenAi | Provider::Anthropic if !keyed => "Your own API key".into(),
-        Provider::OpenCode if !keyed && !builtin::present(q) => {
+        Provider::OpenAi | Provider::Anthropic if !keyed || failed => "Your own API key".into(),
+        Provider::OpenCode if (!keyed || failed) && !builtin::present(q) => {
             "Your own key, pay as you go".into()
         }
-        Provider::OpenCodeGo if !keyed && !builtin::present(q) => "Your Go plan".into(),
+        Provider::OpenCodeGo if (!keyed || failed) && !builtin::present(q) => "Your Go plan".into(),
         _ if keyed && !first.is_empty() => {
             if on {
                 Provider::model_label(model).to_owned()
@@ -2406,6 +2434,7 @@ fn provider_tile_copy(
         Provider::ChatGpt if signed_in => "",
         Provider::ChatGpt => "Sign in",
         _ if builtin::present(q) => "Built in",
+        _ if failed && keyed => "Not checked",
         _ if keyed => "Saved",
         _ => "No key yet",
     };
@@ -3240,7 +3269,12 @@ impl Workspace {
     ) -> AnyElement {
         let on = q == prefs.provider;
         let keyed = has_key(secrets, q) || builtin::present(q);
-        let (sub, state_text) = provider_tile_copy(q, keyed, signed_in, on, prefs.model());
+        let check = if cx.has_global::<ReaderUi>() {
+            cx.global::<ReaderUi>().key_checks.get(&q)
+        } else {
+            None
+        };
+        let (sub, state_text) = provider_tile_copy(q, keyed, signed_in, on, prefs.model(), check);
         let state: AnyElement = div().child(state_text).into_any_element();
         let t = td();
         let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
@@ -3563,7 +3597,7 @@ impl Workspace {
                     false,
                     true,
                 ),
-                Some(KeyCheck::Failed) => (
+                Some(KeyCheck::Failed | KeyCheck::Unchecked) => (
                     Some("Could not check this key. Try again.".into()),
                     false,
                     true,
@@ -3625,7 +3659,16 @@ impl Workspace {
                             ink(Token::Ink),
                         )))
                     })
-                    .child(div().flex_1().min_w_0().child(l))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            div()
+                                .debug_selector({
+                                    let sel = l.clone();
+                                    move || sel.clone()
+                                })
+                                .child(l),
+                        ),
+                    )
                     .when(retry, |d| {
                         d.child(button("reader-check-retry", "Try again", 34.).on_click(
                             cx.listener(move |w, _, _, cx| w.reader_start_key_check(p, cx)),
@@ -3851,7 +3894,16 @@ impl Workspace {
                                         })),
                                 )
                                 .child(
-                                    button("reader-free-paste", "Paste", 34.).on_click(
+                                    button(
+                                        "reader-free-paste",
+                                        if has_key(secrets, Provider::OpenAi) {
+                                            "Replace"
+                                        } else {
+                                            "Paste"
+                                        },
+                                        34.,
+                                    )
+                                    .on_click(
                                         cx.listener(|w, _, _, cx| {
                                             if let Some(t) =
                                                 cx.read_from_clipboard().and_then(|i| i.text())
@@ -4100,36 +4152,46 @@ impl Workspace {
             .gap(px(8.))
             .child(face);
         if !p.is_local() && !alpha_builtin {
-            row = row.child(button("reader-paste", "Paste", 34.).on_click(cx.listener(
-                move |w, _, _, cx| {
-                    if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                        let t = t.trim().to_owned();
-                        if !t.is_empty() {
-                            let secrets = cx.global::<ReaderUi>().secrets.clone();
-                            if put_key(&secrets, p, &t).is_err() {
-                                cx.global_mut::<ReaderUi>().store_failed = true;
+            // A saved key has exactly two controls (spec section 4.2):
+            // Replace (paste a new key) and Remove. Paste names the action
+            // only before any key is saved.
+            let paste_label = if has_key(secrets, p) {
+                "Replace"
+            } else {
+                "Paste"
+            };
+            row = row.child(
+                button("reader-paste", paste_label, 34.).on_click(cx.listener(
+                    move |w, _, _, cx| {
+                        if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                            let t = t.trim().to_owned();
+                            if !t.is_empty() {
+                                let secrets = cx.global::<ReaderUi>().secrets.clone();
+                                if put_key(&secrets, p, &t).is_err() {
+                                    cx.global_mut::<ReaderUi>().store_failed = true;
+                                    cx.notify();
+                                    return;
+                                }
+                                clear_opencode_unavailable(w, cx);
+                                w.set_pref(
+                                    |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&t))),
+                                    cx,
+                                );
+                                crate::delu_consent::key_saved(w, cx);
+                                w.reader_apply_prefs(cx);
+                                {
+                                    let ui = cx.global_mut::<ReaderUi>();
+                                    ui.editing = false;
+                                    ui.store_failed = false;
+                                }
+                                // The shared check verifies the pasted key at once.
+                                w.reader_start_key_check(p, cx);
                                 cx.notify();
-                                return;
                             }
-                            clear_opencode_unavailable(w, cx);
-                            w.set_pref(
-                                |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&t))),
-                                cx,
-                            );
-                            crate::delu_consent::key_saved(w, cx);
-                            w.reader_apply_prefs(cx);
-                            {
-                                let ui = cx.global_mut::<ReaderUi>();
-                                ui.editing = false;
-                                ui.store_failed = false;
-                            }
-                            // The shared check verifies the pasted key at once.
-                            w.reader_start_key_check(p, cx);
-                            cx.notify();
                         }
-                    }
-                },
-            )));
+                    },
+                )),
+            );
         }
         // API-key providers check themselves on save; only a local server keeps
         // a Test button (it has no key and no check call to make).
@@ -4141,7 +4203,7 @@ impl Workspace {
                 },
             )));
         }
-        if keyed && !p.is_local() && !from_builtin && !bare {
+        if keyed && !p.is_local() && !from_builtin {
             row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
                 |_, _, _, cx| {
                     cx.global_mut::<ReaderUi>().removing = true;
@@ -4713,11 +4775,9 @@ impl Workspace {
             .rounded(px(if t { 10. } else { 6. }))
             .bg(ink(Token::Paper2))
             .children(Cadence::ALL.iter().map(|&c| {
-                let on = if held {
-                    c == Cadence::OnAsk
-                } else {
-                    prefs.cadence == c
-                };
+                // While held the segment keeps the saved choice, locked: the
+                // hold stops sends, it does not rewrite the saved cadence.
+                let on = prefs.cadence == c;
                 div()
                     .id(SharedString::from(format!("reader-cadence-{c:?}")))
                     .debug_selector(move || {
@@ -4758,8 +4818,13 @@ impl Workspace {
                         }])
                     })
                     .child(cadence_label(c))
-                    .when(held && c == Cadence::OnAsk, |d| {
-                        d.child(glyph("lock", 12., ink(Token::Ink3)))
+                    .when(held && on, |d| {
+                        d.child(
+                            div()
+                                .id("cadence-lock")
+                                .debug_selector(|| "cadence-lock".into())
+                                .child(glyph("lock", 12., ink(Token::Ink3))),
+                        )
                     })
                     .when(
                         c == Cadence::OnAsk
@@ -5556,6 +5621,28 @@ mod tests {
     }
 
     #[test]
+    fn key_check_mapping_keeps_refused_and_unchecked_apart_from_no_network() {
+        // Native sees 401/403 itself (Refused); on the web the same refusal
+        // can arrive opaque and unchecked, and must never read as offline.
+        assert_eq!(
+            KeyCheck::from(&delu_llm::KeyCheckError::Refused),
+            KeyCheck::Refused
+        );
+        assert_eq!(
+            KeyCheck::from(&delu_llm::KeyCheckError::Unchecked),
+            KeyCheck::Unchecked
+        );
+        assert_eq!(
+            KeyCheck::from(&delu_llm::KeyCheckError::NoNetwork),
+            KeyCheck::NoNetwork
+        );
+        assert_eq!(
+            KeyCheck::from(&delu_llm::KeyCheckError::Other("x".into())),
+            KeyCheck::Failed
+        );
+    }
+
+    #[test]
     fn shown_key_text_never_shows_a_hint_without_a_key() {
         // F2: presence gates everything — a stale hint alone shows nothing,
         // a legacy key (no hint) shows "Saved key", a hinted key its hint.
@@ -6002,22 +6089,70 @@ mod tests {
     /// F08: no provider connected says so as a fact, and a ChatGPT sign-in never reads "No key yet".
     #[test]
     fn provider_tiles_say_no_network_as_a_fact_and_sign_in_never_key() {
-        let (sub, state) = provider_tile_copy(Provider::NotConnected, false, false, true, "");
+        let (sub, state) = provider_tile_copy(Provider::NotConnected, false, false, true, "", None);
         assert_eq!(sub, "No provider connected");
         assert_eq!(state, "");
-        let (sub, state) = provider_tile_copy(Provider::ChatGpt, false, false, false, "gpt");
+        let (sub, state) = provider_tile_copy(Provider::ChatGpt, false, false, false, "gpt", None);
         assert_eq!(sub, "Sign in with your ChatGPT plan");
         assert_eq!(state, "Sign in");
-        let (_, state) = provider_tile_copy(Provider::ChatGpt, false, true, true, "gpt-x");
+        let (_, state) = provider_tile_copy(Provider::ChatGpt, false, true, true, "gpt-x", None);
         assert_eq!(
             state, "",
             "the check result shows in the field, not the row"
         );
-        let (_, state) = provider_tile_copy(Provider::Ollama, false, false, false, "");
+        let (_, state) = provider_tile_copy(Provider::Ollama, false, false, false, "", None);
         assert_eq!(state, "Not running");
-        let (sub, state) = provider_tile_copy(Provider::Anthropic, false, false, false, "c");
+        let (sub, state) = provider_tile_copy(Provider::Anthropic, false, false, false, "c", None);
         assert_eq!(sub, "Your own API key");
         assert_eq!(state, "No key yet");
+        // A failed check must not look connected: the model-name sub and the
+        // Saved state are earned only by a Works answer (or no check yet).
+        for failed in [
+            KeyCheck::Refused,
+            KeyCheck::Unconfirmed,
+            KeyCheck::NoNetwork,
+            KeyCheck::Unchecked,
+            KeyCheck::TimedOut,
+            KeyCheck::Unavailable,
+            KeyCheck::Failed,
+            KeyCheck::Checking,
+        ] {
+            let (sub, state) = provider_tile_copy(
+                Provider::Anthropic,
+                true,
+                false,
+                true,
+                "claude-x",
+                Some(&failed),
+            );
+            if failed == KeyCheck::Checking {
+                // Checking is neither confirmed nor failed: the saved shape stands.
+                assert_eq!(state, "Saved", "{failed:?}");
+                continue;
+            }
+            assert_eq!(sub, "Your own API key", "{failed:?}");
+            assert_eq!(state, "Not checked", "{failed:?}");
+        }
+        let (sub, state) = provider_tile_copy(
+            Provider::Anthropic,
+            true,
+            false,
+            true,
+            "gpt-6.1-terra",
+            Some(&KeyCheck::Works("gpt-6.1-terra".into())),
+        );
+        assert_eq!(sub, "GPT-6.1 Terra");
+        assert_eq!(state, "Saved");
+        let (sub, state) = provider_tile_copy(
+            Provider::OpenCodeGo,
+            true,
+            false,
+            true,
+            "hy4-flash",
+            Some(&KeyCheck::Refused),
+        );
+        assert_eq!(sub, "Your Go plan");
+        assert_eq!(state, "Not checked");
     }
 
     /// Spec §9.1: the user-facing list is the connect choices in easiest-first
@@ -6261,9 +6396,9 @@ mod tests {
     /// The two OpenCode rows say which plan each one is, before any key exists.
     #[test]
     fn opencode_tiles_name_their_plans() {
-        let (sub, _) = provider_tile_copy(Provider::OpenCode, false, false, false, "");
+        let (sub, _) = provider_tile_copy(Provider::OpenCode, false, false, false, "", None);
         assert_eq!(sub, "Your own key, pay as you go");
-        let (sub, _) = provider_tile_copy(Provider::OpenCodeGo, false, false, false, "");
+        let (sub, _) = provider_tile_copy(Provider::OpenCodeGo, false, false, false, "", None);
         assert_eq!(sub, "Your Go plan");
         assert_eq!(Provider::OpenCode.name(), "OpenCode Zen");
         assert_eq!(Provider::OpenCodeGo.name(), "OpenCode Go");
