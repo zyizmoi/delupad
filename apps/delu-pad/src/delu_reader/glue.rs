@@ -2515,9 +2515,7 @@ impl Workspace {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
         // Cards are stamped before the call ends; keep the log's invariant even with a coarse clock.
         let first_card_ms = first_card_ms.map(|f| f.min(ms));
-        let cost_micro = delu_ai::PriceTable::bundled()
-            .price_for(model)
-            .map_or(0, |p| p.cost(&usage).0);
+        let cost_micro = super::runtime::logged_cost(model, &usage);
         super::decide::log_call(super::decide::Call {
             at_ms: super::clock::now_ms(),
             task,

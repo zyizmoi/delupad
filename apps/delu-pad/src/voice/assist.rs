@@ -41,6 +41,26 @@ enum How {
 
 type Routed = (Result<Suggestion, String>, Usage, Option<u64>, String);
 
+/// The model a voice chat call runs on: the session's model, except that no pick was made
+/// (an empty id, see `reader_choice`) resolves through the tier map's read default, so an
+/// empty id is never sent. The Light default, not Decision: this chat fallback runs only
+/// when no Jev gate is configured, and Jev's endpoint takes no chat request.
+fn voice_model(base: &ModelRef, builtin_key: bool) -> ModelRef {
+    if !base.model.is_empty() {
+        return base.clone();
+    }
+    match base
+        .provider
+        .tier_model_for(delu_ai::AiTask::Critique.default_tier(), "", builtin_key)
+    {
+        Some(m) => ModelRef {
+            provider: base.provider.clone(),
+            model: m.model,
+        },
+        None => base.clone(),
+    }
+}
+
 impl Workspace {
     /// Counts one call in the spend ledger and the usage log (it does not count toward the reader's
     /// hourly cap, only the daily dollar cap).
@@ -54,11 +74,8 @@ impl Workspace {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let cost = cost_micro.unwrap_or_else(|| {
-            delu_ai::PriceTable::bundled()
-                .price_for(model)
-                .map_or(0, |p| p.cost(&usage).0)
-        });
+        let cost =
+            cost_micro.unwrap_or_else(|| crate::delu_reader::runtime::logged_cost(model, &usage));
         if !self.reader.test_double && usage.input > 0 {
             self.reader_spend(model, &usage, cx);
         }
@@ -98,6 +115,10 @@ impl Workspace {
         let Some((egress, session_model)) = self.reader.llm.clone() else {
             return;
         };
+        let session_model = voice_model(
+            &session_model,
+            self.reader.choice.as_ref().is_some_and(|c| c.builtin_key),
+        );
         let how = if let Some(d) = self.reader.decider.as_ref() {
             How::Jev(egress, d.gate.url.clone(), d.key.clone())
         } else if !self.reader.test_double && self.reader.refusal.is_none() {
@@ -125,8 +146,9 @@ impl Workspace {
                         )
                     }
                     How::Model(client, model) => {
-                        let (r, u) = delu_voice::ask_route(&*client, &model, &local, &t).await;
-                        (r, u, None, model.model.clone())
+                        let (r, u, served) =
+                            delu_voice::ask_route(&*client, &model, &local, &t).await;
+                        (r, u, None, served)
                     }
                 }
             };
@@ -277,7 +299,13 @@ impl Workspace {
                 },
                 m.thinking,
             ),
-            None => (base, Thinking::Off),
+            None => (
+                voice_model(
+                    &base,
+                    self.reader.choice.as_ref().is_some_and(|c| c.builtin_key),
+                ),
+                Thinking::Off,
+            ),
         };
         self.voice.card.asked = true;
         self.voice.card.title_state = TitleState::Thinking;
@@ -289,15 +317,18 @@ impl Workspace {
             let limit = cx
                 .background_executor()
                 .timer(Duration::from_millis(delu_ai::TITLE_TIMEOUT_MS));
-            let (result, usage) = match select(Box::pin(ask), Box::pin(limit)).await {
+            let (result, usage, served) = match select(Box::pin(ask), Box::pin(limit)).await {
                 Either::Left((r, _)) => r,
                 Either::Right(_) => (
                     Err(TitleMiss::Call("the model took too long".to_owned())),
                     Usage::default(),
+                    name.clone(),
                 ),
             };
             let ms = crate::delu_reader::clock::now_ms().saturating_sub(t0);
-            let _ = this.update(cx, |w, cx| w.voice_titled(id, result, usage, name, ms, cx));
+            let _ = this.update(cx, |w, cx| {
+                w.voice_titled(id, result, usage, served, ms, cx)
+            });
         })
         .detach();
     }
