@@ -5885,6 +5885,47 @@ mod tests {
         assert_ne!(service, "pad.delu.reader");
         assert_ne!(service, "delu-pad-dev");
     }
+    /// A debug build never constructs the native store: every rebuild changes the ad-hoc
+    /// signature and macOS would re-prompt for keychain items an earlier build created, so
+    /// debug builds keep secrets in memory for the session (Zed's development provider).
+    #[cfg(all(
+        debug_assertions,
+        not(feature = "personal"),
+        not(target_family = "wasm")
+    ))]
+    #[test]
+    fn a_debug_build_never_constructs_the_native_store() {
+        assert!(matches!(super::Secrets::open(), super::Secrets::Memory(_)));
+    }
+
+    /// In every profile, `open` agrees with the gate: a release-profile test run opens the
+    /// throwaway native store, a debug one the memory store.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn open_agrees_with_the_session_only_gate() {
+        assert_eq!(
+            super::Secrets::open().is_session_only(),
+            super::SESSION_ONLY_DEV
+        );
+    }
+
+    /// The key fact names where the key really is: session-only copy never claims a keychain.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_key_line_says_where_the_key_really_is() {
+        for p in [Provider::Anthropic, Provider::ChatGpt, Provider::OpenCode] {
+            assert!(
+                p.key_line_for(true).contains("for this session only"),
+                "{p:?}: {}",
+                p.key_line_for(true)
+            );
+            assert!(
+                !p.key_line_for(false).contains("for this session only"),
+                "{p:?}: {}",
+                p.key_line_for(false)
+            );
+        }
+    }
 
     /// No built-in key in an ordinary build: the app's own store is the only key source, so an
     /// empty store resolves to no key for every provider. A personal build is the one exception
