@@ -1460,7 +1460,7 @@ impl Workspace {
         self.reader_check_from(0, CheckKind::FromHere, cx)
     }
 
-    /// An explicit save landed (⌘S, `EditorEvent::Save`): when "Also check when I save"
+    /// An explicit save landed (⌘S, `EditorEvent::Save`): when "Also check on manual saves"
     /// is on, read the note's dirty blocks now (F10). No other save reaches here:
     /// autosaves, sync flushes, note switches and quit never wake the reader.
     pub(crate) fn reader_after_save(&mut self, cx: &mut Context<Self>) {

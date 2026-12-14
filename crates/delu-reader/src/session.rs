@@ -710,7 +710,7 @@ impl<L: LlmClient> ReaderSession<L> {
         Ok(self.prepare(ws, path, plan))
     }
 
-    /// An explicit save of `path` landed and "Also check when I save" is on: reads every
+    /// An explicit save of `path` landed and "Also check on manual saves" is on: reads every
     /// dirty block of the note now, under the automatic gates (see
     /// [`delu_ai::ReaderEngine::on_save_request`]). `None` when the trigger is off, a gate
     /// holds it, or nothing is dirty.

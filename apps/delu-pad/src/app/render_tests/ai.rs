@@ -143,7 +143,7 @@ fn check_me_reads_the_whole_note_even_with_a_selection(cx: &mut TestAppContext) 
     );
 }
 
-/// H1: "Also check when I save" fires on an explicit save (⌘S) only — never on the
+/// H1: "Also check on manual saves" fires on an explicit save (⌘S) only — never on the
 /// shared `flush` that sync rounds, note switches and quit use. F10 hung the trigger
 /// on `flush`, so leaving a note started a read nobody asked for.
 #[gpui::test]
@@ -331,7 +331,7 @@ fn leaving_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
     assert_eq!(mock.calls(), 1, "the left paragraph was read once");
 }
 
-/// "Also check when I save" with a connected provider: ⌘S reads the dirty paragraph once.
+/// "Also check on manual saves" with a connected provider: ⌘S reads the dirty paragraph once.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn check_on_save_reads_once_with_a_connected_provider(cx: &mut TestAppContext) {
