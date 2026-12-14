@@ -1,13 +1,13 @@
 # Getting started: a first-run pop-up flow
 
-Status: seven screens built in code. Screen 4 is the Graph,
-screen 5 offers the one-time model download (owner decision
+Status: six screens built in code. Screen 4 is the Graph and the
+one-time model download on one screen (owner decision
 14 Dec 2026, [`connections-settings.md`](connections-settings.md) §11),
-and screen 6 is Add AI (built 13 Dec 2026, reusing the Delu AI
+and screen 5 is Add AI (built 13 Dec 2026, reusing the Delu AI
 connect rows from [`delu-ai-settings.md`](delu-ai-settings.md):
-ChatGPT, OpenAI and OpenCode). Screen 7 is appearance. The
+ChatGPT, OpenAI and OpenCode). Screen 6 is appearance. The
 folder step is on screen 1 (§11). Picking a provider on
-screen 6 saves the credential only: no consent answer is
+screen 5 saves the credential only: no consent answer is
 written in the flow, so consent is still asked just in time
 at the first send. The joyride tour
 (`docs/plans/joyride.md`, `apps/delu-pad/src/joyride.rs`) is removed:
@@ -23,38 +23,37 @@ stuffed in; let the UI do the talking.
 
 ## 1. The decision in one page
 
-Seven screens, one pop-up, under a minute. No account, no key and no
+Six screens, one pop-up, under a minute. No account, no key and no
 library choice stands between first launch and the first typed
-word: screen 6 offers AI connection in place, but nothing is sent
+word: screen 5 offers AI connection in place, but nothing is sent
 until the consent sheet is accepted (§5.5) and the flow itself
 makes no AI call. Every pick applies at once through the same
 preference writes Settings already uses, so skipping keeps what was
-already picked. Screen 4 (Graph) is a picture only: it writes
-nothing and needs no provider.
+already picked. Screen 4 needs no provider: its picture is a fixed
+sample, and its similar-notes switch is the one control that touches
+the existing on-device download (§5.4).
 
 | # | Screen | Idea it teaches | Live preview |
 |---|---|---|---|
 | 1 | Getting started | Delupad asks questions while you write | The pad mark beside six lines of page, one phrase underlined |
 | 2 | Start typing | The page is blocks; `#` and `/` are the doors | Tappable `#` / `/` / `@ link to a note` chips change the sample page |
 | 3 | It asks, you answer | The reader underlines and asks; it never writes | A margin card on a dashed underline, your pear fill beside it |
-| 4 | Your notes, connected | Notes and the ideas inside them, in your own words | A note opened into a ring of idea discs, linked to two other notes |
-| 5 | Notes about the same thing | Similar notes and repeated questions, found on this device | The Graph sample with dotted Similar lines and a solid Same-question line added; Download / Not now |
-| 6 | Add AI | The questions come from a model you connect — or skip | Connect rows; picking one opens sign-in or a key field in place |
-| 7 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
+| 4 | Your notes, connected | Notes and the ideas inside them, in your own words; similar notes and repeated questions, found on this device | A note opened into a ring of idea discs, linked to two other notes; one switch adds the dotted Similar and solid Same-question lines and offers the model |
+| 5 | Add AI | The questions come from a model you connect — or skip | Connect rows; picking one opens sign-in or a key field in place |
+| 6 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
 
 Controls on every screen: a close affordance, **Skip** (ghost; it
-advances to the next screen from any screen, on the Download screen
-(screen 5) it finishes the flow, and on screen 7 it finishes the
-flow, like Start writing), **Back** (outline; its slot
+advances to the next screen from any screen, and on screen 6 it
+finishes the flow, like Start writing), **Back** (outline; its slot
 is reserved on every screen — invisible and inert on screen 1, §12)
 and one primary control — Begin, then Continue on
-screens 2–6, then **Start writing** on screen 7. Screen 7's primary
+screens 2–5, then **Start writing** on screen 6. Screen 6's primary
 label is the exit the whole flow promises: a caret in the open
 note. Leaving early is the close affordance's job, with Esc and
 system Back alongside it: those three leave the whole flow from
 any screen and write `getting_started_seen` (§5.2). Skip is one
-shared handler on every layout (owner, beta.1 QA): on desktop and
-phone alike it ends the flow from the Download screen.
+shared handler on every layout (owner, beta.1 QA): it advances
+everywhere, and the last screen finishes.
 
 ## 2. Research notes
 
@@ -125,7 +124,7 @@ defaults do the work); iA and Bear set the tone (page and type first);
 the rest were refused for needing an account, a team, a library or a
 questionnaire Delupad does not have.
 
-## 3. The seven screens
+## 3. The six screens
 
 Copy budget, hard limits: title ≤ 6 words; at most two lines, each
 ≤ 15 words, only where a line carries a fact the preview cannot
@@ -133,28 +132,29 @@ show; ≤ 110 words of instructional copy in the whole flow (raised
 from 65 to 85 for the Graph screen, owner decision 13 Dec 2026;
 raised to 90 for the palette hint line on screen 2, empty-states
 spec §6/§9, 14 Dec 2026; raised again to 110 for the Download
-screen, owner decision 14 Dec 2026). Sample
+offer, owner decision 14 Dec 2026; it is now part of screen 4). Sample
 text inside previews does not count, and stays under 30 words per
 preview. Tone follows DESIGN.md §2: sentence case, plain, a little
 dreamy, no exclamation marks, no full stop on titles or labels.
 Copy goes through `tr()` like the rest of the app (owner decision
-13 Dec 2026). The shipped copy is 107 words in total (titles and
-lines; `#`, `/` and a key combination each count as one word; the
-phone variant of screen 4's second line is one word shorter and
-carries no palette hint, at 101). Screen 2's `@ link to a note` chip
-(linking-discoverable, owner decision 14 Dec 2026) is preview text like
-the other chip labels — it adds no instructional words, so the 107-word
-count and the 110-word cap stand:
+13 Dec 2026). The shipped copy is 95 words in total (titles, lines and
+the switch's label and small line; 103 while the two-item key shows;
+`#`, `/` and a key combination each count as one word; the phone variant
+of screen 4's second line is one word shorter and carries no palette
+hint). Screen 2's `@ link to a note` chip (linking-discoverable, owner
+decision 14 Dec 2026) is preview text like the other chip labels — it
+adds no instructional words. Merging screens 4 and 5 removed one title
+and one line and added the switch row, so the 110-word cap stands with
+room to spare:
 
 | Screen | Title | Line | Why the line earns its place |
 |---|---|---|---|
 | 1 Getting started | Getting started | You write. Delupad asks questions. | The order of operations — writing before questions — is the one fact the cover image only implies |
 | 2 Start typing | Start typing | Type # for a heading, or / to add a list, a to-do and more. | The two invisible keystrokes; the preview shows the keys, the line says what they make |
 | 3 It asks, you answer | It asks, you answer | Delupad asks questions about your writing. It never writes for you. | Promise 3 (BRIEF §1). The preview shows underlines; it cannot show the absence of a write path |
-| 4 Your notes, connected | Your notes, connected | Your notes and their ideas, drawn in your own words. Open it from the sidebar's Graph row, or ⇧⌘G. | Two facts the picture cannot show: the idea labels are your words trimmed, never written by Delupad, and where the Graph lives and its keyboard door (no door is drawn under the picture — the second line carries it; the key is rendered by `shortcuts::hint`, never hardcoded, §5.3). On Compact the second line is "Tap Graph in your library to open it." |
-| 5 Notes about the same thing | Notes about the same thing | Finds notes that mean something similar, on this device. Offline after one download. | The facts the preview cannot show: it runs on this device and needs no network after the one download (connections-settings.md §11) |
-| 6 Add AI | Add AI | Pick one now, or later in Settings. Nothing is sent yet. | The fact the rows cannot say: connecting now changes nothing sent — consent still gates the first send — and Settings remains the home |
-| 7 How it looks | How it looks | Change any of these later in Settings. | Picking applies immediately and Settings remains the home — a plumbing fact the controls cannot state |
+| 4 Your notes, connected | Your notes, connected | Your notes and their ideas, drawn in your own words. Open it from the sidebar's Graph row, or ⇧⌘G. | Two facts the picture cannot show: the idea labels are your words trimmed, never written by Delupad, and where the Graph lives and its keyboard door (no door is drawn under the picture — the second line carries it; the key is rendered by `shortcuts::hint`, never hardcoded, §5.3). On Compact the second line is "Tap Graph in your library to open it." The switch's row is the one control: its label says what it finds, its small line says the size and that it runs here. |
+| 5 Add AI | Add AI | Pick one now, or later in Settings. Nothing is sent yet. | The fact the rows cannot say: connecting now changes nothing sent — consent still gates the first send — and Settings remains the home |
+| 6 How it looks | How it looks | Change any of these later in Settings. | Picking applies immediately and Settings remains the home — a plumbing fact the controls cannot state |
 
 What each preview shows, and why no more words are needed:
 
@@ -189,9 +189,9 @@ What each preview shows, and why no more words are needed:
    the ring says it ([`graph-idea-nodes.md`](../../plans/graph-idea-nodes.md)
    §6.3). No door is drawn under the canvas (owner decision
    13 Dec 2026): the second line says where the Graph lives.
-   Idea words are a sample note's own, trimmed (§5.4).
-5. **Notes about the same thing.** The Graph sample settled, with dotted Similar lines and a solid Same-question line added; Download and Not now under it (§5.4a).
-6. **Add AI.** Three connect rows (ChatGPT, OpenAI, OpenCode; in
+   Idea words are a sample note's own, trimmed (§5.4). Under the
+   picture, the similar-notes switch's row (§5.4a).
+5. **Add AI.** Three connect rows (ChatGPT, OpenAI, OpenCode; in
    internal alpha builds OpenCode arrives connected with the
    built-in key), each a row like Settings › Delu AI's list.
    Tapping a row selects it and opens its
@@ -203,9 +203,9 @@ What each preview shows, and why no more words are needed:
    screen is a task with credential controls and platform variance
    (ChatGPT absent on web and phone), and mixing them would put a
    key field inside the teaching image.
-7. **How it looks.** §4.
+6. **How it looks.** §4.
 
-There is no final "that's everything" screen. Screen 7's primary
+There is no final "that's everything" screen. Screen 6's primary
 control, **Start writing**, is the ending.
 
 ## 4. The appearance screen
@@ -262,7 +262,7 @@ and tips note); Your files and Network and privacy beyond one file
 chip (the welcome notes and the just-in-time consent sheet own
 both); voice, sync, import and the reader schedule (each has a
 just-in-time moment of its own).
-Provider and key setup has its own step now (screen 6, owner
+Provider and key setup has its own step now (screen 5, owner
 decision 13 Dec 2026) and stays optional: none of them is needed to
 write the first line.
 
@@ -289,14 +289,14 @@ closed/open), one renderer.
   (desktop, medium layouts) or a bottom sheet (Compact). It opens no
   panel, drawer, sheet or note, makes no AI call, and writes nothing
   except the preferences in §4 and §7 and any credential saved on
-  screen 6 (§5.5). Screen 4 (Graph) writes nothing at all (§5.4).
+  screen 5 (§5.5). Screen 4 writes nothing except its own switch (§5.4).
 - **It never blocks writing.** There is no required step: Skip
   advances to the next screen from any screen, and the close
   affordance, Esc and system Back leave the flow from any screen
   (§5.2), landing in the
   editor with the caret where it was. No account, key, provider or
   folder choice stands between first launch and the first typed
-  word — screen 6's sign-in and key entry are optional credential
+  word — screen 5's sign-in and key entry are optional credential
   saves in place, never a gate (§5.5). What the flow demos lives in
   its own sample page; it never edits, selects in or borrows the
   user's note (the joyride's temporary-selection machinery is not
@@ -304,13 +304,12 @@ closed/open), one renderer.
 
 ### 5.2 Skip, finish, resume, reopen
 
-- **Finish** (Start writing or Skip on screen 7, Skip on the Download
-  screen) and **close** (the
+- **Finish** (Start writing or Skip on the last screen) and **close** (the
   close affordance, Esc, system Back, from any screen) both write
   `getting_started_seen = true` at the moment of the press.
   Already-made appearance picks stay made (§4), and a credential
-  saved on screen 6 stays saved (§5.5). Nothing else writes it:
-  Skip on screens 1–4 and 6, a crash and a window close mid-flow all
+  saved on screen 5 stays saved (§5.5). Nothing else writes it:
+  Skip on screens 1–5, a crash and a window close mid-flow all
   leave it false.
 - **Not resumable.** A mid-flow quit restarts at Welcome next launch.
   Seven screens are cheaper than resume state, and a restarted flow
@@ -324,8 +323,9 @@ closed/open), one renderer.
   never clears `getting_started_seen`; closing a reopened flow by any
   route simply closes it.
   With a provider already connected, reopen skips the AI screen:
-  Continue from screen 3 lands on screen 4 (Graph — always shown),
-  then screen 5 (Download), then straight to screen 7 (§5.5, owner decision 13 Dec 2026).
+  Continue from screen 3 lands on screen 4 (Graph and the similar-notes
+  switch — always shown), then straight to screen 6 (§5.5, owner decision
+  13 Dec 2026).
 - **Existing installs** get the flow once on first launch of the new
   build. The owner confirmed 13 Dec 2026 that no one saw the joyride
   (it never reached users), so there is no population to skip: the
@@ -342,32 +342,34 @@ same layout the shell already resolved, adding no threshold.
 | | Desktop / docked | Medium | Compact (phone) |
 |---|---|---|---|
 | Form | Centred card, ≤ 720 px wide, pop shadow, radius 10–14 | Centred card, ≤ 640 px | Bottom sheet, top radius 22, max 92% of viewport height |
-| Screen 7 layout | Controls left, sample page right | Sample on top, controls below | Sample on top, controls below, sheet scrolls |
-| Screen 6 layout | Rows stack full width; the picked row's control opens in place under it | Same, key field and buttons at 44 px | Same at 48 px; the sheet scrolls and the field keeps the caret visible |
-| Screen 5 layout | Preview panel, Download / Not now under it | Same at 44 px | Same at 48 px; sheet scrolls |
-| Screen 4 layout | Canvas centred under the lines | Same | Canvas scales to the sheet; secondary labels dropped, discs and lines remain; sheet scrolls and stays usable at 390×667 as well as 390×844 |
+| Screen 6 layout | Controls left, sample page right | Sample on top, controls below | Sample on top, controls below, sheet scrolls |
+| Screen 5 layout | Rows stack full width; the picked row's control opens in place under it | Same, key field and buttons at 44 px | Same at 48 px; the sheet scrolls and the field keeps the caret visible |
+| Screen 4 layout | Canvas centred under the lines, the switch row under it | Same | Canvas scales to the sheet; secondary labels dropped, discs and lines remain; sheet scrolls and stays usable at 390×667 as well as 390×844 |
 | Controls | 28 px pointer height | 44 px touch rows | 48 px hit rows |
 | Key hints | Palette key via `shortcuts::hint` where shown | Same | None shown; tap wording (§3) |
 | Back | Esc closes (skip semantics) | Esc | System Back closes, same semantics |
 
 Screens 1–4 previews centre under the title at every width; only
-screen 7 uses the two-column arrangement, and only where it fits.
-Screen 4 (Graph), screen 5 (Download) and screen 6 (Add AI) are one column at every width.
+screen 6 uses the two-column arrangement, and only where it fits.
+Screen 4 (Graph) and screen 5 (Add AI) are one column at every width.
 
-### 5.4 The Graph screen (screen 4)
+### 5.4 The Graph and similar-notes screen (screen 4)
 
-Between It asks, you answer and Notes about the same thing (full order in §1). The two
-teaching screens sit together: screen 3 shows Delu asking about one
-passage, this screen shows the whole library drawn — notes, the
-ideas inside them, and the links between them. It comes before
-Add AI because the Graph needs no model: links, tags and the
-on-device meaning steps run locally, and idea labels are made
-deterministically from the note's own text with no model call
+Between It asks, you answer and Add AI (full order in §1). Owner decision,
+14 Dec 2026: the old flow's Graph screen (4) and Download screen (5) are one
+screen. The two teaching screens sit together: screen 3 shows Delu asking
+about one passage, this screen shows the whole library drawn — notes, the
+ideas inside them, the links between them — and offers the similar-notes
+switch that finds notes about the same thing on this device
+([`connections-settings.md`](connections-settings.md) §11). It comes before
+Add AI because none of this needs a model: links, tags and the on-device
+meaning steps run locally, and idea labels are made deterministically from
+the note's own text with no model call
 ([`graph-idea-nodes.md`](../../plans/graph-idea-nodes.md) §1.2, §2.1,
 §2.3); relation checks are a separate opt-in. Teaching it before
-connecting keeps any implied dependency out of the picture, and
-keeps teaching (screens 1–4) apart from the on-device download (screen 5),
-the connect task (screen 6) and the closing customise-and-exit screen (screen 7, §4).
+connecting keeps any implied dependency out of the picture, and keeps
+teaching (screens 1–4) apart from the connect task (screen 5) and the
+closing customise-and-exit screen (screen 6, §4).
 
 - **What it shows.** Title and lines (§3), then the canvas.
   The canvas is a fixed sample in the Graph's shipped
@@ -400,32 +402,43 @@ the connect task (screen 6) and the closing customise-and-exit screen (screen 7,
   door in words: the sidebar's Graph row and ⇧⌘G on desktop and
   medium (the key rendered by `shortcuts::hint`, never hardcoded;
   platform names elsewhere), and tap wording to the library's
-  Graph button on Compact. Nothing in the preview is a control:
-  the canvas is not focusable or pressable (§6), and pressing keys
-  or tapping during the flow does nothing to the flow — the
-  preview never borrows the user's note or library (§5.1).
-- **Writes nothing.** No preference, no credential, no seen
-  change by itself: Continue and Skip simply advance (§5.2),
+  Graph button on Compact. The canvas is not focusable or
+  pressable (§6) and pressing keys or tapping during the flow
+  does nothing to the flow: the switch below it is the screen's
+  one control, and the preview never borrows the user's note or
+  library (§5.1).
+- **The switch.** One row: a switch labelled "Find notes about the
+  same thing", with one small line under it. Off: the picture shows
+  the links only, and the line reads "30 MB, once. Runs on this
+  device." Turning it on starts the same pinned fetch as Settings
+  (progress inline in that line, the picture's same-thing lines
+  fading in as it lands); Continue keeps working while it
+  downloads, and leaving does not cancel it. On, with the model
+  already on the device (e.g. after a reinstall): the switch is on
+  and the line reads "On this device." Failure offers Try again in
+  place. Turning it off is "not now": there is no Not now button,
+  and leaving the screen writes no preference.
+- **The picture follows the switch.** Off draws the Graph sample as
+  above. On adds a dotted Similar line and a solid Question line
+  between the parent note and the two other notes; while the download
+  lands, their opacity is its percent. A tiny two-item key under the
+  picture names them ("about the same topic", "asks the same
+  question") and appears only while the lines do.
+- **Gating.** Settings › Connections and graph stays the place to
+  change the switch later: it reads and writes the same
+  `meaning_search` preference and calls the same download path
+  (`sync_set_meaning_search`), so the two never disagree.
+- **Writes only the switch.** No preference, no credential and no
+  seen change by itself: Continue and Skip simply advance (§5.2),
   and entering or leaving the screen makes no AI call (tests 3,
-  17). Skipping the AI screen later never skips this one — a
-  connected provider on reopen still passes through screen 4
-  (§5.2).
-### 5.4a The Download screen (screen 5)
+  17). The switch writes the existing `meaning_search` key through
+  the Settings path (§7). Skipping the AI screen later never skips
+  this one — a connected provider on reopen still passes through
+  screen 4 (§5.2).
 
-Between Your notes, connected and Add AI (owner decision 14 Dec 2026;
-[`connections-settings.md`](connections-settings.md) §11). The Graph
-sample settled, with dotted Similar lines and a solid Same-question
-line added; the fact line ("30 MB once · works offline after
-that", or the live download phase) under the preview.
-**Download** starts the same pinned fetch as Settings › Connections
-and graph (progress inline, Continue still works, leaving does not
-cancel); **Not now** advances like Skip without writing the
-preference. Failure offers Try again in place and keyword search
-stays on. The preview is painted settled at every motion level.
+### 5.5 The AI screen (screen 5)
 
-### 5.5 The AI screen (screen 6)
-
-Between Notes about the same thing and How it looks. A separate screen, not
+Between Your notes, connected and How it looks. A separate screen, not
 folded into screen 3: screen 3's job is the promise (it asks, it
 never writes) and its image is a sample page; connecting is a task
 with credential controls and platform variance, and mixing them
@@ -449,11 +462,11 @@ would put a key field inside the teaching image.
   still gated just in time, whenever it happens. Sign-in's browser
   trip is authentication, not a reader call, and it is the user's
   own press that starts it.
-- **Skipping.** Skip on this screen advances to screen 7 without
+- **Skipping.** Skip on this screen advances to screen 6 without
   connecting, exactly as on every other screen; Continue with a
   row picked does the same with the credential saved. Back
-  returns to screen 5 (Download). Esc and the close affordance leave the
-  whole flow (§5.2).
+  returns to screen 4 (Your notes, connected). Esc and the close affordance
+  leave the whole flow (§5.2).
 - **Platform variance is the Settings rule, not a second one.** Rows
   that cannot run here are absent: ChatGPT on web. The
   OpenCode key field works everywhere it can run; alpha builds
@@ -463,7 +476,7 @@ would put a key field inside the teaching image.
 - **Reopen.** Starting at screen 2 (§5.2), the flow passes through
   this screen with the current connection preselected — unless a
   provider is already connected, when reopen skips this screen
-  entirely (screens 4–5 are always shown, then screen 7; owner decision 13 Dec 2026). The
+  entirely (screen 4 is always shown, then screen 6; owner decision 13 Dec 2026). The
   same skip applies on a first run that already has a connection (a library
   opened with a key saved), harmlessly.
   The flow never removes a saved key or sign-in; disconnecting stays in
@@ -492,20 +505,20 @@ would put a key field inside the teaching image.
   mode, the preview is drawn settled on the first frame and
   requests no frame, matching the Graph itself (DESIGN.md §9: the
   Graph appears settled at Off and Gentle).
-  On screen 6, a picked row's detail swaps on the 120 ms leaving
+  On screen 5, a picked row's detail swaps on the 120 ms leaving
   fade, opacity only, and a waiting sign-in changes the button's
   label and nothing else: there is no spinner to loop. Fog obeys its
   shipped rule: no veil under Motion Off or reduced motion, in the
   preview exactly as in the editor.
 - **Keyboard.** The card holds focus in a `focus::Scope` (the consent
-  pattern): Tab order is close, Back, primary — and, on screen 6,
-  the connect rows and their open control, and on screen 7 the
+  pattern): Tab order is close, Back, primary — and, on screen 5,
+  the connect rows and their open control, and on screen 6 the
   segmented groups and switch, each in reading order — with focus
   landing on the primary control at open, so Enter advances unaided
-  (on screen 6, Enter on a row picks it and opens its control; Enter
-  on Continue advances). Screen 4 has no stop of its own: the
-  canvas is an unfocusable picture, and Enter on Continue
-  advances past it. Esc closes; arrow keys work inside the
+  (on screen 5, Enter on a row picks it and opens its control; Enter
+  on Continue advances). Screen 4's canvas has no stop of its own:
+  it is an unfocusable picture; the switch under it is one stop, and
+  Enter on Continue advances past it. Esc closes; arrow keys work inside the
   segmented controls and the connect list through the existing
   components. Keyboard-only completion is a tested path (§8); a
   pointer is never required and hover is never the only way in.
@@ -530,7 +543,7 @@ would put a key field inside the teaching image.
   second renderer; the Graph preview reuses the shipped Graph
   drawing tokens and disc/line styles with fixed sample positions
   (no layout engine, no library read). The four bundled themes load
-  lazily on first reaching screen 7, as the Settings picker already
+  lazily on first reaching screen 6, as the Settings picker already
   does, and user themes are not enumerated. No asset, font or icon
   beyond what ships
   today (`delu-mark` and Lucide icons already in the tree). Idle cost
@@ -556,13 +569,13 @@ pub getting_started_seen: bool,
   writes the value it already defaults to in Settings. If the dev step
   changes any existing default, it bumps `PREFS_SCHEMA` and adds the
   `migrate_prefs` step then, per the rule.
-- Screen 7 writes only `appearance`, `theme` (with `feishu` via the
+- Screen 6 writes only `appearance`, `theme` (with `feishu` via the
   picker handler), `doc_size` (preset values only: `"small"`, `""`,
   `"large"`) and `paragraph_focus` — all existing keys, all also
   written by Settings › Appearance.
-- Screen 5 writes only the existing `meaning_search` key, and only
-  when Download is tapped; Not now and Skip write nothing.
-- Screen 6 writes no new preference key and needs no
+- Screen 4 writes only the existing `meaning_search` key, and only when
+  its switch moves; Continue and Skip write nothing.
+- Screen 5 writes no new preference key and needs no
   `PREFS_SCHEMA` change: the pick writes the existing
   `reader.provider` through `pick_provider`, and the credential
   itself goes to the secret store (service `pad.delu.reader`)
@@ -588,24 +601,24 @@ tour; the consent and selection-bar suites must stay green untouched.
    `joyride_seen = true` leaves `getting_started_seen` false and the
    flow still opens once (owner decision: no one saw the joyride,
    §10 item 4).
-3. `flow_makes_no_ai_call` — start, advance, connect on screen 6
+3. `flow_makes_no_ai_call` — start, advance, connect on screen 5
    (a key save; sign-in's OAuth trip is faked and is not a reader
-   call), pick on screen 7, skip and finish record zero reader
+   call), pick on screen 6, skip and finish record zero reader
 4. `skip_advances_and_close_finishes_from_every_screen` —
-   table-driven over Skip (advances on screens 1–4 and 6, finishes on
-   screens 5 and 7), close, Esc, Start writing and system Back (Compact)
-   at each of the seven screens: only finish controls write
-   `getting_started_seen`; Skip on screens 1–4 and 6 leaves it false.
-   Screen 6's Skip-without-connecting is test 13; screen 4's
-   write-nothing rule is test 17.
-5. `appearance_picks_write_the_settings_keys` — each screen-7 control
+   table-driven over Skip (advances on screens 1–5, finishes on
+   screen 6), close, Esc, Start writing and system Back (Compact)
+   at each of the six screens: only finish controls write
+   `getting_started_seen`; Skip on screens 1–5 leaves it false.
+   Screen 5's Skip-without-connecting is test 13; screen 4's
+   switch rule is tests 17 and 21.
+5. `appearance_picks_write_the_settings_keys` — each screen-6 control
    writes its §7 key with the picker's exact value mapping, and the
    preview state follows (fog on veils the non-caret paragraphs in the
    sample; off clears it at once).
 6. `reopen_preselects_current_prefs_and_keeps_seen` — palette
    command and Settings row open at screen 2 with stored values
    selected; with a provider already connected, Continue from
-   screen 3 lands on screen 4, then screen 5, then screen 7 (the AI screen is
+   screen 3 lands on screen 4, then screen 6 (the AI screen is
    skipped, §5.5);
    closing early leaves `getting_started_seen` true.
 7. `consent_hides_the_flow_and_it_resumes_on_the_same_screen` —
@@ -617,8 +630,8 @@ tour; the consent and selection-bar suites must stay green untouched.
    stays inside the card at 390×667 (the sheet scrolls;
    nothing overflows horizontally).
 9. `keyboard_only_completion` — focus lands on the primary control;
-   Tab order as §6; Enter walks all seven screens to Start writing
-   (screen 4 adds no focus stop; on screen 6, Enter on a row picks
+   Tab order as §6; Enter walks all six screens to Start writing
+   (screen 4's switch is one stop; on screen 5, Enter on a row picks
    it, Enter on Continue advances); seen written. Esc from screen 3 also ends it
    (covered in 4).
 10. `reduced_motion_draws_every_screen_without_travel` — with the OS
@@ -628,19 +641,19 @@ tour; the consent and selection-bar suites must stay green untouched.
 11. `dark_and_light_cards_use_theme_tokens` — card fill `Token::Raised`,
     border `Token::Rule2`, in both looks.
 12. `ai_step_pick_saves_credential_and_sends_nothing` — picking
-   OpenAI on screen 6 and pasting the sample key saves it to the
+   OpenAI on screen 5 and pasting the sample key saves it to the
    (test) secret store and sets `reader.provider`; zero reader
    calls and zero consent prompts are recorded; Continue reaches
-   screen 7.
-13. `ai_step_skip_advances_without_connecting` — Skip on screen 6
-   lands on screen 7 with the provider still the mock, no key
+   screen 6.
+13. `ai_step_skip_advances_without_connecting` — Skip on screen 5
+   lands on screen 6 with the provider still the mock, no key
    saved, and `getting_started_seen` still false until a finish
    control writes it.
 14. `ai_step_rows_follow_platform` — the web shape has no ChatGPT
     row; an alpha shape shows OpenCode connected with its built-in
     label and no key field; other shapes show the `oc_sk_` field.
 15. `consent_still_gates_first_read_after_flow` — after connecting
-   on screen 6 and finishing, the first automatic read is held
+   on screen 5 and finishing, the first automatic read is held
     and the consent sheet names the provider; Check me opens the
     sheet instead of sending.
 16. `graph_preview_draws_sample_notes_and_ideas` — screen 4
@@ -650,9 +663,9 @@ tour; the consent and selection-bar suites must stay green untouched.
     words, and the second line carries the door (shortcut hint
     on desktop shapes, tap wording on Compact).
 17. `graph_screen_writes_nothing_and_calls_no_ai` — entering
-    screen 4 and leaving by Continue or Skip writes no preference
-    and no credential, records zero reader calls, and does not
-    read the library (sample only).
+    screen 4 and leaving by Continue or Skip, without touching the
+    switch, writes no preference and no credential, records zero
+    reader calls, and does not read the library (sample only).
 18. `graph_settles_once_then_still` — at Playful the screen-4
     discs settle once, on the screen's first entry in an opening
     (staggered, finite) and request no frame afterwards; a Back
@@ -672,6 +685,19 @@ tour; the consent and selection-bar suites must stay green untouched.
     controls at their final places from the first flight frame),
     and the outgoing screen is still painted under the incoming one
     at 60 ms.
+21. `merged_graph_switch_arms_the_shared_download_path` and
+    `getting_started_similar_hand_follows_the_switch_and_download` —
+    the merged screen draws its canvas, switch and size line; pressing
+    the switch arms the same download path Settings uses and turning
+    it off disarms it; Continue still advances while it lands. The
+    picture's fade is 0 off, the download's percent while it lands,
+    and 1 when the model is ready.
+22. `getting_started_graph_labels_never_touch_a_line_disc_or_label` —
+    pure, over the desktop and phone samples at the scales the flow
+    draws (desktop from a 600 px card down, phone from 360 px up):
+    every label box, halo included, stays on the canvas and clears
+    every line, every disc and every other label; discs are tested
+    settled and at the settle's start.
 
 Scoped checks per slice: `cargo clippy -p delu-pad --all-targets --
 -D warnings`, `cargo test -p delu-pad getting_started`, plus the
@@ -686,9 +712,9 @@ pop-up needs none of it.
 | Slice | Work | Acceptance |
 |---|---|---|
 | 1. State, prefs, entries | `getting_started_seen`, per-window flow state, palette command and Settings row wired to open/close with no drawing yet | Tests 1, 2, 6 (state half) |
-| 2. Card and tutorial screens | Centred card + Compact sheet from the consent sheet's layer pattern, screens 1–5 with live samples (screen 4's Graph canvas is fixed sample drawing in shipped Graph styles; screen 5's preview is the same canvas settled with same-thing lines added), focus scope, layering under consent | Tests 4, 7, 8, 9, 11, 16, 17, 18 |
-| 3. Appearance screen | Screen 7 reusing the Settings segmented/switch/sample components and picker handlers; bundled-only theme thumbs; fog preview | Tests 3, 5 |
-| 4. AI screen | Screen 6 reusing Delu AI's connect controls (`delu-ai-settings.md` slices 1–3 land first: shown set, ChatGPT states, OpenCode provider); in-place sign-in/key save, no-send rule, platform row variance, Not-now advance | Tests 12, 13, 14, 15 |
+| 2. Card and tutorial screens | Centred card + Compact sheet from the consent sheet's layer pattern, screens 1–4 with live samples (screen 4's Graph canvas is fixed sample drawing in shipped Graph styles, with the switch adding the same-thing lines and driving the one download path), focus scope, layering under consent | Tests 4, 7, 8, 9, 11, 16, 17, 18, 21, 22 |
+| 3. Appearance screen | Screen 6 reusing the Settings segmented/switch/sample components and picker handlers; bundled-only theme thumbs; fog preview | Tests 3, 5 |
+| 4. AI screen | Screen 5 reusing Delu AI's connect controls (`delu-ai-settings.md` slices 1–3 land first: shown set, ChatGPT states, OpenCode provider); in-place sign-in/key save, no-send rule, platform row variance, Skip advance | Tests 12, 13, 14, 15 |
 | 5. Remove the joyride | Delete `joyride.rs`, its render tests, anchor cells and `Act::Tour`; retarget the Settings › General row and palette command; update FEATURES/DESIGN pointers | Joyride suites gone, consent/selection/settings/phone suites green; `cargo xtask guard brand` clean |
 | 6. QA | Web build in Orca at 1440, 390×844 and 390×667 against both mockups; idle-probe spot check (dismissed flow draws nothing, requests no frame; screen 6's waiting state requests none either; screen 4's settle ends and requests none); reduced-motion walk | This spec's §5–§6 verified by eye and probe |
 
@@ -700,7 +726,7 @@ this section is still open.
 1. Decided: desktop form is a centred card over a flat scrim (like
    the consent sheet); phone stays a bottom sheet. No full-window
    page.
-2. Decided: the appearance screen (screen 7) keeps the four bundled
+2. Decided: the appearance screen (screen 6) keeps the four bundled
    themes and no page-width control.
 3. Decided: flow copy goes through `tr()` like the rest of the app
    (English ships first through the same path).
@@ -709,11 +735,11 @@ this section is still open.
 5. Decided: reopen entries are the palette command and Settings ›
    General only; no third door from the welcome note.
 6. Decided 13 Dec 2026: Skip means the same on every screen — it
-   advances, and finishes on screen 7; only the close affordance,
+   advances, and finishes on screen 6; only the close affordance,
    Esc and system Back leave the whole flow early (§5.2).
 7. Decided 13 Dec 2026: reopening with a provider already
-   connected skips the AI screen (§5.5; the Graph and Download
-   screens are always shown).
+   connected skips the AI screen (§5.5; the Graph screen is always
+   shown).
 8. Decided 13 Dec 2026: the Graph screen is screen 4, after It
    asks, you answer and before Add AI (§5.4 gives the placing),
    and the copy budget rises from 65 to 85 words for it. Graph
