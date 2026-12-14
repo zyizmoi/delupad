@@ -55,7 +55,7 @@ pub use factory::{
 pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
-pub use models::{list_models, list_opencode_go_models};
+pub use models::{KeyCheckError, check_key, list_models, list_opencode_go_models};
 
 /// Per-call timeout. (Not on wasm: tokio has no timer in the browser; the page's `fetch` and the
 /// user's cancel button are the limits there.)

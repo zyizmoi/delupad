@@ -248,7 +248,7 @@ svg.i.sm{width:13px;height:13px}
   <header class="board-head">
     <div>
       <h1 class="wordmark">Delu AI<br><mark>settings</mark></h1>
-      <p class="lede">One section, four ways to connect. Click a provider in the window to see its detail; every state is drawn below.</p>
+      <p class="lede">One section, five ways to connect. Click a provider in the window to see its detail; every state is drawn below.</p>
       <div class="board-tools">
         <div class="seg" role="group" aria-label="Board theme">
           <button type="button" data-board-theme="light" class="on">Light</button>
@@ -258,8 +258,8 @@ svg.i.sm{width:13px;height:13px}
       </div>
     </div>
     <ul class="head-side">
-      <li><span>Connect choices shown</span><strong>3</strong></li>
-      <li><span>Hidden for now, code kept</span><strong>6 providers</strong></li>
+      <li><span>Connect choices shown</span><strong>5</strong></li>
+      <li><span>Hidden for now, code kept</span><strong>5 providers</strong></li>
       <li><span>Nothing sent before consent</span><strong>yes</strong></li>
       <li><span>ChatGPT on web</span><strong>hidden</strong></li>
     </ul>
@@ -269,7 +269,7 @@ svg.i.sm{width:13px;height:13px}
   <figure class="shot">
     <figcaption>
       <h2>Delu AI, desktop</h2>
-      <p class="cap">Settings at 1280. The left column connects; the right column settles the choice. Click ChatGPT, OpenAI or OpenCode to swap the detail. In internal alpha builds OpenCode arrives connected instead (drawn below).</p>
+      <p class="cap">Settings at 1280. The left column connects; the right column settles the choice. Click ChatGPT, OpenAI, Anthropic, OpenCode Zen or OpenCode Go to swap the detail. Row order is easiest first. On the web the ChatGPT, Zen and Go rows hide; Anthropic shows. In internal alpha builds OpenCode Go arrives connected instead (drawn below).</p>
     </figcaption>
     <div class="stage">
       <div class="win">
@@ -307,16 +307,25 @@ svg.i.sm{width:13px;height:13px}
                   <button type="button" class="provrow on" data-prov="chatgpt" aria-selected="true">
                     <span class="tile">C</span>
                     <span><span class="nm">ChatGPT</span><br><span class="sub2">GPT-6.1 Terra</span></span>
-                    <span class="st good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Connected</span>
                   </button>
                   <button type="button" class="provrow" data-prov="openai" aria-selected="false">
                     <span class="tile">O</span>
                     <span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span>
                     <span class="st">No key yet</span>
                   </button>
-                  <button type="button" class="provrow" data-prov="opencode" aria-selected="false">
+                  <button type="button" class="provrow" data-prov="anthropic" aria-selected="false">
+                    <span class="tile">A</span>
+                    <span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span>
+                    <span class="st">No key yet</span>
+                  </button>
+                  <button type="button" class="provrow" data-prov="zen" aria-selected="false">
                     <span class="tile">Oc</span>
-                    <span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span>
+                    <span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span>
+                    <span class="st">No key yet</span>
+                  </button>
+                  <button type="button" class="provrow" data-prov="go" aria-selected="false">
+                    <span class="tile">Go</span>
+                    <span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span>
                     <span class="st">No key yet</span>
                   </button>
                 </div>
@@ -330,7 +339,8 @@ svg.i.sm{width:13px;height:13px}
                 <div class="panel on" data-panel="chatgpt">
                   <div class="block">
                     <p class="label">ChatGPT</p>
-                    <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Signed in as alex@example.com</p>
+                    <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · alex@example.com</p>
+                    <p class="status">Signed in as alex@example.com</p>
                     <div class="modeline"><span class="grow">GPT-6.1 Terra</span><span class="planind">Using ChatGPT plan</span></div>
                     <div class="btnrow">
                       <a class="linkbtn" href="https://chatgpt.com/settings/usage">Manage usage</a>
@@ -347,25 +357,37 @@ svg.i.sm{width:13px;height:13px}
                     <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your key</span></span></div>
                     <div class="btnrow">
                       <button type="button" class="btn">Paste</button>
-                      <button type="button" class="btn">Test key</button>
                     </div>
-                    <p class="status">No key yet. Paste one, then test it.</p>
+                    <p class="status">No key yet. Paste one to check it.</p>
                     <div class="modeline"><span class="grow">GPT-6.1 Terra</span></div>
                     <p class="help">Lives in the macOS Keychain. It goes only to api.openai.com. Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.</p>
                   </div>
                 </div>
 
-                <!-- OpenCode -->
-                <div class="panel" data-panel="opencode">
+                <!-- Anthropic -->
+                <div class="panel" data-panel="anthropic">
                   <div class="block">
-                    <p class="label">OpenCode API key</p>
+                    <p class="label">Anthropic API key</p>
+                    <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your key</span></span></div>
+                    <div class="btnrow">
+                      <button type="button" class="btn">Paste</button>
+                    </div>
+                    <p class="status">No key yet. Paste one to check it.</p>
+                    <div class="modeline"><span class="grow">claude-haiku-5-5</span></div>
+                    <p class="help">Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API. Your key is stored in your device keychain and sent only to api.anthropic.com. Delupad never asks for your Claude password.</p>
+                  </div>
+                </div>
+
+                <!-- OpenCode Zen -->
+                <div class="panel" data-panel="zen">
+                  <div class="block">
+                    <p class="label">OpenCode Zen API key</p>
                     <p class="help" style="margin-top:-4px">Use a personal Console API key with Models access.</p>
                     <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your oc_sk_ key</span></span></div>
                     <div class="btnrow">
                       <button type="button" class="btn">Paste</button>
-                      <button type="button" class="btn">Test key</button>
                     </div>
-                    <p class="status">No key yet. Paste one, then test it.</p>
+                    <p class="status">No key yet. Paste one to check it.</p>
                     <div>
                       <p class="label" style="margin-bottom:4px">Model</p>
                       <div class="modeline"><span class="grow" style="font-family:var(--font-mono);font-size:12.5px">muse-ember-1.1-free</span><svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
@@ -373,7 +395,21 @@ svg.i.sm{width:13px;height:13px}
                       <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash-free</span><span class="mtag">Free for a limited time · Zero retention · No training</span></p>
                       <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash</span><span class="mtag">Paid · No training · Zero retention</span></p>
                     </div>
-                    <p class="help">Delupad reads the models your key can use. Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode and the model maker keep what you send depends on the model. Check the note beside each model.</p>
+                    <p class="help">Delupad reads the models your key can use. Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.</p>
+                  </div>
+                </div>
+
+                <!-- OpenCode Go -->
+                <div class="panel" data-panel="go">
+                  <div class="block">
+                    <p class="label">OpenCode Go API key</p>
+                    <div style="border:1px solid var(--rule-2);background:var(--paper-2);border-radius:6px;padding:10px;font-size:12.5px;line-height:18px;color:var(--ink-2)">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</div>
+                    <div class="btnrow">
+                      <button type="button" class="btn">I have read the terms</button>
+                    </div>
+                    <p class="status">The key field follows once the terms are read.</p>
+                    <div class="modeline"><span class="grow">deepseek-v4.1-flash</span></div>
+                    <p class="help">Paste the oc_sk_ key from the account that has Go. Delupad reads the models your Go plan includes. Your key stays in your device keychain and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.</p>
                   </div>
                 </div>
 
@@ -411,7 +447,7 @@ svg.i.sm{width:13px;height:13px}
   <figure class="shot">
     <figcaption>
       <h2>Every provider, every state</h2>
-      <p class="cap">Detail panes only, cropped the same way. Saving a key is local and instant, and the test button makes no network call. ChatGPT waits on the browser sign-in; OpenCode waits only to read your key's model list. Corner labels ("desktop", "this key", "alpha only") and the dashed state badges on each card are mockup annotations, not product UI.</p>
+      <p class="cap">Detail panes only, cropped the same way. Saving a key checks it at once with the lightest authenticated call the provider offers (its model list; no note text is sent): the field shows Checking…, then Works, a refusal or could-not-confirm, each failure with Try again. Picking a row makes no call — it shows the last stored result. A saved key's field shows only its hint (prefix and last four); there is no reveal or copy. ChatGPT waits on the browser sign-in and its Works line carries the account; its row stays silent. Corner labels ("desktop", "this key", "alpha only") and the dashed state badges on each card are mockup annotations, not product UI. Test remains only on local-server rows, not drawn here.</p>
     </figcaption>
     <div class="matrix">
 
@@ -438,7 +474,8 @@ svg.i.sm{width:13px;height:13px}
         <div class="figcap"><h3>ChatGPT — connected</h3><span>desktop</span></div>
         <div class="statecell">
           <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Connected</span></div>
-          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Signed in as alex@example.com</p>
+          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · alex@example.com</p>
+          <p class="status">Signed in as alex@example.com</p>
           <div class="modeline"><span class="grow">GPT-6.1 Terra</span><span class="planind">Using ChatGPT plan</span></div>
           <p class="mini-note"><a href="https://chatgpt.com/settings/usage">Manage usage</a> · <button type="button" class="linkbtn" style="font-size:12px;padding:0">Sign out</button></p>
         </div>
@@ -458,17 +495,19 @@ svg.i.sm{width:13px;height:13px}
         <div class="statecell">
           <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Not connected</span></div>
           <div class="field"><span class="grow"><span class="ph">Paste your key</span></span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Test key</button></div>
-          <p class="status">No key yet. Paste one, then test it.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button></div>
+          <p class="status">No key yet. Paste one to check it.</p>
         </div>
       </div>
 
       <div>
-        <div class="figcap"><h3>OpenAI — connecting</h3><span>no wait drawn</span></div>
+        <div class="figcap"><h3>OpenAI — checking</h3><span>on save</span></div>
         <div class="statecell">
           <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connecting</span></div>
-          <p class="mini-note" style="color:var(--ink-2)">Saving is local and instant, so there is no waiting state to draw. Test key makes no network call.</p>
-          <p class="status">Saved, not tested.</p>
+          <div class="field"><span class="grow">sk-…4f2a</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status">Checking… Nothing from your notes is sent.</p>
+          <p class="mini-note" style="color:var(--ink-2)">The one check runs on save: the provider's model list, with the key only — no draft text, no tokens spent.</p>
         </div>
       </div>
 
@@ -476,9 +515,44 @@ svg.i.sm{width:13px;height:13px}
         <div class="figcap"><h3>OpenAI — connected</h3><span>everywhere</span></div>
         <div class="statecell">
           <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connected</span></div>
-          <div class="field"><span class="grow">sk-••••••••••4f2a</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Test key</button><button type="button" class="btn">Remove</button></div>
-          <p class="status">Saved, not tested. Lives in the macOS Keychain; goes only to api.openai.com.</p>
+          <div class="field"><span class="grow">sk-…4f2a</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · GPT-6.1 Terra</p>
+          <p class="mini-note" style="color:var(--ink-2)">Lives in the macOS Keychain; goes only to api.openai.com. The field shows the hint only — paste a new key to replace it, or Remove.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenAI — refused, looks like Anthropic</h3><span>wrong service</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Error or limit</span></div>
+          <div class="field"><span class="grow">sk-ant-…3f9a</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status">That key was refused. Paste a new key, or try again. <button type="button" class="btn">Try again</button></p>
+          <p class="mini-note" style="color:var(--ink-2)">This looks like an Anthropic key. <button type="button" class="btn">Use Anthropic instead</button></p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenAI — saved, not confirmed</h3><span>empty list</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connected</span></div>
+          <div class="field"><span class="grow">sk-…4f2a</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status">Saved, but Delupad could not confirm this key. Try again. <button type="button" class="btn">Try again</button></p>
+          <p class="mini-note" style="color:var(--ink-2)">The service answered but listed no models, so the key stays unconfirmed — never shown as Works. The wrong-service offer still applies where the key's prefix or plan points elsewhere.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>Anthropic — connected</h3><span>everywhere</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">Anthropic API key</span><span class="statechip">Connected</span></div>
+          <div class="field"><span class="grow">sk-ant-…3f9a</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · claude-haiku-5-5</p>
+          <div class="modeline"><span class="grow">claude-haiku-5-5</span></div>
+          <p class="mini-note" style="color:var(--ink-2)">Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API. Sent only to api.anthropic.com.</p>
         </div>
       </div>
 
@@ -492,39 +566,77 @@ svg.i.sm{width:13px;height:13px}
       </div>
 
       <div>
-        <div class="figcap"><h3>OpenCode — not connected</h3><span>everywhere</span></div>
+        <div class="figcap"><h3>OpenCode Zen — not connected</h3><span>everywhere</span></div>
         <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Not connected</span></div>
+          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Not connected</span></div>
           <div class="field"><span class="grow"><span class="ph">Paste your oc_sk_ key</span></span></div>
           <p class="mini-note">Use a personal Console API key with Models access.</p>
-          <p class="status">No key yet. Paste one, then test it.</p>
+          <p class="status">No key yet. Paste one to check it.</p>
         </div>
       </div>
 
       <div>
-        <div class="figcap"><h3>OpenCode — connecting</h3><span>reading the list</span></div>
+        <div class="figcap"><h3>OpenCode Zen — checking</h3><span>on save</span></div>
         <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Connecting</span></div>
-          <div class="modeline"><span class="grow">Reading your key's models…</span></div>
-          <p class="mini-note" style="color:var(--ink-2)">Opening the picker with a saved key reads its model list. The request carries the key only — no draft. Saving the key itself is local and draws no wait.</p>
+          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Connecting</span></div>
+          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status">Checking… Nothing from your notes is sent.</p>
+          <p class="mini-note" style="color:var(--ink-2)">Saving the key runs the one check against Zen's model list. The request carries the key only — no draft text.</p>
         </div>
       </div>
 
       <div>
-        <div class="figcap"><h3>OpenCode — connected</h3><span>everywhere</span></div>
+        <div class="figcap"><h3>OpenCode Zen — connected</h3><span>everywhere</span></div>
         <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Connected</span></div>
+          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Connected</span></div>
+          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · muse-ember-1.1-free</p>
           <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">muse-ember-1.1-free</span><span class="mtag">Free for a limited time · No training · Retained 30 days · Some regions · Daily limit</span></div>
           <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash-free</span><span class="mtag">Free for a limited time · Zero retention · No training</span></div>
           <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash</span><span class="mtag">Paid · No training · Zero retention</span></div>
-          <p class="status">Saved, not tested.</p>
         </div>
       </div>
 
       <div>
-        <div class="figcap"><h3>OpenCode — not available</h3><span>this key</span></div>
+        <div class="figcap"><h3>OpenCode Zen — refused, may be Go</h3><span>wrong service</span></div>
         <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Error or limit</span></div>
+          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Error or limit</span></div>
+          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status">That key was refused. Paste a new key, or try again. <button type="button" class="btn">Try again</button></p>
+          <p class="mini-note" style="color:var(--ink-2)">This key may not include OpenCode Zen. <button type="button" class="btn">Use OpenCode Go instead</button></p>
+          <p class="mini-note" style="color:var(--ink-2)">The same oc_sk_ key type opens both rows, so a refusal may mean the workspace lacks this plan. An answered-but-empty list lands here too, as could-not-confirm.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenCode Go — refused, may be Zen</h3><span>wrong service</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenCode Go API key</span><span class="statechip">Error or limit</span></div>
+          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
+          <p class="status">That key was refused. Paste a new key, or try again. <button type="button" class="btn">Try again</button></p>
+          <p class="mini-note" style="color:var(--ink-2)">This key may not include OpenCode Go. <button type="button" class="btn">Use OpenCode Zen instead</button></p>
+          <p class="mini-note" style="color:var(--ink-2)">The switch picks the other row and checks the same saved key there.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenCode Go — terms first</h3><span>before first use</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenCode Go API key</span><span class="statechip">Not connected</span></div>
+          <div style="border:1px solid var(--rule-2);background:var(--paper-2);border-radius:6px;padding:10px;font-size:12.5px;line-height:18px;color:var(--ink-2)">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</div>
+          <div style="display:flex;gap:8px"><button type="button" class="btn">I have read the terms</button></div>
+          <p class="mini-note" style="color:var(--ink-2)">Paste the oc_sk_ key from the account that has Go. The key field follows once the terms are read.</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="figcap"><h3>OpenCode Zen — not available</h3><span>this key</span></div>
+        <div class="statecell">
+          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Error or limit</span></div>
           <p style="font-weight:650;font-size:15px;line-height:1.35">Muse Ember 1.1 Free doesn't work with this key</p>
           <p class="mini-note" style="color:var(--ink-2)">OpenCode only allows its free models in its own app. Pick another model, or use a Go subscription key.</p>
           <div style="display:flex;gap:8px"><button type="button" class="btn">Use DeepSeek V4.1 Flash instead</button></div>
@@ -553,12 +665,12 @@ svg.i.sm{width:13px;height:13px}
         </div>
       </div>
       <div>
-        <div class="figcap"><h3>OpenCode — alpha built-in</h3><span>alpha only</span></div>
+        <div class="figcap"><h3>OpenCode Go — alpha built-in</h3><span>alpha only</span></div>
         <div class="statecell" style="min-height:0">
-          <div class="st-head"><span class="st-name">OpenCode</span><span class="statechip">Connected · alpha</span></div>
+          <div class="st-head"><span class="st-name">OpenCode Go</span><span class="statechip">Connected · alpha</span></div>
           <div class="field"><span class="grow" style="color:var(--ink-3)">Built into this personal build</span></div>
           <div class="modeline"><span class="grow">Muse Ember 1.1 Free · high</span></div>
-          <p class="status">Built in · not tested. No key field.</p>
+          <p class="status">Built in.</p>
           <p class="mini-note">Internal alpha builds only. Beta and release builds never show this form.</p>
         </div>
       </div>
@@ -577,7 +689,7 @@ svg.i.sm{width:13px;height:13px}
           <div>
             <p class="label">Connect</p>
             <div class="provlist">
-              <div class="provrow on"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">GPT-6.1 Terra</span></span><span class="st good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Connected</span></div>
+              <div class="provrow on"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">GPT-6.1 Terra</span></span></div>
             </div>
             <div class="privblock">
               <p class="plabel">What leaves this device</p>
@@ -621,7 +733,7 @@ svg.i.sm{width:13px;height:13px}
   <figure class="shot">
     <figcaption>
       <h2>Phone, 390</h2>
-      <p class="cap">The Delu AI page stacked, and the Settings list it is reached from. ChatGPT sign-in works on desktop and Android; on the web build the card is absent rather than disabled.</p>
+      <p class="cap">The Delu AI page stacked, and the Settings list it is reached from. Rows run ChatGPT, OpenAI, Anthropic, OpenCode Zen, OpenCode Go. ChatGPT sign-in works on desktop and Android; on the web build the ChatGPT, Zen and Go cards are absent rather than disabled, and Anthropic shows.</p>
     </figcaption>
     <div class="phones">
 
@@ -636,13 +748,15 @@ svg.i.sm{width:13px;height:13px}
             <div class="pcards">
               <button type="button" class="pcard"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></button>
               <button type="button" class="pcard on"><span class="tile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">No key yet</span></span></button>
-              <button type="button" class="pcard" style="grid-column:span 2"><span class="tile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key · No key yet</span></span></button>
+              <button type="button" class="pcard"><span class="tile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key · No key yet</span></span></button>
+              <button type="button" class="pcard"><span class="tile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go · No key yet</span></span></button>
+              <button type="button" class="pcard" style="grid-column:span 2"><span class="tile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan · No key yet</span></span></button>
             </div>
             <div class="block">
               <p class="label">OpenAI API key</p>
               <div class="field"><span class="grow"><span class="ph">Paste your key</span></span></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Test key</button></div>
-              <p class="status">No key yet. Paste one, then test it.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button></div>
+              <p class="status">No key yet. Paste one to check it.</p>
               <p class="help">Lives in the Android Keystore. It goes only to api.openai.com. Billed by OpenAI per token, separately from ChatGPT.</p>
             </div>
             <div class="block" style="margin-top:var(--s5)">
@@ -699,7 +813,7 @@ svg.i.sm{width:13px;height:13px}
     <div>
       <h3>Hidden for now</h3>
       <ul>
-        <li>Anthropic, Google, OpenRouter, Vercel AI Gateway</li>
+        <li>Google, OpenRouter, Vercel AI Gateway</li>
         <li>Ollama and LM Studio (local servers)</li>
         <li>Sample notes leaves the list; no selection is its shape</li>
       </ul>

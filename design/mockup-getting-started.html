@@ -253,7 +253,19 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .gs-graph .gil{font-family:var(--font-prose);font-size:12.5px;fill:var(--ink-2)}
 .gs-graph .gil-sel{font-family:var(--font-prose);font-weight:600;font-size:12.5px;fill:var(--ink)}
 .gs-graph .halo{paint-order:stroke;stroke:var(--paper);stroke-width:4px;stroke-linejoin:round}
+.gs-graph .gs-same[hidden]{display:none}
 .gs-mini .gs-graph{padding:var(--s2) var(--s3)}
+/* the merged screen's one switch and its two-item key */
+.gs-switchrow{display:flex;align-items:center;gap:10px;margin-top:var(--s4);flex-wrap:wrap}
+.gs-switchlabel{font-size:13.5px;font-weight:650}
+.gs-switchfact{flex-basis:100%;font-size:12.5px;line-height:18px;color:var(--ink-3)}
+.gs-legend{display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin-top:var(--s2);font-size:12px;color:var(--ink-2)}
+.gs-legend[hidden]{display:none}
+.gs-legend span{display:inline-flex;align-items:center;gap:6px}
+.gs-legend .sw{display:inline-block;width:14px;height:1.5px;background:var(--ink-3)}
+.gs-legend .sw.dot{height:0;background:none;border-top:2px dotted var(--rule-3)}
+.gs-mini .gs-switchrow{margin-top:var(--s3)}
+.gs-mini .gs-legend{font-size:11px;gap:12px}
 /* settle: played once when the hero step becomes current (DESIGN §9 Graph settle, spring-pop, 45 ms stagger); strips sit at rest */
 .gstep.on .gs-graph .gnode{transform-box:fill-box;transform-origin:center;animation:gnode-settle 520ms cubic-bezier(.34,1.56,.64,1) both;animation-delay:calc(var(--gi,0)*45ms)}
 .gstep.on .gs-graph .gedge{animation:gedge-in 240ms var(--ease-out) both;animation-delay:calc(var(--gi,0)*45ms + 120ms)}
@@ -481,24 +493,34 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="gs-line">Open it from the sidebar's Graph row, or <span class="chip-mono">⇧⌘G</span>.</p>
               <div class="gs-graph" aria-hidden="true">
                 <svg viewBox="0 0 640 262">
-                  <line class="gedge" style="--gi:3" x1="185" y1="140" x2="462" y2="198" stroke="var(--rule-2)" stroke-width="1"/>
-                  <line class="gedge" style="--gi:2" x1="250" y1="102" x2="414" y2="82" stroke="var(--ink-3)" stroke-width="1.5"/>
-                  <line class="gedge" style="--gi:3" x1="254" y1="178" x2="456" y2="196" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
-                  <circle class="gnode" style="--gi:1" cx="185" cy="58" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                  <circle class="gnode" style="--gi:2" cx="256" cy="99" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:3" cx="256" cy="181" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:4" cx="185" cy="222" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:5" cx="114" cy="181" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:0" cx="185" cy="140" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                  <circle class="gnode" style="--gi:2" cx="420" cy="78" r="7" fill="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:3" cx="462" cy="198" r="7" fill="var(--ink-3)"/>
-                  <text class="gil-sel halo" x="185" y="44" text-anchor="middle">The bill arrives monthly…</text>
-                  <text class="gil halo" x="264" y="95">Rent is the honest…</text>
-                  <text class="gil halo" x="264" y="177">selling the car frees…</text>
-                  <text class="gnl halo" x="185" y="170" text-anchor="middle">Parking and the bill</text>
-                  <text class="gnl halo" x="420" y="62" text-anchor="middle">Rent control, honestly</text>
-                  <text class="gnl2 halo" x="462" y="224" text-anchor="middle">City budget notes</text>
+                  <line class="gedge" style="--gi:2" x1="272" y1="131" x2="480" y2="66" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <line class="gedge" style="--gi:3" x1="200" y1="202" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
+                  <line class="gedge" style="--gi:3" x1="200" y1="131" x2="480" y2="196" stroke="var(--rule-2)" stroke-width="1"/>
+                  <g class="gs-same" hidden>
+                    <line x1="200" y1="131" x2="480" y2="66" stroke="var(--rule-3)" stroke-width="1" stroke-dasharray="2 3"/>
+                    <line x1="200" y1="131" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1"/>
+                  </g>
+                  <circle class="gnode" style="--gi:1" cx="200" cy="60" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle class="gnode" style="--gi:2" cx="272" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:3" cx="200" cy="202" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:4" cx="128" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:0" cx="200" cy="131" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle class="gnode" style="--gi:2" cx="480" cy="66" r="7" fill="var(--ink-3)"/>
+                  <circle class="gnode" style="--gi:3" cx="480" cy="196" r="7" fill="var(--ink-3)"/>
+                  <text class="gil-sel halo" x="200" y="44" text-anchor="middle">The bill arrives…</text>
+                  <text class="gnl halo" x="200" y="179" text-anchor="middle">Parking and the bill</text>
+                  <text class="gnl halo" x="480" y="50" text-anchor="middle">Rent control</text>
+                  <text class="gnl2 halo" x="480" y="222" text-anchor="middle">City budget</text>
                 </svg>
+              </div>
+              <div class="gs-legend" hidden>
+                <span><i class="sw dot"></i>about the same topic</span>
+                <span><i class="sw"></i>asks the same question</span>
+              </div>
+              <div class="gs-switchrow">
+                <button type="button" class="switch" id="similarSwitch" role="switch" aria-checked="false" aria-label="Find notes about the same thing"></button>
+                <span class="gs-switchlabel">Find notes about the same thing</span>
+                <span class="gs-switchfact" id="similarFact">30 MB, once. Runs on this device.</span>
               </div>
               <div class="gs-foot">
                 <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span>
@@ -533,22 +555,48 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                     <span class="st" data-ai-state>Not connected</span>
                   </button>
                   <div class="aidetail">
-                    <div class="aifield"><span class="grow" data-ai-field><span class="ph">Paste your key</span></span></div>
+                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-…4f2a"><span class="ph">Paste your key</span></span></div>
                     <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved hidden>Saved in your keychain · Saved, not tested.</p>
+                    <p class="aistatus" data-ai-saved data-works="Works · GPT-6.1 Terra" hidden>Checking… Nothing from your notes is sent.</p>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">A</span>
+                    <span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-ant-…3f9a"><span class="ph">Paste your key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved data-works="Works · claude-haiku-5-5" hidden>Checking… Nothing from your notes is sent.</p>
                   </div>
                 </div>
                 <div class="airow" data-airow>
                   <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
                     <span class="aitile">Oc</span>
-                    <span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span>
+                    <span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span>
                     <span class="st" data-ai-state>Not connected</span>
                   </button>
                   <div class="aidetail">
                     <p class="aihelp" style="margin-top:0">Use a personal Console API key with Models access.</p>
-                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field><span class="ph">Paste your key</span></span></div>
+                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
                     <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved hidden>Saved in your keychain · Saved, not tested.</p>
+                    <p class="aistatus" data-ai-saved data-works="Works · muse-ember-1.1-free" hidden>Checking… Nothing from your notes is sent.</p>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">Go</span>
+                    <span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <p class="aihelp" style="margin-top:0">Paste the oc_sk_ key from the account that has Go.</p>
+                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved data-works="Works · deepseek-v4.1-flash" hidden>Checking… Nothing from your notes is sent.</p>
+                    <p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p>
                   </div>
                 </div>
               </div>
@@ -680,7 +728,9 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
               <div class="mp-row">ChatGPT <span>Continue with ChatGPT</span></div>
               <div class="mp-row">OpenAI <span>API key</span></div>
-              <div class="mp-row">OpenCode <span>API key</span></div>
+              <div class="mp-row">Anthropic <span>API key</span></div>
+              <div class="mp-row">OpenCode Zen <span>API key</span></div>
+              <div class="mp-row">OpenCode Go <span>API key</span></div>
             </div>
             <div class="mp-screen" data-mp="6">
               <p class="gs-eyebrow">6 of 6</p><h3 class="gs-title">How it looks</h3>
@@ -781,25 +831,33 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
             <p class="gs-line">Open it from the sidebar's Graph row, or <span class="chip-mono">⇧⌘G</span>.</p>
             <div class="gs-graph">
-              <svg viewBox="0 0 460 205">
-                <line x1="130" y1="105" x2="350" y2="156" stroke="var(--rule-2)" stroke-width="1"/>
-                <line x1="178" y1="76" x2="325" y2="63" stroke="var(--ink-3)" stroke-width="1.5"/>
-                <line x1="178" y1="134" x2="350" y2="158" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
-                <circle cx="130" cy="43" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="184" cy="74" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="184" cy="136" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="76" cy="136" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="76" cy="74" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="130" cy="105" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="330" cy="60" r="6" fill="var(--ink-3)"/>
-                <circle cx="355" cy="160" r="6" fill="var(--ink-3)"/>
-                <text class="gil-sel halo" x="130" y="29" text-anchor="middle">The bill arrives monthly…</text>
-                <text class="gil halo" x="192" y="70">Rent is the honest…</text>
-                <text class="gil halo" x="192" y="132">selling the car frees…</text>
-                <text class="gnl halo" x="130" y="131" text-anchor="middle">Parking and the bill</text>
-                <text class="gnl halo" x="330" y="44" text-anchor="middle">Rent control, honestly</text>
-                <text class="gnl2 halo" x="355" y="180" text-anchor="middle">City budget notes</text>
+              <svg viewBox="0 0 640 262">
+                <line x1="272" y1="131" x2="480" y2="66" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="200" y1="202" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
+                <line x1="200" y1="131" x2="480" y2="196" stroke="var(--rule-2)" stroke-width="1"/>
+                <line x1="200" y1="131" x2="480" y2="66" stroke="var(--rule-3)" stroke-width="1" stroke-dasharray="2 3"/>
+                <line x1="200" y1="131" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1"/>
+                <circle cx="200" cy="60" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="272" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="200" cy="202" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="128" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="200" cy="131" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="480" cy="66" r="7" fill="var(--ink-3)"/>
+                <circle cx="480" cy="196" r="7" fill="var(--ink-3)"/>
+                <text class="gil-sel halo" x="200" y="44" text-anchor="middle">The bill arrives…</text>
+                <text class="gnl halo" x="200" y="179" text-anchor="middle">Parking and the bill</text>
+                <text class="gnl halo" x="480" y="50" text-anchor="middle">Rent control</text>
+                <text class="gnl2 halo" x="480" y="222" text-anchor="middle">City budget</text>
               </svg>
+            </div>
+            <div class="gs-legend">
+              <span><i class="sw dot"></i>about the same topic</span>
+              <span><i class="sw"></i>asks the same question</span>
+            </div>
+            <div class="gs-switchrow">
+              <span class="switch on"></span>
+              <span class="gs-switchlabel">Find notes about the same thing</span>
+              <span class="gs-switchfact">On this device.</span>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
@@ -823,7 +881,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -943,22 +1007,26 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <p class="gs-line">Tap Graph in your library to open it.</p>
             <div class="gs-graph">
               <svg viewBox="0 0 340 195">
-                <line x1="105" y1="100" x2="266" y2="147" stroke="var(--rule-2)" stroke-width="1"/>
-                <line x1="148" y1="75" x2="250" y2="58" stroke="var(--ink-3)" stroke-width="1.5"/>
-                <line x1="148" y1="140" x2="266" y2="148" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
-                <circle cx="105" cy="46" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="152" cy="73" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="152" cy="142" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="58" cy="142" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="58" cy="73" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="105" cy="100" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="255" cy="55" r="6" fill="var(--ink-3)"/>
-                <circle cx="272" cy="150" r="6" fill="var(--ink-3)"/>
-                <text class="gil-sel halo" x="105" y="30" text-anchor="middle">The bill arrives monthly…</text>
-                <text class="gnl halo" x="105" y="126" text-anchor="middle">Parking and the bill</text>
-                <text class="gnl halo" x="255" y="39" text-anchor="middle">Rent control, honestly</text>
-                <text class="gnl2 halo" x="272" y="169" text-anchor="middle">City budget notes</text>
+                <line x1="140" y1="105" x2="268" y2="40" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="40" y1="170" x2="268" y2="160" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
+                <line x1="90" y1="105" x2="268" y2="160" stroke="var(--rule-2)" stroke-width="1"/>
+                <circle cx="90" cy="50" r="4.4" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="140" cy="105" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="40" cy="170" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="30" cy="105" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="90" cy="105" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="268" cy="40" r="6" fill="var(--ink-3)"/>
+                <circle cx="268" cy="160" r="6" fill="var(--ink-3)"/>
+                <text class="gil-sel halo" x="90" y="36" text-anchor="middle">The bill arrives…</text>
+                <text class="gnl halo" x="90" y="148" text-anchor="middle">Parking and the bill</text>
+                <text class="gnl halo" x="268" y="26" text-anchor="middle">Rent control</text>
+                <text class="gnl2 halo" x="268" y="186" text-anchor="middle">City budget</text>
               </svg>
+            </div>
+            <div class="gs-switchrow">
+              <span class="switch"></span>
+              <span class="gs-switchlabel">Find notes about the same thing</span>
+              <span class="gs-switchfact">30 MB, once. Runs on this device.</span>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
@@ -982,7 +1050,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div><span class="btn" style="margin-top:8px">Paste</span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode</span><br><span class="sub2">Your own Console key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+              </div>
+              <div class="airow">
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -1099,6 +1173,31 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     win.classList.add("closed");
   });
 
+  /* the merged Graph screen's similar-notes switch: off, landing, on */
+  var simSwitch=document.getElementById("similarSwitch");
+  if(simSwitch){
+    var simStep=simSwitch.closest(".gstep");
+    var simFact=document.getElementById("similarFact");
+    var simTimer=null;
+    simSwitch.addEventListener("click",function(){
+      var on=!simSwitch.classList.contains("on");
+      simSwitch.classList.toggle("on",on);
+      simSwitch.setAttribute("aria-checked",on?"true":"false");
+      simStep.querySelectorAll(".gs-same").forEach(function(g){ g.hidden=!on; });
+      var legend=simStep.querySelector(".gs-legend");
+      if(legend) legend.hidden=!on;
+      if(simTimer){ clearInterval(simTimer); simTimer=null; }
+      if(!on){ simFact.textContent="30 MB, once. Runs on this device."; return; }
+      var pct=0;
+      simFact.textContent="Downloading · 0%";
+      simTimer=setInterval(function(){
+        pct=Math.min(100,pct+10);
+        simFact.textContent=pct<100 ? "Downloading · "+pct+"%" : "On this device.";
+        if(pct>=100){ clearInterval(simTimer); simTimer=null; }
+      },120);
+    });
+  }
+
   /* screen 5 Add AI */
   document.querySelectorAll("[data-ai-toggle]").forEach(function(b){
     b.addEventListener("click",function(){
@@ -1110,9 +1209,16 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   document.querySelectorAll("[data-ai-paste]").forEach(function(b){
     b.addEventListener("click",function(){
       var row=b.closest("[data-airow]");
-      row.querySelector("[data-ai-field]").textContent="sk-••••••••••4f2a";
-      row.querySelector("[data-ai-saved]").hidden=false;
-      row.querySelector("[data-ai-state]").textContent="Connected";
+      var field=row.querySelector("[data-ai-field]");
+      field.textContent=field.getAttribute("data-hint")||"sk-…";
+      var saved=row.querySelector("[data-ai-saved]");
+      saved.hidden=false;
+      saved.textContent="Checking… Nothing from your notes is sent.";
+      row.querySelector("[data-ai-state]").textContent="Checking";
+      setTimeout(function(){
+        saved.textContent=saved.getAttribute("data-works")||"Works";
+        row.querySelector("[data-ai-state]").textContent="Connected";
+      },900);
     });
   });
   document.querySelectorAll("[data-ai-signin]").forEach(function(b){

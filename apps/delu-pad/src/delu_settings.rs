@@ -45,9 +45,9 @@ pub enum Provider {
     OpenRouter,
     /// OpenCode Go (opt-in, with a warning about its terms).
     OpenCodeGo,
-    /// OpenCode: the user's own Console API key (`oc_sk_…`); one option, model list read
-    /// from the key. In internal alpha builds it arrives connected with the owner's
-    /// built-in Go key instead (see [`builtin`]).
+    /// OpenCode Zen: the user's own Console API key (`oc_sk_…`), pay as you go;
+    /// the model list is read from the key. The same key type opens Go (below);
+    /// the workspace's plan decides what it can use, and the key check says so.
     OpenCode,
     /// The Vercel AI Gateway.
     VercelGateway,
@@ -155,7 +155,7 @@ impl Provider {
             Provider::Google => "Google",
             Provider::OpenRouter => "OpenRouter",
             Provider::OpenCodeGo => "OpenCode Go",
-            Provider::OpenCode => "OpenCode",
+            Provider::OpenCode => "OpenCode Zen",
             Provider::VercelGateway => "Vercel AI Gateway",
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
@@ -183,7 +183,7 @@ impl Provider {
             Provider::Google => "G",
             Provider::OpenRouter => "R",
             Provider::OpenCodeGo => "Oc",
-            Provider::OpenCode => "Oc",
+            Provider::OpenCode => "Z",
             Provider::VercelGateway => "V",
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
@@ -285,9 +285,11 @@ impl Provider {
         self.caps().runs == Where::Everywhere || !cfg!(target_family = "wasm")
     }
 
-    /// The providers this build lists, in order: the three ways to connect (ChatGPT,
-    /// OpenAI, OpenCode), each only where it can run here (ChatGPT is hidden on the web
-    /// build; OpenCode is hidden there until its inference CORS check passes), then the
+    /// The providers this build lists, in order, easiest first: ChatGPT (sign in),
+    /// OpenAI (your own key), Anthropic (your own key), OpenCode Zen (your own
+    /// key, pay as you go) and OpenCode Go (your Go plan), each only where it can run here (ChatGPT is
+    /// hidden on the web build; both OpenCode rows are hidden there until their
+    /// inference CORS checks pass), then the
     /// dev-only rows under the dev options (see [`dev_options`]). Every other provider
     /// is hidden from the list for now; its code, key and tests stay, and a saved hidden
     /// provider still appears as one extra row on the page (see `saved_hidden_row`), so
@@ -298,7 +300,13 @@ impl Provider {
     /// such variants and `dev_options` is false there, so a saved dev-proxy choice read
     /// by a release build runs with no provider (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
-        const SHOWN: [Provider; 3] = [Provider::ChatGpt, Provider::OpenAi, Provider::OpenCode];
+        const SHOWN: [Provider; 5] = [
+            Provider::ChatGpt,
+            Provider::OpenAi,
+            Provider::Anthropic,
+            Provider::OpenCode,
+            Provider::OpenCodeGo,
+        ];
         SHOWN.into_iter().filter(|p| p.available()).chain(
             Provider::ALL
                 .into_iter()
@@ -307,7 +315,7 @@ impl Provider {
     }
 
     /// The extra row for a saved provider the list hides: a library saved on a hidden
-    /// provider keeps reading with it, and its row still appears after the three so the
+    /// provider keeps reading with it, and its row still appears after the shown rows so the
     /// user can see what is connected and switch away deliberately. `None` when there is
     /// no selection, when the saved provider is already listed, when it cannot
     /// run in this build (ChatGPT on the web stays hidden), or when it is a dev-only row
@@ -757,6 +765,14 @@ pub struct ReaderPrefs {
     /// changes. A model id only; no key or note text.
     #[serde(default)]
     pub opencode_not_available: Option<String>,
+    /// Per-provider key hints (secret name → "sk-ant-…3f9a"), stored at save
+    /// time by [`key_hint_for`]. A saved key is never fully readable again
+    /// (task E): the field shows only this hint, and the secret itself is read
+    /// only by the request path and the key check. A key saved before hints
+    /// existed has no entry and shows as "Saved key" — deriving one then would
+    /// mean reading the secret back into the UI, which never happens.
+    #[serde(default)]
+    pub key_hints: Vec<(String, String)>,
     /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
     /// other local preferences; removing a key or “Forget consent” clears it.
@@ -793,6 +809,7 @@ impl Default for ReaderPrefs {
             chatgpt_confirmed: Vec::new(),
             chatgpt_host_id: String::new(),
             opencode_not_available: None,
+            key_hints: Vec::new(),
             consent_once: false,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
@@ -852,6 +869,31 @@ impl ReaderPrefs {
             return &self.model;
         }
         list.first().map_or("", |s| s.as_str())
+    }
+
+    /// The stored hint for `p`'s saved key, if one was saved with it.
+    #[must_use]
+    pub fn key_hint(&self, p: Provider) -> Option<&str> {
+        self.key_hints
+            .iter()
+            .find(|(name, _)| name == p.secret_key())
+            .map(|(_, hint)| hint.as_str())
+    }
+
+    /// Stores (or, with `None`, drops) `p`'s key hint. Called at save time,
+    /// from the pasted key itself; never derived from the secret store later.
+    pub fn set_key_hint(&mut self, p: Provider, hint: Option<String>) {
+        let name = p.secret_key().to_owned();
+        match hint {
+            Some(hint) => {
+                if let Some(slot) = self.key_hints.iter_mut().find(|(n, _)| *n == name) {
+                    slot.1 = hint;
+                } else {
+                    self.key_hints.push((name, hint));
+                }
+            }
+            None => self.key_hints.retain(|(n, _)| *n != name),
+        }
     }
 
     /// Changes provider; the model starts over at that provider's first.
@@ -1058,6 +1100,23 @@ pub(crate) fn use_test_secrets(cx: &mut App) {
 pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
     let store = secrets(cx);
     put_key(&store, p, key).expect("the test store takes the key");
+    // As a real save does: the hint lands in prefs, the secret stays in the store.
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.set_key_hint(p, Some(key_hint_for(key)));
+    crate::settings::set_prefs_for_test(prefs);
+}
+
+/// Seeds one provider's check answer for render tests (the transport is a
+/// failing stub under test, so the answer is planted, not awaited).
+#[cfg(test)]
+pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
+    if !cx.has_global::<ReaderUi>() {
+        return;
+    }
+    let ui = cx.global_mut::<ReaderUi>();
+    // Take ownership of the generation so an in-flight check cannot overwrite.
+    *ui.check_gens.entry(p).or_insert(0) += 1;
+    ui.key_checks.insert(p, check);
 }
 
 /// The service name tests use: never the app's real keychain entry.
@@ -1267,7 +1326,7 @@ pub(crate) mod builtin {
             return "Built into this personal build";
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
-        if chain::present(p) || (p == Provider::OpenCode && chain::present(Provider::OpenCodeGo)) {
+        if chain::present(p) {
             return "From dev keychain";
         }
         ""
@@ -1280,7 +1339,7 @@ pub(crate) mod builtin {
             q.kind()
                 .is_some_and(|k| delu_llm::credential_id(&k) == personal_key::PROVIDER_ID)
         };
-        belongs(p) || (p == Provider::OpenCode && belongs(Provider::OpenCodeGo))
+        belongs(p)
     }
 
     /// Whether a built-in key exists for `p`. Reading a personal key costs nothing.
@@ -1291,9 +1350,7 @@ pub(crate) mod builtin {
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
         {
-            // The alpha built-in form runs on the owner's Go key (`opencode-go`).
-            return chain::present(p)
-                || (p == Provider::OpenCode && chain::present(Provider::OpenCodeGo));
+            return chain::present(p);
         }
         #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
         false
@@ -1307,9 +1364,7 @@ pub(crate) mod builtin {
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
         {
-            return chain::key(p).or_else(|| {
-                (p == Provider::OpenCode).then(|| chain::key(Provider::OpenCodeGo))?
-            });
+            return chain::key(p);
         }
         #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
         None
@@ -1446,6 +1501,62 @@ fn uses_builtin_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
     secret_of(secrets, p).is_none() && builtin::present(p)
 }
 
+/// The transport the key check rides: the model list's no-user-content egress.
+/// Tests never make a live call: their check fails as no-network at once (the
+/// classification is covered where the transport is a stub, in delu-llm).
+#[cfg(not(test))]
+fn key_check_http() -> crate::delu_egress::HttpArc {
+    crate::delu_egress::models_http()
+}
+
+/// Test double for [`key_check_http`]: every send fails as an I/O error, which
+/// the check classifies as no-network.
+#[cfg(test)]
+struct FailingHttp;
+
+#[cfg(test)]
+impl delu_ports::HttpClient for FailingHttp {
+    fn send(
+        &self,
+        _request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        Box::pin(async {
+            Err(delu_ports::PortError::Io(
+                "test transport: no network".into(),
+            ))
+        })
+    }
+
+    fn send_with_progress(
+        &self,
+        request: delu_ports::HttpRequest,
+        _reporter: delu_ports::ProgressReporter,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        self.send(request)
+    }
+}
+
+#[cfg(test)]
+fn key_check_http() -> crate::delu_egress::HttpArc {
+    std::sync::Arc::new(FailingHttp)
+}
+
+/// The provider a refused key most likely belongs to, by its well-known
+/// prefix: Anthropic keys start `sk-ant-`, OpenRouter `sk-or-`, OpenAI `sk-`
+/// (the other two excluded). Prefix only — this runs inside the key check,
+/// the one reader of the secret besides the request path.
+fn wrong_service_for(p: Provider, key: &str) -> Option<Provider> {
+    let anthropic = key.starts_with("sk-ant-");
+    let openrouter = key.starts_with("sk-or-");
+    let openai = key.starts_with("sk-") && !anthropic && !openrouter;
+    match (p, anthropic, openrouter, openai) {
+        (Provider::Anthropic, false, false, true) => Some(Provider::OpenAi),
+        (Provider::OpenAi, true, _, _) => Some(Provider::Anthropic),
+        (Provider::OpenAi, _, true, _) => Some(Provider::OpenRouter),
+        _ => None,
+    }
+}
+
 /// The live `/models` ids already fetched for `provider` this session, if any.
 fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
     if !cx.has_global::<ReaderUi>() {
@@ -1543,31 +1654,79 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     }
 }
 
-/// A key shown as the field shows it: the first seven characters, dots, the last four.
+/// The hint a saved key is shown by: its well-known prefix (or first four
+/// characters) and its last four, computed once at save time from the pasted
+/// key. A key is shown this way only when more than eight characters stay
+/// hidden between prefix and tail; shorter values show only dots, so a
+/// short key never mostly shows itself. The full key is never shown again.
 #[must_use]
-pub fn mask(key: &str) -> String {
+pub fn key_hint_for(key: &str) -> String {
+    const PREFIXES: [&str; 5] = ["sk-ant-", "sk-or-v1-", "oc_sk_", "sk-", "AIza"];
+    /// Minimum hidden span: a hint is shown only when more than this many
+    /// characters stay hidden between the shown prefix and the last four.
+    const MIN_HIDDEN: usize = 8;
     let chars: Vec<char> = key.chars().collect();
-    if chars.len() <= 11 {
+    if chars.is_empty() {
+        return String::new();
+    }
+    let prefix = PREFIXES.iter().find(|p| key.starts_with(**p)).map_or_else(
+        || chars[..4.min(chars.len())].iter().collect::<String>(),
+        |p| (*p).to_owned(),
+    );
+    let shown = prefix.chars().count() + 4;
+    if chars.len() <= shown + MIN_HIDDEN {
         return "\u{2022}".repeat(chars.len());
     }
-    let head: String = chars[..7].iter().collect();
     let tail: String = chars[chars.len() - 4..].iter().collect();
-    format!("{head}{}{tail}", "\u{2022}".repeat(20))
+    format!("{prefix}\u{2026}{tail}")
 }
 
-/// What the last "Test" said.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Test {
-    /// The key is still untested: the Test button made no network call, and says so.
-    Untested,
-    /// There is no key to test.
-    NoKey,
-    /// The check found the local server.
-    Found,
-    /// The check found no local server.
-    Down,
-    /// Saving or removing the key failed: the secret store refused it.
-    StoreFailed,
+/// What the saved-key face shows: the stored hint when a key is present, else
+/// "Saved key" for a legacy key saved before hints — and nothing at all when
+/// no key is present, even if a stale hint survived (a hint alone never
+/// implies a key).
+#[must_use]
+pub(crate) fn shown_key_text(keyed: bool, hint: Option<&str>) -> Option<String> {
+    keyed.then(|| hint.map_or_else(|| "Saved key".to_owned(), str::to_owned))
+}
+
+/// What the automatic key check last said about one provider. The check is the
+/// lightest authenticated call the provider offers (the model list, no note text):
+/// it runs when a key is saved or a sign-in returns, and its answer is shown once,
+/// in the key field, never on the provider row too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum KeyCheck {
+    /// The check is on its way.
+    Checking,
+    /// The provider answered. Carries a model id it listed (or, for ChatGPT, the
+    /// signed-in account name: the validated sign-in result is its check).
+    Works(String),
+    /// The provider refused the key.
+    Refused,
+    /// The provider answered but listed no models: the key is saved, but it
+    /// cannot be confirmed (its workspace may not include this service).
+    Unconfirmed,
+    /// The call never reached the provider.
+    NoNetwork,
+    /// The provider did not answer in time.
+    TimedOut,
+    /// The provider answered 5xx.
+    Unavailable,
+    /// Anything else; the detail offers Try again.
+    Failed,
+}
+
+impl From<&delu_llm::KeyCheckError> for KeyCheck {
+    fn from(err: &delu_llm::KeyCheckError) -> Self {
+        match err {
+            delu_llm::KeyCheckError::Refused => Self::Refused,
+            delu_llm::KeyCheckError::Unconfirmed => Self::Unconfirmed,
+            delu_llm::KeyCheckError::NoNetwork => Self::NoNetwork,
+            delu_llm::KeyCheckError::TimedOut => Self::TimedOut,
+            delu_llm::KeyCheckError::Unavailable => Self::Unavailable,
+            delu_llm::KeyCheckError::Other(_) | _ => Self::Failed,
+        }
+    }
 }
 
 /// The window changed size: an open model menu closes (it hangs from the field, which has moved).
@@ -1585,7 +1744,19 @@ pub(crate) struct ReaderUi {
     secrets: Secrets,
     field: Entity<TextField>,
     editing: bool,
-    test: Option<Test>,
+    /// The last automatic check per provider, with the generation that owns it:
+    /// a slower earlier check never overwrites a newer key's answer.
+    key_checks: std::collections::HashMap<Provider, KeyCheck>,
+    check_gens: std::collections::HashMap<Provider, u64>,
+    /// On a refused check, the provider whose key this looks like by prefix
+    /// (set by the check path only; the key itself never reaches a view).
+    wrong_service: std::collections::HashMap<Provider, Provider>,
+    /// Saving or removing a key failed: the secret store refused it. Shown in the
+    /// key field until the next save succeeds.
+    store_failed: bool,
+    /// The local-server Test button's last answer (locals have no key to check):
+    /// `Some(true)` found the server.
+    local_test: Option<bool>,
     /// The key's Remove confirmation is open.
     removing: bool,
     /// The signed-in ChatGPT account (desktop), read from the secret store.
@@ -1690,11 +1861,6 @@ fn secret_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
         .filter(|v| !v.expose().is_empty())
 }
 
-/// The saved key as text, for the masked field only.
-fn key_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
-    secret_of(secrets, p).map(|v| v.expose().to_owned())
-}
-
 /// Stores or clears the key for `p`. An error (the keychain refused, or did not answer) is
 /// returned, never swallowed: the caller keeps the field open and says so (A06-05).
 fn put_key<S: SecretStore>(secrets: &S, p: Provider, key: &str) -> Result<(), String> {
@@ -1749,20 +1915,34 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             let secrets = cx.global::<ReaderUi>().secrets.clone();
             if !text.is_empty() && put_key(&secrets, p, &text).is_err() {
                 // Keep the field open with the text in it, and say the save failed.
-                cx.global_mut::<ReaderUi>().test = Some(Test::StoreFailed);
+                cx.global_mut::<ReaderUi>().store_failed = true;
                 cx.notify();
                 return;
             }
-            if !text.is_empty() {
+            let saved = !text.is_empty();
+            if saved {
                 clear_opencode_unavailable(w, cx);
+                // The hint is stored now, from the pasted key itself; the
+                // secret is never read back to show it later (task E).
+                w.set_pref(
+                    |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&text))),
+                    cx,
+                );
                 crate::delu_consent::key_saved(w, cx);
                 w.reader_apply_prefs(cx);
             }
             f.update(cx, |f, cx| f.set_text("", cx));
-            let ui = cx.global_mut::<ReaderUi>();
-            ui.editing = false;
-            ui.test = None;
-            ui.removing = false;
+            {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.editing = false;
+                ui.store_failed = false;
+                ui.removing = false;
+            }
+            if saved {
+                // One shared check: the saved key is verified against the
+                // provider's model list, no note text sent (task A).
+                w.reader_start_key_check(p, cx);
+            }
             cx.notify();
         }
         TextFieldEvent::Cancel => {
@@ -1776,7 +1956,11 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         secrets,
         field,
         editing: false,
-        test: None,
+        key_checks: std::collections::HashMap::new(),
+        check_gens: std::collections::HashMap::new(),
+        wrong_service: std::collections::HashMap::new(),
+        store_failed: false,
+        local_test: None,
         removing: false,
         account,
         waiting: false,
@@ -1859,6 +2043,8 @@ impl Workspace {
                     Err(e) => ui.signin_error = Some(format!("Sign-in did not finish: {e}")),
                 }
                 w.reader_apply_prefs(cx);
+                // The validated sign-in result is ChatGPT's check (no network call).
+                w.reader_start_key_check(Provider::ChatGpt, cx);
                 cx.notify();
             });
         })
@@ -1902,6 +2088,8 @@ impl Workspace {
         let ui = cx.global_mut::<ReaderUi>();
         ui.account = None;
         ui.signin_error = None;
+        ui.key_checks.remove(&Provider::ChatGpt);
+        ui.check_gens.remove(&Provider::ChatGpt);
         self.reader_apply_prefs(cx);
         cx.notify();
     }
@@ -2039,15 +2227,21 @@ pub(crate) const MANAGE_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 pub(crate) const CHATGPT_PRIVACY_NOTE: &str = "On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls. ChatGPT and API billing are separate.";
 /// OpenAI tier-1 privacy note (spec §4.2).
 pub(crate) const OPENAI_PRIVACY_NOTE: &str = "Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.";
-/// OpenCode tier-1 privacy note (spec §4.3, §8.4 shortened).
-pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode and the model maker keep what you send depends on the model. Check the note beside each model.";
+/// Anthropic tier-1 privacy note (spec §4.4).
+pub(crate) const ANTHROPIC_PRIVACY_NOTE: &str = "Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API.";
+/// OpenCode Zen tier-1 privacy note (spec §4.3, §8.4 shortened).
+pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.";
+/// OpenCode Go tier-1 privacy note (spec §4.3): the plan passes requests on.
+pub(crate) const OPENCODE_GO_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.";
 
 /// The short per-provider privacy note shown under the connection control in tier 1.
 fn provider_privacy_note(p: Provider) -> Option<&'static str> {
     match p {
         Provider::ChatGpt => Some(CHATGPT_PRIVACY_NOTE),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
+        Provider::Anthropic => Some(ANTHROPIC_PRIVACY_NOTE),
         Provider::OpenCode => Some(OPENCODE_PRIVACY_NOTE),
+        Provider::OpenCodeGo => Some(OPENCODE_GO_PRIVACY_NOTE),
         _ => None,
     }
 }
@@ -2063,6 +2257,12 @@ fn provider_privacy_full(p: Provider) -> Option<&'static str> {
             "OpenCode \u{2014} you bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes.",
         ),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
+        Provider::Anthropic => Some(
+            "Anthropic \u{2014} your own API key, stored in your device keychain and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password.",
+        ),
+        Provider::OpenCodeGo => Some(
+            "OpenCode Go \u{2014} your Go plan key, stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted.",
+        ),
         _ => None,
     }
 }
@@ -2092,10 +2292,45 @@ fn chatgpt_model_line(provider: Provider, signed_in: bool, free: bool, label: &s
 }
 
 /// Whether the OpenCode detail takes the alpha built-in form: only where the build
-/// supplies the owner's key. Beta and release builds never have it (their `builtin`
-/// stub always answers false), and the web build lists no OpenCode row to show it on.
+/// supplies the owner's key, and only on the Go row (the built-in key is a Go
+/// key; Zen is the user's own pay-as-you-go key). Beta and release builds never
+/// have it (their `builtin` stub always answers false), and the web build lists
+/// no OpenCode row to show it on.
 fn opencode_builtin_form(p: Provider, builtin_present: bool) -> bool {
-    p == Provider::OpenCode && builtin_present
+    p == Provider::OpenCodeGo && builtin_present
+}
+
+/// The alpha migration rule (14 Dec 2026), pure so it can be tested without a
+/// keychain: a library saved on the old single OpenCode row, with no key of its
+/// own saved there and a built-in Go key present (dev-keys and personal builds
+/// only — `builtin::present` is false everywhere else), moves to the Go row.
+/// Someone who saved their own OpenCode key stays on Zen: that is what the old
+/// row took, and their key keeps working there unchanged.
+fn alpha_go_migration(
+    saved: Provider,
+    has_user_zen_key: bool,
+    builtin_go_present: bool,
+) -> Option<Provider> {
+    (saved == Provider::OpenCode && !has_user_zen_key && builtin_go_present)
+        .then_some(Provider::OpenCodeGo)
+}
+
+/// Applies [`alpha_go_migration`] to loaded preferences. Returns true when the
+/// provider changed, so the caller saves the file back (once: afterwards the
+/// saved provider is Go and the rule no longer fires).
+pub(crate) fn migrate_alpha_opencode(prefs: &mut ReaderPrefs) -> bool {
+    let user_key = has_key(&Secrets::open(), Provider::OpenCode);
+    match alpha_go_migration(
+        prefs.provider,
+        user_key,
+        builtin::present(Provider::OpenCodeGo),
+    ) {
+        Some(go) => {
+            prefs.pick_provider(go);
+            true
+        }
+        None => false,
+    }
 }
 
 /// The typed Not-available check (spec §4.3): `Some(model)` when a failed OpenCode read
@@ -2145,8 +2380,11 @@ fn provider_tile_copy(
             }
         }
         Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
-        Provider::OpenAi if !keyed => "Your own API key".into(),
-        Provider::OpenCode if !keyed && !builtin::present(q) => "Your own Console key".into(),
+        Provider::OpenAi | Provider::Anthropic if !keyed => "Your own API key".into(),
+        Provider::OpenCode if !keyed && !builtin::present(q) => {
+            "Your own key, pay as you go".into()
+        }
+        Provider::OpenCodeGo if !keyed && !builtin::present(q) => "Your Go plan".into(),
         _ if keyed && !first.is_empty() => {
             if on {
                 Provider::model_label(model).to_owned()
@@ -2154,19 +2392,21 @@ fn provider_tile_copy(
                 Provider::model_label(first).to_owned()
             }
         }
-        _ if keyed => "Saved, not tested".into(),
+        _ if keyed => "Saved key".into(),
         _ => "No key yet".into(),
     };
+    // The row's right side is presence only ("Saved", "Built in"): the check's
+    // answer (Works, refused, no internet) is shown once, in the key field.
     let state: &'static str = match q {
         Provider::NotConnected => "",
         #[cfg(feature = "dev-proxy")]
-        p if p.is_dev_proxy() => "Saved, not tested",
+        p if p.is_dev_proxy() => "Dev proxy",
         Provider::Ollama | Provider::LmStudio => "Not running",
-        Provider::ChatGpt if signed_in => "Saved, not tested",
+        // The field shows the signed-in account; the row does not repeat it.
+        Provider::ChatGpt if signed_in => "",
         Provider::ChatGpt => "Sign in",
-        Provider::OpenCode if builtin::present(q) => "Built in \u{b7} not tested",
-        _ if builtin::present(q) => "Saved, not tested",
-        _ if keyed => "Saved, not tested",
+        _ if builtin::present(q) => "Built in",
+        _ if keyed => "Saved",
         _ => "No key yet",
     };
     (sub, state)
@@ -2630,12 +2870,23 @@ impl Workspace {
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, editing, test, model_open, field, removing, signed_in, advanced) = {
+        let (
+            secrets,
+            editing,
+            store_failed,
+            local_test,
+            model_open,
+            field,
+            removing,
+            signed_in,
+            advanced,
+        ) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
                 ui.editing,
-                ui.test,
+                ui.store_failed,
+                ui.local_test,
                 ui.model_open,
                 ui.field.clone(),
                 ui.removing,
@@ -2644,6 +2895,8 @@ impl Workspace {
             )
         };
         let p = prefs.provider;
+        let check = cx.global::<ReaderUi>().key_checks.get(&p).cloned();
+        let looks_like = cx.global::<ReaderUi>().wrong_service.get(&p).copied();
 
         let layout = delu_mobile::metrics::current();
         // The two-column page needs room for the provider list, the gutter and the fields.
@@ -2674,7 +2927,7 @@ impl Workspace {
             );
         // touch layouts list the key providers first, as the design does; the dev ones follow
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
-        // A saved hidden provider still shows its row after the three (spec §5).
+        // A saved hidden provider still shows its row after the shown rows (spec §5).
         if let Some(hidden) = Provider::saved_hidden_row(&prefs, &order) {
             order.push(hidden);
         }
@@ -2701,7 +2954,19 @@ impl Workspace {
         let daily_line = self.daily_line(&prefs, cx);
         let advanced_row = self.advanced_row(cx);
         let key = self.key_field(
-            p, &prefs, &secrets, editing, test, removing, &field, window, cx, false,
+            p,
+            &prefs,
+            &secrets,
+            editing,
+            check,
+            looks_like,
+            store_failed,
+            local_test,
+            removing,
+            &field,
+            window,
+            cx,
+            false,
         );
         let model = self.model_field(&prefs, model_open, cx);
         let keyed = has_key(&secrets, p)
@@ -2983,12 +3248,17 @@ impl Workspace {
             let ui = cx.global_mut::<ReaderUi>();
             ui.model_open = false;
             ui.editing = false;
-            ui.test = None;
+            ui.store_failed = false;
+            ui.local_test = None;
             ui.removing = false;
             w.set_pref(|p| p.reader.pick_provider(q), cx);
             if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
                 crate::delu_consent::key_saved(w, cx);
             }
+            // Picking a row makes no call: the field shows the last check
+            // result stored for this provider (in `ReaderUi::key_checks`,
+            // which carries no secret), or that none has run yet. Checks run
+            // on save, sign-in return, Try again and the wrong-service switch.
         });
         if tile_mode {
             // the phone's two-column cards (design: `.provgrid .pt`)
@@ -3048,11 +3318,7 @@ impl Workspace {
                                     .line_height(px(16.))
                                     .text_color(ink(Token::Ink3))
                                     .whitespace_nowrap()
-                                    .child(if q == Provider::NotConnected {
-                                        div().child(sub.clone()).into_any_element()
-                                    } else {
-                                        state
-                                    }),
+                                    .child(div().child(sub.clone())),
                             ),
                     ),
                 10.,
@@ -3185,18 +3451,33 @@ impl Workspace {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
         let p = effective_provider(&prefs);
-        let (secrets, editing, test, removing, field) = {
+        let (secrets, editing, check, looks_like, store_failed, local_test, removing, field) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
                 ui.editing,
-                ui.test,
+                ui.key_checks.get(&p).cloned(),
+                ui.wrong_service.get(&p).copied(),
+                ui.store_failed,
+                ui.local_test,
                 ui.removing,
                 ui.field.clone(),
             )
         };
         self.key_field(
-            p, &prefs, &secrets, editing, test, removing, &field, window, cx, true,
+            p,
+            &prefs,
+            &secrets,
+            editing,
+            check,
+            looks_like,
+            store_failed,
+            local_test,
+            removing,
+            &field,
+            window,
+            cx,
+            true,
         )
     }
 
@@ -3207,7 +3488,10 @@ impl Workspace {
         prefs: &ReaderPrefs,
         secrets: &Secrets,
         editing: bool,
-        test: Option<Test>,
+        check: Option<KeyCheck>,
+        looks_like: Option<Provider>,
+        store_failed: bool,
+        local_test: Option<bool>,
         removing: bool,
         field: &Entity<TextField>,
         window: &Window,
@@ -3217,7 +3501,7 @@ impl Workspace {
         let caps = p.caps();
         let alpha_builtin = opencode_builtin_form(p, builtin::present(p)) && !has_key(secrets, p);
         let title: String = if alpha_builtin {
-            "OpenCode".to_owned()
+            p.name().to_owned()
         } else {
             match caps.auth {
                 Auth::Local => format!("{} server", p.name()),
@@ -3230,52 +3514,101 @@ impl Workspace {
         let keyed = has_key(secrets, p)
             || builtin::present(p)
             || (p.caps().auth == Auth::SignIn && signed_in);
-        // A fact about the key, never a mood: no "Key works" without a live call.
-        let (line, good): (Option<&'static str>, bool) = match test {
-            Some(Test::Untested) => (
-                Some("No network call was made, so this key is still untested."),
+        // The check's answer, shown once here in the field (never also on the
+        // row). A fact about the key, never a mood: Works only after the
+        // provider answered, or a sign-in returned.
+        let (line, good, retry): (Option<String>, bool, bool) = if store_failed {
+            (
+                Some("The keychain did not take the change. Nothing was saved; try again.".into()),
                 false,
-            ),
-            Some(Test::NoKey) => (Some("No key yet. Paste one, then test it."), false),
-            Some(Test::Found) => (
-                Some("Found 3 models (sample check: no network call was made)."),
-                true,
-            ),
-            Some(Test::Down) => (
-                Some("Not running (sample check: no network call was made)."),
                 false,
-            ),
-            Some(Test::StoreFailed) => (
-                Some("The keychain did not take the change. Nothing was saved; try again."),
-                false,
-            ),
-            None if p.is_local() => (Some("Not running. Start it, then test again."), false),
-            None if builtin::present(p) && !has_key(secrets, p) => {
-                (Some("Built in \u{b7} not tested."), false)
-            }
-            None if p.caps().auth == Auth::SignIn && !signed_in => {
-                (Some("Sign in with ChatGPT to use this provider."), false)
-            }
-            None if keyed => (Some("Saved, not tested."), false),
-            None => (Some("No key yet. Paste one, then test it."), false),
-        };
-        // Bare (Getting started): no Test key exists to point at, so the status never
-        // says "then test it" (review Lower): the mockup's saved line instead.
-        let (line, good) = if bare {
-            match line {
-                Some("No key yet. Paste one, then test it.") => (Some("No key yet."), good),
-                Some("Saved, not tested.") => (
-                    Some("Saved in your keychain \u{b7} Saved, not tested."),
-                    good,
-                ),
-                other => (other, good),
-            }
+            )
         } else {
-            (line, good)
+            match &check {
+                Some(KeyCheck::Checking) => (
+                    Some("Checking… Nothing from your notes is sent.".into()),
+                    false,
+                    false,
+                ),
+                Some(KeyCheck::Works(id)) => {
+                    let text = if id.is_empty() {
+                        "Works".to_owned()
+                    } else {
+                        format!("Works · {}", Provider::model_label(id))
+                    };
+                    (Some(text), true, false)
+                }
+                Some(KeyCheck::Refused) => (
+                    Some("That key was refused. Paste a new key, or try again.".into()),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::Unconfirmed) => (
+                    Some("Saved, but Delupad could not confirm this key. Try again.".into()),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::NoNetwork) => (
+                    Some(
+                        "No internet. The key is saved; try again when you are back online.".into(),
+                    ),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::TimedOut) => {
+                    (Some("Checking timed out. Try again.".into()), false, true)
+                }
+                Some(KeyCheck::Unavailable) => (
+                    Some("The service is busy right now. Try again.".into()),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::Failed) => (
+                    Some("Could not check this key. Try again.".into()),
+                    false,
+                    true,
+                ),
+                None if p.is_local() => (
+                    Some(match local_test {
+                        Some(true) => "Server found.".into(),
+                        _ => "Not running. Start it, then test again.".into(),
+                    }),
+                    local_test == Some(true),
+                    false,
+                ),
+                None if builtin::present(p) && !has_key(secrets, p) => {
+                    (Some("Built in.".into()), false, false)
+                }
+                None if p.caps().auth == Auth::SignIn && !signed_in => (
+                    Some("Sign in with ChatGPT to use this provider.".into()),
+                    false,
+                    false,
+                ),
+                None if keyed => (
+                    Some(if bare {
+                        "Saved in your keychain.".into()
+                    } else {
+                        "Saved in your keychain. Not checked yet.".into()
+                    }),
+                    false,
+                    false,
+                ),
+                None => (
+                    Some(if bare {
+                        "No key yet.".into()
+                    } else {
+                        "No key yet. Paste one to check it.".into()
+                    }),
+                    false,
+                    false,
+                ),
+            }
         };
-        let status = |line: Option<&'static str>| {
+        let status =
             line.map(|l| {
                 div()
+                    .id("reader-check-status")
+                    .debug_selector(|| "reader-check-status".into())
                     .flex()
                     .items_start()
                     .gap(px(6.))
@@ -3293,7 +3626,28 @@ impl Workspace {
                         )))
                     })
                     .child(div().flex_1().min_w_0().child(l))
-            })
+                    .when(retry, |d| {
+                        d.child(button("reader-check-retry", "Try again", 34.).on_click(
+                            cx.listener(move |w, _, _, cx| w.reader_start_key_check(p, cx)),
+                        ))
+                    })
+            });
+        // Wrong-service hint: the same oc_sk_ key type opens both OpenCode
+        // rows, so a refusal may mean the workspace lacks the other plan
+        // rather than a bad key. Offered as a possibility, with the switch.
+        let wrong_service: Option<(Provider, String)> = match (&check, p) {
+            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), Provider::OpenCode) => Some((
+                Provider::OpenCodeGo,
+                "This key may not include OpenCode Zen.".into(),
+            )),
+            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), Provider::OpenCodeGo) => Some((
+                Provider::OpenCode,
+                "This key may not include OpenCode Go.".into(),
+            )),
+            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), _) => {
+                looks_like.map(|other| (other, format!("This looks like an {} key.", other.name())))
+            }
+            _ => None,
         };
         // Opt-in providers show their warning first; nothing can be pasted until it is accepted.
         // The alpha built-in form keeps the Go terms box before first use (spec §4.3).
@@ -3458,7 +3812,10 @@ impl Workspace {
                 })
                 .children(card)
                 .children(free.then(|| {
-                    let shown = key_of(secrets, Provider::OpenAi).map(|k| mask(&k));
+                    let shown = shown_key_text(
+                        has_key(secrets, Provider::OpenAi),
+                        prefs.key_hint(Provider::OpenAi),
+                    );
                     div()
                         .flex()
                         .flex_col()
@@ -3506,8 +3863,8 @@ impl Workspace {
                                                     if put_key(&secrets, Provider::OpenAi, &t)
                                                         .is_err()
                                                     {
-                                                        cx.global_mut::<ReaderUi>().test =
-                                                            Some(Test::StoreFailed);
+                                                        cx.global_mut::<ReaderUi>().store_failed =
+                                                            true;
                                                         cx.notify();
                                                         return;
                                                     }
@@ -3519,8 +3876,23 @@ impl Workspace {
                                                         },
                                                         cx,
                                                     );
+                                                    w.set_pref(
+                                                        |prefs| {
+                                                            prefs
+                                                                .reader
+                                                                .set_key_hint(
+                                                                    Provider::OpenAi,
+                                                                    Some(key_hint_for(&t)),
+                                                                )
+                                                        },
+                                                        cx,
+                                                    );
                                                     crate::delu_consent::key_saved(w, cx);
                                                     w.reader_apply_prefs(cx);
+                                                    w.reader_start_key_check(
+                                                        Provider::OpenAi,
+                                                        cx,
+                                                    );
                                                     cx.notify();
                                                 }
                                             }
@@ -3648,14 +4020,23 @@ impl Workspace {
                                     if put_key(&secrets, p, "").is_err() {
                                         let ui = cx.global_mut::<ReaderUi>();
                                         ui.removing = false;
-                                        ui.test = Some(Test::StoreFailed);
+                                        ui.store_failed = true;
                                         cx.notify();
                                         return;
                                     }
-                                    w.set_pref(|prefs| prefs.reader.forget(), cx);
+                                    w.set_pref(
+                                        |prefs| {
+                                            prefs.reader.forget();
+                                            prefs.reader.set_key_hint(p, None);
+                                        },
+                                        cx,
+                                    );
                                     let ui = cx.global_mut::<ReaderUi>();
                                     ui.removing = false;
-                                    ui.test = None;
+                                    ui.store_failed = false;
+                                    ui.key_checks.remove(&p);
+                                    ui.check_gens.remove(&p);
+                                    ui.wrong_service.remove(&p);
                                     w.reader_apply_prefs(cx);
                                     cx.notify();
                                 },
@@ -3688,19 +4069,19 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(div().flex_1().min_w_0().child(field.clone()))
         } else {
-            let shown = key_of(secrets, p).map(|k| mask(&k));
+            let shown = shown_key_text(keyed, prefs.key_hint(p));
             input_face("reader-key")
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(match shown {
                     Some(s) => div().child(s),
-                    None => div()
-                        .text_color(ink(Token::Ink3))
-                        .child(if p == Provider::OpenCode {
+                    None => div().text_color(ink(Token::Ink3)).child(
+                        if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
                             "Paste your oc_sk_ key"
                         } else {
                             "Paste your key"
-                        }),
+                        },
+                    ),
                 })
                 .on_click(cx.listener(|_, _, window, cx| {
                     let f = {
@@ -3726,37 +4107,36 @@ impl Workspace {
                         if !t.is_empty() {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             if put_key(&secrets, p, &t).is_err() {
-                                cx.global_mut::<ReaderUi>().test = Some(Test::StoreFailed);
+                                cx.global_mut::<ReaderUi>().store_failed = true;
                                 cx.notify();
                                 return;
                             }
                             clear_opencode_unavailable(w, cx);
+                            w.set_pref(
+                                |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&t))),
+                                cx,
+                            );
                             crate::delu_consent::key_saved(w, cx);
                             w.reader_apply_prefs(cx);
-                            let ui = cx.global_mut::<ReaderUi>();
-                            ui.editing = false;
-                            ui.test = None;
+                            {
+                                let ui = cx.global_mut::<ReaderUi>();
+                                ui.editing = false;
+                                ui.store_failed = false;
+                            }
+                            // The shared check verifies the pasted key at once.
+                            w.reader_start_key_check(p, cx);
                             cx.notify();
                         }
                     }
                 },
             )));
         }
-        if !alpha_builtin && !bare {
+        // API-key providers check themselves on save; only a local server keeps
+        // a Test button (it has no key and no check call to make).
+        if p.is_local() && !bare {
             row = row.child(button("reader-test", "Test key", 34.).on_click(cx.listener(
                 move |_, _, _, cx| {
-                    let secrets = cx.global::<ReaderUi>().secrets.clone();
-                    let result = if p == Provider::Ollama {
-                        Test::Found
-                    } else if p == Provider::LmStudio {
-                        Test::Down
-                    } else if has_key(&secrets, p) || builtin::present(p) {
-                        Test::Untested
-                    } else {
-                        Test::NoKey
-                    };
-                    let ui = cx.global_mut::<ReaderUi>();
-                    ui.test = Some(result);
+                    cx.global_mut::<ReaderUi>().local_test = Some(p == Provider::Ollama);
                     cx.notify();
                 },
             )));
@@ -3769,12 +4149,21 @@ impl Workspace {
                 },
             )));
         }
-        let steer = (p == Provider::OpenCode && !alpha_builtin).then(|| {
+        let steer = match p {
+            Provider::OpenCode if !alpha_builtin => {
+                Some("Use a personal Console API key with Models access.")
+            }
+            Provider::OpenCodeGo if !alpha_builtin => {
+                Some("Paste the oc_sk_ key from the account that has Go.")
+            }
+            _ => None,
+        }
+        .map(|text| {
             div()
                 .text_size(px(12.5))
                 .line_height(px(18.))
                 .text_color(ink(Token::Ink3))
-                .child("Use a personal Console API key with Models access.")
+                .child(text)
                 .into_any_element()
         });
         // Bare (Getting started) carries no help paragraph: the flow's copy budget
@@ -3785,6 +4174,9 @@ impl Workspace {
             match p {
                 Provider::OpenCode => Some(format!(
                     "Delupad reads the models your key can use. {OPENCODE_PRIVACY_NOTE}"
+                )),
+                Provider::OpenCodeGo => Some(format!(
+                    "Delupad reads the models your Go plan includes. {OPENCODE_GO_PRIVACY_NOTE}"
                 )),
                 Provider::OpenAi => Some(format!("{} {OPENAI_PRIVACY_NOTE}", p.key_line())),
                 _ => provider_privacy_note(p).map(str::to_owned),
@@ -3842,7 +4234,32 @@ impl Workspace {
             .children(steer)
             .child(row)
             .children(unavailable_card)
-            .children(status(line))
+            .children(status)
+            .children(wrong_service.map(|(other, text)| {
+                div()
+                    .id("reader-wrong-service")
+                    .debug_selector(|| "reader-wrong-service".into())
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(if td() { 13. } else { 12.5 }))
+                    .text_color(ink(Token::Ink3))
+                    .child(div().child(text))
+                    .child(
+                        button(
+                            "reader-wrong-service-switch",
+                            format!("Use {} instead", other.name()),
+                            34.,
+                        )
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.set_pref(|prefs| prefs.reader.pick_provider(other), cx);
+                            w.reader_start_key_check(other, cx);
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element()
+            }))
             .children(help.map(|h| {
                 div()
                     .text_size(px(12.5))
@@ -3852,6 +4269,109 @@ impl Workspace {
                     .into_any_element()
             }))
             .into_any_element()
+    }
+
+    /// Runs the one shared key check for `provider`: the lightest authenticated
+    /// call it offers (its model list; for ChatGPT the validated sign-in result,
+    /// no call at all). Triggered when a key is saved, a sign-in returns, Try
+    /// again is pressed, or the wrong-service switch is used — never by picking
+    /// a row, which only shows the stored result. Never blocks anything: the answer
+    /// lands in the key field when it arrives, and a success also fills the
+    /// picker's live list. Local servers and dev-proxy entries have no key here
+    /// to check and keep their own words.
+    pub(crate) fn reader_start_key_check(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        if provider.is_dev_proxy() || provider.is_local() {
+            return;
+        }
+        if provider == Provider::ChatGpt {
+            let account = cx.global::<ReaderUi>().account.clone();
+            let ui = cx.global_mut::<ReaderUi>();
+            match account {
+                Some(who) => {
+                    ui.key_checks.insert(provider, KeyCheck::Works(who));
+                }
+                None => {
+                    ui.key_checks.remove(&provider);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let Some(kind) = provider.kind() else {
+            return;
+        };
+        if provider.caps().auth != Auth::ApiKey {
+            return;
+        }
+        let secrets = cx.global::<ReaderUi>().secrets.clone();
+        // The check is one of the two readers of the secret (with the request
+        // path); the value itself never reaches a view.
+        let Some(key) = resolve_key(&secrets, provider) else {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.key_checks.remove(&provider);
+            ui.check_gens.remove(&provider);
+            cx.notify();
+            return;
+        };
+        let generation = {
+            let ui = cx.global_mut::<ReaderUi>();
+            let gen_now = ui.check_gens.entry(provider).or_insert(0);
+            *gen_now += 1;
+            ui.key_checks.insert(provider, KeyCheck::Checking);
+            ui.wrong_service.remove(&provider);
+            *gen_now
+        };
+        let mut auth = delu_llm::Auth::default();
+        // The check path may look at the key's prefix to name a likely wrong
+        // service on refusal; decide it synchronously here, while the key is
+        // still inside its `SecretValue`, so no plain copy of the secret is
+        // held across the await. The secret itself moves into `Auth` only.
+        let suspected = wrong_service_for(provider, key.expose());
+        auth.api_key = Some(key);
+        let config =
+            delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
+        let http = key_check_http();
+        cx.spawn(async move |this, cx| {
+            let result = delu_llm::check_key(&*http, &config, &auth).await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global_mut::<ReaderUi>();
+                // A newer save owns this provider now; drop the stale answer.
+                if ui.check_gens.get(&provider) != Some(&generation) {
+                    return;
+                }
+                match &result {
+                    Ok(ids) => {
+                        ui.live_models.insert(provider, ids.clone());
+                        ui.key_checks.insert(
+                            provider,
+                            KeyCheck::Works(ids.first().cloned().unwrap_or_default()),
+                        );
+                    }
+                    Err(e) => {
+                        // A refusal and an unconfirmed (empty-list) answer both
+                        // leave open that the key belongs elsewhere.
+                        let may_be_other_service = matches!(
+                            e,
+                            delu_llm::KeyCheckError::Refused | delu_llm::KeyCheckError::Unconfirmed
+                        );
+                        ui.key_checks.insert(provider, KeyCheck::from(e));
+                        if may_be_other_service {
+                            match suspected {
+                                Some(other) => {
+                                    ui.wrong_service.insert(provider, other);
+                                }
+                                None => {
+                                    ui.wrong_service.remove(&provider);
+                                }
+                            }
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Fetches the provider's live model list once per session, when the picker opens
@@ -5015,13 +5535,69 @@ mod tests {
     }
 
     #[test]
-    fn a_key_is_masked_to_head_and_tail() {
+    fn a_saved_key_hint_is_prefix_and_last_four() {
         assert_eq!(
-            mask("sk-ant-api03-made-up-for-a-test-3f9a"),
-            format!("sk-ant-{}3f9a", "\u{2022}".repeat(20))
+            key_hint_for("sk-ant-api03-made-up-for-a-test-3f9a"),
+            "sk-ant-\u{2026}3f9a"
         );
-        assert_eq!(mask("short"), "\u{2022}".repeat(5));
-        assert_eq!(mask(""), "");
+        assert_eq!(
+            key_hint_for("oc_sk_1a2b3c4d5e6f7a8b9c0d1"),
+            "oc_sk_\u{2026}c0d1"
+        );
+        // Too short to hide a minimum span between prefix and tail: every
+        // character is dotted, never mostly shown (a 9-char key must not
+        // read 1234…6789).
+        assert_eq!(key_hint_for("oc_sk_1a2b3c4d5e6f"), "\u{2022}".repeat(18));
+        assert_eq!(key_hint_for("sk-proj-whatever-99ab"), "sk-\u{2026}99ab");
+        assert_eq!(key_hint_for("AIzaSyD-whatever-xy12"), "AIza\u{2026}xy12");
+        assert_eq!(key_hint_for("123456789"), "\u{2022}".repeat(9));
+        assert_eq!(key_hint_for("short"), "\u{2022}".repeat(5));
+        assert_eq!(key_hint_for(""), "");
+    }
+
+    #[test]
+    fn shown_key_text_never_shows_a_hint_without_a_key() {
+        // F2: presence gates everything — a stale hint alone shows nothing,
+        // a legacy key (no hint) shows "Saved key", a hinted key its hint.
+        assert_eq!(shown_key_text(false, Some("sk-\u{2026}99ab")), None);
+        assert_eq!(shown_key_text(false, None), None);
+        assert_eq!(shown_key_text(true, None), Some("Saved key".to_owned()));
+        assert_eq!(
+            shown_key_text(true, Some("sk-\u{2026}99ab")),
+            Some("sk-\u{2026}99ab".to_owned())
+        );
+    }
+
+    /// Task E: the hint is stored at save time and the secret itself never
+    /// reaches preferences, their Debug output, or their saved JSON.
+    #[test]
+    fn stored_hint_never_carries_the_secret() {
+        let secret = "sk-ant-api03-made-up-for-a-test-3f9a";
+        let secrets = Secrets::Memory(MemorySecretStore::new());
+        put_key(&secrets, Provider::Anthropic, secret).unwrap();
+        let mut prefs = ReaderPrefs::default();
+        prefs.set_key_hint(Provider::Anthropic, Some(key_hint_for(secret)));
+        assert_eq!(
+            prefs.key_hint(Provider::Anthropic),
+            Some("sk-ant-\u{2026}3f9a")
+        );
+        let dbg = format!("{prefs:?}");
+        assert!(
+            !dbg.contains(secret),
+            "Debug must not carry the secret: {dbg}"
+        );
+        assert!(dbg.contains("sk-ant-"), "the hint itself is shown");
+        let saved = serde_json::to_string(&prefs).expect("prefs serialize");
+        assert!(
+            !saved.contains(secret),
+            "saved prefs must not carry the secret"
+        );
+        // Removing the key drops its hint with it.
+        prefs.set_key_hint(Provider::Anthropic, None);
+        assert_eq!(prefs.key_hint(Provider::Anthropic), None);
+        // A legacy key (saved before hints) has none: the field shows
+        // "Saved key" rather than deriving one from the secret.
+        assert_eq!(ReaderPrefs::default().key_hint(Provider::Anthropic), None);
     }
 
     /// A store that counts reads and can be made to refuse writes.
@@ -5074,7 +5650,10 @@ mod tests {
         }
         assert_eq!(reads(), 1);
         put_key(&s, Provider::OpenAi, "sk-a").unwrap();
-        assert_eq!(key_of(&s, Provider::OpenAi).as_deref(), Some("sk-a"));
+        assert_eq!(
+            secret_of(&s, Provider::OpenAi).map(|v| v.expose().to_owned()),
+            Some("sk-a".to_owned())
+        );
         put_key(&s, Provider::OpenAi, "").unwrap();
         assert!(!has_key(&s, Provider::OpenAi));
         assert_eq!(reads(), 1, "writes and deletes update the cache");
@@ -5097,7 +5676,10 @@ mod tests {
         let s = MemorySecretStore::new();
         assert!(!has_key(&s, Provider::OpenAi));
         put_key(&s, Provider::OpenAi, "sk-test").unwrap();
-        assert_eq!(key_of(&s, Provider::OpenAi).as_deref(), Some("sk-test"));
+        assert_eq!(
+            secret_of(&s, Provider::OpenAi).map(|v| v.expose().to_owned()),
+            Some("sk-test".to_owned())
+        );
         assert!(!has_key(&s, Provider::Anthropic));
         put_key(&s, Provider::OpenAi, "").unwrap();
         assert!(!has_key(&s, Provider::OpenAi));
@@ -5135,7 +5717,6 @@ mod tests {
             .expect("the memory store answers")
             .expect("the set succeeds");
         assert!(!has_key(&s, p));
-        assert_eq!(key_of(&s, p), None);
         assert_eq!(secret_of(&s, p), None);
         assert_eq!(
             resolve_key(&s, p).map(|v| v.expose().to_owned()),
@@ -5286,12 +5867,12 @@ mod tests {
                 && Provider::LmStudio.is_local()
                 && !Provider::OpenAi.is_local()
         );
-        // The list is the three connect choices where they can run (the web build
-        // hides ChatGPT, and OpenCode until its inference CORS check passes); the dev
-        // server and proxy entries stay behind the dev options.
+        // The list is the connect choices where they can run (the web build
+        // hides ChatGPT and both OpenCode rows until their inference CORS checks
+        // pass); the dev server and proxy entries stay behind the dev options.
         assert_eq!(
             Provider::listed(false).count(),
-            if cfg!(target_family = "wasm") { 1 } else { 3 }
+            if cfg!(target_family = "wasm") { 2 } else { 5 }
         );
         let proxies = Provider::ALL
             .iter()
@@ -5383,9 +5964,10 @@ mod tests {
     fn keychain_names_are_frozen_and_unique() {
         let mut seen = std::collections::HashSet::new();
         for p in Provider::ALL {
-            // ChatGpt's display name dropped "subscription" in the Delu AI rename; its
-            // stored name stays frozen so existing sign-ins still read (A06-12).
-            if p != Provider::NotConnected && p != Provider::ChatGpt {
+            // ChatGpt's display name dropped "subscription" in the Delu AI rename, and
+            // OpenCode gained "Zen" in the split; both stored names stay frozen so
+            // existing credentials still read (A06-12).
+            if p != Provider::NotConnected && p != Provider::ChatGpt && p != Provider::OpenCode {
                 let derived = format!("reader.{}", p.name().to_lowercase().replace(' ', "-"));
                 assert_eq!(p.secret_key(), derived, "{p:?}");
             }
@@ -5427,25 +6009,35 @@ mod tests {
         assert_eq!(sub, "Sign in with your ChatGPT plan");
         assert_eq!(state, "Sign in");
         let (_, state) = provider_tile_copy(Provider::ChatGpt, false, true, true, "gpt-x");
-        assert_eq!(state, "Saved, not tested");
+        assert_eq!(
+            state, "",
+            "the check result shows in the field, not the row"
+        );
         let (_, state) = provider_tile_copy(Provider::Ollama, false, false, false, "");
         assert_eq!(state, "Not running");
         let (sub, state) = provider_tile_copy(Provider::Anthropic, false, false, false, "c");
-        assert_eq!(sub, "No key yet");
+        assert_eq!(sub, "Your own API key");
         assert_eq!(state, "No key yet");
     }
 
-    /// Spec §9.1: the user-facing list is the three connect choices (web drops
-    /// ChatGPT, and OpenCode until its CORS check passes); dev rows stay dev-gated.
+    /// Spec §9.1: the user-facing list is the connect choices in easiest-first
+    /// order (web drops ChatGPT and both OpenCode rows until their CORS checks
+    /// pass); dev rows stay dev-gated.
     #[test]
-    fn shown_rows_are_the_three() {
+    fn shown_rows_are_the_connect_choices() {
         let listed: Vec<Provider> = Provider::listed(false).collect();
         if cfg!(target_family = "wasm") {
-            assert_eq!(listed, [Provider::OpenAi]);
+            assert_eq!(listed, [Provider::OpenAi, Provider::Anthropic]);
         } else {
             assert_eq!(
                 listed,
-                [Provider::ChatGpt, Provider::OpenAi, Provider::OpenCode]
+                [
+                    Provider::ChatGpt,
+                    Provider::OpenAi,
+                    Provider::Anthropic,
+                    Provider::OpenCode,
+                    Provider::OpenCodeGo
+                ]
             );
         }
         assert!(
@@ -5453,7 +6045,7 @@ mod tests {
             "no selection is its shape"
         );
         assert!(
-            !listed.contains(&Provider::Anthropic),
+            !listed.contains(&Provider::Google),
             "hidden for now, code kept"
         );
         assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
@@ -5462,7 +6054,7 @@ mod tests {
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
     #[test]
     fn hidden_provider_code_still_runs() {
-        for hidden in [Provider::Anthropic, Provider::Ollama, Provider::OpenCodeGo] {
+        for hidden in [Provider::Google, Provider::Ollama, Provider::OpenRouter] {
             let prefs = ReaderPrefs {
                 provider: hidden,
                 ..ReaderPrefs::default()
@@ -5472,7 +6064,7 @@ mod tests {
             assert_eq!(
                 Provider::saved_hidden_row(&prefs, &listed),
                 Some(hidden),
-                "{hidden:?} shows one extra row after the three"
+                "{hidden:?} shows one extra row after the shown rows"
             );
         }
         let fresh = ReaderPrefs::default();
@@ -5624,15 +6216,99 @@ mod tests {
         );
     }
 
-    /// Spec §9.9: the alpha built-in form exists only where the build supplies a key.
+    /// Spec §9.9: the alpha built-in form exists only where the build supplies a key,
+    /// and only on the Go row (the built-in key is a Go key since the split).
     #[test]
     fn opencode_alpha_builtin_only_in_alpha_builds() {
-        assert!(!opencode_builtin_form(Provider::OpenCode, false));
-        assert!(opencode_builtin_form(Provider::OpenCode, true));
-        assert!(!opencode_builtin_form(Provider::OpenCodeGo, true));
+        assert!(!opencode_builtin_form(Provider::OpenCodeGo, false));
+        assert!(opencode_builtin_form(Provider::OpenCodeGo, true));
+        assert!(!opencode_builtin_form(Provider::OpenCode, true));
         assert!(!opencode_builtin_form(Provider::OpenAi, true));
         #[cfg(not(any(all(feature = "dev-keys", debug_assertions), feature = "personal")))]
-        assert!(!builtin::present(Provider::OpenCode));
+        assert!(!builtin::present(Provider::OpenCodeGo));
+    }
+
+    /// The split's migration: only an alpha-era Zen choice with no saved key of
+    /// its own and a built-in Go key present moves; everyone else stays put.
+    #[test]
+    fn alpha_migration_moves_only_the_keyless_builtin_choice() {
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCode, false, true),
+            Some(Provider::OpenCodeGo)
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCode, true, true),
+            None,
+            "a saved Zen key stays on Zen"
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCode, false, false),
+            None,
+            "shipped builds have no built-in key to migrate onto"
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenAi, false, true),
+            None,
+            "other providers never move"
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCodeGo, false, true),
+            None,
+            "already on Go"
+        );
+    }
+
+    /// The two OpenCode rows say which plan each one is, before any key exists.
+    #[test]
+    fn opencode_tiles_name_their_plans() {
+        let (sub, _) = provider_tile_copy(Provider::OpenCode, false, false, false, "");
+        assert_eq!(sub, "Your own key, pay as you go");
+        let (sub, _) = provider_tile_copy(Provider::OpenCodeGo, false, false, false, "");
+        assert_eq!(sub, "Your Go plan");
+        assert_eq!(Provider::OpenCode.name(), "OpenCode Zen");
+        assert_eq!(Provider::OpenCodeGo.name(), "OpenCode Go");
+        assert_eq!(
+            Provider::OpenCode.disclosure_name(),
+            "OpenCode Zen",
+            "the consent sheet names the row the user picked"
+        );
+    }
+
+    /// The restored Anthropic row's frozen facts: keychain name, host, consent
+    /// naming and the justified default model (cheapest, fastest tier).
+    #[test]
+    fn anthropic_row_facts() {
+        assert_eq!(Provider::Anthropic.secret_key(), "reader.anthropic");
+        assert_eq!(Provider::Anthropic.host(), "api.anthropic.com");
+        assert_eq!(Provider::Anthropic.disclosure_name(), "Anthropic");
+        assert_eq!(Provider::Anthropic.models()[0], "claude-haiku-5-5");
+        assert_eq!(
+            Provider::Anthropic.kind(),
+            Some(delu_ai::ProviderKind::Anthropic)
+        );
+    }
+
+    /// A refused key that looks like another service's key names that service.
+    #[test]
+    fn wrong_service_detected_by_prefix() {
+        assert_eq!(
+            wrong_service_for(Provider::Anthropic, "sk-proj-abc"),
+            Some(Provider::OpenAi)
+        );
+        assert_eq!(
+            wrong_service_for(Provider::OpenAi, "sk-ant-api03-abc"),
+            Some(Provider::Anthropic)
+        );
+        assert_eq!(
+            wrong_service_for(Provider::OpenAi, "sk-or-v1-abc"),
+            Some(Provider::OpenRouter)
+        );
+        assert_eq!(
+            wrong_service_for(Provider::Anthropic, "sk-ant-api03-abc"),
+            None
+        );
+        assert_eq!(wrong_service_for(Provider::OpenAi, "sk-proj-abc"), None);
+        assert_eq!(wrong_service_for(Provider::OpenCode, "oc_sk_abc"), None);
     }
 
     /// Spec §9.10: the section reads "Delu AI" at its one rename point.
@@ -5647,9 +6323,14 @@ mod tests {
 
     /// Spec §9.11: consent still holds each shown provider ready to send.
     #[test]
-    fn consent_still_holds_all_three() {
+    fn consent_still_holds_every_shown_key_provider() {
         let secrets = Secrets::Memory(MemorySecretStore::new());
-        for p in [Provider::OpenAi, Provider::OpenCode] {
+        for p in [
+            Provider::OpenAi,
+            Provider::Anthropic,
+            Provider::OpenCode,
+            Provider::OpenCodeGo,
+        ] {
             let mut prefs = ReaderPrefs {
                 provider: p,
                 ..ReaderPrefs::default()
