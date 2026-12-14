@@ -49,9 +49,9 @@
   --shadow-shot: 0 1.5rem 4rem -1.5rem var(--shadow-color);
 
   /* Faces: sans is the app speaking, serif is a person's draft, mono is a file */
-  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
-  --font-body: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, sans-serif;
-  --font-draft: "Newsreader Variable", "Newsreader", ui-serif, Georgia, serif;
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", "Bricolage Fallback", ui-sans-serif, sans-serif;
+  --font-body: "Bricolage Grotesque Variable", "Bricolage Grotesque", "Bricolage Fallback", ui-sans-serif, sans-serif;
+  --font-draft: "Newsreader Variable", "Newsreader", "Newsreader Fallback", ui-serif, Georgia, serif;
   --font-file: "Geist Mono", ui-monospace, monospace;
 
   /* Utopia type scale: 17px at 360 to 20px at 1440, ratio 1.2 to 1.3 */

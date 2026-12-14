@@ -355,11 +355,13 @@ const query = "bench".split("");
     const asks = document.querySelector<HTMLElement>("[data-asks]");
     const asksBar = asks?.querySelector<HTMLElement>("[data-asks-bar]");
     if (asks && asksBar) {
+      const bootPlayer = () => {
       const panel = asks.querySelector<HTMLElement>("[data-asks-panel]")!;
       const tabs = Array.from(asks.querySelectorAll<HTMLButtonElement>("[role=tab]"));
       const cards = Array.from(asks.querySelectorAll<HTMLElement>("[data-note]"));
       const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]"));
       const paras = Array.from(document.querySelectorAll<HTMLElement>("[data-para]"));
+      const draftEl = paras[0]?.parentElement ?? null;
       const play = asks.querySelector<HTMLButtonElement>("[data-play]")!;
       const next = asks.querySelector<HTMLButtonElement>("[data-next]")!;
       const pos = asks.querySelector<HTMLElement>("[data-asks-pos]");
@@ -388,7 +390,8 @@ const query = "bench".split("");
       let wanted = !still; // the reader's play or pause
       const seen = new Set<number>();
       let dwell = 0; // after a pick, the player waits at least this long before it moves on
-      const held = { hover: false, focus: false, away: true, intro: true };
+      // The entrance may have landed before the player was set up (motion.ts leaves a mark).
+      const held = { hover: false, focus: false, away: true, intro: !("asksReady" in document.documentElement.dataset) };
       // The section's entrance (motion.ts) says when it has landed; with no motion there is nothing to wait for.
       const motionOn = () => document.documentElement.classList.contains("motion");
       document.addEventListener("delu:asks-ready", () => { held.intro = false; maybeStart(); kick(); }, { once: true });
@@ -409,6 +412,14 @@ const query = "bench".split("");
           const pad = parseFloat(getComputedStyle(card).paddingBottom) || 0;
           card.style.setProperty("--card-h", `${Math.round(bottom - card.getBoundingClientRect().top + pad)}px`);
         } else {
+          // The essay card fits the paragraph on show, and the question card rides up under it.
+          const p = paras.find((el) => el.classList.contains("is-shown"));
+          if (draftEl && p) {
+            const db = draftEl.getBoundingClientRect();
+            const dh = Math.round(p.getBoundingClientRect().bottom - db.top + (parseFloat(getComputedStyle(draftEl).paddingBottom) || 0));
+            draftEl.style.setProperty("--draft-h", `${dh}px`);
+            panel.style.setProperty("--draft-lift", `${Math.max(0, Math.round(db.height - dh))}px`);
+          }
           const box = panel.getBoundingClientRect();
           const h = Math.round(bottom - box.top + 52);
           panel.style.setProperty("--card-h", `${h}px`);
@@ -546,10 +557,17 @@ const query = "bench".split("");
         asks.addEventListener("focusout", (e) => { if (!holds((e as FocusEvent).relatedTarget)) { held.focus = false; kick(); } });
         if ("IntersectionObserver" in window) {
           // Watch the card itself, not the whole column: scrolling on past it pauses at once.
+          // "In view" means most of the card the reader sees: the box below it holds room for longer kinds that is
+          // empty, so the box's own ratio would wait for a scroll nobody makes.
           new IntersectionObserver((entries) => {
-            for (const e of entries) held.away = !e.isIntersecting;
+            for (const e of entries) {
+              const r = e.boundingClientRect;
+              const h = parseFloat(panel.style.getPropertyValue("--card-h")) || r.height;
+              const vh = e.rootBounds?.height ?? innerHeight;
+              held.away = !e.isIntersecting || Math.min(r.top + h, vh) - Math.max(r.top, 0) < Math.min(h, vh) * 0.5;
+            }
             maybeStart(); kick();
-          }, { threshold: 0.6 }).observe(panel);
+          }, { threshold: Array.from({ length: 41 }, (_, i) => i / 40) }).observe(panel);
         } else { held.away = false; maybeStart(); }
         // A page restored from the back/forward cache starts over at kind 1.
         addEventListener("pageshow", (e) => {
@@ -576,8 +594,13 @@ const query = "bench".split("");
       new ResizeObserver(([e]) => { const w = Math.round(e!.contentRect.width); if (w !== lastW) { lastW = w; settle(); } }).observe(notesBox);
       addEventListener("resize", settle, { passive: true });
       document.fonts?.ready.then(settle);
+      document.fonts?.addEventListener("loadingdone", settle);
       addEventListener("load", settle);
       settle();
+      };
+      // Set up at once (a few ms): the cards are measured long before anyone scrolls to them, so the first frame they
+      // are seen in is already the final one, and the player can start the moment the entrance lands.
+      bootPlayer();
     }
 
     // Phone Graph: two views, like the desktop crossfade. Until the first tap it shows both in turn.

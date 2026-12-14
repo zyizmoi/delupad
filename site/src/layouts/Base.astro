@@ -20,6 +20,11 @@ const faces = [
   `@font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${displayFont}) format("woff2-variations")}`,
   `@font-face{font-family:"Newsreader Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${draftFont}) format("woff2-variations")}`,
   `@font-face{font-family:"Geist Mono";font-style:normal;font-display:swap;font-weight:400;src:url(${fileFont}) format("woff2")}`,
+  // Local stand-ins sized to the web fonts' metrics, so text takes the same room before and after the swap and
+  // nothing reflows when a face arrives late on a slow phone. Numbers from @capsizecss/unpack (average width,
+  // ascent and descent of each face against Times New Roman and Arial).
+  `@font-face{font-family:"Newsreader Fallback";src:local("Times New Roman"),local("TimesNewRomanPSMT"),local("Times");size-adjust:105.48%;ascent-override:69.68%;descent-override:25.12%;line-gap-override:0%}`,
+  `@font-face{font-family:"Bricolage Fallback";src:local("Arial"),local("ArialMT"),local("Helvetica");size-adjust:111.04%;ascent-override:83.76%;descent-override:24.32%;line-gap-override:0%}`,
 ].join("");
 ---
 <!doctype html>
@@ -39,6 +44,7 @@ const faces = [
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="apple-touch-icon" href={touch.src} />
     <link rel="preload" href={displayFont} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={draftFont} as="font" type="font/woff2" crossorigin />
     <style is:inline set:html={faces}></style>
     <script is:inline>
       // Motion is an extra. The page hides things before a reveal only while this class is set,

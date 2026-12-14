@@ -236,7 +236,12 @@ html:not(.js) .asks .notes > .note:not(:first-child) { display: none; }
    Next at the bottom right. */
 @media (max-width: 59.99em) {
   .js .scene .scene__grid { gap: 0; }
-  .js .scene .draft { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-s-l) var(--space-m) calc(var(--space-l) + 2.5rem); background: var(--color-raised); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), var(--shadow-shot); }
+  /* The essay card's box keeps the tallest paragraph (so the page below never moves); what the reader sees is a surface
+     that fits the paragraph on show (--draft-h) and glides when it changes, and the question card rides up under it
+     (--draft-lift, a translate, so no layout moves). */
+  .js .scene .draft { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-s-l) var(--space-m) calc(var(--space-l) + 2.5rem); background: none; box-shadow: none; }
+  .js .scene .draft::before { content: ""; position: absolute; inset: 0 0 auto 0; z-index: -1; height: var(--draft-h, 100%); border-radius: inherit; background: var(--color-raised); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), var(--shadow-shot); transition: height 280ms var(--ease-out); }
+  .js .asks .asks__panel { translate: 0 calc(-1 * var(--draft-lift, 0px)); transition: translate 280ms var(--ease-out); }
   .js .scene .draft__p { grid-area: 1 / 1; align-self: start; min-width: 0; font-size: var(--step-0); opacity: 0; visibility: hidden; transition: opacity 240ms var(--ease-out), visibility 0s linear 240ms; }
   .js .scene .draft__p.is-shown { opacity: 1; visibility: visible; transition: opacity 240ms var(--ease-out) 120ms, visibility 0s; }
   .js .asks { position: relative; z-index: 1; width: min(100% - var(--space-m), 30rem); margin: calc(-1 * (var(--space-l) + 1.5rem)) var(--space-s) 0 auto; }
@@ -490,7 +495,14 @@ a.u.is-on { --t: 1; }
 .doc .go::after { content: "→"; }
 
 /* ---------- Motion: starting states exist only while the script is in charge ---------- */
-.motion [data-rise], .motion [data-hero] { opacity: 0; transform: translateY(1.5rem); }
+.motion [data-rise] { opacity: 0; transform: translateY(1.5rem); }
+/* The hero's text is the first thing anyone reads (and the page's largest paint): it is there from the first frame
+   and only rises into place, so it never waits for the motion script. */
+.motion [data-hero] { transform: translateY(1.5rem); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; scroll-behavior: auto !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .js .scene .draft::before, .js .asks .asks__panel { transition: none; }
 }

@@ -44,13 +44,21 @@ if (root.classList.contains("motion")) {
     const scene = document.querySelector<HTMLElement>("[data-scene]");
     const enter = all<HTMLElement>("[data-enter]", scene ?? document);
     if (scene && enter.length) {
-      // The draft, the tab row and the question come in like every other section; the player starts once they land.
-      gsap.to(enter, {
-        opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08,
-        scrollTrigger: { trigger: scene, start: "top 80%", once: true },
-        clearProps: "transform", // the question column moves itself beside the essay afterwards
-        onComplete: () => document.dispatchEvent(new Event("delu:asks-ready")),
-      });
+      // The draft and the question card come in like every other section; the player starts the moment the card lands.
+      // The card has its own trigger: on phones it sits under the essay and would otherwise arrive off screen.
+      // No clearProps: clearing the transform hands it back to the stylesheet's start state (1.5rem down), and both
+      // cards dropped 24 px the moment the entrance ended. They keep the tween's final y: 0 instead.
+      const card = enter.filter((el) => el.matches("[data-asks]"));
+      const rest = enter.filter((el) => !el.matches("[data-asks]"));
+      if (rest.length) gsap.to(rest, { opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08, scrollTrigger: { trigger: scene, start: "top 80%", once: true } });
+      const ready = () => { document.documentElement.dataset.asksReady = ""; document.dispatchEvent(new Event("delu:asks-ready")); };
+      if (card.length) {
+        gsap.to(card, {
+          opacity: 1, y: 0, duration: 0.8, ease: EASE, delay: 0.08,
+          scrollTrigger: { trigger: card[0], start: "top 85%", once: true },
+          onComplete: ready,
+        });
+      } else ready();
     }
     const draft = document.querySelector<HTMLElement>("[data-scene] .draft");
     if (draft) {
