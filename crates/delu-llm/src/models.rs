@@ -94,10 +94,9 @@ pub async fn list_models(
         return Err(LlmError::Auth);
     }
     if !response.is_success() {
-        return Err(LlmError::InvalidResponse(format!(
-            "model list failed with status {}",
-            response.status
-        )));
+        return Err(LlmError::ProviderRefused {
+            status: response.status,
+        });
     }
     let value: Value = serde_json::from_slice(&response.body)
         .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
@@ -133,6 +132,11 @@ pub enum KeyCheckError {
     Unconfirmed,
     /// The call never reached the provider: no network, DNS, TLS.
     NoNetwork,
+    /// The call could not be checked: on the web a cross-origin refusal
+    /// (401/403 without CORS headers) surfaces as an opaque transport
+    /// failure, indistinguishable from being offline, so the check neither
+    /// confirms nor blames the connection.
+    Unchecked,
     /// The provider did not answer in time.
     TimedOut,
     /// The provider answered 5xx.
@@ -147,6 +151,7 @@ impl std::fmt::Display for KeyCheckError {
             Self::Refused => f.write_str("the key was refused"),
             Self::Unconfirmed => f.write_str("the service listed no models"),
             Self::NoNetwork => f.write_str("no internet connection"),
+            Self::Unchecked => f.write_str("the key could not be checked"),
             Self::TimedOut => f.write_str("the check timed out"),
             Self::Unavailable => f.write_str("the service is unavailable"),
             Self::Other(msg) => f.write_str(msg),
@@ -165,7 +170,18 @@ impl From<LlmError> for KeyCheckError {
                 if is_timeout(&msg) {
                     Self::TimedOut
                 } else {
-                    Self::NoNetwork
+                    // On the web a transport failure may be an opaque refusal
+                    // (no CORS headers on a 401/403): the browser says only
+                    // that the call failed, so it was not checked, not
+                    // necessarily offline. Native keeps the honest answer.
+                    #[cfg(target_family = "wasm")]
+                    {
+                        Self::Unchecked
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        Self::NoNetwork
+                    }
                 }
             }
             other => Self::Other(other.to_string()),
@@ -333,10 +349,9 @@ pub async fn list_opencode_go_models(
         return Err(LlmError::Auth);
     }
     if !response.is_success() {
-        return Err(LlmError::InvalidResponse(format!(
-            "Go model list failed with status {}",
-            response.status
-        )));
+        return Err(LlmError::ProviderRefused {
+            status: response.status,
+        });
     }
     let value: Value = serde_json::from_slice(&response.body)
         .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
@@ -609,14 +624,34 @@ mod tests {
 
     #[test]
     fn check_key_refused_is_the_refused_key_answer() {
+        // Native sees the status itself: 401 and 403 both refuse the key,
+        // for every keyed provider (spec section 4.2).
+        for (provider, status) in [
+            (ProviderKind::Anthropic, 401),
+            (ProviderKind::OpenAi, 401),
+            (ProviderKind::OpenAi, 403),
+            (ProviderKind::OpenCodeGo, 403),
+        ] {
+            let stub = Stub {
+                status,
+                ..Stub::default()
+            };
+            assert_eq!(
+                check(&stub, provider.clone()),
+                Err(KeyCheckError::Refused),
+                "{provider:?} {status}"
+            );
+        }
+        // Any other 4xx is the provider turning the check down, not a refusal
+        // of the key and not a malformed answer.
         let stub = Stub {
-            status: 401,
+            status: 400,
             ..Stub::default()
         };
-        assert_eq!(
-            check(&stub, ProviderKind::Anthropic),
-            Err(KeyCheckError::Refused)
-        );
+        assert!(matches!(
+            check(&stub, ProviderKind::OpenAi),
+            Err(KeyCheckError::Other(_))
+        ));
     }
 
     #[test]

@@ -485,6 +485,22 @@ pub fn scenarios() -> Vec<Scenario> {
                 body(o)["reasoning_effort"] == "high"
             }),
     );
+    // Zen (one Console key): rig's Zen dialect carries no session header, so
+    // the stable session id rides our own transport stamp, as on Go.
+    let mut s = sc("opencode_zen", P::OpenCode, "deepseek-v4.1-flash");
+    s.session = true;
+    v.push(
+        s.check("ok", ok)
+            .check("POST .../chat/completions", |o| {
+                path_ends(o, "/chat/completions")
+            })
+            .check("x-opencode-session = session key", |o| {
+                header_is(o, "x-opencode-session", "delu-note-1")
+            })
+            .check("bearer header", |o| {
+                header_is(o, "authorization", "Bearer test-key")
+            }),
+    );
     let mut s = sc(
         "vercel_gateway",
         P::VercelAiGateway,

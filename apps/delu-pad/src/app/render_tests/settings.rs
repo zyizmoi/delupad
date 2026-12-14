@@ -689,6 +689,23 @@ fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
             cx.debug_bounds("cadence-held").is_some(),
             "{s:?}: the held hint is drawn"
         );
+        // While held, the lock sits on the saved cadence segment (the default
+        // here: After each paragraph), not on "Only when I ask".
+        let lock = cx.debug_bounds("cadence-lock").expect("the lock is drawn");
+        let saved = cx
+            .debug_bounds("reader-cadence-paragraph")
+            .expect("the saved segment is drawn");
+        let ask = cx
+            .debug_bounds("reader-cadence-ask")
+            .expect("the OnAsk segment is drawn");
+        let inside = |b: gpui::Bounds<gpui::Pixels>| {
+            lock.center().x >= b.origin.x
+                && lock.center().x <= b.origin.x + b.size.width
+                && lock.center().y >= b.origin.y
+                && lock.center().y <= b.origin.y + b.size.height
+        };
+        assert!(inside(saved), "{s:?}: the lock is on the saved segment");
+        assert!(!inside(ask), "{s:?}: the lock is not on Only when I ask");
     }
 }
 
