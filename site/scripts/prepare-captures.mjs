@@ -22,6 +22,6 @@ for (const [src, name] of [["raw-graph.png", "graph"], ["raw-graph-tensions.png"
 // Phones get two tight crops of the 3x phone capture instead of the whole screen: the underlined
 // paragraph, and the question below its kind chips (the app clips its own chip row) down to the buttons.
 // Each ends on whole lines and whole controls.
-await save("real-para", sharp(IN + "raw-phone-sheet.png").extract({ left: 60, top: 770, width: 1110, height: 280 }));
+await save("real-para", sharp(IN + "raw-phone-sheet.png").extract({ left: 60, top: 478, width: 1110, height: 400 }));
 await save("real-sheet", sharp(IN + "raw-phone-sheet.png").extract({ left: 0, top: 1329, width: 1170, height: 796 }));
 console.log(done.join("\n"));

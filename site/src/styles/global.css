@@ -64,8 +64,10 @@ kbd { font-family: var(--font-file); font-size: 0.85em; padding: 0.1em 0.4em; bo
   transform-origin: 0 50%;
 }
 .mark--night, .foot .mark { color: color-mix(in oklch, var(--color-pear-ink) calc(var(--d) * 100%), var(--color-night-ink)); }
-.mark--file::before { inset: -8% -0.4em; transform: scaleX(var(--d)); }
-.motion .mark { --d: 0; }
+.mark--file::before { inset: 0; transform: scaleX(var(--d)); }
+/* The highlighted file stays inside the card at any width: its own padding carries the highlight, and a name too long for the row ends in an ellipsis. */
+.mark--file { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 0 0.4em; margin-left: -0.4em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.tree li { min-width: 0; }.motion .mark { --d: 0; }
 
 /* ---------- Buttons and links ---------- */
 .btn {
@@ -508,3 +510,6 @@ a.u.is-on { --t: 1; }
 @media (prefers-reduced-motion: reduce) {
   .js .scene .draft::before, .js .asks .asks__panel { transition: none; }
 }
+
+/* Very small phones: a tighter tree so the highlighted file name fits whole. */
+@media (max-width: 22.5em) { .tree { padding-inline: var(--space-s); } .tree ul { padding-left: 0.9em; } }

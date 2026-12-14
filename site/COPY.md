@@ -201,7 +201,7 @@ The essay and its threads:
 | Strongest opposing view | Typing the pages up afterwards takes a few minutes and saves hours, | Someone could argue that typing up a long draft takes an hour, and that the hour is better spent revising. Can you answer that? | I revise while I type it up, so the hour is not lost. | Is that typing up, or a second draft? The essay should say which. |
 | Fallacy: ad hominem | people who defend typing have just never tried a good pen, | Whether they have tried a pen doesn't make their reasons wrong. What are their reasons, and do they hold? | Mostly that typing is faster and easier to edit. | Does a first draft need speed? That is the claim to answer. |
 
-Delu's replies lead with the question; the praise openers ("That is a clear group.", "Fair enough.", "Good answer.") are gone. The Graph labels ("Notes on my writing setup" against "Write the first draft by hand"), the ⌘K panel (it now types "draft") and the file tree ("Write the first draft by hand.md") follow the new topic. The app captures (In Delupad, the Graph pictures) still show the demo library's street notes; they change when the captures are retaken.
+Delu's replies lead with the question; the praise openers ("That is a clear group.", "Fair enough.", "Good answer.") are gone. The Graph labels ("Notes on my writing setup" against "Write the first draft by hand"), the ⌘K panel (it now types "draft") and the file tree ("First drafts by hand.md") follow the new topic. The app captures (In Delupad, the phone crops and both Graph pictures) were retaken on 14 Dec 2026 from a throwaway library on the same topic, so they match too.
 
 ### The rest, before and after
 
@@ -266,3 +266,9 @@ The share picture line stays "A writing app with a reader built in", the first s
 ### Hero subtext, final (owner, 14 Dec 2026)
 
 Approved and used exactly: **"A writing app with a reader that pushes back. Your ideas get sharper, and every word stays yours."** The share picture line under the headline follows it: "A writing app with a reader that pushes back" (was "A writing app with a reader built in").
+
+### App captures and file tree (14 Dec 2026)
+
+- The In Delupad picture, the two phone crops and both Graph pictures were retaken from a throwaway 50-note library about drafting by hand (a fresh localhost origin; the demo library on main is unchanged). The In Delupad picture opens a Counterpoint, the one kind Meet Delu does not show: "This sentence names two problems: fast fingers, and a screen that invites fixing. A pen slows both down. Would drafting on screen without stopping to fix solve the second one?"
+- The Graph pictures show the plum line between "Write the first draft by hand" and "Notes on my writing setup", with a few areas open around it.
+- File tree: the highlighted file is now "First drafts by hand.md" (the longer name ran past the card on phones), in "Field Notes/", the library name the captures show. The highlighted row can no longer overflow: it carries its highlight inside its own padding and ends in an ellipsis if a name is ever too long.
