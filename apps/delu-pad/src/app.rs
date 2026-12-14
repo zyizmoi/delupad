@@ -549,6 +549,14 @@ pub enum View {
     Quick(crate::delu_shell::Quick),
 }
 
+/// Set once "Remove Delupad's data" has removed the app data folder: the quit
+/// hooks must not write it back (settings, window size, a recovery copy), nor
+/// write under a removed `.delu` folder (history, Trash, locks, view state).
+#[derive(Default)]
+pub struct DataRemoved;
+
+impl gpui::Global for DataRemoved {}
+
 /// A confirmation dialog and the pages it is about.
 #[derive(Clone, Debug)]
 pub enum Confirm {
@@ -578,6 +586,9 @@ pub enum Confirm {
     },
     /// 添加文件夹… on a code project or a very big folder: add it? The first one is asked about.
     AddFolder(Vec<(std::path::PathBuf, delu_doc::shown::Survey)>),
+    /// 设置 › 关于 → 移除 Delupad 的数据: the sheet's plan and its unchecked option.
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+    RemoveData(crate::remove_data::Ask),
 }
 
 /// What to do once the open document is safely on disk (or its changes given up).
@@ -1322,8 +1333,10 @@ impl Workspace {
             // Last resort (the system logging out): ⌘Q and the close button
             // go through `save_before` and ask when the save fails.
             cx.on_app_quit(|this, cx| {
-                crate::quick_note::persist(cx);
-                this.flush_view_state();
+                if cx.try_global::<DataRemoved>().is_none() {
+                    crate::quick_note::persist(cx);
+                }
+                this.flush_view_state(cx);
                 #[cfg(not(target_family = "wasm"))]
                 {
                     // Drop the watcher task (V02-12): its executor clones
@@ -1335,7 +1348,12 @@ impl Workspace {
                 if !this.store.file_task_busy() {
                     this.settle_tree_writes(cx);
                 }
-                if !this.store.file_task_busy()
+                // After a data removal this save is skipped whole: the removal
+                // flushed the note beside itself first, and saving again here
+                // would write its lock and `.delu` skeleton back into the
+                // folder that was just removed.
+                if cx.try_global::<DataRemoved>().is_none()
+                    && !this.store.file_task_busy()
                     && !this.flush(cx)
                     && let Some(ed) = &this.editor
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
@@ -1346,18 +1364,20 @@ impl Workspace {
                 if !this.unsaved
                     && let Some(id) = &this.current
                 {
-                    this.store.forget_loaded(id);
+                    this.forget_loaded(id, cx);
                 }
-                this.sync_on_quit();
+                this.sync_on_quit(cx);
                 async {}
             }),
         ];
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            crate::quick_note::persist(cx);
+            if cx.try_global::<DataRemoved>().is_none() {
+                crate::quick_note::persist(cx);
+            }
             this.update(cx, |w, cx| {
                 w.cancel_shortcut_recording(cx);
-                w.flush_view_state();
+                w.flush_view_state(cx);
                 let saved = w.save_before(cx, |w, window, cx| {
                     w.drop_blank_quick_note(cx);
                     window.remove_window()
@@ -2695,7 +2715,7 @@ impl Workspace {
         if let Some(previous) = &self.current
             && self.document_peers(previous, window, cx).is_empty()
         {
-            self.store.forget_loaded(previous);
+            self.forget_loaded(previous, cx);
         }
         self.editor = Some(editor);
         self.current = Some(id.to_string());
@@ -2807,6 +2827,11 @@ impl Workspace {
     /// The note this 快速笔记 window made, still as it was made, to the 回收站 (when
     /// that is set): the window is closing.
     fn drop_blank_quick_note(&mut self, cx: &mut Context<Self>) {
+        // Trashing the blank note writes the `.delu` Trash; after a data
+        // removal that would recreate the folder just removed.
+        if cx.try_global::<DataRemoved>().is_some() {
+            return;
+        }
         if !crate::settings::prefs().quick_note_drop_empty {
             return;
         }
@@ -3420,6 +3445,11 @@ impl Workspace {
     /// 阅读位置: hand the open document's scroll offset to the library, so
     /// coming back to it lands where it was left.
     fn remember_scroll(&mut self, cx: &mut Context<Self>) {
+        // After a data removal nothing may queue a view-state write: the
+        // store's drop would flush it and recreate the removed folder.
+        if cx.try_global::<DataRemoved>().is_some() {
+            return;
+        }
         let (Some(id), Some(editor)) = (self.current.clone(), self.editor.clone()) else {
             return;
         };
@@ -3436,14 +3466,37 @@ impl Workspace {
             cx.background_executor()
                 .timer(Duration::from_millis(600))
                 .await;
-            let _ = this.update(cx, |w, _| w.flush_view_state());
+            let _ = this.update(cx, |w, cx| {
+                w.flush_view_state(cx);
+            });
         }));
     }
 
-    pub(crate) fn flush_view_state(&mut self) {
+    /// What was written last stays a version when its note is left — unless
+    /// the data was just removed, when keeping one would recreate the
+    /// `.delu` history folder the removal took away. Every caller (the quit
+    /// hook and the note switches) goes through here, so the history writer
+    /// is gated in one place.
+    pub(crate) fn forget_loaded(&self, id: &str, cx: &mut Context<Self>) {
+        if cx.try_global::<DataRemoved>().is_some() {
+            return;
+        }
+        self.store.forget_loaded(id);
+    }
+
+    /// False when the save failed. After a data removal this writes nothing:
+    /// the removal flushed first, and writing here would recreate the folder.
+    pub(crate) fn flush_view_state(&mut self, cx: &mut Context<Self>) -> bool {
+        if cx.try_global::<DataRemoved>().is_some() {
+            return true;
+        }
         self.view_state_task = None;
-        if let Err(e) = self.store.flush_view_state() {
-            crate::logging::write(&format!("Could not save the reading position: {e:#}"));
+        match self.store.flush_view_state() {
+            Ok(()) => true,
+            Err(e) => {
+                crate::logging::write(&format!("Could not save the reading position: {e:#}"));
+                false
+            }
         }
     }
 
@@ -4078,6 +4131,13 @@ impl Workspace {
     /// only from the editor's explicit save (`EditorEvent::Save`), never from the
     /// flushes sync rounds, note switches and quit share.
     pub(crate) fn flush_inner(&mut self, cx: &mut Context<Self>) -> bool {
+        // After a data removal this writes nothing: the removal flushed
+        // first, and saving here would write the note's lock and history
+        // back under the `.delu` folder that was just removed. Returning
+        // true lets the window-close path (`save_before`) proceed.
+        if cx.try_global::<DataRemoved>().is_some() {
+            return true;
+        }
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);

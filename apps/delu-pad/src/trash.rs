@@ -1050,6 +1050,8 @@ impl Workspace {
             Confirm::RemoveFolder(key, _) => self.remove_folder(&key, window, cx),
             Confirm::Convert { id, markdown, .. } => self.convert_doc(&id, markdown, window, cx),
             Confirm::AddFolder(ask) => self.add_asked_folder(ask, window, cx),
+            #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+            Confirm::RemoveData(ask) => self.remove_data(ask, cx),
         }
         cx.notify();
     }
@@ -1193,6 +1195,17 @@ impl Workspace {
                     false,
                 )
             }
+            #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+            Confirm::RemoveData(_) => (
+                crate::settings::tr("移除 Delupad 的数据？", "Remove Delupad's data?").to_string(),
+                crate::settings::tr(
+                    "设置和偏好、保存的登录和密钥、下载的搜索模型都会删除，然后 Delupad 退出。勾选下方选项还会移除笔记旁的 .delu 文件夹。",
+                    "This deletes your settings and preferences, saved sign-ins and keys, and the downloaded search model, then quits Delupad. Tick the option below to also remove the .delu folders beside your notes.",
+                )
+                .to_string(),
+                crate::settings::tr("移除", "Remove"),
+                true,
+            ),
             Confirm::SaveFailed => (
                 crate::settings::text("文档保存失败").to_string(),
                 crate::localized_format!("{}。可以重试或另存副本；重新载入将放弃未保存的修改并载入磁盘内容。", "{}. Retry or save a copy. Reload discards unsaved changes and loads the note from disk.", self.save_error()),
@@ -1200,6 +1213,14 @@ impl Workspace {
                 false,
             ),
         };
+        // The wide sheets: a long body (a save error, a migration, the data removal).
+        #[cfg(any(target_family = "wasm", target_os = "android"))]
+        let wide = matches!(c, Confirm::SaveFailed | Confirm::Migrate(_));
+        #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+        let wide = matches!(
+            c,
+            Confirm::SaveFailed | Confirm::Migrate(_) | Confirm::RemoveData(_)
+        );
         // The focus goes to the button ↩ answers (`autofocus`): 取消 on one that deletes or empties (Radix's
         // AlertDialog focuses Cancel), so a stray ↩ never throws anything away; the action on the others.
         let ok = if danger {
@@ -1226,13 +1247,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|w, _: &ConfirmCancel, _, cx| w.dismiss_confirm(cx)))
-            .w(px(
-                if matches!(c, Confirm::SaveFailed | Confirm::Migrate(_)) {
-                    520.
-                } else {
-                    400.
-                },
-            ))
+            .w(px(if wide { 520. } else { 400. }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .title(title)
             .description(body)
@@ -1244,6 +1259,7 @@ impl Workspace {
                     .child(div().flex_1())
                     .child(
                         Button::outline("confirm-cancel")
+                            .debug_name("confirm-cancel")
                             .label(if matches!(c, Confirm::Migrate(_)) {
                                 crate::settings::tr("稍后", "Later")
                             } else {
@@ -1277,6 +1293,12 @@ impl Workspace {
                     })
                     .child(ok.on_click(cx.listener(|w, _, window, cx| w.confirm_ok(window, cx)))),
             );
+        #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+        let dialog = if let Confirm::RemoveData(ask) = c {
+            dialog.child(remove_data_details(ask, cx))
+        } else {
+            dialog
+        };
         Some(
             deferred(
                 crate::design::scrim()
@@ -1288,6 +1310,84 @@ impl Workspace {
             .into_any_element(),
         )
     }
+}
+
+/// The RemoveData sheet's body: what stays (the real note folders), the recovery warning and
+/// the unchecked `.delu` option. Clicking the option toggles it in the open confirm.
+#[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+fn remove_data_details(ask: &crate::remove_data::Ask, cx: &mut Context<Workspace>) -> AnyElement {
+    use crate::design::Checkbox;
+    use crate::settings::tr;
+
+    let plan = &ask.plan;
+    let path_line = |path: &std::path::Path, selector: String| {
+        div()
+            .when(cfg!(test), move |d| {
+                d.debug_selector(move || selector.clone())
+            })
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(12.))
+            .text_color(crate::design::color::muted_foreground())
+            .child(path.display().to_string())
+    };
+    let mut d = div().flex().flex_col().gap(px(8.));
+    d = d.child(
+        div()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(tr("你的笔记留在原处：", "Your notes stay where they are:")),
+    );
+    for (ix, note) in plan.note_folders.iter().enumerate() {
+        d = d.child(path_line(note, format!("remove-data-note-{ix}")));
+    }
+    if !plan.kept_inside.is_empty() {
+        d = d.child(
+            div()
+                .text_color(crate::design::color::destructive())
+                .child(tr(
+                    "应用数据文件夹里的笔记会保留：",
+                    "Notes inside the app data folder are kept:",
+                )),
+        );
+        for (ix, note) in plan.kept_inside.iter().enumerate() {
+            d = d.child(path_line(note, format!("remove-data-kept-{ix}")));
+        }
+    }
+    if plan.recovery_copies > 0 {
+        d = d.child(div().text_color(crate::design::color::destructive()).child(
+            crate::localized_count!(
+                plan.recovery_copies,
+                "恢复文件夹里还有 {} 份未保存的文字，会一起删除。",
+                "The recovery folder holds {} unsaved copy; its text is removed too.",
+                "The recovery folder holds {} unsaved copies; their text is removed too.",
+                plan.recovery_copies
+            ),
+        ));
+    }
+    if !plan.sidecar_dirs.is_empty() {
+        d = d.child(
+            div()
+                .id("remove-data-sidecars")
+                .when(cfg!(test), |d| {
+                    d.debug_selector(|| "remove-data-sidecars".into())
+                })
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .cursor_pointer()
+                .child(Checkbox::new(ask.sidecars))
+                .child(div().child(tr(
+                    "同时移除笔记旁 .delu 文件夹里的 Delu 评论、Graph 数据、历史记录、索引和设置，以及 Delupad 回收站",
+                    "Also remove Delu's comments, Graph data, history, index and settings, and the Delupad Trash beside your notes (.delu folders)",
+                )))
+                .on_click(cx.listener(|w, _, _, cx| {
+                    if let Some(Confirm::RemoveData(ask)) = &mut w.confirm {
+                        ask.sidecars = !ask.sidecars;
+                        cx.notify();
+                    }
+                })),
+        );
+    }
+    d.into_any_element()
 }
 
 #[cfg(test)]

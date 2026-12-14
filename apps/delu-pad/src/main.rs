@@ -120,6 +120,8 @@ mod pick_view;
 mod plural;
 mod printing;
 mod regions;
+#[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+mod remove_data;
 mod search;
 #[cfg(not(target_family = "wasm"))]
 mod selftest;

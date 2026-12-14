@@ -527,6 +527,11 @@ fn remembered(
     sizes
 }
 pub fn persist(cx: &mut App) {
+    // After a data removal the settings were already flushed; writing the
+    // window size again would recreate the removed data folder.
+    if cx.try_global::<crate::app::DataRemoved>().is_some() {
+        return;
+    }
     let (Some(sizes), Some(store)) = (
         cx.try_global::<Sizes>().cloned(),
         cx.try_global::<crate::shared_store::SharedStore>(),
