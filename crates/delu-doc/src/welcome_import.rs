@@ -106,11 +106,22 @@ impl Store {
         let mut ours: Vec<(String, String)> = self
             .index
             .iter()
-            .find(|(_, m)| m.parent.is_none() && m.folder.is_some() && m.rel == folder)
-            .map(|(k, _)| k.clone());
-        let Some(folder_id) = existing else {
-            // No welcome folder yet: the whole import makes it, first at the top.
-            self.import_welcome(files, folder)?;
+            .filter(|(_, m)| {
+                m.parent.is_none() && m.folder.is_some() && self.welcome_marker(&m.rel).fs_exists()
+            })
+            .map(|(k, m)| (k.clone(), m.rel.clone()))
+            .collect();
+        // The plainly named folder first, then the numbered ones by name.
+        ours.sort_by(|a, b| (a.1 != folder, &a.1).cmp(&(b.1 != folder, &b.1)));
+        for (id, _) in &ours {
+            if let Some(tour) = self.page_in(id, title) {
+                return Ok(tour);
+            }
+        }
+        let Some((folder_id, rel)) = ours.into_iter().next() else {
+            // No marked folder yet: the whole import makes one, first at the top,
+            // numbered when the name is taken.
+            let folder_id = self.import_welcome(files, folder)?;
             return self
                 .page_in(&folder_id, title)
                 .ok_or_else(|| anyhow::anyhow!("the tour was not written"));
@@ -223,8 +234,59 @@ impl Store {
         Ok(ids)
     }
 
-    /// The first page whose file name is `title`'s.
-    fn page_named(&self, title: &str) -> Option<String> {
+    /// One picture into the library's `.assets/` (never indexed as a page),
+    /// under `name` when that name is free or holds these same bytes — an
+    /// earlier import's copy stays, so undoing a later import never takes the
+    /// picture an earlier import's notes show. A name holding different bytes
+    /// is the user's own picture: it stays untouched and this copy takes the
+    /// next numbered name. The name written is returned, so the page's link
+    /// can follow.
+    fn write_asset(&self, name: &str, bytes: &[u8], made: &mut Vec<PathBuf>) -> Result<String> {
+        let assets = Self::assets_in(&self.top_dir);
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        for n in 1..=u32::MAX {
+            // `stem-n`, not the folder ` (n)`: a space would break the Markdown
+            // image link that names the picture.
+            let cand = if n == 1 {
+                name.to_string()
+            } else if ext.is_empty() {
+                format!("{stem}-{n}")
+            } else {
+                format!("{stem}-{n}.{ext}")
+            };
+            let p = assets.join(&cand);
+            if !p.fs_symlink_metadata().is_ok() {
+                crate::vfs::create_dir_all(
+                    p.parent().expect("an assets path has a parent directory"),
+                )?;
+                self.write_file(&p, bytes)?;
+                made.push(p);
+                return Ok(cand);
+            }
+            if p.fs_is_file() && crate::vfs::read(&p).is_ok_and(|b| b.as_slice() == bytes) {
+                return Ok(cand);
+            }
+        }
+        let mut cand = format!("{stem}-{}", uuid::Uuid::new_v4());
+        if !ext.is_empty() {
+            cand = format!("{cand}.{ext}");
+        }
+        let p = assets.join(&cand);
+        crate::vfs::create_dir_all(p.parent().expect("an assets path has a parent directory"))?;
+        self.write_file(&p, bytes)?;
+        made.push(p);
+        Ok(cand)
+    }
+
+    /// The marker's path in folder `rel`.
+    fn welcome_marker(&self, rel: &str) -> PathBuf {
+        self.abs(rel).join(WELCOME_MARKER)
+    }
+
+    /// The page called `title` directly in folder `folder` (its id), if there
+    /// is one: scoped to that folder, so a like-titled note elsewhere is never
+    /// mistaken for it.
+    fn page_in(&self, folder: &str, title: &str) -> Option<String> {
         let file = format!("{}.md", file_name_for(title));
         self.index
             .iter()
@@ -570,6 +632,136 @@ mod tests {
                 .count(),
             1,
             "one welcome folder"
+        );
+        crate::vfs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A folder merely named `Delupad Welcome` is the user's own: the tour is
+    /// not written into it (not even when it holds the user's own note with the
+    /// tour's title), but numbered beside it instead.
+    #[test]
+    fn a_users_own_welcome_folder_is_never_reused_for_the_tour() {
+        use crate::model::{Document, RichText};
+        use crate::welcome::{TOUR, tour_files};
+        let titled = |title: &str| Document {
+            title: RichText::plain(title),
+            ..Default::default()
+        };
+        let root = library();
+        let mut s = Store::open_at(root.clone()).unwrap();
+        let folder = s.create_folder(FOLDER, None).unwrap();
+        let own = s
+            .create_markdown_in(&titled("My own note"), "", Some(&folder))
+            .unwrap();
+        let own_tour = s
+            .create_markdown_in(&titled(TOUR), "", Some(&folder))
+            .unwrap();
+        let tour = s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap();
+        assert_ne!(
+            tour, own_tour,
+            "the user's tour-titled note is not the tour"
+        );
+        assert_ne!(tour, own);
+        let mut s = Store::open_at(root.clone()).unwrap();
+        let list = s.list();
+        let kids: Vec<&Entry> = list
+            .iter()
+            .filter(|e| e.meta.parent.as_deref() == Some(folder.as_str()))
+            .collect();
+        assert_eq!(kids.len(), 2, "nothing was added to the user's folder");
+        assert!(kids.iter().any(|e| e.id == own) && kids.iter().any(|e| e.id == own_tour));
+        let tour_e = list.iter().find(|e| e.id == tour).unwrap();
+        assert_eq!(
+            tour_e.meta.rel,
+            format!("{FOLDER} (2)/{TOUR}.md"),
+            "the tour took the next free folder name"
+        );
+        assert_eq!(
+            s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap(),
+            tour,
+            "a second import finds the tour in the numbered folder"
+        );
+        crate::vfs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A note with the tour's title outside our welcome folder is the user's
+    /// own: it neither blocks the tour nor stands in for it.
+    #[test]
+    fn a_users_tour_titled_note_elsewhere_does_not_stand_in_for_the_tour() {
+        use crate::model::{Document, RichText};
+        use crate::welcome::{TOUR, tour_files};
+        let root = library();
+        let mut s = Store::open_at(root.clone()).unwrap();
+        let mine = s
+            .create_markdown_in(
+                &Document {
+                    title: RichText::plain(TOUR),
+                    ..Default::default()
+                },
+                "",
+                None,
+            )
+            .unwrap();
+        let tour = s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap();
+        assert_ne!(tour, mine, "the user's note is not the tour");
+        let list = s.list();
+        let mine_e = list.iter().find(|e| e.id == mine).unwrap();
+        assert_eq!(
+            mine_e.meta.rel,
+            format!("{TOUR}.md"),
+            "the user's note stays put"
+        );
+        let tour_e = list.iter().find(|e| e.id == tour).unwrap();
+        assert_eq!(tour_e.meta.rel, format!("{FOLDER}/{TOUR}.md"));
+        assert_eq!(
+            s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap(),
+            tour,
+            "a second import finds the tour, not the user's note"
+        );
+        crate::vfs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A picture of the user's own under the tour picture's name is never
+    /// shown for the tour: the tour's copy takes a numbered name, the page's
+    /// link follows, and the user's file is untouched.
+    #[test]
+    fn a_users_picture_with_the_tours_name_is_never_shown_for_the_tour() {
+        use crate::vfs::PathExt as _;
+        use crate::welcome::{TOUR, tour_files};
+        let root = library();
+        let assets = root.join(".assets");
+        crate::vfs::create_dir_all(&assets).unwrap();
+        crate::vfs::write(assets.join("harbour-bench.png"), b"the user's own picture").unwrap();
+        let mut s = Store::open_at(root.clone()).unwrap();
+        let tour = s.import_tutorial(&tour_files(), FOLDER, TOUR).unwrap();
+        assert_eq!(
+            crate::vfs::read(assets.join("harbour-bench.png")).unwrap(),
+            b"the user's own picture",
+            "the user's picture is untouched"
+        );
+        let placed = assets.join("harbour-bench-2.png");
+        assert!(
+            placed.fs_is_file(),
+            "the tour's picture took a numbered name"
+        );
+        let bundled = tour_files()
+            .into_iter()
+            .find(|(n, _)| *n == ".assets/harbour-bench.png")
+            .unwrap()
+            .1;
+        assert_eq!(crate::vfs::read(&placed).unwrap(), bundled);
+        let doc = s.load(&tour).unwrap();
+        let srcs = doc.asset_sources();
+        assert_eq!(srcs.len(), 1, "{srcs:?}");
+        assert!(
+            srcs[0].contains("harbour-bench-2.png"),
+            "the tour's link follows its picture: {srcs:?}"
+        );
+        let resolved = crate::store::image_path_in(&root, &srcs[0]).expect("the picture resolves");
+        assert_eq!(
+            crate::vfs::read(&resolved).unwrap(),
+            bundled,
+            "the tour shows its own picture, not the user's"
         );
         crate::vfs::remove_dir_all(&root).unwrap();
     }
