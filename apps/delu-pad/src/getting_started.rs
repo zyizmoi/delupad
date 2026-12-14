@@ -625,8 +625,9 @@ impl Workspace {
     }
 
     /// Ends the flow, writing the device's seen flag: the one writer, for every way out —
-    /// the close affordance, Esc and system Back from any screen, and Skip or Start writing
-    /// on the last screen (Skip elsewhere advances, through `gs_next`). Already-made
+    /// the close affordance, Esc and system Back from any screen, Skip on the Download
+    /// screen (through `gs_skip`), and Skip or Start writing on the last screen
+    /// (Skip elsewhere advances, through `gs_next`). Already-made
     /// appearance picks stay made. On a beta first run the notes folder is created first,
     /// so closing the flow still leaves a place to write.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -711,6 +712,16 @@ impl Workspace {
         };
     }
 
+    /// Skip, through the one footer handler both layouts share: on the Download
+    /// screen it ends the flow (leaving early is Skip's job there, as on desktop);
+    /// elsewhere it advances, and on the last screen `gs_next` finishes (§5.2).
+    pub(crate) fn gs_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if SCREENS[self.getting_started.step].id == ScreenId::Download {
+            self.gs_end(window, cx);
+        } else {
+            self.gs_next(window, cx);
+        }
+    }
     /// Next (or, on screen 5, Start writing, which ends the flow and writes seen).
     /// Continuing past screen 1 on a beta first run creates the notes folder there and
     /// then (chosen place or the default), never silently at launch.
@@ -2296,7 +2307,7 @@ impl Workspace {
     }
 
     /// The footer: progress dots (the active one's colour crossfades on a step change),
-    /// Skip (advances; on the last screen it finishes, like the primary), Back (always in
+    /// Skip (advances; on the Download screen and the last it finishes, like the primary), Back (always in
     /// the row — its slot is reserved, invisible and inert on screen 1, so nothing shifts),
     /// primary. The footer itself never moves between screens (spec §12.2).
     fn gs_footer(&self, step: usize, btn_h: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -2346,7 +2357,7 @@ impl Workspace {
             false,
             false,
             live,
-            |w, window, cx| w.gs_next(window, cx),
+            |w, window, cx| w.gs_skip(window, cx),
         ));
         let back = gs_button(
             cx,

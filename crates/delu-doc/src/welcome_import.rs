@@ -231,8 +231,8 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Delu in the margin",
                 "Markdown basics",
+                "Meet Delu",
                 "Network and privacy",
                 "Shortcuts and tips",
                 "Your files"

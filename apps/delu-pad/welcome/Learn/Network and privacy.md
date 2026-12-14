@@ -15,12 +15,12 @@ Delupad has no account, no telemetry and no server of its own. Your notes are pl
 
 ## Delu
 
-Delu reads the paragraphs you are working on and leaves notes in the margin. When it reads, it sends:
+Delu reads the paragraphs you are working on and leaves notes beside your text. When it reads, it sends:
 
 - the paragraphs it reads, with short identifiers for the paragraphs so its notes can point at the right one;
 - when it looks for contradictions, up to five short passages (800 characters each) from earlier notes it matches.
 
-It does not send your margin notes or your highlights. Your key goes only to the provider's host; it never goes with the text to a second company.
+It does not send your own notes or your highlights. Your key goes only to the provider's host; it never goes with the text to a second company.
 
 | You pick | Goes to | Then |
 |---|---|---|
@@ -45,7 +45,7 @@ Earlier-note search finds passages in earlier notes that may contradict the draf
 
 ## Sync
 
-Sync is off by default. When you turn it on and name a remote, this folder is sent to that git host after two idle minutes and when you quit. The folder includes `.delu/`: margin notes, the relation log and any voice transcripts you chose to keep. The host receives all of it. The access token lives in your system keychain and is sent only to that host, over HTTPS. The web build has no sync in v1.
+Sync is off by default. When you turn it on and name a remote, this folder is sent to that git host after two idle minutes and when you quit. The folder includes `.delu/`: Delu's notes, the relation log and any voice transcripts you chose to keep. The host receives all of it. The access token lives in your system keychain and is sent only to that host, over HTTPS. The web build has no sync in v1.
 
 ## Voice
 
@@ -81,4 +81,4 @@ No account, analytics, crash reports, update check in this build, remote fonts o
 
 Settings › General › Network and privacy repeats the switches. The repository file `docs/architecture/network.md` lists every host, what it sends and the switch that turns it on; `cargo xtask guard network` fails if a shipped source names a host that is not on the allowlist.
 
-Back to [[Welcome to Delupad]]. See also [[Delu in the margin]] and [[Your files]].
+Back to [[Welcome to Delupad]]. See also [[Meet Delu]] and [[Your files]].

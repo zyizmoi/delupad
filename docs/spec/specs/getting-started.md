@@ -43,16 +43,18 @@ nothing and needs no provider.
 | 7 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
 
 Controls on every screen: a close affordance, **Skip** (ghost; it
-advances to the next screen from any screen, and on screen 7 it
-finishes the flow, like Start writing), **Back** (outline; its slot
+advances to the next screen from any screen, on the Download screen
+(screen 5) it finishes the flow, and on screen 7 it finishes the
+flow, like Start writing), **Back** (outline; its slot
 is reserved on every screen — invisible and inert on screen 1, §12)
 and one primary control — Begin, then Continue on
 screens 2–6, then **Start writing** on screen 7. Screen 7's primary
 label is the exit the whole flow promises: a caret in the open
 note. Leaving early is the close affordance's job, with Esc and
 system Back alongside it: those three leave the whole flow from
-any screen and write `getting_started_seen` (§5.2). Skip means the
-same thing on every screen (owner decision 13 Dec 2026).
+any screen and write `getting_started_seen` (§5.2). Skip is one
+shared handler on every layout (owner, beta.1 QA): on desktop and
+phone alike it ends the flow from the Download screen.
 
 ## 2. Research notes
 
@@ -69,7 +71,7 @@ in the dev step (§9); its placement, focus-trap, consent-layering and
 seen-state machinery are the starting point, not carried over as-is.
 
 **Welcome content** stays. The seeded library's five notes (Welcome,
-Delu in the margin, Markdown basics, Your files, Network and privacy,
+Meet Delu, Markdown basics, Your files, Network and privacy,
 Shortcuts and tips) are the depth layer and remain importable from
 Settings › About. The flow is the pointer layer over the already-open
 start note; it repeats none of their text beyond the two facts a first
@@ -302,12 +304,13 @@ closed/open), one renderer.
 
 ### 5.2 Skip, finish, resume, reopen
 
-- **Finish** (Start writing or Skip on screen 7) and **close** (the
+- **Finish** (Start writing or Skip on screen 7, Skip on the Download
+  screen) and **close** (the
   close affordance, Esc, system Back, from any screen) both write
   `getting_started_seen = true` at the moment of the press.
   Already-made appearance picks stay made (§4), and a credential
   saved on screen 6 stays saved (§5.5). Nothing else writes it:
-  Skip on screens 1–6, a crash and a window close mid-flow all
+  Skip on screens 1–4 and 6, a crash and a window close mid-flow all
   leave it false.
 - **Not resumable.** A mid-flow quit restarts at Welcome next launch.
   Seven screens are cheaper than resume state, and a restarted flow
@@ -589,10 +592,10 @@ tour; the consent and selection-bar suites must stay green untouched.
    (a key save; sign-in's OAuth trip is faked and is not a reader
    call), pick on screen 7, skip and finish record zero reader
 4. `skip_advances_and_close_finishes_from_every_screen` —
-   table-driven over Skip (advances on screens 1–6, finishes on
-   screen 7), close, Esc, Start writing and system Back (Compact)
+   table-driven over Skip (advances on screens 1–4 and 6, finishes on
+   screens 5 and 7), close, Esc, Start writing and system Back (Compact)
    at each of the seven screens: only finish controls write
-   `getting_started_seen`; Skip on screens 1–6 leaves it false.
+   `getting_started_seen`; Skip on screens 1–4 and 6 leaves it false.
    Screen 6's Skip-without-connecting is test 13; screen 4's
    write-nothing rule is test 17.
 5. `appearance_picks_write_the_settings_keys` — each screen-7 control

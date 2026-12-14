@@ -33,7 +33,7 @@ fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) 
     if active && now_notes > 0 {
         format!(
             "{when} \u{b7} {}",
-            crate::plural::counted(now_notes, "margin note")
+            crate::plural::counted(now_notes, "note from Delu")
         )
     } else {
         when
@@ -1302,8 +1302,6 @@ impl Workspace {
                                 .flex_1()
                                 .min_w(px(40.))
                                 .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
                                 .debug_selector(|| "lib-foot-name".into())
                                 .child(if lib_name.is_empty() {
                                     "notes".to_string()

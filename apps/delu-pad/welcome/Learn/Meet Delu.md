@@ -1,4 +1,4 @@
-Delu is the reader. It reads along while you write and leaves short notes in the margin: a counterpoint, an unstated assumption, a claim that contradicts an earlier note. It asks questions. It never writes your words, and nothing it says is ever pasted into your text.
+Delu is the reader. It reads along while you write and leaves short notes beside your text: a counterpoint, an unstated assumption, a claim that contradicts an earlier note. It asks questions. It never writes your words, and nothing it says is ever pasted into your text.
 
 ## Ask for a check
 
@@ -12,12 +12,12 @@ Before the first read, Delu names the provider and the host and asks when it sho
 ## What you see
 
 - **Underlines** mark the phrase Delu is asking about. The line style shows the kind of note: solid for a counterpoint, wavy for a fallacy, dashed for an assumption.
-- **Margin notes** sit beside the paragraph. Each one is short and ends with a question for you.
+- **Delu's notes** sit beside the paragraph. Each one is short and ends with a question for you.
 - **Highlights** are yours. Select text and highlight it; Delu only underlines.
 
 ## Answer back
 
-Each margin note has four actions:
+Each note from Delu has four actions:
 
 | Action | Key | What it does |
 |---|:-:|---|

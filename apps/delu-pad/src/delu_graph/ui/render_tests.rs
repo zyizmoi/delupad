@@ -144,16 +144,21 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
                     return;
                 }
                 let r = r.unwrap();
-                // a row is as wide as its slot, never as its content: the chips scroll, the title does not push
+                // a row is as wide as its slot, never as its content: the chips page
+                // behind "More", the title does not push
                 assert!(
                     f32::from(r.right()) <= w + 0.5,
                     "{row} {r:?} is no wider than the window, {at}"
                 );
                 for id in pills {
-                    // a pill is drawn when its row is (the Proposed pill needs proposals, the Table one a wider screen)
+                    // a pill is drawn when its row is (the Proposed pill needs proposals, the Table one a wider screen,
+                    // and a relation chip that does not fit whole waits behind "More")
                     let Some(b) = cx.debug_bounds(id) else {
                         assert!(
-                            !must || id.ends_with("props") || id.ends_with("table"),
+                            !must
+                                || id.ends_with("props")
+                                || id.ends_with("table")
+                                || (id.starts_with("gx-chip-") && !id.ends_with("only")),
                             "{id} drawn, {at}"
                         );
                         continue;
@@ -312,17 +317,19 @@ fn the_phone_graph_sheet_lists_the_scopes(cx: &mut TestAppContext) {
     assert_eq!(note, None, "All notes say nothing in the strip");
 }
 
-/// The chip row on its own, narrow enough that the legend scrolls.
+/// The chip row on its own, at a pane narrow enough that not every chip fits.
 struct Chips(gpui::Entity<Workspace>);
 impl Render for Chips {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = self.0.update(cx, |w, cx| w.gx_filter_row(true, cx));
-        div().relative().w(px(1000.)).h(px(36.)).child(row)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = self
+            .0
+            .update(cx, |w, cx| w.gx_filter_row(true, 700., window, cx));
+        div().relative().w(px(700.)).h(px(36.)).child(row)
     }
 }
 
 #[gpui::test]
-fn a_chip_row_that_scrolls_shows_its_control(cx: &mut TestAppContext) {
+fn a_chip_row_that_overflows_shows_whole_chips_and_more(cx: &mut TestAppContext) {
     crate::test_state::fresh(cx);
     cx.update(|cx| {
         crate::input::bind_keys(cx);
@@ -335,13 +342,6 @@ fn a_chip_row_that_scrolls_shows_its_control(cx: &mut TestAppContext) {
     let chips = ws.clone();
     let (_, cx) = cx.add_window_view(move |_, _| Chips(chips));
     cx.run_until_parked();
-    ws.update(cx, |w, cx| {
-        w.gx.page
-            .chips_scroll
-            .set_offset(gpui::point(gpui::px(300.), gpui::px(0.)));
-        cx.notify();
-    });
-    cx.run_until_parked();
     let more = cx
         .debug_bounds("gx-chip-more")
         .expect("visible labelled pill");
@@ -350,6 +350,47 @@ fn a_chip_row_that_scrolls_shows_its_control(cx: &mut TestAppContext) {
     assert!(
         more.size.width > gpui::px(36.),
         "the pill carries its \"More\" label, not a bare chevron: {more:?}"
+    );
+    // Every shown chip is whole: inside the row and clear of "Only tensions".
+    let only = cx.debug_bounds("gx-chip-only").expect("Only tensions");
+    for (i, name) in [
+        "gx-chip-1",
+        "gx-chip-2",
+        "gx-chip-3",
+        "gx-chip-4",
+        "gx-chip-5",
+        "gx-chip-6",
+        "gx-chip-7",
+        "gx-chip-8",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(chip) = cx.debug_bounds(name) {
+            assert!(
+                chip.right() <= only.left() && chip.right() <= row.right(),
+                "chip {} whole inside the row: {chip:?}",
+                i + 1
+            );
+        }
+    }
+    assert!(
+        cx.debug_bounds("gx-chip-8").is_none(),
+        "the chips that do not fit wait behind More"
+    );
+    // Paging forward drops the first chip from the row.
+    ws.update(cx, |w, cx| {
+        w.gx.page.chips_from = 6;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("gx-chip-1").is_none(),
+        "More paged past the first chip"
+    );
+    assert!(
+        cx.debug_bounds("gx-chip-8").is_some(),
+        "the last chip is whole in the paged row"
     );
 }
 

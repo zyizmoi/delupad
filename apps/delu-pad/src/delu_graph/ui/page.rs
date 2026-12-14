@@ -48,8 +48,9 @@ pub(crate) struct PageViews {
     overlay: Option<Entity<GxOverlay>>,
     side: Option<Entity<GxSide>>,
     strip: Option<Entity<GxStrip>>,
-    /// The relation chips' sideways scroll, read for the edge fades.
-    pub(super) chips_scroll: gpui::ScrollHandle,
+    /// The first chip the row shows: chips past the ones that fit whole wait
+    /// behind "More", which pages this forward (and wraps to the first).
+    pub(super) chips_from: usize,
 }
 
 impl PageViews {
@@ -59,13 +60,6 @@ impl PageViews {
             o.update(cx, |_, cx| cx.notify());
             true
         })
-    }
-
-    /// The chips scrolled: only their row draws its edge fades again.
-    pub(crate) fn notify_chips(&self, cx: &mut gpui::App) {
-        if let Some(c) = self.chips.as_ref() {
-            c.update(cx, |_, cx| cx.notify());
-        }
     }
 
     /// The hairball guard changed: only the strip reads it. False when there is no strip yet.
@@ -151,9 +145,22 @@ impl Workspace {
                 cx.new(|cx| {
                     GxChips::new(
                         &ws,
-                        |w, _, cx| {
+                        |w, window, cx| {
                             let ready = w.graph.read(cx).status().notes >= 2;
-                            w.gx_filter_row(ready, cx).into_any_element()
+                            let pane = crate::delu_mobile::pane_width(
+                                crate::delu_mobile::metrics::current(),
+                                f32::from(window.viewport_size().width),
+                                w.sidebar_open,
+                                w.sidebar_w(window),
+                            );
+                            let side_open = !w.gx_drawer()
+                                && w.gx.scene.as_ref().is_some_and(|s| w.gx_has_side(s));
+                            let pane = if side_open {
+                                pane - super::panel::PANEL_W
+                            } else {
+                                pane
+                            };
+                            w.gx_filter_row(ready, pane, window, cx).into_any_element()
                         },
                         cx,
                     )
