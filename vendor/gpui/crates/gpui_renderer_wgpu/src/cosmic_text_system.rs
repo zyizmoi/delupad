@@ -462,6 +462,11 @@ impl CosmicTextSystemState {
             // letters and were refused by the 'm' check, so a formula using one (\mathbb) found
             // no face and the text system panicked. They are math faces, not text ones.
             let is_katex = postscript_name.starts_with("KaTeX_");
+            // delu: Delupad's own symbol face (key caps: ⌘ ⌥ ⇧ arrows) likewise has no Latin
+            // letters at all, so the 'm' check refused it and key hints fell back to the UI
+            // face on the web with a console warning. It is only ever a hint face, reached
+            // through the app's one key-hint font with an explicit mono fallback.
+            let is_delusymbols = postscript_name == "DeluSymbols-Regular";
 
             // This only decides whether a face can be a primary font. The
             // editor measures layout with the width of 'm' and would panic
@@ -474,6 +479,7 @@ impl CosmicTextSystemState {
             if font.as_swash().charmap().map('m') == 0
                 && !allowed_bad_font_names.contains(&postscript_name.as_str())
                 && !is_katex
+                && !is_delusymbols
             {
                 continue;
             };

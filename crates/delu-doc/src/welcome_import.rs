@@ -97,18 +97,24 @@ impl Store {
             self.write_file(&p, b)?;
             made.push(p);
         }
-        // Pictures the notes embed (`![alt](harbour-bench.png)`): written beside
-        // the notes, never indexed as pages.
+        // Pictures the notes embed (`![alt](.assets/harbour-bench.png)`): written to the
+        // library's own `.assets/`, never indexed as pages, and only when the name is free
+        // there — an earlier import's copy (the same bytes) stays, so undoing a later import
+        // never takes the picture the earlier import's notes show.
         for (n, b) in files.iter().filter(|(n, _)| {
-            !n.starts_with('.')
+            // In the bundle a picture lives under `.assets/` (where the notes name it, so
+            // the link also resolves in the repo); a top-level picture is taken too.
+            (!n.starts_with('.') || n.starts_with(".assets/"))
                 && ["png", "jpg", "jpeg", "gif", "webp"]
                     .iter()
                     .any(|ext| n.to_ascii_lowercase().ends_with(&format!(".{ext}")))
         }) {
-            let p = top.join(n);
-            if let Some(up) = p.parent() {
-                crate::vfs::create_dir_all(up)?;
+            let name = n.rsplit('/').next().unwrap_or(n);
+            let p = Self::assets_in(&self.top_dir).join(name);
+            if p.fs_is_file() {
+                continue;
             }
+            crate::vfs::create_dir_all(p.parent().expect("an assets path has a parent directory"))?;
             self.write_file(&p, b)?;
             made.push(p);
         }
@@ -186,8 +192,8 @@ mod tests {
     }
 
     /// What `folder` holds after a fresh opening: every note, the tour first,
-    /// then Welcome, the pages in order (pictures beside the notes are files,
-    /// not indexed pages, so they never enter this count).
+    /// then Welcome, the pages in order (the picture lives in the library's `.assets/`,
+    /// not indexed pages, so it never enters this count).
     fn check(root: &Path, folder: &str) {
         let mut s = Store::open_at(root.to_path_buf()).unwrap();
         let list = s.list();
@@ -232,6 +238,20 @@ mod tests {
                 "Your files"
             ]
         );
+        // The tour's picture is in the library's `.assets/`, and the tour as loaded names a
+        // file that is there (QA 64/65: it showed an empty band).
+        use crate::vfs::PathExt as _;
+        let png = root.join(".assets").join("harbour-bench.png");
+        assert!(png.fs_is_file(), "the welcome picture is missing");
+        let tour = list
+            .iter()
+            .find(|e| e.title == "A short tour of the editor")
+            .expect("the tour");
+        let doc = s.load(&tour.id).unwrap();
+        let srcs = doc.asset_sources();
+        assert_eq!(srcs.len(), 1, "{srcs:?}");
+        let resolved = crate::store::image_path_in(root, &srcs[0]).expect("the picture resolves");
+        assert!(resolved.fs_is_file(), "{resolved:?} is missing");
     }
 
     fn rel_of(list: &[Entry], id: &str) -> String {

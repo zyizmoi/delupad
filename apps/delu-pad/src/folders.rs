@@ -618,11 +618,12 @@ impl Workspace {
         } else {
             (1, path.len().saturating_sub(1))
         };
-        let folds = if fold {
-            !path.is_empty()
-        } else {
-            path.len() > 2
-        };
+        // In a tight header (fold) the breadcrumb is the current folder's name alone
+        // (design-notes 11.3: Compact shows "Back chevron and folder name"): the root
+        // crumb, the parent links and the "…" all fold away, because at phone widths
+        // they ate the whole middle slot and the name itself got nothing (QA 45/46).
+        // Folding never applies on a wide header beyond a long path's middle.
+        let folds = !fold && path.len() > 2;
         let mut more = folds.then(|| {
             let hidden: Vec<Crumb> = path[from..to]
                 .iter()
@@ -670,6 +671,10 @@ impl Workspace {
             link("top".into(), self.folder_name(&root), self.top_crumb(&root)).into_any_element();
         // A top-level folder's own page is the top-level folder: its name is the page's title, not a crumb before it.
         let own = crate::shared_store::top_of_row(&id).is_some();
+        // In a tight header the top-level folder's own crumb folds away with the middle:
+        // it is the secondary part, and left unsqueezed it starved this folder's name to
+        // nothing at phone widths (QA 45/46: "Umbr" and no folder). The "…" still opens it.
+        let mut shown = !own && !fold;
         let mut crumbs = div()
             .min_w_0()
             .overflow_hidden()
@@ -677,27 +682,42 @@ impl Workspace {
             .items_center()
             .text_size(px(crate::ui::crumb_size()))
             .line_height(px(20.))
-            .when(!own, |d| d.child(first));
-        for (i, e) in path.iter().enumerate() {
-            if folds && i >= from && i < to {
-                if let Some(m) = more.take() {
-                    crumbs = crumbs.child(sep()).child(m);
+            .when(shown, |d| d.child(first));
+        if !fold {
+            for (i, e) in path.iter().enumerate() {
+                if folds && i >= from && i < to {
+                    if let Some(m) = more.take() {
+                        if shown {
+                            crumbs = crumbs.child(sep());
+                        }
+                        crumbs = crumbs.child(m);
+                        shown = true;
+                    }
+                    continue;
                 }
-                continue;
+                if shown {
+                    crumbs = crumbs.child(sep());
+                }
+                crumbs = crumbs.child(link(
+                    e.id.clone(),
+                    display_title(&e.title),
+                    Some(e.id.clone()),
+                ));
+                shown = true;
             }
-            crumbs = crumbs.child(sep()).child(link(
-                e.id.clone(),
-                display_title(&e.title),
-                Some(e.id.clone()),
-            ));
         }
-        crumbs.when(!own, |d| d.child(sep())).child(
+        crumbs.when(shown, |d| d.child(sep())).child(
+            // flex_1: the current folder is the crumb that matters, so it takes whatever
+            // width the row has left and ellipsizes into it (at 360 it otherwise collapsed
+            // to nothing behind the "…" and the header actions, QA 45/46).
             div()
+                .flex_1()
                 .min_w_0()
                 .px(px(4.))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .debug_selector(|| "folder-crumb-title".into())
                 .text_color(crate::ui::crumb_page())
                 .child(ui_text(title).optical()),
         )
@@ -1079,6 +1099,32 @@ impl Workspace {
                                         })),
                                 )
                             })
+                            .when(
+                                page && crate::delu_mobile::metrics::current().phone(),
+                                |d| {
+                                    d.child(crate::design::MenuSeparator::new())
+                                        .child(
+                                            row("fr-view-grid", "view-grid", tr("宫格", "Grid"))
+                                                .checked(self.folder_page.grid)
+                                                .on_click(cx.listener(|w, _, _, cx| {
+                                                    w.row_menu = None;
+                                                    w.folder_page.grid = true;
+                                                    w.save_page_view(cx);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            row("fr-view-list", "view-list", tr("列表", "List"))
+                                                .checked(!self.folder_page.grid)
+                                                .on_click(cx.listener(|w, _, _, cx| {
+                                                    w.row_menu = None;
+                                                    w.folder_page.grid = false;
+                                                    w.save_page_view(cx);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                },
+                            )
                             .when(create, |d| {
                                 d.child(
                                     row("fr-new-doc", "doc", tr("新建文档", "New note")).on_click(

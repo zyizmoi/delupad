@@ -110,6 +110,7 @@ impl Workspace {
         let tchip = |id: &'static str,
                      label: &str,
                      count: String,
+                     show_count: bool,
                      on: bool,
                      plum_tile: bool,
                      m: Mode,
@@ -152,7 +153,7 @@ impl Workspace {
                         .into_any_element()
                 })
                 .child(label.to_owned())
-                .child(num(count))
+                .when(show_count, |d| d.child(num(count)))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     let to = if w.gx.mode == m { Mode::Graph } else { m };
                     w.gx.card = 0;
@@ -173,6 +174,7 @@ impl Workspace {
             .px(px(10.))
             .flex()
             .flex_none()
+            .when(pane_w < 1060., |d| d.flex_shrink(1.).min_w_0())
             .items_center()
             .gap(px(6.))
             .rounded(px(6.))
@@ -181,7 +183,14 @@ impl Workspace {
             .bg(c(Token::Raised))
             .text_size(px(12.5))
             .font_weight(FontWeight(600.))
-            .child(self.gx.scope.scope.label())
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(self.gx.scope.scope.label()),
+            )
             .child(icon("dl-chev-d", 16., c(Token::Ink3)))
             .child(
                 canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
@@ -216,6 +225,7 @@ impl Workspace {
                         "tb-props",
                         "Proposed",
                         props.to_string(),
+                        pane_w >= 760.,
                         mode == Mode::Proposed,
                         false,
                         Mode::Proposed,
@@ -227,6 +237,7 @@ impl Workspace {
                         "tb-tens",
                         "Tensions",
                         tens_text.clone(),
+                        pane_w >= 760.,
                         mode == Mode::Tensions,
                         true,
                         Mode::Tensions,
@@ -297,7 +308,7 @@ impl Workspace {
                             .font_weight(FontWeight(600.))
                             .cursor_pointer()
                             .child(icon("dl-table", 14., c(Token::Ink2)))
-                            .child("Table")
+                            .when(pane_w >= 760., |d| d.child("Table"))
                             .on_click(cx.listener(move |w, _, _, cx| {
                                 w.gx_set_mode(if table { Mode::Graph } else { Mode::Table }, cx);
                             })),
@@ -465,6 +476,7 @@ impl Workspace {
                     "tb-props",
                     "Proposed",
                     props.to_string(),
+                    true,
                     mode == Mode::Proposed,
                     false,
                     Mode::Proposed,
@@ -475,6 +487,7 @@ impl Workspace {
                 "tb-tens",
                 "Tensions",
                 tens_text.clone(),
+                true,
                 mode == Mode::Tensions,
                 true,
                 Mode::Tensions,
@@ -1953,6 +1966,7 @@ impl Workspace {
                 div()
                     .mt(px(10.))
                     .flex()
+                    .flex_wrap()
                     .gap(px(5.))
                     .items_center()
                     .child(

@@ -63,7 +63,7 @@ Right-click the page, choose **Insert**, then **Table** — or press `⌘⌥A` o
 
 ## A picture
 
-![A bench by the water, drawn in a few lines. Click it to see its size and words.](harbour-bench.png)
+![A bench by the water, drawn in a few lines. Click it to see its size and words.](.assets/harbour-bench.png)
 
 Drag a picture file onto the page to add one, or pick **Image or embed** in the `/` menu. Click a picture to resize it or add words that describe it.
 

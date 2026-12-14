@@ -74,6 +74,22 @@ class CheckNoDeluTest(unittest.TestCase):
             bundle.check_no_delu([path])
         self.assertEqual(cm.exception.code, 1)
 
+    def test_manifest_lists_sidecars_so_refresh_can_drop_them(self):
+        import json
+
+        path = self.packed({
+            "Note.md": "# Note\n\nWords.\n",
+            ".delu/annotations/abc.jsonl": '{"type": "created"}\n',
+            ".delu/graph/relations.jsonl": '{"type": "proposed"}\n',
+            ".delu/folder-order": "{}\n",
+        })
+        sibling = path[:-len(".qmdb")] + ".seed.json"
+        with open(sibling) as f:
+            files = json.load(f)["files"]
+        self.assertIn(".delu/annotations/abc.jsonl", files)
+        self.assertIn(".delu/graph/relations.jsonl", files)
+        self.assertNotIn(".delu/folder-order", files)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,12 +22,12 @@ pub(crate) const CONTROL: f32 = 48.;
 // the bb-speak child) to settle it.
 pub(crate) const DOCK_MIC: bool = cfg!(feature = "dock-mic");
 
-/// The pill's text: "4 notes", "1 note", "No notes", or "reading ¶6" while the reader works. The
+/// The pill's text: "4 notes", "1 note", "0 notes", or "reading ¶6" while the reader works. The
 /// hold is the banner's news, never the dock's.
 pub(crate) fn pill_text(count: usize, reading: Option<usize>) -> String {
     match (reading, count) {
         (Some(p), _) => format!("reading \u{b6}{p}"),
-        (None, 0) => "No notes".to_owned(),
+        (None, 0) => "0 notes".to_owned(),
         (None, 1) => "1 note".to_owned(),
         (None, n) => format!("{n} notes"),
     }
@@ -272,7 +272,7 @@ mod tests {
     fn pill_text_counts_and_reads() {
         assert_eq!(pill_text(4, None), "4 notes");
         assert_eq!(pill_text(1, None), "1 note");
-        assert_eq!(pill_text(0, None), "No notes");
+        assert_eq!(pill_text(0, None), "0 notes");
         assert_eq!(pill_text(4, Some(6)), "reading \u{b6}6");
         assert_eq!(pill_text(2, None), "2 notes");
         assert_eq!(pill_text(5, None), "5 notes");
@@ -282,6 +282,6 @@ mod tests {
     #[test]
     fn the_dock_shows_the_count_while_held() {
         assert_eq!(pill_text(5, None), "5 notes");
-        assert_eq!(pill_text(0, None), "No notes");
+        assert_eq!(pill_text(0, None), "0 notes");
     }
 }

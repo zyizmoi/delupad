@@ -218,7 +218,7 @@ impl Workspace {
                 EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
                 EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
                 EmbedPhase::Off => {
-                    "Notes that mean something similar, and questions you asked twice. Found here, no network. Not downloaded yet.".to_owned()
+                    "On \u{b7} the search model is not downloaded yet \u{2014} tap Download to start (30 MB, once).".to_owned()
                 }
             }
         };
@@ -323,9 +323,14 @@ impl Workspace {
                 )
                 .into_any_element()
             } else {
+                let why = if waiting_download {
+                    format!("{help} Available after the download.")
+                } else {
+                    help.to_owned()
+                };
                 row_off(
                     title,
-                    desc(help),
+                    Some(why.into()),
                     switch(id, false).disabled(true).into_any_element(),
                 )
                 .into_any_element()
@@ -459,7 +464,7 @@ impl Workspace {
             format!("About {calls} pairs, up to {cost} (it never starts on its own)")
         };
 
-        let mut looks_rows: Vec<AnyElement> = vec![
+        let looks_rows: Vec<AnyElement> = vec![
             row("Find notes about the same thing", Some(master_desc.into()), master_control).into_any_element(),
             detail("Similar", "Notes about the same topic, in different words.", "graph-similar", p.similar, cx),
             detail("Same question", "Questions asked again in different words (sentences ending in ?).", "graph-question", p.same_question, cx),
@@ -467,23 +472,12 @@ impl Workspace {
                 row("How many similar notes per note", desc("Closest matches shown for each note, 3 to 10."),
                     counter("graph-per-note", p.per_note().to_string(), false, |x| x.graph.step_per_note(-1), |x| x.graph.step_per_note(1), cx)).into_any_element()
             } else {
-                row_off("How many similar notes per note", desc("Closest matches shown for each note, 3 to 10."),
+                row_off("How many similar notes per note", Some(if waiting_download { "Closest matches shown for each note, 3 to 10. Available after the download.".into() } else { "Closest matches shown for each note, 3 to 10.".into() }),
                     counter("graph-per-note", p.per_note().to_string(), true, |x| x.graph.step_per_note(-1), |x| x.graph.step_per_note(1), cx)).into_any_element()
             },
             row("Folders left out", desc("These notes still appear on the Graph by links. They get no similar or same-question lines."),
                 folder_ctl).into_any_element(),
         ];
-        if waiting_download {
-            looks_rows.insert(
-                1,
-                div()
-                    .text_size(px(12.))
-                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
-                    .py(px(6.))
-                    .child("The three settings below turn on when it arrives.")
-                    .into_any_element(),
-            );
-        }
 
         let col = div()
             .w_full()

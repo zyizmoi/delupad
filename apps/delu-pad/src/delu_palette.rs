@@ -1455,7 +1455,7 @@ impl Workspace {
             .text_size(px(12.))
             .line_height(px(16.8))
             .text_color(ink(Token::Ink3))
-            .when(!rows.is_empty(), |d| {
+            .when(!rows.is_empty() && !pm.compact(), |d| {
                 d.child(
                     foot_item(vec!["\u{2191}", "\u{2193}"], "move")
                         .debug_selector(|| "pal-foot-move".into()),

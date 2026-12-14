@@ -492,7 +492,7 @@ two different promises, back to back, never blended.
 | Title | Notes about the same thing |
 | Line (13 words, within the §3 budget) | "Finds notes that mean something similar, on this device. Offline after one download." |
 | Preview | Screen 4's graph drawing with dotted Similar lines and a "?" Same-question line added; labels "similar" / "same question" beside their lines (legend names). Settles once on first entry at Playful, painted settled otherwise — the screen-4 rule, no loop |
-| Fact line (mono) | "30 MB once · stays on this device · works offline after" |
+| Fact line (mono) | "30 MB once · works offline after that" |
 | Primary | "Download" — starts the same pinned download as Settings (existing phases: downloading %, checking, loading, ready/failed). Progress replaces the fact line inline ("Downloading · 42%") and updates at most once a second; Continue stays enabled while it runs and the download finishes in the background |
 | Secondary | "Not now" (ghost) — advances like Skip; Settings › Connections and graph keeps the master switch, said once under the buttons: "Settings › Connections and graph keeps the switch." |
 | Footer | Back (returns to the Graph screen, no settle replay), dots (7), Skip (advances, as on every screen), Continue (advances; primary label Download only until tapped, then Continue is the footer primary and Download's progress line remains) |

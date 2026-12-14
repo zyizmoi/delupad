@@ -88,7 +88,16 @@ def pack(root, out, inline_pictures=False):
                     data = text.encode()
             put(f, rel, data)
             n += 1; size += len(data)
-            if not rel.startswith(('.web/', '.delu/')):
+            # Seed-managed: everything but `.web/` metadata and `.delu/` device state.
+            # Annotation sidecars and the relations log are seed files too when a bundle
+            # carries them (the dev demo): listing them lets a later build that drops them
+            # remove untouched copies from a saved library on refresh, instead of leaving
+            # made-up reads there forever. A writer's own edits still differ by hash and stay.
+            if not rel.startswith('.web/') and (
+                not rel.startswith('.delu/')
+                or rel.startswith('.delu/annotations/')
+                or rel == '.delu/graph/relations.jsonl'
+            ):
                 payload.append((rel, data))
     put(f, '.web/lazy', '\n'.join(lazy).encode())
     # The seed manifest: the version is the payload's content address, so any seed edit changes it.
