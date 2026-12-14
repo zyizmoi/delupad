@@ -497,7 +497,7 @@ pub(crate) const COMMANDS: [Cmd; 45] = [
     },
     Cmd {
         title: "Getting started",
-        sub: Some("four short screens"),
+        sub: Some("the short first-run tour"),
         icon: "delu-mark",
         keys: &[],
         act: Act::GettingStarted,

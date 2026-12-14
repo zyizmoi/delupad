@@ -142,7 +142,7 @@ pub(super) fn hint_opacity(elapsed: Duration, playful: bool) -> Option<f32> {
 pub(super) fn hint_label(kind: super::core::Typographic) -> &'static str {
     use super::core::Typographic::*;
     match kind {
-        EmDash => "\u{2014} em dash",
+        EmDash => "em dash",
         Ellipsis => "\u{2026} ellipsis",
         OpenDoubleQuote => "\u{201c} open quote",
         CloseDoubleQuote => "\u{201d} close quote",

@@ -800,7 +800,7 @@ fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&path).expect("still there"), before);
     assert_eq!(
         delu_doc::not_utf8::NOT_UTF8_LABEL,
-        "Not UTF-8 — left untouched"
+        "Not UTF-8. Left untouched."
     );
     // Owner decision 3: the folder's own page shows the group too.
     let folder = ws.read_with(cx, |w, _| {

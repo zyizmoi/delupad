@@ -51,9 +51,11 @@ is reserved on every screen — invisible and inert on screen 1, §12)
 and one primary control — Begin, then Continue on
 screens 2–5, then **Start writing** on screen 6. Screen 6's primary
 label is the exit the whole flow promises: a caret in the open
-note. Leaving early is the close affordance's job, with Esc and
-system Back alongside it: those three leave the whole flow from
-any screen and write `getting_started_seen` (§5.2). Skip is one
+note. Leaving early is the close affordance's job, with Esc
+alongside it: those two leave the whole flow from any screen and
+write `getting_started_seen` (§5.2). System Back (and the
+browser's Back off the card's layer entry) also leaves the flow
+from any screen, but writes nothing (§5.2). Skip is one
 shared handler on every layout (owner, beta.1 QA): it advances
 everywhere, and the last screen finishes.
 
@@ -285,9 +287,11 @@ closed/open), one renderer.
   poll. If no note is open (folder page, Graph, Settings), it starts
   when a note first opens while still unseen. The demo seed opens the
   start note, so the demo path needs no special case.
-- One per window, like the consent sheet. Finishing in one window
-  marks the device seen; another window already showing the flow keeps
-  showing it until closed.
+- One per window, like the consent sheet. The auto-offer fires once
+  per window: a Back close spends it without marking the device
+  seen (§5.2), so the card never reopens itself in that window.
+  Finishing in one window marks the device seen; another window
+  already showing the flow keeps showing it until closed.
 - It is a pop-up over the app: a centred card on a flat scrim token
   (desktop, medium layouts) or a bottom sheet (Compact). It opens no
   panel, drawer, sheet or note, sends no note text, and writes
@@ -296,7 +300,7 @@ closed/open), one renderer.
   switch (§5.4).
 - **It never blocks writing.** There is no required step: Skip
   advances to the next screen from any screen, and the close
-  affordance, Esc and system Back leave the flow from any screen
+  affordance, Esc and Back leave the flow from any screen
   (§5.2), landing in the
   editor with the caret where it was. No account, key, provider or
   folder choice stands between first launch and the first typed
@@ -309,12 +313,17 @@ closed/open), one renderer.
 ### 5.2 Skip, finish, resume, reopen
 
 - **Finish** (Start writing or Skip on the last screen) and **close** (the
-  close affordance, Esc, system Back, from any screen) both write
+  close affordance or Esc, from any screen) both write
   `getting_started_seen = true` at the moment of the press.
   Already-made appearance picks stay made (§4), and a credential
-  saved on screen 5 stays saved (§5.5). Nothing else writes it:
-  Skip on screens 1–5, a crash and a window close mid-flow all
-  leave it false.
+  saved on screen 5 stays saved (§5.5). Back (system Back, the
+  app's Back, the browser's Back off the card's layer entry) closes
+  the flow from any screen but writes nothing, and spends that
+  window's auto-offer (§5.1): a history step while loading or
+  restoring a route can never consume the first run, and the next
+  launch offers the flow again (beta.2 QA 1). Nothing else writes
+  it: Skip on screens 1–5, a Back close, a crash and a window
+  close mid-flow all leave it false.
 - **Not resumable.** A mid-flow quit restarts at Welcome next launch.
   Seven screens are cheaper than resume state, and a restarted flow
   preselects the current stored preferences and connection state, so
