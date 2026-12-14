@@ -6,7 +6,7 @@
 //! endpoint here and answers [`LlmError::Unsupported`].
 
 use delu_ai::{LlmError, ProviderConfig, ProviderKind};
-use delu_ports::{HttpClient, HttpMethod, HttpRequest};
+use delu_ports::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
 use serde_json::Value;
 
 use crate::auth::Auth;
@@ -15,6 +15,18 @@ use crate::auth::Auth;
 const TIMEOUT_MS: u64 = 15_000;
 /// The most ids one picker menu can usefully show from one feed.
 const MAX_MODELS: usize = 200;
+
+/// Whether Anthropic refused this reply because the organization blocks
+/// browser requests: a 401/403 whose message begins "CORS requests are not
+/// allowed for this Organization" (platform.claude.com/docs/en/manage-claude/authentication,
+/// "Browser-based applications"). The key may be valid; only a browser
+/// sends Origin, so this body cannot reach a native caller.
+fn anthropic_org_blocks_browsers(provider: &ProviderKind, response: &HttpResponse) -> bool {
+    matches!(provider, ProviderKind::Anthropic)
+        && (response.status == 401 || response.status == 403)
+        && String::from_utf8_lossy(&response.body)
+            .contains("CORS requests are not allowed for this Organization")
+}
 
 /// The models `config`'s provider lists right now, using `auth`'s credential and endpoint
 /// override. `http` is the caller's transport (the app's no-user-content egress).
@@ -65,6 +77,17 @@ pub async fn list_models(
                 request = request
                     .header("x-api-key", k.as_str())
                     .header("anthropic-version", "2023-06-01");
+                // A browser request is accepted only with Anthropic's
+                // browser-access opt-in header, or the CORS preflight fails
+                // before the API answers (Anthropic docs, "Browser-based
+                // applications": platform.claude.com/docs/en/manage-claude/authentication).
+                // The rule applies only to requests carrying an Origin header,
+                // which only browsers send, so it is web-only here. This is the
+                // key-check/model-list request only; inference keeps its own path.
+                #[cfg(target_family = "wasm")]
+                {
+                    request = request.header("anthropic-dangerous-direct-browser-access", "true");
+                }
             }
         }
         ProviderKind::Google => {
@@ -85,6 +108,14 @@ pub async fn list_models(
         .send(request)
         .await
         .map_err(|e| LlmError::Network(e.to_string()))?;
+    // Some organizations block browser requests even with the browser-access
+    // header (see `anthropic_org_blocks_browsers`): the key may be valid, so
+    // the check reports unchecked, never a refusal.
+    if anthropic_org_blocks_browsers(provider, &response) {
+        return Err(LlmError::Network(
+            "browser requests are not allowed for this organization".into(),
+        ));
+    }
     if response.status >= 500 {
         return Err(LlmError::Unavailable {
             status: response.status,
@@ -472,6 +503,34 @@ mod tests {
         assert_eq!(sent.url, "https://api.anthropic.com/v1/models");
         assert_eq!(sent.header_value("x-api-key"), Some("sk-ant"));
         assert!(sent.header_value("anthropic-version").is_some());
+        // Browsers must opt in explicitly or Anthropic's CORS preflight
+        // refuses the request before the API answers (beta.2 QA 2).
+        #[cfg(target_family = "wasm")]
+        assert_eq!(
+            sent.header_value("anthropic-dangerous-direct-browser-access"),
+            Some("true")
+        );
+    }
+
+    #[test]
+    fn anthropic_browser_blocked_org_is_unchecked_not_refused() {
+        // An organization that blocks browser requests answers 401 with this
+        // message even for a valid key; the check reports it as a
+        // network-shaped failure (unchecked on the web), never a refusal.
+        let stub = Stub {
+            status: 401,
+            body: r#"{"type":"error","error":{"type":"authentication_error","message":"CORS requests are not allowed for this Organization. Please use the API directly."}}"#
+                .to_owned(),
+            ..Stub::default()
+        };
+        let err = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::Anthropic),
+            &Auth::api_key("sk-ant-valid"),
+        ))
+        .expect_err("blocked organization");
+        assert!(matches!(err, LlmError::Network(_)), "{err:?}");
+        assert_ne!(err, LlmError::Auth);
     }
 
     #[test]
