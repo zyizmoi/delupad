@@ -757,4 +757,119 @@ mod tests {
         assert!(!junk.exists(), "the rest of the data folder goes");
         assert!(data.exists(), "the folder holding the kept link stays");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_data_root_link_to_the_notes_parent_loses_only_the_link() {
+        let t = Temp::new("root-link-parent");
+        let docs = t.dir("Documents");
+        let note = t.dir("Documents/notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let sibling = docs.join("other.txt");
+        std::fs::write(&sibling, b"mine").unwrap();
+        let root = t.path().join("data-root");
+        link_to(&docs, &root);
+        let plan = Plan::build([note.clone()], [root.clone()]);
+        assert_eq!(
+            plan.data_dirs,
+            vec![root.clone()],
+            "the root is not resolved"
+        );
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert!(link_gone(&root), "the root link itself goes");
+        assert_eq!(
+            std::fs::read(&sibling).unwrap(),
+            b"mine",
+            "siblings beside the notes survive"
+        );
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_data_root_link_to_the_note_folder_stays_with_an_error() {
+        let t = Temp::new("root-link-notes");
+        let note = t.dir("notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let root = t.path().join("data-root");
+        link_to(&note, &root);
+        let plan = Plan::build([note], [root.clone()]);
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(!report.ok(), "a refused root is reported, not silent");
+        assert!(
+            std::fs::symlink_metadata(&root).is_ok(),
+            "an alias for the note folder itself stays"
+        );
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_delu_root_link_loses_only_the_link() {
+        let t = Temp::new("delu-root-link");
+        let note = t.dir("notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let elsewhere = t.dir("elsewhere/sub");
+        let sibling = elsewhere.join("keep.txt");
+        std::fs::write(&sibling, b"mine").unwrap();
+        link_to(&elsewhere, &note.join(SIDECAR));
+        let plan = Plan::build([note.clone()], [t.dir("data")]);
+        assert_eq!(
+            plan.sidecar_dirs.len(),
+            1,
+            "a linked .delu is still offered"
+        );
+        let report = remove(&plan, true, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert!(link_gone(&note.join(SIDECAR)), "the .delu link itself goes");
+        assert_eq!(
+            std::fs::read(&sibling).unwrap(),
+            b"mine",
+            "the folder behind the link survives"
+        );
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_link_to_the_filesystem_root_loses_only_the_link() {
+        let t = Temp::new("root-link-slash");
+        let note = t.dir("notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let root = t.path().join("data-root");
+        link_to(Path::new("/"), &root);
+        let plan = Plan::build([note], [root.clone()]);
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert!(link_gone(&root), "the root link itself goes");
+        assert!(Path::new("/").exists(), "the filesystem root is untouched");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_link_to_the_home_folder_loses_only_the_link() {
+        // A simulated home folder: documents and files that are not Delupad's.
+        let t = Temp::new("root-link-home");
+        let home = t.dir("home");
+        let note = t.dir("home/Documents/notes");
+        let kept = note.join("a.md");
+        std::fs::write(&kept, b"my words").unwrap();
+        let sibling = t.file("home/Documents/other.txt");
+        let photo = t.file("home/Pictures/photo.jpg");
+        let root = t.path().join("data-root");
+        link_to(&home, &root);
+        let plan = Plan::build([note.clone()], [root.clone()]);
+        let report = remove(&plan, false, &FakeKeychain::default());
+        assert!(report.ok(), "{:?}", report.errors);
+        assert!(link_gone(&root), "the root link itself goes");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"my words");
+        assert!(sibling.exists(), "the home folder's own files survive");
+        assert!(photo.exists(), "the home folder's own files survive");
+    }
 }
