@@ -603,7 +603,8 @@ impl Workspace {
         let voice_on = voice.ai_routing || voice.suggest_title;
         let what_sent = what_is_sent();
         let voice_sent = voice_line(voice.ai_routing, voice.suggest_title);
-        let key_line = provider.key_line();
+        let key_line = provider.key_line_for(crate::delu_settings::secrets(cx).is_session_only());
+
         let pad = if phone {
             18.
         } else if medium {
