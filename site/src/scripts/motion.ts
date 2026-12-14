@@ -37,14 +37,13 @@ if (root.classList.contains("motion")) {
         .to(".hero .mark", { "--d": 1, duration: 0.7 }, 0.35)
         .from(".hero__symbol", { rotate: -24, scale: 0.8, opacity: 0, duration: 0.9 }, 0.15)
         .to(".zed", { opacity: 1, y: -6, duration: 0.6, stagger: 0.18 }, 0.9);
+      // The moment: the page arrives, the claim is underlined word by word, then the question slides up.
       const shot = document.querySelector<HTMLElement>("[data-hero-shot]");
-      if (shot && wide) {
-        gsap.from(shot, {
-          scale: 0.9, y: 80, transformOrigin: "50% 0%", ease: "none",
-          scrollTrigger: { trigger: shot, start: "top bottom", end: "top 30%", scrub: 0.5 },
-        });
-      } else if (shot) {
-        intro.from(shot, { opacity: 0, y: 24, duration: 0.9 }, 0.45);
+      if (shot) {
+        // The page itself is there from the first paint (it is the largest thing on a phone screen).
+        intro
+          .to(all(".w", shot), { "--d": 1, duration: 0.18, stagger: 0.05, ease: "none" }, 0.9)
+          .to("[data-moment-card]", { opacity: 1, y: 0, duration: 0.8 }, ">-0.1");
       }
     }
 

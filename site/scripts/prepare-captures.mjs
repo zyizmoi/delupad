@@ -19,5 +19,6 @@ for (const [src, name] of [["raw-graph.png", "graph"], ["raw-graph-tensions.png"
   await save(name, sharp(IN + src).extract({ left: 498, top: 0, width: m.width - 498, height: m.height }));
 }
 // Phones get their own picture: the question sheet. (The phone Graph is an SVG in index.astro.)
-await save("phone-sheet", sharp(IN + "raw-phone-sheet.png"));
+// The phone picture stops under the sheet's buttons, above the swipe hint, so no line is cut.
+await save("phone-sheet", sharp(IN + "raw-phone-sheet.png").extract({ left: 0, top: 0, width: 1170, height: 2125 }));
 console.log(done.join("\n"));

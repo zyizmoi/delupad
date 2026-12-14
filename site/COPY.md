@@ -12,6 +12,8 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Hero headline | **You write. It asks.** | The page's one promise. |
 | Hero lede | **Delupad is a writing app. Delu, the reader inside, asks about your draft and never writes a word of it.** | The picture cannot say what kind of app this is, cannot introduce Delu by name, and cannot show something that never happens. |
 | Hero buttons | **Where it runs** · **Meet Delu** | Two jumps. "Get the beta" went: nobody can get it yet. |
+| Hero moment | *Essays/Benches.md* · **Every street should have a bench every hundred metres. People walk further when they know they can rest.** <u>A bench is the cheapest way to bring a street to life.</u> · **Counterpoint**: **Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it?** · Fair point · Argue back | One moment that makes sense alone: a plain claim, its underline, and a question about only what is on screen. The kind label and the two buttons are the app's own. Candidates below. |
+| Meet Delu, real picture | **In Delupad** | Says the picture is the real app, after the recreations around it. |
 | Delu scene | **Meet Delu.** | The name, once, as a heading. The underlines and question cards do the rest. |
 | Delu scene | The sample draft and five questions | They are the picture. The labels are the app's own. |
 | Your own AI (end of Meet Delu) | **Use your own AI, or none. Nothing is sent until you say yes.** | The one line the Add AI card cannot say: the app works with no AI, and nothing leaves before consent. Candidates: "Use your own AI: sign in with your ChatGPT plan, or add a key." (the card already shows that), "Bring your own AI." (sounds like jargon to a first-time reader), "Your AI, your key." (says nothing about using none). |
@@ -29,7 +31,22 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Files | **No account. No telemetry. Nothing leaves your device unless you turn it on.** | Absences cannot be pictured. |
 | Beta | **Where it runs.** | Heading for the table. |
 | Beta table | macOS, Windows, Linux, Android: **Internal beta** · iOS, Web: **Coming soon** | Status from the brief. Screen readers also get the exact sentence as the table caption: "macOS, Windows, Linux and Android are in internal beta; iOS and web are coming soon." |
-| Footer | **Go on. Write something worth arguing with.** · MIT licence · Back to top | The sign-off and two facts. |
+| Footer | **Go on. Write something worth arguing with.** · MIT licence · Made by **Delupad contributors** · Back to top | The sign-off, the licence, the credit (linked to example.com, same tab), and the way back up. |
+| Footer | **This site counts anonymous clicks. The app sends nothing.** | Honest about the one thing the site does collect, and keeps it apart from the app's promise. README.md lists exactly what is counted. |
+
+## Hero moment candidates (14 Dec 2026)
+
+Judged on: a claim anyone gets in seconds, a counterpoint that answers only what is on screen, a question rather than a correction, plain words, no em dashes.
+
+| Draft (claim underlined) | Counterpoint | Verdict |
+| --- | --- | --- |
+| Every street should have a bench every hundred metres. People walk further when they know they can rest. <u>A bench is the cheapest way to bring a street to life.</u> | Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it? | **Picked.** The claim is plain and a little too sure; the question is fair, concrete, and answerable from the screen. It also fits the demo's essays about streets. |
+| <u>Phones are ruining conversation.</u> At dinner, everyone looks down. Nobody listens any more. | People talked past each other long before phones. Is it the phone, or the company? | Clear, but a tired topic, and the second half sounds glib. |
+| <u>Working from home makes people lonely.</u> The office gave us people to talk to without trying. | Some offices are lonely too. Is it where you work, or who you get to talk to? | Good, but it touches people's jobs; it can read as a stance. |
+| Breakfast is the most important meal of the day. <u>Skip it and you will be tired by ten.</u> | Many people skip breakfast and feel fine. What else could make you tired by ten? | Easy to follow, but the claim sounds like advice, not a draft. |
+| <u>Cities should ban cars from the centre.</u> Streets would be safer and calmer. | Who still needs to drive in: deliveries, people who cannot walk far? | Strong, but it starts an argument the page does not need. |
+
+The first version used a sentence from the demo note "A street is a room without a ceiling" with its own counterpoint ("Your own count has a square with thirty places to sit…"). Cut: the question pointed at context a visitor never saw.
 
 ## Speed lines: before and after (14 Dec 2026)
 

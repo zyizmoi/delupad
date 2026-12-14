@@ -57,6 +57,9 @@ const results = [
   { pre: "The ", post: " test", folder: "Cities", date: "14 Oct" },
 ];
 const query = "bench".split("");
+/** The hero's one moment: a short draft and the claim Delu questions (COPY.md lists the candidates). */
+const momentLead = "Every street should have a bench every hundred metres. People walk further when they know they can rest.";
+const momentClaim = "A bench is the cheapest way to bring a street to life.";
 
 // The app's own Add AI rows (Settings › Delu AI and the Getting started AI step): letter tiles, names as plain text.
 const providers = [
@@ -68,7 +71,7 @@ const providers = [
 ];
 ---
 <Base home>
-  <section class="hero">
+  <section class="hero" id="hero">
     <div class="wrap hero__top">
       <div class="hero__text">
         <h1 class="hero__title">
@@ -79,8 +82,8 @@ const providers = [
           Delupad is a writing app. Delu, the reader inside, asks about your draft and never writes a word of it.
         </p>
         <div class="actions" data-hero>
-          <a class="btn btn--pear" href="#beta">Where it runs</a>
-          <a class="go" href="#delu">Meet Delu</a>
+          <a class="btn btn--pear" href="#beta" data-ev="hero_where_it_runs">Where it runs</a>
+          <a class="go" href="#delu" data-ev="hero_meet_delu">Meet Delu</a>
         </div>
       </div>
       <div class="hero__pad" data-hero-pad aria-hidden="true">
@@ -90,15 +93,16 @@ const providers = [
         <Logo variant="symbol" class="hero__symbol" />
       </div>
     </div>
-    <figure class="shot hero__shot" data-hero-shot>
-      <Shot
-        src={hero}
-        phone={phoneSheet}
-        eager
-        sizes="(min-width: 92em) 88rem, 94vw"
-        phoneSizes="86vw"
-        alt="Delupad with an essay open. One sentence is underlined in blue, and beside it a question labelled Counterpoint offers three answers: Fair point, Dismiss and Argue back."
-      />
+    <figure class="moment" data-hero-shot role="img" aria-label="A short draft: Every street should have a bench every hundred metres. People walk further when they know they can rest. A bench is the cheapest way to bring a street to life. Delu underlines the last sentence in blue and asks, under the label Counterpoint: Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it? The answers offered are Fair point and Argue back.">
+      <div class="moment__page" aria-hidden="true">
+        <p class="moment__file">Essays/Benches.md</p>
+        <p class="moment__p">{momentLead} <span class="u u--counter" data-moment-u>{words(momentClaim).map((w) => <span class="w">{w}</span>)}</span></p>
+      </div>
+      <div class="note note--counter moment__card" data-moment-card aria-hidden="true">
+        <p class="note__kind"><Glyph kind="counter" /><span class="note__label">Counterpoint</span></p>
+        <p class="note__q">Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it?</p>
+        <p class="moment__acts"><span class="moment__btn moment__btn--ink">Fair point</span><span class="moment__btn">Argue back</span></p>
+      </div>
     </figure>
   </section>
 
@@ -143,6 +147,16 @@ const providers = [
         </ol>
       </div>
     </div>
+    <figure class="shot real" data-rise>
+      <Shot
+        src={hero}
+        phone={phoneSheet}
+        sizes="(min-width: 92em) 88rem, 94vw"
+        phoneSizes="86vw"
+        alt="Delupad with an essay open. One sentence is underlined in blue, and beside it a question labelled Counterpoint offers three answers: Fair point, Dismiss and Argue back."
+      />
+      <figcaption class="real__cap">In Delupad</figcaption>
+    </figure>
     <div class="wrap byo">
       <p class="byo__line" data-rise>Use your own AI, or none. Nothing is sent until you say yes.</p>
       <div class="connect" data-rise role="img" aria-label="The Add AI screen. ChatGPT: sign in with your ChatGPT plan. OpenAI, Anthropic and OpenCode Zen: add a key. OpenCode Go: your Go plan. None is connected.">
@@ -186,8 +200,8 @@ const providers = [
     <div class="graph__stage" data-graph>
       <figure class="graph__phone" data-graph-phone data-mode="tensions">
         <div class="modes" role="group" aria-label="Graph view" data-modes hidden>
-          <button type="button" class="modes__btn" data-mode-btn="all" aria-pressed="false">Every link</button>
-          <button type="button" class="modes__btn" data-mode-btn="tensions" aria-pressed="true">Only tensions</button>
+          <button type="button" class="modes__btn" data-mode-btn="all" aria-pressed="false" data-ev="graph_mode" data-ev-label="all">Every link</button>
+          <button type="button" class="modes__btn" data-mode-btn="tensions" aria-pressed="true" data-ev="graph_mode" data-ev-label="tensions">Only tensions</button>
         </div>
         <svg viewBox="0 0 360 400" role="img" aria-labelledby="tension-title">
           <title id="tension-title">Two notes in the Graph joined by a plum line with a not-equal sign: "A street is a room without a ceiling" pulls against "Against the lively street". Each has a few grey links to other notes.</title>
@@ -234,7 +248,7 @@ const providers = [
         <h2 class="head__title" data-rise>Opens before you lose the <span class="mark" data-mark>thought.</span></h2>
         <div class="built" data-rise>
           <p class="built__lead">Never stutters, even on an old laptop. Your battery barely notices.</p>
-          <p class="built__how">Built in Rust on GPUI, the UI framework behind the <a href="https://zed.dev" rel="noopener">Zed</a> editor.</p>
+          <p class="built__how">Built in Rust on GPUI, the UI framework behind the <a href="https://zed.dev" rel="noopener" data-ev="zed_link">Zed</a> editor.</p>
         </div>
       </div>
       <figure class="speed__demo" data-rise>
@@ -305,7 +319,7 @@ const providers = [
             ))}
           </tbody>
         </table>
-        {beta.open && <a class="btn btn--pear" href={beta.href} data-rise>Download the beta</a>}
+        {beta.open && <a class="btn btn--pear" href={beta.href} data-rise data-ev="beta_download">Download the beta</a>}
       </div>
     </div>
   </section>
