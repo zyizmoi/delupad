@@ -292,8 +292,8 @@ pasted; Zen has none.
 secret names, so nobody is disconnected: a Zen key saved on the
 old single row stays on Zen, a Go key saved on the hidden Go row
 stays on Go. The one migration is alpha-internal: in builds that
-supply the owner's built-in Go key (`dev-keys` debug builds and
-personal builds — never shipped ones), a library saved on the old
+supply the owner's built-in Go key (personal builds
+only — never shipped ones), a library saved on the old
 row with no key of its own moves to Go at load
 (`migrate_alpha_opencode` in `delu_settings.rs`, called from
 `settings::load`), because that row's connected state was the
@@ -374,10 +374,9 @@ model under a key without Go. Listing is never entitlement
 
 **Alpha builds (built-in key, no field).** Only where the build
 supplies the owner's key (today's `builtin::present` conditions:
-`dev-keys` with debug assertions, or the `personal` baked-key
-build) does the Go row show connected with no key field: the
-existing built-in label ("Built into this personal build" / "From
-dev keychain"), the model line naming Muse Ember 1.1 Free at high
+the `personal` baked-key build only — no other build, dev builds
+included, supplies a key) does the Go row show connected with no key field: the
+existing built-in label ("Built into this personal build"), the model line naming Muse Ember 1.1 Free at high
 effort over the Responses API (the live-tested alpha path), status
 "Built in." (the shared check replaces it once it answers), and no
 Paste or Remove anywhere.
@@ -612,8 +611,8 @@ excluded by name where it appears.
    with this key", and never leaves the failed pick stored as
    usable; the offered paid pick clears it.
 9. `opencode_alpha_builtin_only_in_alpha_builds` — without a
-   built-in key the user-key field shows; with one (dev/personal
-   shapes) OpenCode shows connected, the built-in label, the Ember
+   built-in key the user-key field shows; with one (the personal
+   shape) OpenCode shows connected, the built-in label, the Ember
    1.1 Free model line, and no key field, Paste, Test or Remove in
    its subtree, with the terms gate before first use; a release
    shape never shows the built-in form.

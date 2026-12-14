@@ -76,7 +76,7 @@ Both modes run:
 | `check-shell` | `scripts/check-shell.sh` |
 | `deny` | `cargo deny check bans licenses sources` |
 | `app-build` | `cargo build -p delu-pad --locked`: compiles the app, never launches it |
-| `app-build-dev-keys` | the same with `--features dev-keys`, the graph `just dev` builds |
+| `app-build-dev-keys` | the same with the inert `--features dev-keys` flag (enables nothing; a dev-keys build lists no built-in provider) |
 | `app-check-android` | `zsh scripts/android-check.sh`: the app for `aarch64-linux-android`; prints a notice and passes where the NDK, cargo-ndk or the target is missing |
 | `wasm32` | `scripts/xtask.sh core-wasm build`: the core crates for wasm32-unknown-unknown |
 | `evals` / `evals-graph` | the `delu-evals` mock and graph runs against the committed baselines |
