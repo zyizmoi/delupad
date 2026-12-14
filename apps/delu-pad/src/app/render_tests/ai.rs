@@ -245,11 +245,11 @@ fn enter_at_the_end_of_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
     assert_eq!(mock.calls(), 1, "the finished paragraph was read once");
 }
 
-/// Enter inside a paragraph splits it: the part the caret left is a finished paragraph
-/// and is read once, as Enter at the end is.
+/// Enter inside an untouched paragraph splits it without changing any words:
+/// no gate call and no read, however long the settle wait.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn enter_inside_a_paragraph_reads_the_part_left_once(cx: &mut TestAppContext) {
+fn enter_inside_an_untouched_paragraph_reads_nothing(cx: &mut TestAppContext) {
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us, every single time.\n";
@@ -257,7 +257,7 @@ fn enter_inside_a_paragraph_reads_the_part_left_once(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
     draw(cx, &ws, (1360., 900.));
-    let (mock, _http) = fake_bridge_http(&ws, cx);
+    let (mock, http) = fake_bridge_http(&ws, cx);
     crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.reader.consent_once = true, cx);
@@ -272,14 +272,21 @@ fn enter_inside_a_paragraph_reads_the_part_left_once(cx: &mut TestAppContext) {
     // the caret ends mid-paragraph, after a long enough left half
     select_words(&ws, cx, "the rent carries the bill");
     cx.simulate_input("the rent carries the bill");
+    let http_before = http.seen().len();
     cx.simulate_keystrokes("enter");
-    for _ in 0..20 {
+    for _ in 0..40 {
         cx.run_until_parked();
         cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
+            .advance_clock(std::time::Duration::from_secs(1));
     }
+    cx.run_until_parked();
     crate::delu_reader::env::set_power_for_test(None);
-    assert_eq!(mock.calls(), 1, "the half the caret left was read once");
+    assert_eq!(mock.calls(), 0, "a pure split reads nothing");
+    assert_eq!(
+        gate_posts(&http, http_before),
+        0,
+        "a pure split asks no decision gate"
+    );
 }
 
 /// Moving the caret to another paragraph (a click, an arrow) finishes the one left: read once.
@@ -377,11 +384,11 @@ fn check_on_save_reads_once_with_a_connected_provider(cx: &mut TestAppContext) {
     assert_eq!(mock.calls(), 1, "the saved paragraph was read once");
 }
 
-/// Enter inside a paragraph on the phone layout: the part the caret left is read once,
-/// as on the desktop (the trigger is the shared editor path, not the chrome around it).
+/// Enter inside an untouched paragraph on the phone layout: still no words
+/// changed, so no gate call and no read (the shared editor path).
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn enter_inside_a_paragraph_reads_the_part_left_once_on_the_phone_layout(cx: &mut TestAppContext) {
+fn enter_inside_an_untouched_paragraph_reads_nothing_on_the_phone_layout(cx: &mut TestAppContext) {
     let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
          nobody checks the numbers, so every new cafe opens with more spaces than \
          seats and the rent carries the bill for all of us, every single time.\n";
@@ -389,7 +396,7 @@ fn enter_inside_a_paragraph_reads_the_part_left_once_on_the_phone_layout(cx: &mu
     draw(cx, &ws, (390., 844.));
     ready_remote(&ws, cx);
     draw(cx, &ws, (390., 844.));
-    let (mock, _http) = fake_bridge_http(&ws, cx);
+    let (mock, http) = fake_bridge_http(&ws, cx);
     crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.reader.consent_once = true, cx);
@@ -403,14 +410,21 @@ fn enter_inside_a_paragraph_reads_the_part_left_once_on_the_phone_layout(cx: &mu
     });
     select_words(&ws, cx, "the rent carries the bill");
     cx.simulate_input("the rent carries the bill");
+    let http_before = http.seen().len();
     cx.simulate_keystrokes("enter");
-    for _ in 0..20 {
+    for _ in 0..40 {
         cx.run_until_parked();
         cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
+            .advance_clock(std::time::Duration::from_secs(1));
     }
+    cx.run_until_parked();
     crate::delu_reader::env::set_power_for_test(None);
-    assert_eq!(mock.calls(), 1, "the half the caret left was read once");
+    assert_eq!(
+        mock.calls(),
+        0,
+        "a pure split reads nothing on the phone either"
+    );
+    assert_eq!(gate_posts(&http, http_before), 0);
 }
 
 /// On battery (the default switch on) an automatic read is paused, and the status line
@@ -713,6 +727,693 @@ fn undoing_a_split_reads_nothing_at_once_at(cx: &mut TestAppContext, size: (f32,
         0,
         "undoing a split reads nothing at once: the caret is in the merged paragraph"
     );
+}
+
+/// [`auto_read_ready`] with an OpenCodeGo choice, so the decision gate really
+/// posts to `/systemone` through the fake HTTP (gate counts are observable).
+#[cfg(not(target_family = "wasm"))]
+fn auto_read_ready_remote(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+) -> (std::sync::Arc<delu_ai::MockLlm>, delu_ports::ReplayHttp) {
+    draw(cx, ws, size);
+    ready_remote_as(ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, ws, size);
+    let ready = fake_bridge_http(ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    ready
+}
+
+/// Decision-gate POSTs (`/systemone`) seen since `before`.
+#[cfg(not(target_family = "wasm"))]
+fn gate_posts(http: &delu_ports::ReplayHttp, before: usize) -> usize {
+    http.seen()
+        .iter()
+        .skip(before)
+        .filter(|r| r.url.contains("/systemone"))
+        .count()
+}
+
+/// Advance the test clock one second at a time, parking between steps.
+#[cfg(not(target_family = "wasm"))]
+fn pump_seconds(cx: &mut VisualTestContext, secs: u64) {
+    for _ in 0..secs {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+    }
+    cx.run_until_parked();
+}
+
+/// Check me (manual: no gate) and wait until its run lands. Returns the mock count.
+#[cfg(not(target_family = "wasm"))]
+fn check_me_and_wait(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    mock: &std::sync::Arc<delu_ai::MockLlm>,
+) -> usize {
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    mock.calls()
+}
+
+/// Moves the editor caret into the heading without touching the reader's
+/// caret bookkeeping, so the caret observer reports leaving the paragraph
+/// (the settle trigger `leaving_a_paragraph_reads_it_once` uses).
+#[cfg(not(target_family = "wasm"))]
+fn move_caret_to_heading(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            let mut heading = None;
+            e.core.doc.for_each_block(|b| {
+                if b.text.text == "Parking" {
+                    heading = Some(b.id);
+                }
+            });
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(heading.expect("the heading"), 0),
+            );
+            cx.notify();
+        });
+    });
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn card_ids(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    ws.read_with(cx, |w, _| {
+        w.reader.cards.iter().map(|c| c.id.clone()).collect()
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+const LONG_A: &str = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now. Nobody ever rides the bus by choice and transit agencies always waste money on empty routes in every city without fail here always now again.";
+
+#[cfg(not(target_family = "wasm"))]
+const LONG_B: &str = "Everyone always says the corner garage raises every price each month and nobody posts the hourly rate in writing anywhere today in town here now. Nobody ever checks the council minutes before voting on the new parking minimums for the station district again now every single year in this town.";
+
+#[cfg(not(target_family = "wasm"))]
+const LONG_A_S1: &str = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn pure_split_of_a_read_paragraph_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(
+        check_me_and_wait(&ws, cx, &mock),
+        1,
+        "setup: Check me read it"
+    );
+    let cards_before = card_ids(&ws, cx);
+    assert!(!cards_before.is_empty(), "setup made a card");
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    select_words(&ws, cx, "the rent carries the bill");
+    cx.simulate_input("the rent carries the bill");
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 35);
+    let (calls, gates, cards, read_to, detached) = (
+        mock.calls(),
+        gate_posts(&http, http_before),
+        card_ids(&ws, cx),
+        ws.read_with(cx, |w, _| w.reader.read_to),
+        ws.read_with(cx, |w, _| w.reader.detached.len()),
+    );
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, calls_before, "the split read nothing");
+    assert_eq!(gates, 0, "the split asked no decision gate");
+    assert_eq!(cards, cards_before, "no card dropped");
+    assert_eq!(detached, 0);
+    assert_eq!(read_to, Some(2), "the frontier renumbered with the split");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn pure_split_of_an_unread_paragraph_and_a_seeded_card_paragraph_make_no_calls(
+    cx: &mut TestAppContext,
+) {
+    // (a) A never-read paragraph: no engine state, a stored card adds nothing.
+    let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    let http_before = http.seen().len();
+    select_words(&ws, cx, "the rent carries the bill");
+    cx.simulate_input("the rent carries the bill");
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 35);
+    let (calls, gates) = (mock.calls(), gate_posts(&http, http_before));
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, 0, "the unread split read nothing");
+    assert_eq!(gates, 0);
+
+    // (b) A paragraph holding a stored card, split after the quote sentence:
+    // the card stays and nothing runs. (The fresh-session seeded sidecar case
+    // is `a_split_of_a_seeded_card_paragraph_makes_no_call` in bridge tests.)
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let cards_before = card_ids(&ws, cx);
+    assert!(!cards_before.is_empty(), "setup stored a card");
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    select_words(&ws, cx, "numbers at all here today now");
+    cx.simulate_input("numbers at all here today now");
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 35);
+    let (calls, gates, cards, detached, states_open) = (
+        mock.calls(),
+        gate_posts(&http, http_before),
+        card_ids(&ws, cx),
+        ws.read_with(cx, |w, _| w.reader.detached.len()),
+        ws.read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .all(|c| c.state == delu_annot::State::Open)
+        }),
+    );
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, calls_before);
+    assert_eq!(gates, 0);
+    assert_eq!(cards, cards_before, "the seeded card stayed");
+    assert!(states_open, "the card is still Open, not Stale");
+    assert_eq!(detached, 0);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn split_inside_a_word_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nEveryone always agrees that parking mandates raise the cost of \
+         every new apartment building in town and nobody checks the numbers at all here today now.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let cards_before = card_ids(&ws, cx);
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    put_caret_at_offset(
+        &ws,
+        cx,
+        "Everyone always agrees",
+        "Everyone always agrees that parking man",
+    );
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 35);
+    let (calls, gates, cards) = (
+        mock.calls(),
+        gate_posts(&http, http_before),
+        card_ids(&ws, cx),
+    );
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, calls_before, "man|dates read nothing");
+    assert_eq!(gates, 0);
+    assert_eq!(cards, cards_before, "no card dropped");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn typing_in_one_split_half_reads_only_that_half(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, &ws, (1360., 900.));
+    let (log, http) = super::check_nav::recording_fake_bridge(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    // Setup: Check me reads the paragraph (one recorded call, no gate).
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let setup_calls = log.calls().len();
+    assert_eq!(setup_calls, 1, "setup read once");
+    let http_before = http.seen().len();
+    // Type changed words, then split: the typed words sit in the left half.
+    select_words(&ws, cx, "numbers at all here today now");
+    cx.simulate_input(
+        "numbers at all here today now, and every mayor always says nobody will ever pay the bill for it.",
+    );
+    // Let the mirror sync the typed paragraph, so the split's leave resolves
+    // its index (as a real pause before Enter does).
+    pump_seconds(cx, 2);
+    cx.simulate_keystrokes("enter");
+    for _ in 0..30 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    cx.run_until_parked();
+    let calls = log.calls();
+    let gates = gate_posts(&http, http_before);
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls.len(), setup_calls + 1, "one read run");
+    assert_eq!(
+        calls.get(setup_calls).map(|c| c.blocks.len()),
+        Some(1),
+        "only the typed half was reviewed: {calls:?}"
+    );
+    assert_eq!(gates, 1, "one decision gate for the typed half");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn merging_read_paragraphs_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1, "setup read both");
+    let cards_before = card_ids(&ws, cx);
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    put_caret_at_offset(&ws, cx, "Everyone always says", "");
+    cx.simulate_keystrokes("backspace");
+    pump_seconds(cx, 35);
+    let merged = !open_markdown(&ws, cx).contains("\n\nEveryone always says");
+    let (calls, gates, cards, detached) = (
+        mock.calls(),
+        gate_posts(&http, http_before),
+        card_ids(&ws, cx),
+        ws.read_with(cx, |w, _| w.reader.detached.len()),
+    );
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(merged, "backspace merged the paragraphs");
+    assert_eq!(calls, calls_before, "the merge read nothing");
+    assert_eq!(gates, 0);
+    assert_eq!(cards, cards_before, "cards on both paragraphs stayed");
+    assert_eq!(detached, 0);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn merge_then_split_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let cards_before = card_ids(&ws, cx);
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    // Merge, then split at a new boundary.
+    put_caret_at_offset(&ws, cx, "Everyone always says", "");
+    cx.simulate_keystrokes("backspace");
+    pump_seconds(cx, 5);
+    put_caret_at_offset(
+        &ws,
+        cx,
+        "Everyone always agrees",
+        "Everyone always agrees that the rent",
+    );
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 35);
+    // Merge again, then split at the original boundary.
+    put_caret_at_offset(&ws, cx, "carries the bill", "");
+    cx.simulate_keystrokes("backspace");
+    pump_seconds(cx, 5);
+    put_caret_at_offset(&ws, cx, "Everyone always agrees", LONG_A_S1);
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 35);
+    let (calls, gates, cards, detached) = (
+        mock.calls(),
+        gate_posts(&http, http_before),
+        card_ids(&ws, cx),
+        ws.read_with(cx, |w, _| w.reader.detached.len()),
+    );
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, calls_before, "merge/split round trips read nothing");
+    assert_eq!(gates, 0);
+    assert_eq!(cards, cards_before);
+    assert_eq!(detached, 0);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn undo_and_redo_of_a_split_make_no_gate_or_read_call(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let cards_before = card_ids(&ws, cx);
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    select_words(&ws, cx, "the rent carries the bill");
+    cx.simulate_input("the rent carries the bill");
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 5);
+    cx.simulate_keystrokes("cmd-z");
+    pump_seconds(cx, 35);
+    cx.simulate_keystrokes("cmd-shift-z");
+    pump_seconds(cx, 35);
+    let (calls, gates, cards, detached) = (
+        mock.calls(),
+        gate_posts(&http, http_before),
+        card_ids(&ws, cx),
+        ws.read_with(cx, |w, _| w.reader.detached.len()),
+    );
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, calls_before, "split, undo and redo read nothing");
+    assert_eq!(gates, 0);
+    assert_eq!(cards, cards_before);
+    assert_eq!(detached, 0);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn undo_and_redo_of_a_typed_edit(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    select_words(&ws, cx, "numbers at all here today now");
+    cx.simulate_input(
+        "numbers at all here today now, and every mayor always says nobody will ever pay for it in any town at all.",
+    );
+    // Undo before the settle: the changed words are gone again.
+    cx.simulate_keystrokes("cmd-z");
+    pump_seconds(cx, 35);
+    let (after_undo_calls, after_undo_gates) = (mock.calls(), gate_posts(&http, http_before));
+    // Redo restores them: sync, then leave the paragraph (the settle trigger).
+    cx.simulate_keystrokes("cmd-shift-z");
+    pump_seconds(cx, 2);
+    move_caret_to_heading(&ws, cx);
+    pump_clock(cx, 30);
+    let (calls, gates) = (mock.calls(), gate_posts(&http, http_before));
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(after_undo_calls, calls_before, "undo read nothing");
+    assert_eq!(after_undo_gates, 0);
+    assert_eq!(calls, calls_before + 1, "redo read once");
+    assert_eq!(gates, 1, "redo asked the gate once");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn ime_return_split_makes_no_gate_or_read_call(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (390., 844.));
+    let http_before = http.seen().len();
+    put_caret_at_offset(
+        &ws,
+        cx,
+        "Everyone always agrees",
+        "Everyone always agrees that the rent carries the bill",
+    );
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    pump_seconds(cx, 35);
+    let (calls, gates) = (mock.calls(), gate_posts(&http, http_before));
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, 0, "the IME Return split read nothing");
+    assert_eq!(gates, 0);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn ime_composition_commit_reads_once(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        let unit = ed
+            .core
+            .units()
+            .into_iter()
+            .find(|u| {
+                ed.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text.contains("Everyone always agrees"))
+            })
+            .expect("the paragraph");
+        let text = ed
+            .core
+            .text_of(unit.id)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        (unit.id, text.len())
+    });
+    let p1 = " and every mayor always";
+    let p2 = " and every mayor always says nobody will ever pay for it in any town";
+    let full = " and every mayor always says nobody will ever pay for it in any town at all here.";
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(block, end),
+            );
+            e.replace_and_mark_text_in_range(
+                Some(end..end),
+                p1,
+                Some(end + p1.len()..end + p1.len()),
+                window,
+                cx,
+            );
+            e.replace_and_mark_text_in_range(
+                Some(end..end + p1.len()),
+                p2,
+                Some(end + p2.len()..end + p2.len()),
+                window,
+                cx,
+            );
+            e.replace_text_in_range(Some(end..end + p2.len()), full, window, cx);
+        });
+    });
+    // Sync the committed text, then leave the paragraph (the settle trigger).
+    pump_seconds(cx, 2);
+    move_caret_to_heading(&ws, cx);
+    pump_clock(cx, 30);
+    let committed = open_markdown(&ws, cx).contains(full.trim());
+    let (calls, gates) = (mock.calls(), gate_posts(&http, http_before));
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(committed, "the composition committed its phrase");
+    assert_eq!(calls, calls_before + 1, "one read for the whole commit");
+    assert_eq!(gates, 1, "one gate for the whole commit");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn pasting_twenty_words_reads_once(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    // Paste into the read paragraph (single line).
+    put_caret_at_offset(&ws, cx, "Everyone always agrees", LONG_A);
+    let paste = " and every mayor always says nobody will ever pay for it in any town at all here today now again soon.";
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(None, paste, window, cx);
+        });
+    });
+    // Sync the pasted text, then leave the paragraph (the settle trigger).
+    pump_seconds(cx, 2);
+    move_caret_to_heading(&ws, cx);
+    pump_clock(cx, 30);
+    let (after_paste, after_paste_gates) = (mock.calls(), gate_posts(&http, http_before));
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(after_paste, calls_before + 1, "the inline paste read once");
+    assert_eq!(after_paste_gates, 1);
+
+    // The newline case on a fresh note (a new >=25-word paragraph, no cooldown
+    // from the case above): one gate, one read.
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    let http_before = http.seen().len();
+    put_caret_at_offset(&ws, cx, "Everyone always agrees", LONG_A);
+    // The newline case: a pasted blank line lands as a new paragraph (the
+    // editor's soft-break insert is driven here as Enter + insert, which
+    // leaves the same two paragraphs).
+    cx.simulate_keystrokes("enter");
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(None, LONG_B, window, cx);
+        });
+    });
+    pump_seconds(cx, 2);
+    assert!(
+        open_markdown(&ws, cx).contains("\n\nEveryone always says"),
+        "the paste made a new paragraph"
+    );
+    move_caret_to_heading(&ws, cx);
+    pump_clock(cx, 30);
+    let (calls, gates) = (mock.calls(), gate_posts(&http, http_before));
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, 1, "the new paragraph read once");
+    assert_eq!(gates, 1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn card_survives_a_split_and_a_merge(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let before: Vec<(String, String)> = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .map(|c| (c.id.clone(), c.quote.clone()))
+            .collect()
+    });
+    assert!(
+        before.len() >= 2,
+        "setup made a card per paragraph: {before:?}"
+    );
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+    let alive = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let ids: Vec<String> = ws.read_with(cx, |w, _| {
+            w.reader.cards.iter().map(|c| c.id.clone()).collect()
+        });
+        let detached: Vec<String> = ws.read_with(cx, |w, _| {
+            w.reader.detached.iter().map(|d| d.id.clone()).collect()
+        });
+        let open = ws.read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .all(|c| c.state == delu_annot::State::Open)
+        });
+        (ids, detached, open)
+    };
+    // Split the first paragraph after its quote sentence.
+    put_caret_at_offset(&ws, cx, "Everyone always agrees", LONG_A_S1);
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 5);
+    let (ids, detached, open) = alive(&ws, cx);
+    assert_eq!(
+        ids.len(),
+        before.len(),
+        "split after the quote kept every card"
+    );
+    assert!(open && detached.is_empty(), "cards Open, none detached");
+    // Split inside the first paragraph's card quote.
+    let rent_card = before
+        .iter()
+        .find(|(_, q)| q.contains("rent"))
+        .expect("a card quoting the rent sentence")
+        .clone();
+    let quote = rent_card.1.clone();
+    let target = quote.trim_start_matches('\u{2026}').trim_start().to_owned();
+    let words: Vec<&str> = target.split_whitespace().collect();
+    let upto = words[..words.len() / 2].join(" ");
+    let needle = words[..3].join(" ");
+    put_caret_at_offset(&ws, cx, &needle, &upto);
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 5);
+    let (ids_after, detached, open, quote_after, marked_blocks) = {
+        let (ids, detached, open) = alive(&ws, cx);
+        let quote_after = ws.read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .find(|c| c.quote.contains("rent"))
+                .map(|c| c.quote.clone())
+        });
+        let marked_blocks = ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("the note is open").read(cx);
+            ed.margin
+                .by_block
+                .values()
+                .filter(|ms| ms.iter().any(|m| m.ann == rent_card.0))
+                .count()
+        });
+        (ids, detached, open, quote_after, marked_blocks)
+    };
+    assert_eq!(
+        ids_after.len(),
+        before.len(),
+        "split inside the quote kept the cards"
+    );
+    assert!(open && detached.is_empty());
+    assert_eq!(
+        quote_after.as_deref(),
+        before
+            .iter()
+            .find(|(_, q)| q.contains("rent"))
+            .map(|(_, q)| q.as_str()),
+        "the quote text is unchanged"
+    );
+    assert_eq!(marked_blocks, 2, "the quote's marks span both halves");
+    // Merge the halves back, merge the two paragraphs, then split again.
+    let second_half_needle = words[words.len() / 2..]
+        .iter()
+        .take(3)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    put_caret_at_offset(&ws, cx, &second_half_needle, "");
+    cx.simulate_keystrokes("backspace");
+    pump_seconds(cx, 5);
+    let (ids, detached, open) = alive(&ws, cx);
+    assert_eq!(
+        ids.len(),
+        before.len(),
+        "re-merging the halves kept every card"
+    );
+    assert!(open && detached.is_empty());
+    put_caret_at_offset(&ws, cx, "Everyone always says", "");
+    cx.simulate_keystrokes("backspace");
+    pump_seconds(cx, 5);
+    let (ids, detached, open) = alive(&ws, cx);
+    assert_eq!(ids.len(), before.len(), "the merge kept every card");
+    assert!(open && detached.is_empty());
+    put_caret_at_offset(&ws, cx, "Everyone always agrees", LONG_A_S1);
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 5);
+    let (ids, detached, open) = alive(&ws, cx);
+    let (calls, gates) = (mock.calls(), gate_posts(&http, http_before));
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(ids.len(), before.len(), "the re-split kept every card");
+    assert!(open && detached.is_empty());
+    assert_eq!(calls, calls_before, "no operation read anything");
+    assert_eq!(gates, 0);
 }
 
 /// With no provider ready an automatic read is paused, and the status line says so instead

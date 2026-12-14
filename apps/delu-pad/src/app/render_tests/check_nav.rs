@@ -13,15 +13,15 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 /// (by a marker in the text) and the `<review>` block ids it asked about.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct SeenCall {
-    note: String,
-    blocks: Vec<String>,
+pub(super) struct SeenCall {
+    pub(super) note: String,
+    pub(super) blocks: Vec<String>,
 }
 
 /// The calls a test's reader made, in order.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Default)]
-struct RequestLog(std::sync::Arc<std::sync::Mutex<Vec<SeenCall>>>);
+pub(super) struct RequestLog(std::sync::Arc<std::sync::Mutex<Vec<SeenCall>>>);
 
 #[cfg(not(target_family = "wasm"))]
 impl RequestLog {
@@ -55,7 +55,7 @@ impl RequestLog {
         self.0.lock().unwrap().push(SeenCall { note, blocks });
     }
 
-    fn calls(&self) -> Vec<SeenCall> {
+    pub(super) fn calls(&self) -> Vec<SeenCall> {
         self.0.lock().unwrap().clone()
     }
 
@@ -96,6 +96,50 @@ impl delu_ai::LlmClient for Recording {
 #[cfg(not(target_family = "wasm"))]
 fn recording_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> RequestLog {
     recording_bridge_with(ws, cx, delu_ai::MockLlm::new())
+}
+
+/// The logging mock behind the fake HTTP bridge (the automatic-read rig of
+/// `render_tests::ai`): decision-gate requests are counted on the returned
+/// `ReplayHttp`, read requests in the log.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn recording_fake_bridge(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (RequestLog, delu_ports::ReplayHttp) {
+    use std::sync::Arc;
+    let log = RequestLog::default();
+    let recorder = Recording {
+        inner: delu_ai::MockLlm::new(),
+        log: log.clone(),
+    };
+    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = Arc::new(recorder);
+    let http = delu_ports::ReplayHttp::new();
+    let client = crate::delu_egress::Egress::with_fake_llm_http(shared, http.clone(), true);
+    let hold = client.test_hold();
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        },
+        test_double: false,
+        refusal: None,
+        hold: hold.clone(),
+        builtin_key: false,
+    };
+    ws.update(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_mut()
+            .expect("the note has a bridge")
+            .set_client(&built);
+        w.reader.test_double = false;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+        assert!(w.reader.consent_held);
+    });
+    (log, http)
 }
 
 /// [`recording_bridge`] with the model's replies under the test's hand: a canned one that lands

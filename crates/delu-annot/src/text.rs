@@ -1,5 +1,7 @@
 //! Char-level text helpers shared by anchoring code.
 
+use std::ops::Range;
+
 /// Safe sub-slice: empty when the range is invalid.
 pub(crate) fn slice(c: &[char], a: usize, b: usize) -> &[char] {
     c.get(a..b).unwrap_or_default()
@@ -69,6 +71,52 @@ pub(crate) fn find_normalized(hay: &[char], needle: &[char]) -> Vec<(usize, usiz
             Some((first.0, last.1))
         })
         .collect()
+}
+
+/// Char ranges of every block (run of non-blank lines) in `text`, in order.
+pub(crate) fn block_ranges(text: &str) -> Vec<Range<usize>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut lines: Vec<(usize, usize, bool)> = Vec::new();
+    let mut start = 0;
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch == '\n' {
+            lines.push((
+                start,
+                i,
+                slice(&chars, start, i).iter().all(|x| x.is_whitespace()),
+            ));
+            start = i + 1;
+        }
+    }
+    lines.push((
+        start,
+        chars.len(),
+        slice(&chars, start, chars.len())
+            .iter()
+            .all(|x| x.is_whitespace()),
+    ));
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if lines.get(i).is_some_and(|l| l.2) {
+            i += 1;
+            continue;
+        }
+        let lo = lines.get(i).map_or(0, |l| l.0);
+        let mut hi = i;
+        while lines.get(hi + 1).is_some_and(|l| !l.2) {
+            hi += 1;
+        }
+        let end = lines.get(hi).map_or(lo, |l| l.1);
+        out.push(lo..end);
+        i = hi + 1;
+    }
+    out
+}
+
+/// `s` with every whitespace character removed.
+pub(crate) fn squash(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 /// Char range of the block (run of non-blank lines) containing `pos`.

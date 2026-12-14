@@ -7,8 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use delu_ai::BlockId;
+use delu_ai::{BlockId, BlockSpan, BlockUpdate};
 use delu_md::{Block, BlockKind};
+use similar::{Algorithm, DiffTag, capture_diff_slices};
 
 /// Minimum normalised Levenshtein similarity for a rewritten block to keep its id.
 const MIN_SIMILARITY: f64 = 0.6;
@@ -52,109 +53,413 @@ struct Tracked {
     text: String,
 }
 
-/// What a sync changed.
+/// What a sync changed: new/reused blocks whose text differs, with the
+/// lineage of their chars in the old parse, plus blocks that no longer exist.
+/// Unchanged blocks (including pure moves by identical text) produce no update.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct SyncReport {
-    /// New blocks and blocks whose text differs from the previous sync.
-    pub(crate) changed: Vec<BlockId>,
-    /// Blocks that no longer exist.
+    pub(crate) updates: Vec<BlockUpdate>,
     pub(crate) removed: Vec<BlockId>,
-    /// Pure splits (beta.2 QA F1): an old block divided into the two adjacent new blocks
-    /// `(a, a_text, b, b_text, parent_text)` with no other text change. The session tells
-    /// the engine, which suppresses reads for already-read parents.
-    pub(crate) splits: Vec<(BlockId, String, BlockId, String, String)>,
 }
 
-/// Whether `parent` divided into the adjacent new texts `a` and `b` with nothing else
-/// changed: the halves concatenated, with the one space a split at a word boundary
-/// leaves between them (block texts are trimmed at their edges).
-fn is_split_of(parent: &str, a: &str, b: &str) -> bool {
-    parent == format!("{a}{b}") || parent == format!("{a} {b}")
+/// Above this many whitespace-stripped chars in the changed window, lineage
+/// falls back to per-block whole spans instead of a Myers diff (a replace-all
+/// stays linear; structural guessing is only for ordinary edit windows).
+const MAX_LINEAGE_CHARS: usize = 65_536;
+
+/// Whitespace-stripped chars of `s` (the stream the lineage diff runs on).
+fn stripped_chars(s: &str) -> Vec<char> {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Pure splits in one sync: each pair of adjacent new blocks whose texts together
-/// are one old block's text, at least one of them fresh. Either half may carry the
-/// old block's id (the similarity match favours the longer half), or neither (a
-/// mid-paragraph split matches nothing). Returns
-/// `(parent_text, first_index, second_index)` per split.
-fn pure_splits(
-    old: &[(usize, Tracked)],
-    assign: &[Option<usize>],
+/// One new block's pending lineage while a sync's updates are built.
+struct PendingNew {
+    spans: Vec<BlockSpan>,
+    edited: bool,
+}
+
+/// Per-block whole-span updates (the aligned window and the oversized-window
+/// fallback): an assigned block keeps its old text whole as its span, a fresh
+/// block has none; `edited` is a whitespace-stripped text difference.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one sync's fixed inputs, passed once"
+)]
+fn per_block_updates(
+    window_old: &[(BlockId, String)],
+    new_win: &[usize],
+    assigned: &[Option<usize>],
+    identical: &[bool],
     blocks: &[Block],
-) -> Vec<(String, usize, usize)> {
-    // Index the old texts by a streaming hash (FNV-1a over the bytes; collisions are
-    // settled by the exact `is_split_of` check on the rare hash hit). One pass over
-    // the old texts and one over the new pairs: linear in total text, where the
-    // pairwise scan allocated a formatted string per comparison on every sync.
-    let mut by_hash: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
-    for (j, (_, t)) in old.iter().enumerate() {
-        by_hash.entry(text_hash(&t.text)).or_default().push(j);
-    }
-    // Each old block's assigned new index, if any (the parent must sit in the pair).
-    let mut at: Vec<Option<usize>> = vec![None; old.len()];
-    for (i, a) in assign.iter().enumerate() {
-        if let Some(j) = a
-            && let Some(slot) = at.get_mut(*j)
-        {
-            *slot = Some(i);
-        }
-    }
+    entries: &[Option<Tracked>],
+) -> Vec<BlockUpdate> {
     let mut out = Vec::new();
-    let mut used_old = vec![false; old.len()];
-    for i in 0..blocks.len().saturating_sub(1) {
-        let (a, b) = (&blocks[i], &blocks[i + 1]);
-        if !trackable(a) || !trackable(b) {
+    for pos in 0..new_win.len() {
+        let Some(&bi) = new_win.get(pos) else {
+            continue;
+        };
+        if identical.get(bi).copied().unwrap_or(false) {
             continue;
         }
-        let a_old = assign.get(i).copied().flatten();
-        let b_old = assign.get(i + 1).copied().flatten();
-        if a_old.is_some() && b_old.is_some() {
+        let Some(entry) = entries.get(bi).and_then(|e| e.as_ref()) else {
             continue;
-        }
-        let found = [false, true].iter().find_map(|space| {
-            let candidates = by_hash.get(&concat_hash(&a.text, &b.text, *space))?;
-            candidates.iter().find_map(|j| {
-                if used_old.get(*j).copied().unwrap_or(true) {
-                    return None;
-                }
-                let parent = &old[*j].1.text;
-                if !is_split_of(parent, &a.text, &b.text) {
-                    return None;
-                }
-                match at.get(*j).copied().flatten() {
-                    None => Some((*j, parent.clone())),
-                    Some(p) if p == i || p == i + 1 => Some((*j, parent.clone())),
-                    _ => None,
-                }
-            })
+        };
+        let Some(new_text) = blocks.get(bi).map(|blk| blk.text.as_str()) else {
+            continue;
+        };
+        let (from, edited) = match assigned.get(pos).copied().flatten() {
+            Some(w) => {
+                let old_text = window_old.get(w).map_or("", |(_, t)| t.as_str());
+                (
+                    vec![BlockSpan {
+                        block_id: window_old
+                            .get(w)
+                            .map_or_else(BlockId::default, |(id, _)| id.clone()),
+                        start: 0,
+                        end: old_text.chars().count(),
+                        new_start: 0,
+                        new_end: new_text.chars().count(),
+                    }],
+                    stripped_chars(old_text) != stripped_chars(new_text),
+                )
+            }
+            None => (Vec::new(), true),
+        };
+        out.push(BlockUpdate {
+            block_id: entry.id.clone(),
+            text: new_text.to_owned(),
+            from,
+            edited,
         });
-        if let Some((j, parent)) = found
-            && let Some(slot) = used_old.get_mut(j)
-        {
-            *slot = true;
-            out.push((parent, i, i + 1));
-        }
     }
     out
 }
 
-/// FNV-1a step: enough to bucket block texts for one sync (exact checks settle hits).
-fn fnv1a(mut h: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x100_0000_01b3);
+/// The changed window between the old trackable blocks and `new_list` (new
+/// block indices): leading/trailing pairs with the same assigned id and
+/// identical text are trimmed from both ends.
+fn change_window(
+    old_len: usize,
+    new_list: &[usize],
+    identical: &[bool],
+    assign: &[Option<usize>],
+) -> (Vec<usize>, Vec<usize>) {
+    let mut lead = 0;
+    while lead < old_len && lead < new_list.len() {
+        let Some(&i) = new_list.get(lead) else { break };
+        if identical.get(i).copied().unwrap_or(false)
+            && assign.get(i).copied().flatten() == Some(lead)
+        {
+            lead += 1;
+        } else {
+            break;
+        }
     }
-    h
+    let mut trail = 0;
+    while trail < old_len - lead && trail < new_list.len() - lead {
+        let oj = old_len - 1 - trail;
+        let Some(&i) = new_list.get(new_list.len() - 1 - trail) else {
+            break;
+        };
+        if identical.get(i).copied().unwrap_or(false)
+            && assign.get(i).copied().flatten() == Some(oj)
+        {
+            trail += 1;
+        } else {
+            break;
+        }
+    }
+    let old_win: Vec<usize> = (lead..old_len - trail).collect();
+    let new_win: Vec<usize> = (lead..new_list.len() - trail)
+        .filter_map(|k| new_list.get(k).copied())
+        .collect();
+    (old_win, new_win)
 }
 
-fn text_hash(s: &str) -> u64 {
-    fnv1a(0xcbf2_9ce4_8422_2325, s.as_bytes())
-}
-
-fn concat_hash(a: &str, b: &str, space: bool) -> u64 {
-    let h = fnv1a(0xcbf2_9ce4_8422_2325, a.as_bytes());
-    let h = if space { fnv1a(h, b" ") } else { h };
-    fnv1a(h, b.as_bytes())
+/// Builds the updates for the changed window: `window_old` is `(id, text)` of
+/// the old blocks in the window, `new_win` their new block indices in `blocks`
+/// (and `entries`), `old_to_win` maps a global old index to its window index.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one sync's fixed inputs, passed once"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the general diff pipeline (streams, ops, deletion attribution) reads in one place"
+)]
+fn build_updates(
+    window_old: &[(BlockId, String)],
+    new_win: &[usize],
+    assign: &[Option<usize>],
+    old_to_win: &BTreeMap<usize, usize>,
+    identical: &[bool],
+    blocks: &[Block],
+    entries: &[Option<Tracked>],
+) -> Vec<BlockUpdate> {
+    if new_win.is_empty() {
+        return Vec::new();
+    }
+    let assigned: Vec<Option<usize>> = new_win
+        .iter()
+        .map(|&i| {
+            assign
+                .get(i)
+                .copied()
+                .flatten()
+                .and_then(|j| old_to_win.get(&j).copied())
+        })
+        .collect();
+    let whole = |pos: usize, from: Vec<BlockSpan>, edited: bool| -> Option<BlockUpdate> {
+        let bi = *new_win.get(pos)?;
+        let entry = entries.get(bi)?.as_ref()?;
+        Some(BlockUpdate {
+            block_id: entry.id.clone(),
+            text: blocks[bi].text.clone(),
+            from,
+            edited,
+        })
+    };
+    // Aligned window (same count, each new block assigned its counterpart):
+    // per-block whole spans, no diff needed.
+    let aligned = window_old.len() == new_win.len()
+        && assigned.iter().enumerate().all(|(pos, w)| *w == Some(pos));
+    if aligned {
+        return per_block_updates(window_old, new_win, &assigned, identical, blocks, entries);
+    }
+    // Bound the diff: a huge changed window falls back to per-block spans.
+    let window_chars: usize = window_old
+        .iter()
+        .map(|(_, t)| stripped_chars(t).len())
+        .sum::<usize>()
+        + new_win
+            .iter()
+            .filter(|&&bi| !identical.get(bi).copied().unwrap_or(false))
+            .map(|&bi| stripped_chars(&blocks[bi].text).len())
+            .sum::<usize>();
+    if window_chars > MAX_LINEAGE_CHARS {
+        return per_block_updates(window_old, new_win, &assigned, identical, blocks, entries);
+    }
+    // General path: diff the whitespace-stripped streams of the window's
+    // non-identical blocks, with provenance back to original char offsets.
+    let identical_old: BTreeSet<usize> = assigned
+        .iter()
+        .enumerate()
+        .filter(|(pos, _)| {
+            new_win
+                .get(*pos)
+                .is_some_and(|&bi| identical.get(bi).copied().unwrap_or(false))
+        })
+        .filter_map(|(_, w)| *w)
+        .collect();
+    let mut old_chars: Vec<char> = Vec::new();
+    let mut old_prov: Vec<(usize, usize)> = Vec::new();
+    for (w, (_, text)) in window_old.iter().enumerate() {
+        if identical_old.contains(&w) {
+            continue;
+        }
+        for (ci, c) in text.chars().enumerate() {
+            if !c.is_whitespace() {
+                old_chars.push(c);
+                old_prov.push((w, ci));
+            }
+        }
+    }
+    let mut new_chars: Vec<char> = Vec::new();
+    let mut new_prov: Vec<(usize, usize)> = Vec::new();
+    for (pos, &bi) in new_win.iter().enumerate() {
+        if identical.get(bi).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(blk) = blocks.get(bi) else { continue };
+        for (ci, c) in blk.text.chars().enumerate() {
+            if !c.is_whitespace() {
+                new_chars.push(c);
+                new_prov.push((pos, ci));
+            }
+        }
+    }
+    let mut pend: Vec<PendingNew> = new_win
+        .iter()
+        .map(|_| PendingNew {
+            spans: Vec::new(),
+            edited: false,
+        })
+        .collect();
+    let mut old_has_mapped = vec![false; window_old.len()];
+    let mut deleted: Vec<(usize, usize, usize)> = Vec::new();
+    let ops = capture_diff_slices(Algorithm::Myers, &old_chars, &new_chars);
+    for op in &ops {
+        let (tag, a, b) = op.as_tag_tuple();
+        match tag {
+            DiffTag::Equal => {
+                for k in 0..a.len() {
+                    let Some(&(ow, oci)) = old_prov.get(a.start + k) else {
+                        continue;
+                    };
+                    let Some(&(nw, nci)) = new_prov.get(b.start + k) else {
+                        continue;
+                    };
+                    if let Some(slot) = old_has_mapped.get_mut(ow) {
+                        *slot = true;
+                    }
+                    let Some(oid) = window_old.get(ow).map(|(id, _)| id.clone()) else {
+                        continue;
+                    };
+                    let Some(pending) = pend.get_mut(nw) else {
+                        continue;
+                    };
+                    let spans = &mut pending.spans;
+                    match spans.last_mut() {
+                        Some(last) if last.block_id == oid => {
+                            last.end = oci + 1;
+                            last.new_end = nci + 1;
+                        }
+                        _ => spans.push(BlockSpan {
+                            block_id: oid,
+                            start: oci,
+                            end: oci + 1,
+                            new_start: nci,
+                            new_end: nci + 1,
+                        }),
+                    }
+                }
+            }
+            DiffTag::Insert => {
+                for k in b.clone() {
+                    if let Some(&(nw, _)) = new_prov.get(k)
+                        && let Some(p) = pend.get_mut(nw)
+                    {
+                        p.edited = true;
+                    }
+                }
+            }
+            DiffTag::Delete => {
+                if let (Some(&(ow, s)), Some(&(_, e))) =
+                    (old_prov.get(a.start), old_prov.get(a.end.saturating_sub(1)))
+                    && !a.is_empty()
+                {
+                    deleted.push((ow, s, e + 1));
+                }
+            }
+            DiffTag::Replace => {
+                for k in b.clone() {
+                    if let Some(&(nw, _)) = new_prov.get(k)
+                        && let Some(p) = pend.get_mut(nw)
+                    {
+                        p.edited = true;
+                    }
+                }
+                if let (Some(&(ow, s)), Some(&(_, e))) =
+                    (old_prov.get(a.start), old_prov.get(a.end.saturating_sub(1)))
+                    && !a.is_empty()
+                {
+                    deleted.push((ow, s, e + 1));
+                }
+            }
+        }
+    }
+    // Deleted old chars join the span of the new block holding that old text,
+    // so the baseline comparison counts the deletion. The target is chosen by
+    // proximity of the deleted range to each candidate span (containing span
+    // first, then nearest preceding/following); the similarity-assigned block
+    // only breaks ties (review finding 1: split+delete credited the deletion
+    // to the id-carrying half instead of the half that lost the words).
+    let assigned_new: BTreeMap<usize, usize> = assigned
+        .iter()
+        .enumerate()
+        .filter_map(|(pos, w)| w.map(|w| (w, pos)))
+        .collect();
+    let mut spans_of: BTreeMap<usize, Vec<(usize, usize, usize)>> = BTreeMap::new();
+    for (nw, p) in pend.iter().enumerate() {
+        for span in &p.spans {
+            if let Some(w) = window_old.iter().position(|(id, _)| id == &span.block_id) {
+                spans_of
+                    .entry(w)
+                    .or_default()
+                    .push((nw, span.start, span.end));
+            }
+        }
+    }
+    for (ow, ds, de) in deleted {
+        if !old_has_mapped.get(ow).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(cands) = spans_of.get(&ow) else {
+            continue;
+        };
+        let assigned = assigned_new.get(&ow).copied();
+        let mut best: Option<(usize, usize, usize, usize)> = None;
+        for &(nw, s, e) in cands {
+            let (rank, dist) = if s <= ds && de <= e {
+                (0, 0)
+            } else if s < de && ds < e {
+                (1, 0)
+            } else if e <= ds {
+                (2, ds - e)
+            } else {
+                (2, s - de)
+            };
+            let pref = usize::from(Some(nw) != assigned);
+            let key = (rank, dist, pref, nw);
+            if best.is_none_or(|b| key < b) {
+                best = Some(key);
+            }
+        }
+        let Some((_, _, _, target)) = best else {
+            continue;
+        };
+        let Some(oid) = window_old.get(ow).map(|(id, _)| id.clone()) else {
+            continue;
+        };
+        let Some(p) = pend.get_mut(target) else {
+            continue;
+        };
+        p.edited = true;
+        let nearest = p
+            .spans
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.block_id == oid)
+            .min_by_key(|(_, s)| {
+                if s.start <= ds && de <= s.end {
+                    0
+                } else if s.end <= ds {
+                    ds - s.end
+                } else {
+                    s.start - de
+                }
+            })
+            .map(|(i, _)| i);
+        match nearest.and_then(|i| p.spans.get_mut(i)) {
+            Some(span) => {
+                span.start = span.start.min(ds);
+                span.end = span.end.max(de);
+            }
+            None => p.spans.push(BlockSpan {
+                block_id: oid,
+                start: ds,
+                end: de,
+                new_start: 0,
+                new_end: 0,
+            }),
+        }
+    }
+    let mut out = Vec::new();
+    for (pos, p) in pend.into_iter().enumerate() {
+        let Some(&bi) = new_win.get(pos) else {
+            continue;
+        };
+        if identical.get(bi).copied().unwrap_or(false) {
+            continue;
+        }
+        let mut spans = p.spans;
+        spans.sort_by_key(|s| (s.new_start, s.start));
+        let edited = p.edited || spans.is_empty();
+        if let Some(u) = whole(pos, spans, edited) {
+            out.push(u);
+        }
+    }
+    out
 }
 
 /// Block ids for one note.
@@ -247,6 +552,23 @@ impl BlockTracker {
         self.entries
             .iter()
             .position(|e| e.as_ref().is_some_and(|t| &t.id == id))
+    }
+
+    /// The latest text tracked under `id`.
+    pub(crate) fn text_of(&self, id: &BlockId) -> Option<&str> {
+        self.entries
+            .iter()
+            .find_map(|e| e.as_ref().filter(|t| &t.id == id))
+            .map(|t| t.text.as_str())
+    }
+
+    /// Every tracked id in document order.
+    pub(crate) fn ids_in_order(&self) -> Vec<BlockId> {
+        self.entries
+            .iter()
+            .flatten()
+            .map(|t| t.id.clone())
+            .collect()
     }
 
     /// Resolves a reference to an index and id.
@@ -342,48 +664,65 @@ impl BlockTracker {
             }
         }
 
-        // Pure splits (beta.2 QA F1): see `pure_splits`.
-        let split_at = pure_splits(&old, &assign, blocks);
+        // Lineage window: trim leading/trailing pairs with the same id and
+        // text, so a typical edit (or one split in a 4,000-paragraph note)
+        // diffs only the changed middle.
+        let identical: Vec<bool> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                assign
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .and_then(|j| old.get(j))
+                    .is_some_and(|(_, t)| trackable(b) && t.text == b.text)
+            })
+            .collect();
+        let new_list: Vec<usize> = blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| trackable(b))
+            .map(|(i, _)| i)
+            .collect();
+        let (old_win, new_win) = change_window(old.len(), &new_list, &identical, &assign);
+        let window_old: Vec<(BlockId, String)> = old_win
+            .iter()
+            .filter_map(|&j| old.get(j))
+            .map(|(_, t)| (t.id.clone(), t.text.clone()))
+            .collect();
+        let old_to_win: BTreeMap<usize, usize> =
+            old_win.iter().enumerate().map(|(w, &j)| (j, w)).collect();
 
         let pool: Vec<Option<(usize, Tracked)>> = old.into_iter().map(Some).collect();
-        let (entries, changed, removed) = self.materialize(pool, &assign, blocks);
-        let report = SyncReport {
-            changed,
-            removed,
-            splits: split_at
-                .into_iter()
-                .filter_map(|(parent, ia, ib)| {
-                    let a = entries.get(ia)?.as_ref()?;
-                    let b = entries.get(ib)?.as_ref()?;
-                    Some((
-                        a.id.clone(),
-                        a.text.clone(),
-                        b.id.clone(),
-                        b.text.clone(),
-                        parent,
-                    ))
-                })
-                .collect(),
-        };
+        let (entries, removed) = self.materialize(pool, &assign, blocks);
+        let updates = build_updates(
+            &window_old,
+            &new_win,
+            &assign,
+            &old_to_win,
+            &identical,
+            blocks,
+            &entries,
+        );
         self.entries = entries;
-        report
+        SyncReport { updates, removed }
     }
 
     /// Builds the tracked entries for one sync from the assignment: reused blocks keep
-    /// their id (and report a change when their text differs), fresh blocks get a new
-    /// id. Returns `(entries, changed, removed)`; the pool's leftovers are the removed.
+    /// their id, fresh blocks get a new id. Returns `(entries, removed)`; the
+    /// pool's leftovers are the removed.
     fn materialize(
         &mut self,
         mut pool: Vec<Option<(usize, Tracked)>>,
         assign: &[Option<usize>],
         blocks: &[Block],
-    ) -> (Vec<Option<Tracked>>, Vec<BlockId>, Vec<BlockId>) {
+    ) -> (Vec<Option<Tracked>>, Vec<BlockId>) {
         let mut used: BTreeSet<String> = pool
             .iter()
             .flatten()
             .map(|(_, t)| t.id.as_str().to_owned())
             .collect();
-        let mut changed = Vec::new();
         let mut entries = Vec::with_capacity(blocks.len());
         for (i, b) in blocks.iter().enumerate() {
             if !trackable(b) {
@@ -398,14 +737,12 @@ impl BlockTracker {
                 .and_then(Option::take);
             let tracked = if let Some((_, mut t)) = reused {
                 if t.text != b.text {
-                    changed.push(t.id.clone());
                     t.text.clone_from(&b.text);
                 }
                 t.md_id = b.id.as_ref().map(|m| m.as_str().to_owned());
                 t
             } else {
                 let id = self.fresh(b, &mut used);
-                changed.push(id.clone());
                 Tracked {
                     id,
                     md_id: b.id.as_ref().map(|m| m.as_str().to_owned()),
@@ -415,7 +752,7 @@ impl BlockTracker {
             entries.push(Some(tracked));
         }
         let removed = pool.into_iter().flatten().map(|(_, t)| t.id).collect();
-        (entries, changed, removed)
+        (entries, removed)
     }
 }
 
@@ -441,48 +778,186 @@ mod tests {
         let mut t = BlockTracker::default();
         let bl = blocks(&format!("# T\n\n{A}\n\n---\n\n{B}\n"));
         let r = t.sync(&bl, None);
-        assert_eq!(r.changed.len(), 3);
+        assert_eq!(r.updates.len(), 3);
+        assert!(r.updates.iter().all(|u| u.edited && u.from.is_empty()));
         assert!(r.removed.is_empty());
         let got = ids(&t, bl.len());
         assert_eq!(got.iter().flatten().count(), 3);
         assert!(got.iter().any(Option::is_none), "thematic break has no id");
     }
 
-    /// Beta.2 QA F1: a pure Enter split is reported as a split of the old block, with
-    /// the parent text; a split plus typed words is not.
+    fn nchars(s: &str) -> usize {
+        s.chars().count()
+    }
+
+    /// Beta.2 QA F1: a pure Enter split maps both halves to the parent with
+    /// `edited == false`, hinted or not.
     #[test]
-    fn a_pure_split_is_detected_and_a_typed_one_is_not() {
+    fn a_split_lineage_maps_both_halves_without_edits() {
         let (a1, a2) = A.split_at(A.find("every").unwrap());
         let a2 = a2.trim_start();
         let mut t = BlockTracker::default();
         t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let parent = t.id_at(0).cloned().unwrap();
         let r = t.sync(&blocks(&format!("{a1}\n\n{a2}\n\n{B}\n")), Some(0));
-        assert_eq!(r.splits.len(), 1, "the pure split is reported: {r:?}");
-        let (a_id, a_text, b_id, b_text, parent) = &r.splits[0];
-        assert_eq!(parent, A);
-        assert_eq!(a_text.trim_end(), a1.trim_end());
-        assert_eq!(b_text, a2);
-        assert_ne!(a_id, b_id);
-        // The same split with typed words in the second half is an ordinary edit.
-        let typed = format!("{a2} Extra typed words at the end.");
-        let r = t.sync(&blocks(&format!("{a1}\n\n{typed}\n\n{B}\n")), Some(1));
-        assert!(r.splits.is_empty(), "typed words are not a pure split");
-        // Without a hint, similarity may keep the parent id on the longer second
-        // half instead (the bridge syncs with no hint): still a pure split.
+        assert_eq!(r.updates.len(), 2, "both halves update: {r:?}");
+        assert!(r.updates.iter().all(|u| !u.edited), "no words changed");
+        assert!(r.removed.is_empty());
+        let (first, second) = (&r.updates[0], &r.updates[1]);
+        assert_eq!(first.from.len(), 1);
+        assert_eq!(second.from.len(), 1);
+        assert_eq!(first.from[0].block_id, parent);
+        assert_eq!(second.from[0].block_id, parent);
+        assert_eq!(first.from[0].start, 0);
+        assert_eq!(second.from[0].end, nchars(A));
+        assert!(
+            second.from[0].start == first.from[0].end
+                || second.from[0].start == first.from[0].end + 1,
+            "the halves meet at the split (the trimmed space)"
+        );
+        assert_eq!(first.from[0].new_end, nchars(&first.text));
+        assert_eq!(second.from[0].new_start, 0);
+        assert_eq!(second.from[0].new_end, nchars(&second.text));
+        assert_ne!(first.block_id, second.block_id);
+        // Without a hint, similarity may keep the parent id on the longer
+        // second half instead (the bridge syncs with no hint): still pure.
         let (h1, h2) = A.split_at(A.find("cost").unwrap());
         let h2 = h2.trim_start();
         let mut t2 = BlockTracker::default();
         t2.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let parent2 = t2.id_at(0).cloned().unwrap();
         let r = t2.sync(&blocks(&format!("{h1}\n\n{h2}\n\n{B}\n")), None);
-        assert_eq!(r.splits.len(), 1, "the unhinted split is reported: {r:?}");
-        assert_eq!(r.splits[0].4, A);
-        assert_eq!(r.splits[0].1.trim_end(), h1.trim_end());
-        assert_eq!(r.splits[0].3, h2);
+        assert_eq!(r.updates.len(), 2, "the unhinted split: {r:?}");
+        assert!(r.updates.iter().all(|u| !u.edited));
+        assert!(r.updates.iter().all(|u| u.from[0].block_id == parent2));
+        assert_eq!(r.updates[1].from[0].end, nchars(A));
     }
 
-    /// `pure_splits` is linear: a 4,000-paragraph sync (one paragraph split in the
-    /// middle) stays fast. The old pairwise scan formatted a string per comparison
-    /// (n² allocations) and took far longer than this bound at this size.
+    #[test]
+    fn split_inside_a_word_is_not_an_edit() {
+        let whole =
+            "Everyone hates parking mandates and nobody has ever shown otherwise in any town.";
+        let at = whole.find("mandates").unwrap() + 3;
+        let (h1, h2) = whole.split_at(at);
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{whole}\n\n{B}\n")), None);
+        let parent = t.id_at(0).cloned().unwrap();
+        let r = t.sync(&blocks(&format!("{h1}\n\n{h2}\n\n{B}\n")), None);
+        assert_eq!(r.updates.len(), 2, "{r:?}");
+        assert!(r.updates.iter().all(|u| !u.edited));
+        assert!(r.updates.iter().all(|u| u.from[0].block_id == parent));
+        assert_eq!(
+            r.updates[1].from[0].start, r.updates[0].from[0].end,
+            "man + dates is the same old word"
+        );
+        assert_eq!(r.updates[1].from[0].end, nchars(whole));
+    }
+
+    #[test]
+    fn split_then_type_marks_only_the_typed_half() {
+        let (a1, a2) = A.split_at(A.find("every").unwrap());
+        let a2 = a2.trim_start();
+        // Split in one sync, type in the second half in the next.
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        t.sync(&blocks(&format!("{a1}\n\n{a2}\n\n{B}\n")), None);
+        let typed = format!("{a2} Extra typed words at the end.");
+        let r = t.sync(&blocks(&format!("{a1}\n\n{typed}\n\n{B}\n")), None);
+        assert_eq!(r.updates.len(), 1, "only the typed half updates: {r:?}");
+        assert!(r.updates[0].edited);
+        assert!(r.updates[0].text.starts_with(a2));
+        // Enter and typing before one sync: the untouched half stays clean.
+        let mut t2 = BlockTracker::default();
+        t2.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let parent = t2.id_at(0).cloned().unwrap();
+        let r = t2.sync(&blocks(&format!("{a1}\n\n{typed}\n\n{B}\n")), None);
+        assert_eq!(r.updates.len(), 2, "{r:?}");
+        assert!(!r.updates[0].edited, "the untouched half");
+        assert!(r.updates[1].edited, "the typed half");
+        assert!(r.updates.iter().all(|u| u.from[0].block_id == parent));
+    }
+
+    /// Review finding 1: a split and a deletion in one sync credit the deletion
+    /// to the half that actually lost the words, not the id-carrying half.
+    #[test]
+    fn split_then_delete_marks_only_the_shrunk_half() {
+        let word = |i: usize| format!("w{i}");
+        let para = (0..100).map(&word).collect::<Vec<_>>().join(" ");
+        let first = (0..70).map(word).collect::<Vec<_>>().join(" ");
+        let shrunk = (70..80).map(word).collect::<Vec<_>>().join(" ");
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{para}\n")), None);
+        let parent = t.id_at(0).cloned().unwrap();
+        let r = t.sync(&blocks(&format!("{first}\n\n{shrunk}\n")), None);
+        assert_eq!(r.updates.len(), 2, "{r:?}");
+        assert!(!r.updates[0].edited, "first half untouched");
+        assert!(
+            r.updates[1].edited,
+            "second half lost 20 words in the same sync"
+        );
+        assert_eq!(r.updates[0].block_id, parent, "the longer half kept the id");
+        assert_eq!(
+            r.updates[1].from[0].end,
+            nchars(&para),
+            "the shrunk half's span covers the deleted range"
+        );
+    }
+
+    #[test]
+    fn merge_lineage_spans_both_parents() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let (ia, ib) = (t.id_at(0).cloned().unwrap(), t.id_at(1).cloned().unwrap());
+        let merged = format!("{A} {B}");
+        let r = t.sync(&blocks(&format!("{merged}\n")), None);
+        assert_eq!(r.updates.len(), 1, "{r:?}");
+        let u = &r.updates[0];
+        assert!(!u.edited, "a merge changes no words");
+        assert_eq!(u.from.len(), 2);
+        assert_eq!(u.from[0].block_id, ia);
+        assert_eq!(u.from[1].block_id, ib);
+        assert_eq!(u.from[0].start, 0);
+        assert_eq!(u.from[0].end, nchars(A));
+        assert_eq!(u.from[1].start, 0);
+        assert_eq!(u.from[1].end, nchars(B));
+        assert_eq!(u.from[1].new_end, nchars(&u.text));
+        assert!(
+            u.from[1].new_start == u.from[0].new_end + 1,
+            "the joining space sits between the spans"
+        );
+        // Backspace merge with no space is structural too.
+        let mut t2 = BlockTracker::default();
+        t2.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let r = t2.sync(&blocks(&format!("{A}{B}\n")), None);
+        assert_eq!(r.updates.len(), 1, "{r:?}");
+        assert!(!r.updates[0].edited);
+        assert_eq!(r.updates[0].from.len(), 2);
+    }
+
+    #[test]
+    fn merge_then_split_preserves_lineage() {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let merged = format!("{A} {B}");
+        t.sync(&blocks(&format!("{merged}\n")), None);
+        let merged_id = t.id_at(0).cloned().unwrap();
+        // Split at a new boundary, inside what was A.
+        let at = merged.find("cost").unwrap();
+        let (h1, h2) = merged.split_at(at);
+        let h2 = h2.trim_start();
+        let r = t.sync(&blocks(&format!("{h1}\n\n{h2}\n")), None);
+        assert_eq!(r.updates.len(), 2, "{r:?}");
+        assert!(r.updates.iter().all(|u| !u.edited));
+        assert!(
+            r.updates
+                .iter()
+                .all(|u| u.from.iter().all(|s| s.block_id == merged_id))
+        );
+        assert_eq!(r.updates[1].from[0].end, nchars(&merged));
+    }
+
+    /// Lineage is linear: a 4,000-paragraph sync (one paragraph split in the
+    /// middle) stays fast. The window trim keeps the diff on the split alone.
     #[test]
     #[expect(
         clippy::disallowed_methods,
@@ -513,11 +988,25 @@ mod tests {
             edited.push_str("\n\n");
         }
         let parsed = blocks(&edited);
+        let parent_id = t.id_at(2_000).cloned().unwrap();
         let start = std::time::Instant::now();
         let r = t.sync(&parsed, None);
         let elapsed = start.elapsed();
-        assert_eq!(r.splits.len(), 1, "the one split is found: {r:?}");
-        assert_eq!(r.splits[0].4, mid);
+        assert_eq!(r.updates.len(), 2, "the one split is found: {r:?}");
+        assert!(r.updates.iter().all(|u| !u.edited));
+        assert!(
+            r.updates
+                .iter()
+                .all(|u| u.from.iter().all(|s| s.block_id == parent_id))
+        );
+        assert_eq!(r.updates[1].from[0].end, nchars(&mid));
+        // Neither half is similar enough to keep the parent id, so the parent
+        // is reported removed (its spans above still carry the lineage).
+        assert!(
+            r.removed.is_empty() || r.removed == vec![parent_id.clone()],
+            "removed: {removed:?}",
+            removed = r.removed
+        );
         assert!(
             elapsed < std::time::Duration::from_secs(5),
             "a 4,000-paragraph sync stays linear, took {elapsed:?}"
@@ -534,7 +1023,8 @@ mod tests {
             None,
         );
         assert_eq!(ids(&t, 2), before);
-        assert_eq!(r.changed.len(), 1);
+        assert_eq!(r.updates.len(), 1);
+        assert!(r.updates[0].edited);
         assert!(r.removed.is_empty());
     }
 
@@ -550,7 +1040,8 @@ mod tests {
         let after = ids(&t, 3);
         assert_eq!(after.get(1), before.first());
         assert_eq!(after.get(2), before.get(1));
-        assert_eq!(r.changed.len(), 1, "only the new block is new");
+        assert_eq!(r.updates.len(), 1, "only the new block is new");
+        assert!(r.updates[0].edited && r.updates[0].from.is_empty());
     }
 
     #[test]
@@ -582,7 +1073,8 @@ mod tests {
         let edited: Vec<String> = paras.iter().map(|p| format!("{p} Edited.")).collect();
         let r = t.sync(&blocks(&edited.join("\n\n")), None);
         assert_eq!(ids(&t, 300), before, "each block kept its id");
-        assert_eq!(r.changed.len(), 300);
+        assert_eq!(r.updates.len(), 300);
+        assert!(r.updates.iter().all(|u| u.edited));
         assert!(r.removed.is_empty());
     }
 

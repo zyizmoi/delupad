@@ -2770,10 +2770,13 @@ impl Workspace {
         // locate each quote in the editor's own text
         let texts = self.reader_block_texts(cx);
         let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
-        let anchors: std::collections::HashMap<String, (usize, std::ops::Range<usize>)> = anns
+        let anchors: std::collections::HashMap<
+            String,
+            (usize, Vec<(usize, std::ops::Range<usize>)>),
+        > = anns
             .iter()
             .filter_map(|a| {
-                anchor::locate(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
+                anchor::locate_multi(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
                     .map(|l| (a.id.to_string(), l))
             })
             .collect();
@@ -2839,25 +2842,53 @@ impl Workspace {
                 ));
             }
         }
-        // cards in reading order
+        // cards in reading order (by the block holding the quote start)
         let order = |c: &Card| {
             anchors
                 .get(&c.id)
-                .map_or((usize::MAX, usize::MAX, 1), |(i, r)| {
-                    (*i, r.start, if c.kind == Kind::Comment { 0 } else { 1 })
+                .map_or((usize::MAX, usize::MAX, 1), |(i, segs)| {
+                    (
+                        *i,
+                        segs.first().map_or(0, |(_, r)| r.start),
+                        if c.kind == Kind::Comment { 0 } else { 1 },
+                    )
                 })
         };
         cards.sort_by_key(order);
         self.reader.cards = cards;
-        // "read to ¶N": paragraphs are the plain text blocks, counted from the top
-        let last = self
-            .reader
-            .cards
-            .iter()
-            .filter(|c| !c.is_own())
-            .filter_map(|c| c.block)
-            .max_by_key(|b| texts.iter().position(|(id, _)| id == b));
-        self.reader.read_to = last.and_then(|b| self.reader_paragraph_number(b, cx));
+        // "read to ¶N" from the session frontier (a text position, mapped
+        // into the editor's blocks now); the furthest card is only a
+        // display fallback for a fresh session with stored annotations and
+        // never feeds any read decision.
+        let frontier_number = b.read_frontier(&path).and_then(|f| {
+            // The probe is the block text up to the frontier offset, so the
+            // block holding the offset is the probe's last segment (a split
+            // above it renumbers the display but not the covered text).
+            let probe: String = if f.offset == 0 {
+                f.block_text.clone()
+            } else {
+                f.block_text.chars().take(f.offset).collect()
+            };
+            let block_idx = if f.offset == 0 {
+                anchor::locate_multi(&plain, &probe, "", "").map(|(i, _)| i)
+            } else {
+                anchor::locate_multi(&plain, &probe, "", "")
+                    .and_then(|(_, segs)| segs.last().map(|(i, _)| *i))
+            };
+            block_idx
+                .and_then(|i| texts.get(i))
+                .and_then(|(id, _)| self.reader_paragraph_number(*id, cx))
+        });
+        self.reader.read_to = frontier_number.or_else(|| {
+            let last = self
+                .reader
+                .cards
+                .iter()
+                .filter(|c| !c.is_own())
+                .filter_map(|c| c.block)
+                .max_by_key(|b| texts.iter().position(|(id, _)| id == b));
+            last.and_then(|bl| self.reader_paragraph_number(bl, cx))
+        });
         if self
             .reader
             .selected
@@ -2946,7 +2977,7 @@ impl Workspace {
             .annotations(&path)
             .iter()
             .filter_map(|a| {
-                anchor::locate(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
+                anchor::locate_multi(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
                     .map(|l| (a.id.to_string(), l))
             })
             .collect();
@@ -2956,7 +2987,7 @@ impl Workspace {
     fn reader_sync_marks_with(
         &mut self,
         texts: &[(u64, String)],
-        anchors: &std::collections::HashMap<String, (usize, std::ops::Range<usize>)>,
+        anchors: &std::collections::HashMap<String, (usize, Vec<(usize, std::ops::Range<usize>)>)>,
         cx: &mut Context<Self>,
     ) {
         let Some(ed) = self.editor.clone() else {
@@ -2971,36 +3002,40 @@ impl Workspace {
             .iter()
             .filter(|c| c.state != State::Dismissed)
         {
-            let Some((i, r)) = anchors.get(&c.id) else {
+            let Some((_, segs)) = anchors.get(&c.id) else {
                 continue;
             };
-            let Some((block, _)) = texts.get(*i) else {
-                continue;
-            };
-            by_block.entry(*block).or_default().push(Mark {
-                ann: c.id.clone(),
-                range: r.clone(),
-                kind: c.kind,
-                quote: c.quote.clone(),
-                at: c.at,
-                uncertain: c.state == State::Uncertain,
-            });
+            for (i, r) in segs {
+                let Some((block, _)) = texts.get(*i) else {
+                    continue;
+                };
+                by_block.entry(*block).or_default().push(Mark {
+                    ann: c.id.clone(),
+                    range: r.clone(),
+                    kind: c.kind,
+                    quote: c.quote.clone(),
+                    at: c.at,
+                    uncertain: c.state == State::Uncertain,
+                });
+            }
         }
         for h in &self.reader.highlights {
-            let Some((i, r)) = anchors.get(&h.id) else {
+            let Some((_, segs)) = anchors.get(&h.id) else {
                 continue;
             };
-            let Some((block, _)) = texts.get(*i) else {
-                continue;
-            };
-            by_block.entry(*block).or_default().push(Mark {
-                ann: h.id.clone(),
-                range: r.clone(),
-                kind: Kind::Highlight,
-                quote: h.quote.clone(),
-                at: h.at,
-                uncertain: h.uncertain,
-            });
+            for (i, r) in segs {
+                let Some((block, _)) = texts.get(*i) else {
+                    continue;
+                };
+                by_block.entry(*block).or_default().push(Mark {
+                    ann: h.id.clone(),
+                    range: r.clone(),
+                    kind: Kind::Highlight,
+                    quote: h.quote.clone(),
+                    at: h.at,
+                    uncertain: h.uncertain,
+                });
+            }
         }
         let selected = self.reader.selected.clone();
         ed.update(cx, |e, cx| {

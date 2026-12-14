@@ -593,6 +593,12 @@ impl Bridge {
         Ok(())
     }
 
+    /// Where reading has reached in the synced note text (display only).
+    pub(crate) fn read_frontier(&self, path: &str) -> Option<delu_reader::ReadFrontier> {
+        let vp = Self::path(path).ok()?;
+        self.session.read_frontier(&vp)
+    }
+
     /// "Check me": every block of the note.
     pub(crate) fn check_me(&mut self, path: &str) -> Result<PendingRun, BridgeError> {
         let vp = Self::path(path)?;
@@ -1669,8 +1675,19 @@ mod tests {
         b.history.clear();
         b.sync_note("Cars.md", &doc).unwrap();
         let end = b.annotations("Cars.md");
+        // Every quote found its text again. The Alpha note's block hash was
+        // refreshed by the structural heading merge (spec I3), so this
+        // no-history jump cut (delete everything, then restore) leaves it
+        // Stale rather than Open; the sequential undo path recovers it
+        // through the anchor history (the test above), and the other four
+        // notes recover Open here.
+        assert_eq!(end.len(), paras.len());
+        for (ann, para) in end.iter().zip(paras) {
+            assert_eq!(ann.anchor.exact, para, "the quote is anchored again");
+        }
+        assert_eq!(end[0].state, State::Stale);
         assert!(
-            end.iter().all(|a| a.state == State::Open),
+            end[1..].iter().all(|a| a.state == State::Open),
             "{:?}",
             end.iter().map(|a| a.state).collect::<Vec<_>>()
         );
@@ -1868,6 +1885,159 @@ mod tests {
             matches!(b.check_me("Cars.md"), Err(BridgeError::Reader(_))),
             "one run at a time"
         );
+    }
+
+    /// QA D/E at the bridge layer: a fresh session over a seeded sidecar (a card from an
+    /// earlier session, engine has read nothing) — splitting the card's paragraph, even
+    /// inside the quote, makes no call and keeps the card Open with a refreshed hash.
+    #[test]
+    fn a_split_of_a_seeded_card_paragraph_makes_no_call() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let s1 = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+        let s2 = "Nobody ever rides the bus by choice and transit agencies always waste money on empty routes in every city without fail here always now again.";
+        let text = format!("# Cars\n\n{s1} {s2}\n");
+        let md = with_id(&text, "Cars.md");
+        let id = delu_md::frontmatter_get(&md, "id").unwrap();
+        let quote = "transit agencies always waste money";
+        let start = md[..md.find(quote).unwrap()].chars().count();
+        let hash = delu_annot::block_hash(&md, start);
+        let event = format!(
+            r#"{{"type":"created","event_id":"e1","at":1,"annotation":{{"id":"01JET5W3CQ8M2K4N6P7R9S0TZ1","note_id":"{id}","kind":"counterpoint","by":"ai","anchor":{{"exact":"{quote}","prefix":"","suffix":"","start":{start},"end":{},"block_hash":"{hash}"}},"title":"t","body":"b","severity":"medium","state":"open","replies":[],"at":1,"updated_at":1,"model":"m","sources":[]}}}}"#,
+            start + quote.len()
+        );
+        let sidecar = dir.join(".delu/annotations");
+        std::fs::create_dir_all(&sidecar).unwrap();
+        std::fs::write(sidecar.join(format!("{id}.jsonl")), format!("{event}\n")).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), text.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &text).unwrap();
+        assert_eq!(
+            b.annotations("Cars.md").len(),
+            1,
+            "the seeded card is there"
+        );
+        let split = format!("# Cars\n\n{s1}\n\n{s2}\n");
+        b.sync_note("Cars.md", &split).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(anns[0].state, State::Open, "the split kept the card open");
+        assert_eq!(anns[0].anchor.exact, quote);
+        let mirror = with_id(&split, "Cars.md");
+        assert_eq!(
+            anns[0].anchor.block_hash,
+            Some(delu_annot::block_hash(&mirror, anns[0].anchor.start)),
+            "the hash refreshed to the new block"
+        );
+        assert_ne!(anns[0].anchor.block_hash.as_deref(), Some(hash.as_str()));
+        let now = now_ms();
+        assert!(
+            b.tick_at(now + 35_000, env(true, false, false)).is_empty(),
+            "the seeded split runs nothing"
+        );
+        assert_eq!(b.next_wake(now + 35_000), None);
+        // Split inside the quote itself: still attached, still no call.
+        let split2 = format!(
+            "# Cars\n\n{s1}\n\nNobody ever rides the bus by choice and transit agencies always\n\nwaste money on empty routes in every city without fail here always now again.\n"
+        );
+        b.sync_note("Cars.md", &split2).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(
+            anns[0].state,
+            State::Open,
+            "the in-quote split kept it open"
+        );
+        assert_eq!(anns[0].anchor.exact, quote);
+        assert!(
+            b.tick_at(now_ms() + 35_000, env(true, false, false))
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Split, then type into one half: only that half is read (plan-level proof
+    /// for the render test's gate/read counts).
+    #[test]
+    fn typing_in_one_split_half_reads_only_that_half() {
+        let mut b = bridge();
+        let now = now_ms();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        let (h1, h2) = PARA.split_at(PARA.find("town,").unwrap() + 5);
+        let h2 = h2.trim_start();
+        let split = ESSAY.replace(PARA, &format!("{h1}\n\n{h2}"));
+        b.sync_note("Cars.md", &split).unwrap();
+        assert!(
+            b.tick_at(now + 35_000, env(true, false, false)).is_empty(),
+            "the pure split reads nothing"
+        );
+        let typed = format!("{h2} {}", MORE.repeat(3).trim());
+        let typed_text = ESSAY.replace(PARA, &format!("{h1}\n\n{typed}"));
+        b.sync_note("Cars.md", &typed_text).unwrap();
+        b.leave("Cars.md", None, Some(typed.trim())).unwrap();
+        let runs = b.tick_at(now_ms(), env(true, false, false));
+        assert_eq!(runs.len(), 1, "the typed half reads");
+        assert_eq!(runs[0].plan().blocks.len(), 1, "one block in the plan");
+        assert_eq!(runs[0].plan().blocks[0].text, typed);
+    }
+
+    /// Review round 3 browser path: a paragraph-relative seeded anchor (the demo
+    /// sidecar shape, no block hash) split inside its quote, then a later edit
+    /// elsewhere synced through the bridge. The stored quote stays readable.
+    #[test]
+    fn split_inside_a_seeded_quote_then_an_edit_elsewhere_keeps_it_readable() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let p1 = "Intro paragraph stays here.";
+        let p2 = "The rent carries the bill for every shop on the street.";
+        let text = format!("# Cars\n\n{p1}\n\n{p2}\n");
+        let md = with_id(&text, "Cars.md");
+        let id = delu_md::frontmatter_get(&md, "id").unwrap();
+        let quote = "carries the bill for every shop";
+        let rel = p2.find(quote).unwrap();
+        let start = rel;
+        let event = format!(
+            r#"{{"type":"created","event_id":"e1","at":1,"annotation":{{"id":"01JET5W3CQ8M2K4N6P7R9S0TZ1","note_id":"{id}","kind":"counterpoint","by":"ai","anchor":{{"exact":"{quote}","prefix":"{}","suffix":"{}","start":{start},"end":{}}},"title":"t","body":"b","severity":"medium","state":"open","replies":[],"at":1,"updated_at":1,"model":"m","sources":[]}}}}"#,
+            &p2[rel.saturating_sub(32)..rel],
+            &p2[rel + quote.len()..],
+            start + quote.len()
+        );
+        let sidecar = dir.join(".delu/annotations");
+        std::fs::create_dir_all(&sidecar).unwrap();
+        std::fs::write(sidecar.join(format!("{id}.jsonl")), format!("{event}\n")).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), text.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &text).unwrap();
+        let split = format!(
+            "# Cars\n\n{p1}\n\nThe rent carr\n\nies the bill for every shop on the street.\n"
+        );
+        b.sync_note("Cars.md", &split).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(anns[0].anchor.exact, quote, "step 1: the split sync");
+        assert_eq!(anns[0].state, State::Open);
+        let edited = format!(
+            "# Cars\n\n{p1} Everybody claims nobody ever watches the street at night.\n\nThe rent carr\n\nies the bill for every shop on the street.\n"
+        );
+        b.sync_note("Cars.md", &edited).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(anns[0].state, State::Open);
+        assert_eq!(
+            anns[0].anchor.exact, quote,
+            "step 2: the edit-elsewhere sync keeps the readable quote"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Enter inside a paragraph splits it: the part the caret left keeps the paragraph's
