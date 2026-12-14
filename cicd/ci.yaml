@@ -288,6 +288,11 @@ steps:
     depends: clippy
     run: 'scripts/xtask.sh guard no-mock'
 
+  - name: no-keychain-dev
+    description: debug builds keep secrets in memory for the session and never open the system keychain (cargo xtask guard no-keychain-dev)
+    depends: clippy
+    run: 'scripts/xtask.sh guard no-keychain-dev'
+
   - name: token-report
     description: tokens, cache hit rate and cost per run against evals/results/token-baseline.json (scripts/token-report.py)
     depends: evals

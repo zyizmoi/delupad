@@ -1,6 +1,7 @@
 //! `cargo xtask guard <name>`: the repo gates the CI runs (cicd/ci.yaml).
 
 mod brand;
+mod dev_keychain;
 mod dev_keys;
 mod english;
 mod hotpatch;
@@ -24,6 +25,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("brand") => brand::run(),
         Some("network") => network::run(rest),
         Some("no-dev-keys") => dev_keys::run(rest),
+        Some("no-keychain-dev") => dev_keychain::run(),
         Some("no-hotpatch") => hotpatch::run(),
         Some("no-perf-hud") => perf_hud::run(),
         Some("no-mock") => no_mock::run(),
@@ -36,7 +38,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("english") => english::run(),
         Some("no-updater") => updater::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-hotpatch|no-perf-hud|no-mock|no-updater|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
+            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-updater|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
         ),
     }
 }

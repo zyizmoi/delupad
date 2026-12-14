@@ -28,7 +28,8 @@ const RETRY: Duration = Duration::from_secs(1);
 /// After a sync, our own checkout shows up as edits for a moment; they are not edits.
 pub(crate) const SETTLE_MS: u64 = 3_000;
 
-/// Where the access token lives: the system keychain, or (with no keychain) this session only.
+/// Where the access token lives: the system keychain, or (with no keychain, and in every
+/// debug build) this session only.
 pub(crate) struct Secrets {
     // Shared so a Delu Sync round on GPUI's background executor can hold the same
     // keychain store git sync reads synchronously on the UI thread.
@@ -38,15 +39,18 @@ pub(crate) struct Secrets {
 }
 
 impl Secrets {
-    /// The keychain if there is one, else memory (and `in_keychain` says so).
+    /// The keychain if there is one, else memory (and `in_keychain` says so). A debug build
+    /// never opens it: see `crate::delu_settings::SESSION_ONLY_DEV`.
     pub(crate) fn open() -> Self {
-        match delu_native::NativeSecretStore::open("app.delu.pad", None) {
-            Ok(s) => Self {
+        if !crate::delu_settings::SESSION_ONLY_DEV
+            && let Ok(s) = delu_native::NativeSecretStore::open("app.delu.pad", None)
+        {
+            return Self {
                 store: std::sync::Arc::new(s),
                 in_keychain: true,
-            },
-            Err(_) => Self::memory(),
+            };
         }
+        Self::memory()
     }
 
     /// Secrets kept in memory (tests, and machines without a keychain).
@@ -1085,5 +1089,13 @@ mod tests {
         assert!(b.uses_embeddings() && !lazy.is_loaded());
         b.set_embedder(None);
         assert!(!b.uses_embeddings());
+    }
+
+    /// A debug build opens no keychain here either: `open` stays in memory, so this test
+    /// (compiled out where the keychain would really open) touches no system store.
+    #[cfg(all(debug_assertions, not(feature = "personal")))]
+    #[test]
+    fn a_debug_build_opens_no_keychain() {
+        assert!(!Secrets::open().in_keychain);
     }
 }
