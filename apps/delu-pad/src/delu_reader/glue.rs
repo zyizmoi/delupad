@@ -3827,6 +3827,7 @@ mod wake_tests {
         );
         assert_eq!(
             wake_delay("window not focused", Some(5), 10, false, true),
+            None
         );
         assert_eq!(
             wake_delay("", Some(15), 10, true, true),
