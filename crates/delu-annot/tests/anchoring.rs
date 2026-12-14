@@ -358,6 +358,24 @@ fn split_inside_quote_keeps_it_attached() {
 }
 
 #[test]
+fn hash_less_anchor_split_inside_quote_keeps_readable_quote() {
+    // Review finding 3: seeded/imported anchors carry no block_hash (the demo
+    // library's cards). A split inside the quote must not bake the new blank
+    // line into the stored quote.
+    let old = "Intro stays.\n\nThe rent carries the bill for every shop on the street.\n";
+    let x = ann("a", old, "the rent carries the bill");
+    assert_eq!(x.anchor.block_hash, None, "fixture: hash-less anchor");
+    let exact_before = x.anchor.exact.clone();
+    let new = "Intro stays.\n\nThe rent carries\n\nthe bill for every shop on the street.\n";
+    let out = reanchor_all(std::slice::from_ref(&x), old, new);
+    assert_eq!(out[0].state, State::Open);
+    assert_eq!(out[0].anchor.exact, exact_before);
+    assert!(!out[0].anchor.exact.contains("\n\n"));
+    assert_eq!(out[0].anchor.block_hash, None);
+    assert_eq!(out[0].anchor.start, find(new, "rent").0 - 4);
+}
+
+#[test]
 fn word_edit_still_marks_stale() {
     // A split plus a changed word in the same old block is a real edit.
     let old =

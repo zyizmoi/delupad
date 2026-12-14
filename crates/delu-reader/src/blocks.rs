@@ -359,48 +359,55 @@ fn build_updates(
         }
     }
     // Deleted old chars join the span of the new block holding that old text,
-    // so the baseline comparison counts the deletion.
-    let mut mapped_news: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (nw, p) in pend.iter().enumerate() {
-        for span in &p.spans {
-            if let Some(w) = window_old.iter().position(|(id, _)| id == &span.block_id) {
-                let v = mapped_news.entry(w).or_default();
-                if !v.contains(&nw) {
-                    v.push(nw);
-                }
-            }
-        }
-    }
+    // so the baseline comparison counts the deletion. The target is chosen by
+    // proximity of the deleted range to each candidate span (containing span
+    // first, then nearest preceding/following); the similarity-assigned block
+    // only breaks ties (review finding 1: split+delete credited the deletion
+    // to the id-carrying half instead of the half that lost the words).
     let assigned_new: BTreeMap<usize, usize> = assigned
         .iter()
         .enumerate()
         .filter_map(|(pos, w)| w.map(|w| (w, pos)))
         .collect();
+    let mut spans_of: BTreeMap<usize, Vec<(usize, usize, usize)>> = BTreeMap::new();
+    for (nw, p) in pend.iter().enumerate() {
+        for span in &p.spans {
+            if let Some(w) = window_old.iter().position(|(id, _)| id == &span.block_id) {
+                spans_of
+                    .entry(w)
+                    .or_default()
+                    .push((nw, span.start, span.end));
+            }
+        }
+    }
     for (ow, ds, de) in deleted {
         if !old_has_mapped.get(ow).copied().unwrap_or(false) {
             continue;
         }
-        let news = mapped_news.get(&ow).cloned().unwrap_or_default();
-        let target = if news.len() == 1 {
-            news.first().copied()
-        } else if let Some(&aw) = assigned_new.get(&ow) {
-            Some(aw)
-        } else if !news.is_empty() {
-            let Some(oid) = window_old.get(ow).map(|(id, _)| id) else {
-                continue;
-            };
-            news.iter()
-                .copied()
-                .find(|&nw| {
-                    pend.get(nw).is_some_and(|p| {
-                        p.spans.iter().any(|s| &s.block_id == oid && s.start >= de)
-                    })
-                })
-                .or_else(|| news.last().copied())
-        } else {
-            None
+        let Some(cands) = spans_of.get(&ow) else {
+            continue;
         };
-        let Some(target) = target else { continue };
+        let assigned = assigned_new.get(&ow).copied();
+        let mut best: Option<(usize, usize, usize, usize)> = None;
+        for &(nw, s, e) in cands {
+            let (rank, dist) = if s <= ds && de <= e {
+                (0, 0)
+            } else if s < de && ds < e {
+                (1, 0)
+            } else if e <= ds {
+                (2, ds - e)
+            } else {
+                (2, s - de)
+            };
+            let pref = usize::from(Some(nw) != assigned);
+            let key = (rank, dist, pref, nw);
+            if best.is_none_or(|b| key < b) {
+                best = Some(key);
+            }
+        }
+        let Some((_, _, _, target)) = best else {
+            continue;
+        };
         let Some(oid) = window_old.get(ow).map(|(id, _)| id.clone()) else {
             continue;
         };
@@ -408,7 +415,22 @@ fn build_updates(
             continue;
         };
         p.edited = true;
-        match p.spans.iter_mut().find(|s| s.block_id == oid) {
+        let nearest = p
+            .spans
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.block_id == oid)
+            .min_by_key(|(_, s)| {
+                if s.start <= ds && de <= s.end {
+                    0
+                } else if s.end <= ds {
+                    ds - s.end
+                } else {
+                    s.start - de
+                }
+            })
+            .map(|(i, _)| i);
+        match nearest.and_then(|i| p.spans.get_mut(i)) {
             Some(span) => {
                 span.start = span.start.min(ds);
                 span.end = span.end.max(de);
@@ -853,6 +875,32 @@ mod tests {
         assert!(!r.updates[0].edited, "the untouched half");
         assert!(r.updates[1].edited, "the typed half");
         assert!(r.updates.iter().all(|u| u.from[0].block_id == parent));
+    }
+
+    /// Review finding 1: a split and a deletion in one sync credit the deletion
+    /// to the half that actually lost the words, not the id-carrying half.
+    #[test]
+    fn split_then_delete_marks_only_the_shrunk_half() {
+        let word = |i: usize| format!("w{i}");
+        let para = (0..100).map(&word).collect::<Vec<_>>().join(" ");
+        let first = (0..70).map(word).collect::<Vec<_>>().join(" ");
+        let shrunk = (70..80).map(word).collect::<Vec<_>>().join(" ");
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{para}\n")), None);
+        let parent = t.id_at(0).cloned().unwrap();
+        let r = t.sync(&blocks(&format!("{first}\n\n{shrunk}\n")), None);
+        assert_eq!(r.updates.len(), 2, "{r:?}");
+        assert!(!r.updates[0].edited, "first half untouched");
+        assert!(
+            r.updates[1].edited,
+            "second half lost 20 words in the same sync"
+        );
+        assert_eq!(r.updates[0].block_id, parent, "the longer half kept the id");
+        assert_eq!(
+            r.updates[1].from[0].end,
+            nchars(&para),
+            "the shrunk half's span covers the deleted range"
+        );
     }
 
     #[test]
