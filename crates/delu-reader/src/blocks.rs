@@ -5,7 +5,7 @@
 //! by `^id`, then by position hint, then by identical text, then by text similarity.
 //! Nothing is written to the note.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use delu_ai::BlockId;
 use delu_md::{Block, BlockKind};
@@ -59,6 +59,102 @@ pub(crate) struct SyncReport {
     pub(crate) changed: Vec<BlockId>,
     /// Blocks that no longer exist.
     pub(crate) removed: Vec<BlockId>,
+    /// Pure splits (beta.2 QA F1): an old block divided into the two adjacent new blocks
+    /// `(a, a_text, b, b_text, parent_text)` with no other text change. The session tells
+    /// the engine, which suppresses reads for already-read parents.
+    pub(crate) splits: Vec<(BlockId, String, BlockId, String, String)>,
+}
+
+/// Whether `parent` divided into the adjacent new texts `a` and `b` with nothing else
+/// changed: the halves concatenated, with the one space a split at a word boundary
+/// leaves between them (block texts are trimmed at their edges).
+fn is_split_of(parent: &str, a: &str, b: &str) -> bool {
+    parent == format!("{a}{b}") || parent == format!("{a} {b}")
+}
+
+/// Pure splits in one sync: each pair of adjacent new blocks whose texts together
+/// are one old block's text, at least one of them fresh. Either half may carry the
+/// old block's id (the similarity match favours the longer half), or neither (a
+/// mid-paragraph split matches nothing). Returns
+/// `(parent_text, first_index, second_index)` per split.
+fn pure_splits(
+    old: &[(usize, Tracked)],
+    assign: &[Option<usize>],
+    blocks: &[Block],
+) -> Vec<(String, usize, usize)> {
+    // Index the old texts by a streaming hash (FNV-1a over the bytes; collisions are
+    // settled by the exact `is_split_of` check on the rare hash hit). One pass over
+    // the old texts and one over the new pairs: linear in total text, where the
+    // pairwise scan allocated a formatted string per comparison on every sync.
+    let mut by_hash: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    for (j, (_, t)) in old.iter().enumerate() {
+        by_hash.entry(text_hash(&t.text)).or_default().push(j);
+    }
+    // Each old block's assigned new index, if any (the parent must sit in the pair).
+    let mut at: Vec<Option<usize>> = vec![None; old.len()];
+    for (i, a) in assign.iter().enumerate() {
+        if let Some(j) = a
+            && let Some(slot) = at.get_mut(*j)
+        {
+            *slot = Some(i);
+        }
+    }
+    let mut out = Vec::new();
+    let mut used_old = vec![false; old.len()];
+    for i in 0..blocks.len().saturating_sub(1) {
+        let (a, b) = (&blocks[i], &blocks[i + 1]);
+        if !trackable(a) || !trackable(b) {
+            continue;
+        }
+        let a_old = assign.get(i).copied().flatten();
+        let b_old = assign.get(i + 1).copied().flatten();
+        if a_old.is_some() && b_old.is_some() {
+            continue;
+        }
+        let found = [false, true].iter().find_map(|space| {
+            let candidates = by_hash.get(&concat_hash(&a.text, &b.text, *space))?;
+            candidates.iter().find_map(|j| {
+                if used_old.get(*j).copied().unwrap_or(true) {
+                    return None;
+                }
+                let parent = &old[*j].1.text;
+                if !is_split_of(parent, &a.text, &b.text) {
+                    return None;
+                }
+                match at.get(*j).copied().flatten() {
+                    None => Some((*j, parent.clone())),
+                    Some(p) if p == i || p == i + 1 => Some((*j, parent.clone())),
+                    _ => None,
+                }
+            })
+        });
+        if let Some((j, parent)) = found
+            && let Some(slot) = used_old.get_mut(j)
+        {
+            *slot = true;
+            out.push((parent, i, i + 1));
+        }
+    }
+    out
+}
+
+/// FNV-1a step: enough to bucket block texts for one sync (exact checks settle hits).
+fn fnv1a(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+fn text_hash(s: &str) -> u64 {
+    fnv1a(0xcbf2_9ce4_8422_2325, s.as_bytes())
+}
+
+fn concat_hash(a: &str, b: &str, space: bool) -> u64 {
+    let h = fnv1a(0xcbf2_9ce4_8422_2325, a.as_bytes());
+    let h = if space { fnv1a(h, b" ") } else { h };
+    fnv1a(h, b.as_bytes())
 }
 
 /// Block ids for one note.
@@ -246,14 +342,48 @@ impl BlockTracker {
             }
         }
 
-        let mut used: BTreeSet<String> = assign
+        // Pure splits (beta.2 QA F1): see `pure_splits`.
+        let split_at = pure_splits(&old, &assign, blocks);
+
+        let pool: Vec<Option<(usize, Tracked)>> = old.into_iter().map(Some).collect();
+        let (entries, changed, removed) = self.materialize(pool, &assign, blocks);
+        let report = SyncReport {
+            changed,
+            removed,
+            splits: split_at
+                .into_iter()
+                .filter_map(|(parent, ia, ib)| {
+                    let a = entries.get(ia)?.as_ref()?;
+                    let b = entries.get(ib)?.as_ref()?;
+                    Some((
+                        a.id.clone(),
+                        a.text.clone(),
+                        b.id.clone(),
+                        b.text.clone(),
+                        parent,
+                    ))
+                })
+                .collect(),
+        };
+        self.entries = entries;
+        report
+    }
+
+    /// Builds the tracked entries for one sync from the assignment: reused blocks keep
+    /// their id (and report a change when their text differs), fresh blocks get a new
+    /// id. Returns `(entries, changed, removed)`; the pool's leftovers are the removed.
+    fn materialize(
+        &mut self,
+        mut pool: Vec<Option<(usize, Tracked)>>,
+        assign: &[Option<usize>],
+        blocks: &[Block],
+    ) -> (Vec<Option<Tracked>>, Vec<BlockId>, Vec<BlockId>) {
+        let mut used: BTreeSet<String> = pool
             .iter()
             .flatten()
-            .filter_map(|j| old.get(*j))
             .map(|(_, t)| t.id.as_str().to_owned())
             .collect();
-        let mut pool: Vec<Option<(usize, Tracked)>> = old.into_iter().map(Some).collect();
-        let mut report = SyncReport::default();
+        let mut changed = Vec::new();
         let mut entries = Vec::with_capacity(blocks.len());
         for (i, b) in blocks.iter().enumerate() {
             if !trackable(b) {
@@ -268,14 +398,14 @@ impl BlockTracker {
                 .and_then(Option::take);
             let tracked = if let Some((_, mut t)) = reused {
                 if t.text != b.text {
-                    report.changed.push(t.id.clone());
+                    changed.push(t.id.clone());
                     t.text.clone_from(&b.text);
                 }
                 t.md_id = b.id.as_ref().map(|m| m.as_str().to_owned());
                 t
             } else {
                 let id = self.fresh(b, &mut used);
-                report.changed.push(id.clone());
+                changed.push(id.clone());
                 Tracked {
                     id,
                     md_id: b.id.as_ref().map(|m| m.as_str().to_owned()),
@@ -284,9 +414,8 @@ impl BlockTracker {
             };
             entries.push(Some(tracked));
         }
-        report.removed = pool.into_iter().flatten().map(|(_, t)| t.id).collect();
-        self.entries = entries;
-        report
+        let removed = pool.into_iter().flatten().map(|(_, t)| t.id).collect();
+        (entries, changed, removed)
     }
 }
 
@@ -317,6 +446,82 @@ mod tests {
         let got = ids(&t, bl.len());
         assert_eq!(got.iter().flatten().count(), 3);
         assert!(got.iter().any(Option::is_none), "thematic break has no id");
+    }
+
+    /// Beta.2 QA F1: a pure Enter split is reported as a split of the old block, with
+    /// the parent text; a split plus typed words is not.
+    #[test]
+    fn a_pure_split_is_detected_and_a_typed_one_is_not() {
+        let (a1, a2) = A.split_at(A.find("every").unwrap());
+        let a2 = a2.trim_start();
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let r = t.sync(&blocks(&format!("{a1}\n\n{a2}\n\n{B}\n")), Some(0));
+        assert_eq!(r.splits.len(), 1, "the pure split is reported: {r:?}");
+        let (a_id, a_text, b_id, b_text, parent) = &r.splits[0];
+        assert_eq!(parent, A);
+        assert_eq!(a_text.trim_end(), a1.trim_end());
+        assert_eq!(b_text, a2);
+        assert_ne!(a_id, b_id);
+        // The same split with typed words in the second half is an ordinary edit.
+        let typed = format!("{a2} Extra typed words at the end.");
+        let r = t.sync(&blocks(&format!("{a1}\n\n{typed}\n\n{B}\n")), Some(1));
+        assert!(r.splits.is_empty(), "typed words are not a pure split");
+        // Without a hint, similarity may keep the parent id on the longer second
+        // half instead (the bridge syncs with no hint): still a pure split.
+        let (h1, h2) = A.split_at(A.find("cost").unwrap());
+        let h2 = h2.trim_start();
+        let mut t2 = BlockTracker::default();
+        t2.sync(&blocks(&format!("{A}\n\n{B}\n")), None);
+        let r = t2.sync(&blocks(&format!("{h1}\n\n{h2}\n\n{B}\n")), None);
+        assert_eq!(r.splits.len(), 1, "the unhinted split is reported: {r:?}");
+        assert_eq!(r.splits[0].4, A);
+        assert_eq!(r.splits[0].1.trim_end(), h1.trim_end());
+        assert_eq!(r.splits[0].3, h2);
+    }
+
+    /// `pure_splits` is linear: a 4,000-paragraph sync (one paragraph split in the
+    /// middle) stays fast. The old pairwise scan formatted a string per comparison
+    /// (n² allocations) and took far longer than this bound at this size.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a perf-bound test needs a real clock; the sync itself takes no clock"
+    )]
+    fn a_split_in_a_large_note_is_found_linearly() {
+        let para = |i: usize| format!("Paragraph {i} has some ordinary words in it for testing.");
+        let mut source = String::new();
+        for i in 0..4_000 {
+            source.push_str(&para(i));
+            source.push_str("\n\n");
+        }
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&source), None);
+        let mid = para(2_000);
+        let (h1, h2) = mid.split_at(mid.find("ordinary").unwrap());
+        let mut edited = String::new();
+        for i in 0..2_000 {
+            edited.push_str(&para(i));
+            edited.push_str("\n\n");
+        }
+        edited.push_str(h1.trim_end());
+        edited.push_str("\n\n");
+        edited.push_str(h2.trim_start());
+        edited.push_str("\n\n");
+        for i in 2_001..4_000 {
+            edited.push_str(&para(i));
+            edited.push_str("\n\n");
+        }
+        let parsed = blocks(&edited);
+        let start = std::time::Instant::now();
+        let r = t.sync(&parsed, None);
+        let elapsed = start.elapsed();
+        assert_eq!(r.splits.len(), 1, "the one split is found: {r:?}");
+        assert_eq!(r.splits[0].4, mid);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "a 4,000-paragraph sync stays linear, took {elapsed:?}"
+        );
     }
 
     #[test]

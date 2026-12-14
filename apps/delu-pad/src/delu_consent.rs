@@ -64,8 +64,8 @@ struct Sheet {
     provider: Provider,
     /// The banner's × hides it for this run; a new launch brings it back while the hold remains.
     banner_hidden: bool,
-    /// An automatic read may open the sheet. `Not now` clears it: after that only the user's own
-    /// Check me, Review or a new key opens the sheet (design §2.1).
+    /// An automatic read may open the sheet. `Not now` clears it (and saves the decline):
+    /// after that only the user's own Check me or Review opens the sheet (privacy-ux §0).
     auto_open: bool,
     scope: Option<crate::design::focus::Scope>,
 }
@@ -154,11 +154,14 @@ pub(crate) fn is_open(cx: &App, id: EntityId) -> bool {
         .is_some_and(|s| s.open)
 }
 
-/// Whether automatic work may open this window's sheet (false after `Not now`).
+/// Whether automatic work may open this window's sheet (false after `Not now`, in this
+/// window and in the saved preferences: privacy-ux §0).
 pub(crate) fn auto_allowed(cx: &App, id: EntityId) -> bool {
-    cx.try_global::<ConsentUi>()
-        .and_then(|u| sheet(u, id))
-        .is_none_or(|s| s.auto_open)
+    !crate::settings::prefs().reader.consent_declined
+        && cx
+            .try_global::<ConsentUi>()
+            .and_then(|u| sheet(u, id))
+            .is_none_or(|s| s.auto_open)
 }
 
 /// The banner's ×, for the tests.
@@ -202,7 +205,13 @@ pub(crate) fn request(action: Action, cx: &mut Context<Workspace>) -> bool {
 /// title). After `Not now` these never reopen it. Returns true when it opened.
 pub(crate) fn request_auto(action: Action, cx: &mut Context<Workspace>) -> bool {
     let id = cx.entity_id();
-    if !auto_allowed(cx, id) || !live_held(cx) {
+    if !live_held(cx) {
+        return false;
+    }
+    // The sheet is already up (the person opened it with Review or a send of their
+    // own): this request joins it as the held one, declined auto-open or not. Only
+    // opening the sheet by itself is what “Not now” turns off (privacy-ux §0).
+    if !is_open(cx, id) && !auto_allowed(cx, id) {
         return false;
     }
     let workspace = cx.entity().downgrade();
@@ -276,6 +285,12 @@ pub(crate) fn key_saved(workspace: &mut Workspace, cx: &mut Context<Workspace>) 
         return;
     }
     let prefs = crate::settings::prefs().reader;
+    // After “Not now” a later key save or provider change does not ask again
+    // (privacy-ux §0, footnote “Asked once”): only an explicit send or Review reopens
+    // the sheet. The banner's Review and Settings still do.
+    if prefs.consent_declined {
+        return;
+    }
     if prefs.provider.is_remote()
         && !prefs.is_confirmed()
         && crate::delu_settings::provider_ready(cx, prefs.provider)
@@ -375,14 +390,20 @@ impl Workspace {
     /// that opened it is dropped. The sheet reopens only when the user asks again.
     pub(crate) fn consent_dismiss(&mut self, cx: &mut Context<Self>) {
         let id = cx.entity_id();
+        let mut was_open = false;
         if cx.try_global::<ConsentUi>().is_some() {
             let ui = cx.global_mut::<ConsentUi>();
             if let Some(sheet) = sheet_at(ui, id) {
+                was_open = sheet.open;
                 sheet.open = false;
                 sheet.pending = None;
-                // Automatic work never opens it again on its own; Check me, Review or a new key does.
+                // Automatic work never opens it again on its own; only Check me or
+                // Review does (privacy-ux §0), in this window and after a restart.
                 sheet.auto_open = false;
             }
+        }
+        if was_open {
+            self.set_pref(|prefs| prefs.reader.decline(), cx);
         }
         cx.notify();
     }

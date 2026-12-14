@@ -9,10 +9,13 @@
 //! 3. Any files given (a release app or evals build, a release web .wasm) contain none of the
 //!    dev-key strings, none of the personal-build markers and none of the dev-proxy strings.
 //! 4. With `--web`: the app's wasm built as the release web build is (web profile, no dev-proxy
-//!    feature) contains none of them, and the same wasm built with dev-proxy (the FAST build)
-//!    contains them. Slow: two wasm builds of the app, unless `--web-built` says they exist already (the CI
+//!    feature) contains none of them (the reader's dev-only `delu-reader …` console lines
+//!    included: they compile out without the `debug-api` feature), and the same wasm built
+//!    with dev-proxy (the FAST build) contains the proxy entries. A third build with `debug-api`
+//!    is the positive control for the debug needle. Slow: three wasm builds of the app, unless
+//!    `--web-built` says they exist already (the CI
 //!    builds them in app-web and web-release: target/wasm32-unknown-unknown/{release,web}/delu-pad.wasm) and
-//!    only the scan runs.
+//!    only the scan runs (the positive control is then skipped).
 //! 5. `--no-build` skips steps 1 and 2 and only scans the files given (the release DAGs run it on the
 //!    packaged artifacts: dist/delu-web, the APK, the .app binary, the Linux tarball's binaries). With
 //!    no file given (and no `--web`) it fails: a scan of nothing proves nothing. `--debug-api` also
@@ -37,8 +40,13 @@ const PERSONAL_NEEDLES: &[&str] = &[
 /// The Linux reader's tool name. It is compiled in on Linux only, so a macOS debug build cannot prove it
 /// is there; it must still be absent from every release artifact and from the release delu-native rlib.
 const LINUX_NEEDLES: &[&str] = &["secret-tool"];
-/// The web page's debug API (apps/delu-pad/src/delu_reader/debug.rs). Checked only with `--debug-api`.
-const DEBUG_API_NEEDLES: &[&str] = &["__delu"];
+/// The web page's debug API (apps/delu-pad/src/delu_reader/debug.rs) and the reader's dev-only
+/// console lines (glue.rs `reader_dbg!`, compiled out without wasm+`debug-api`). Scanned on
+/// given files with `--debug-api`.
+const DEBUG_API_NEEDLES: &[&str] = &["__delu", "delu-reader "];
+/// The reader's dev-only console lines alone: the release web wasm is scanned for this one
+/// (`__delu` would false-positive on the shipped `__deluInput`/`__deluMark` bridges).
+const READER_DBG_NEEDLE: &str = "delu-reader ";
 /// The web build's "via dev proxy" providers: their label, launcher and Jev route. A port is no longer a marker:
 /// `web-ai.sh` builds one page per `PROXY_PORT`, and a release build must carry none of this surface.
 const PROXY_NEEDLES: &[&str] = &["dev proxy", "scripts/dev-proxy", "/opencode-go/systemone"];
@@ -164,9 +172,33 @@ pub fn run(args: &[String]) -> Result<()> {
             .chain(LINUX_NEEDLES)
             .chain(PERSONAL_NEEDLES)
             .chain(PROXY_NEEDLES)
+            .chain(std::iter::once(&READER_DBG_NEEDLE))
         {
             if has(&rel_wasm, n)? {
                 report.bad(format!("the release web wasm contains '{n}'"));
+            }
+        }
+        if !web_built {
+            println!("== web: the same wasm with debug-api (the debug needle must be there)");
+            util::run(cargo().args([
+                "build",
+                "-q",
+                "--locked",
+                "--profile",
+                "web",
+                "--target",
+                "wasm32-unknown-unknown",
+                "-p",
+                "delu-pad",
+                "--bin",
+                "delu-pad",
+                "--features",
+                "debug-api",
+            ]))?;
+            if !has(&rel_wasm, READER_DBG_NEEDLE)? {
+                report.bad(format!(
+                    "the debug-api wasm does not contain '{READER_DBG_NEEDLE}', so this check proves nothing"
+                ));
             }
         }
     }
@@ -183,6 +215,12 @@ mod tests {
     fn no_build_with_no_file_fails() {
         let err = run(&["--no-build".to_string()]).unwrap_err();
         assert!(err.to_string().contains("checks nothing"), "{err}");
+    }
+
+    #[test]
+    fn debug_api_needles_cover_the_page_api_and_the_reader_lines() {
+        assert!(DEBUG_API_NEEDLES.contains(&"__delu"));
+        assert!(DEBUG_API_NEEDLES.contains(&"delu-reader "));
     }
 
     #[test]
