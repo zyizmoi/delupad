@@ -404,7 +404,7 @@ A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found w
 | **Check me** (⌘↵), or select text and ask | On | Always allowed, even on battery |
 | **Paragraph settled**: ≥25 words; cursor left the block or 20 s without edits; ≥15 % changed or ≥20 new words | On | The main trigger |
 | **Sweep** every 5 min while writing | Off | Also keeps the provider's 5-minute prompt cache warm (repeated prompt starts are billed at a discount) |
-| **On save** | Off | |
+| **On manual save** | Off | Explicit saves only (⌘S or the menu Save); autosaves do not count |
 
 **Gates on every automatic run:** window focused; not on battery (default, can be changed) and not in low-power mode; at least 90 s since the last run; under the hourly run cap (default 12); under the daily dollar cap.
 

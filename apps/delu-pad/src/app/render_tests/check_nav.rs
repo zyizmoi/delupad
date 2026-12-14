@@ -1679,7 +1679,7 @@ fn a_failed_check_on_the_library_tells_its_note_on_return(cx: &mut TestAppContex
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// B2 regression: with "Also check when I save" on, switching away and back must not
+/// B2 regression: with "Also check on manual saves" on, switching away and back must not
 /// lose a failed check's error line (F10's flush hook synced and cleared it on the
 /// switch) and must not start another run. The trigger belongs to the explicit save
 /// only (H1); the window is marked active so the on-save gate is genuinely open.

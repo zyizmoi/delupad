@@ -733,7 +733,7 @@ pub struct ReaderPrefs {
     pub model: String,
     /// When it reads.
     pub cadence: Cadence,
-    /// Also check when I save (explicit saves only; autosaves do not count). Default off.
+    /// Also check on manual saves (explicit saves only; autosaves do not count). Default off.
     pub on_save_check: bool,
     /// On battery, read only on request.
     pub battery_on_ask: bool,
@@ -4271,7 +4271,7 @@ impl Workspace {
                     .gap(px(10.))
                     .min_h(px(if t { 48. } else { 30. }))
                     .text_size(px(if t { 15. } else { 13. }))
-                    .child("Also check when I save")
+                    .child("Also check on manual saves")
                     .child(
                         switch("reader-on-save", prefs.on_save_check)
                             .debug_selector(|| "reader-on-save".into())
