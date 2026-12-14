@@ -15,6 +15,7 @@ usage: platforms/web/demo_bundle.py <out.qmdb>            write the bundle
        platforms/web/demo_bundle.py --verify <file.qmdb>  fail unless <file> matches the seed
 """
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -58,6 +59,16 @@ def build(out, tmp):
         os.remove(sibling)
 
 
+# A model value that names the stand-in client would show in every card's meta line on a fresh
+# install (guard no-mock): the shipped seed never carries one, whatever staging includes.
+MOCK_MODEL = re.compile(rb'"model"\s*:\s*"mock"')
+
+
+def mock_models(files):
+    """The bundle files that give an annotation, reply or relation the model `mock`."""
+    return sorted(p for p, data in files.items() if MOCK_MODEL.search(data))
+
+
 def verify(path, tmp):
     """The committed bundle against the seed as it stages now. `.web/times` is relative to
     the day it was packed (a note's age), so its bytes are not compared: its paths are."""
@@ -69,6 +80,10 @@ def verify(path, tmp):
         print(f'{path} is not a readable bundle: {e}', file=sys.stderr)
         return 1
     now = read(fresh)
+    mocked = sorted(set(mock_models(committed)) | set(mock_models(now)))
+    if mocked:
+        print(f'{path} ships a mock model in {len(mocked)} files: {", ".join(mocked[:10])}', file=sys.stderr)
+        return 1
     problems = []
     missing, extra = sorted(set(now) - set(committed)), sorted(set(committed) - set(now))
     problems += [f'missing {p}' for p in missing] + [f'extra {p}' for p in extra]
