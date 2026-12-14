@@ -1184,7 +1184,9 @@ impl Workspace {
                 crate::settings::tr("搜索或做任何事…", "Search or do anything…"),
                 cx,
             );
-            f.placeholder_color = Theme::text_disabled();
+            // Ink3 on Raised measures 5.9:1 in the light look; the disabled ink
+            // (Ink4) measured 2.8:1, below AA for the field's only label (QA 14).
+            f.placeholder_color = Theme::text_placeholder();
             f.suggestions = false; // search: no autocorrect or suggestions (11.8)
             f
         });
@@ -1805,7 +1807,7 @@ impl Workspace {
                         crate::ui::ToastKind::Info,
                         crate::settings::tr(
                             "文件夹不见了，你的修改已存为恢复副本",
-                            "That folder is gone — your changes were kept as a recovery copy",
+                            "That folder is gone. Your changes were kept as a recovery copy.",
                         ),
                         cx,
                     );
@@ -4295,7 +4297,7 @@ impl Workspace {
                 crate::ui::ToastKind::Info,
                 crate::settings::tr(
                     "正在处理文件，请稍候再试",
-                    "Still working on files — please try again in a moment",
+                    "Still working on files. Please try again in a moment.",
                 ),
                 cx,
             );

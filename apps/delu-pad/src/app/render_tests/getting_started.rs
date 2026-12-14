@@ -228,13 +228,23 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(seen(), "Esc writes seen");
     assert!(cx.debug_bounds("gs-card").is_none());
 
-    // System Back (the nav ladder), from screen 2.
+    // System Back (the nav ladder), from screen 2: closes the card but writes
+    // nothing. Only an explicit finish, Skip or close marks the flow seen, so
+    // a history step while loading can never consume the first run (beta.2 QA 1).
     open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
     draw(cx, &ws, (1440., 900.));
-    assert!(seen(), "Back writes seen");
+    assert!(!seen(), "Back writes no seen");
     assert!(cx.debug_bounds("gs-card").is_none());
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.auto_offered),
+        "a Back close spends this window's auto-offer, so the card cannot reopen itself"
+    );
+    assert!(
+        !ws.read_with(cx, |w, _| w.gs_auto_gate()),
+        "the auto-offer gate stays shut after a Back close"
+    );
 
     // Start writing, the last screen's primary.
     open_flow(&ws, cx, 5);
@@ -251,6 +261,59 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     assert!(seen(), "Skip on the last screen writes seen");
     assert!(cx.debug_bounds("gs-card").is_none());
+    crate::design::motion::set_test_level(None);
+}
+
+/// Beta.2 QA 1: loading or restoring routes never sets the flag. The Back ladder
+/// (what a browser popstate off the card's layer entry, system Back, and the app's
+/// own Back all run) closes the card without writing `seen`; a further route step
+/// with the card already closed writes nothing either; and an explicit close still
+/// writes it, so the flow is shown once per device, not never.
+#[gpui::test]
+fn loading_or_restoring_routes_never_write_seen(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("gs-card").is_some(), "the flow is up");
+
+    // The route-restore step: popstate lands, the ladder closes the card layer.
+    ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "a restore step writes no seen");
+    assert!(!ws.read_with(cx, |w, _| w.getting_started.open));
+    assert!(cx.debug_bounds("gs-card").is_none());
+
+    // A further Back with no card up is a plain history step: still no write,
+    // and the card does not come back on its own.
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "a history step writes no seen");
+    assert!(
+        cx.debug_bounds("gs-card").is_none(),
+        "the card stays closed"
+    );
+
+    // Reopen the latest note (the card draws over a note only; the Back step
+    // above landed on the library).
+    ws.update_in(cx, |w, window, cx| {
+        if let Some(id) = w.shell_latest() {
+            w.open(&id, window, cx);
+        }
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "restoring the note writes no seen either");
+
+    // An explicit close still marks the flow seen.
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-close-x");
+    draw(cx, &ws, (1440., 900.));
+    assert!(seen(), "an explicit close writes seen");
     crate::design::motion::set_test_level(None);
 }
 
@@ -1119,6 +1182,58 @@ fn phone_appearance_body_scrolls_to_every_control(cx: &mut TestAppContext) {
             "the pinned footer is inside the viewport at 390x{h}: {next:?}"
         );
     }
+    crate::design::motion::set_test_level(None);
+}
+
+/// Beta.2 QA 9: at 360x780 the Page tiles sat cut under the sticky footer, and at
+/// phone heights generally the screen-6 controls must stay reachable by scrolling
+/// the card body above the footer. At scroll-to-bottom every tile, Text size and
+/// Dim other paragraphs sits inside the card and clear of the footer row, at both
+/// 360x780 and 360x640, and the footer itself stays pinned inside the viewport.
+#[gpui::test]
+fn screen6_controls_scroll_clear_of_the_footer_at_phone_heights(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 5);
+    let scroll = crate::design::scroll::handle("gs-scroll");
+    for h in [780., 640.] {
+        scroll.set_offset(gpui::point(px(0.), px(0.)));
+        draw(cx, &ws, (360., h));
+        let card_top = card(cx);
+        let next = cx.debug_bounds("gs-next").expect("Start writing");
+        assert!(
+            next.bottom() <= px(h) && next.origin.y >= card_top.origin.y,
+            "the pinned footer is inside the viewport at 360x{h}: {next:?} in {card_top:?}"
+        );
+        scroll.scroll_to_bottom();
+        plain_frame(cx);
+        let card = card(cx);
+        let next = cx.debug_bounds("gs-next").expect("Start writing");
+        for sel in [
+            "gs-thumb-feishu",
+            "gs-thumb-craft",
+            "gs-thumb-notion",
+            "gs-thumb-obsidian",
+        ] {
+            let thumb = cx
+                .debug_bounds(sel)
+                .unwrap_or_else(|| panic!("{sel} is drawn"));
+            assert!(
+                thumb.origin.y >= card.origin.y && thumb.bottom() <= next.origin.y,
+                "{sel} clear of the footer at scroll bottom, 360x{h}: {thumb:?} in {card:?}, footer at {next:?}"
+            );
+        }
+        for sel in ["gs-doc-size", "gs-fog"] {
+            let b = cx
+                .debug_bounds(sel)
+                .unwrap_or_else(|| panic!("{sel} is drawn"));
+            assert!(
+                b.origin.y >= card.origin.y && b.bottom() <= next.origin.y,
+                "{sel} clear of the footer at scroll bottom, 360x{h}: {b:?} in {card:?}, footer at {next:?}"
+            );
+        }
+    }
+    scroll.set_offset(gpui::point(px(0.), px(0.)));
     crate::design::motion::set_test_level(None);
 }
 

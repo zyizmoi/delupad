@@ -2267,7 +2267,7 @@ impl Workspace {
                         .text_color(c(Token::Ink))
                         .child("No connections yet"),
                 )
-                .child(div().child("Link to a note — type @ or [[ — or keep writing."))
+                .child(div().child("Link to a note: type @ or [[, or keep writing."))
                 .into_any_element()
         } else {
             div().flex().flex_col().children(groups).into_any_element()

@@ -2887,7 +2887,7 @@ impl Workspace {
             (
                 "Nothing to draw yet",
                 format!(
-                    "None of your {} notes connect yet. Link two together — type @ or [[ in one and pick the other — and the graph starts there.",
+                    "None of your {} notes connect yet. Link two together: type @ or [[ in one and pick the other, and the graph starts there.",
                     fmt_n(notes)
                 ),
             )

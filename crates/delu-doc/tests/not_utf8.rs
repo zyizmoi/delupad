@@ -195,7 +195,7 @@ fn a_binary_attachment_is_not_in_the_group() {
 /// The copy on the four surfaces is one string, and it is the one the design names (§6).
 #[test]
 fn the_labels_are_the_ones_the_surfaces_show() {
-    assert_eq!(NOT_UTF8_LABEL, "Not UTF-8 — left untouched");
+    assert_eq!(NOT_UTF8_LABEL, "Not UTF-8. Left untouched.");
     assert_eq!(NOT_UTF8_BADGE, "Not UTF-8");
 }
 
