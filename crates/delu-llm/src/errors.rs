@@ -8,8 +8,9 @@ use rig_core as rig;
 use crate::usage::UsageSpec;
 
 /// Words in an error body that mean "a plan or spending limit", the same list as the JS harness.
-const QUOTA: [&str; 7] = [
-    "subscription_sharing",
+/// The SIWC `subscription_sharing_*` codes are handled by exact code in [`map`] first:
+/// they are not all limits, and each carries its own recovery (errors-and-recovery guide).
+const QUOTA: [&str; 6] = [
     "insufficient_quota",
     "usage limit",
     "usage_limit",
@@ -17,6 +18,23 @@ const QUOTA: [&str; 7] = [
     "credit balance",
     "billing",
 ];
+
+/// The SIWC plan-usage error a body carries, when it names one exactly.
+fn siwc_code(body_lower: &str) -> Option<&'static str> {
+    [
+        "subscription_sharing_usage_limit_exceeded",
+        "subscription_sharing_usage_unavailable",
+        "subscription_sharing_user_unavailable",
+        "subscription_sharing_user_not_eligible",
+        "subscription_sharing_unsupported_capability",
+        "subscription_sharing_route_not_supported",
+        "subscription_sharing_invalid_user",
+        "chatpass_v2_scope_not_authorized",
+        "chatpass_v2_invalid_authorization_context",
+    ]
+    .into_iter()
+    .find(|code| body_lower.contains(code))
+}
 
 fn retry_after_ms(h: Option<&http::HeaderMap>) -> Option<u64> {
     let h = h?;
@@ -42,6 +60,34 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
         ProviderError::ProviderResponse(r) => {
             let status = r.status.map_or(0, |s| s.as_u16());
             let body = r.body.to_lowercase();
+            // SIWC codes first, each with its documented recovery (never a sign-in loop
+            // for an ineligible account; credentials preserved on 503s for backoff).
+            match siwc_code(&body) {
+                Some("subscription_sharing_usage_limit_exceeded") => {
+                    return LlmError::QuotaExceeded(r.body.chars().take(300).collect());
+                }
+                Some(
+                    "subscription_sharing_usage_unavailable"
+                    | "subscription_sharing_user_unavailable",
+                ) => {
+                    return LlmError::Unavailable { status };
+                }
+                Some(
+                    "subscription_sharing_user_not_eligible"
+                    | "chatpass_v2_scope_not_authorized"
+                    | "chatpass_v2_invalid_authorization_context",
+                ) => {
+                    return LlmError::PlanRefused(siwc_code(&body).unwrap_or_default().to_owned());
+                }
+                Some(
+                    "subscription_sharing_unsupported_capability"
+                    | "subscription_sharing_route_not_supported",
+                ) => {
+                    return LlmError::Unsupported(r.body.chars().take(300).collect());
+                }
+                Some("subscription_sharing_invalid_user") => return LlmError::Auth,
+                _ => {}
+            }
             if status != 401 && QUOTA.iter().any(|q| body.contains(q)) {
                 return LlmError::QuotaExceeded(r.body.chars().take(300).collect());
             }
@@ -196,6 +242,76 @@ mod tests {
             LlmError::RateLimited {
                 retry_after_ms: None
             }
+        );
+    }
+
+    #[test]
+    fn siwc_codes_map_to_their_documented_recoveries() {
+        // 429 usage limit: quota (the caller pauses plan requests and offers Manage usage).
+        assert!(matches!(
+            map(&resp(
+                429,
+                r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}"#,
+                None
+            )),
+            LlmError::QuotaExceeded(_)
+        ));
+        // 503 availability problems: retry later, credentials preserved.
+        for code in [
+            "subscription_sharing_usage_unavailable",
+            "subscription_sharing_user_unavailable",
+        ] {
+            assert_eq!(
+                map(&resp(
+                    503,
+                    &format!(r#"{{"error":{{"code":"{code}"}}}}"#),
+                    None
+                )),
+                LlmError::Unavailable { status: 503 },
+                "{code}"
+            );
+        }
+        // Not eligible / bad grant context: explained, never an Auth sign-in loop.
+        for (status, code) in [
+            (403, "subscription_sharing_user_not_eligible"),
+            (403, "chatpass_v2_scope_not_authorized"),
+            (403, "chatpass_v2_invalid_authorization_context"),
+        ] {
+            assert_eq!(
+                map(&resp(
+                    status,
+                    &format!(r#"{{"error":{{"code":"{code}"}}}}"#),
+                    None
+                )),
+                LlmError::PlanRefused(code.into()),
+                "{code}"
+            );
+        }
+        // Unsupported capability / route: fix the body or route, do not retry as-is.
+        for (status, code) in [
+            (400, "subscription_sharing_unsupported_capability"),
+            (403, "subscription_sharing_route_not_supported"),
+        ] {
+            assert!(
+                matches!(
+                    map(&resp(
+                        status,
+                        &format!(r#"{{"error":{{"code":"{code}"}}}}"#),
+                        None
+                    )),
+                    LlmError::Unsupported(_)
+                ),
+                "{code}"
+            );
+        }
+        // Invalid user: sign in again.
+        assert_eq!(
+            map(&resp(
+                401,
+                r#"{"error":{"code":"subscription_sharing_invalid_user"}}"#,
+                None
+            )),
+            LlmError::Auth
         );
     }
 
