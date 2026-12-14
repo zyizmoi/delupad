@@ -82,8 +82,14 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
             "Delu couldn't reach the model. Check your connection and try again.".into()
         }
         E::Unavailable { .. } => "The model is busy right now. Try again in a minute.".into(),
+        E::QuotaExceeded(body) if body.to_ascii_lowercase().contains("subscription_sharing_usage_limit_exceeded") => {
+            "ChatGPT plan limit reached. Manage usage in ChatGPT settings \u{2014} the Manage usage link is in Settings \u{203a} Delu AI.".into()
+        }
         E::QuotaExceeded(_) => {
             "The model's limit was reached. Check your plan in Settings \u{203a} Delu AI.".into()
+        }
+        E::PlanRefused(_) => {
+            "ChatGPT plan usage isn't available for this account. Use your own API key in Settings \u{203a} Delu AI, or check ChatGPT Settings \u{203a} Usage.".into()
         }
         E::RateLimited { .. } => "The model asked Delu to slow down. Try again in a moment.".into(),
         E::Truncated | E::InvalidResponse(_) => {

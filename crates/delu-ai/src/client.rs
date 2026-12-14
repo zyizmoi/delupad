@@ -356,6 +356,11 @@ pub enum LlmError {
         /// The model id the provider refused.
         model: String,
     },
+    /// ChatGPT plan usage was refused for this account, workspace or grant (the SIWC
+    /// `subscription_sharing_user_not_eligible` and `chatpass_v2_*` codes): explain the
+    /// restriction; do not loop through sign-in or retry the same request.
+    #[error("ChatGPT plan usage unavailable: {0}")]
+    PlanRefused(String),
 }
 
 /// Progress of a streamed completion, as it arrives.
