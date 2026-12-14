@@ -8,7 +8,7 @@ use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
 
 use crate::log::Event;
 use crate::model::{Anchor, Annotation, EventId, State};
-use crate::text::{find_all, find_normalized, fold_char, slice};
+use crate::text::{block_hash, block_ranges, find_all, find_normalized, fold_char, slice, squash};
 
 /// Default minimum similarity (0..=1) for a fuzzy match.
 pub const DEFAULT_MIN_SCORE: f64 = 0.75;
@@ -338,6 +338,192 @@ pub fn remap(anchor: &Anchor, old_text: &str, new_text: &str) -> Option<Anchor> 
     Some(out)
 }
 
+/// True when the block enclosing `old_pos` in `old_text` and the block
+/// enclosing `new_pos` in `new_text` hold the same words under a different
+/// wrapping: the squashed old block equals the squashed new block, a
+/// concatenation of the new blocks around `new_pos` (a split), or the
+/// squashed new block equals a concatenation of old blocks around `old_pos`
+/// (a merge). Whitespace and block boundaries only; any changed word fails.
+fn structural_rewrap(old_text: &str, old_pos: usize, new_text: &str, new_pos: usize) -> bool {
+    let squash_block = |text: &str, ranges: &[std::ops::Range<usize>], idx: usize| -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let block: String = ranges.get(idx).map_or_else(String::new, |r| {
+            slice(&chars, r.start, r.end).iter().collect()
+        });
+        squash(&block)
+    };
+    let old_ranges = block_ranges(old_text);
+    let new_ranges = block_ranges(new_text);
+    let Some(oi) = old_ranges.iter().position(|r| r.contains(&old_pos)) else {
+        return false;
+    };
+    let Some(ni) = new_ranges.iter().position(|r| r.contains(&new_pos)) else {
+        return false;
+    };
+    let old_squash = squash_block(old_text, &old_ranges, oi);
+    let new_squash = squash_block(new_text, &new_ranges, ni);
+    if old_squash == new_squash {
+        return true;
+    }
+    let squashes = |text: &str, ranges: &[std::ops::Range<usize>]| -> Vec<String> {
+        let chars: Vec<char> = text.chars().collect();
+        ranges
+            .iter()
+            .map(|r| {
+                let block: String = slice(&chars, r.start, r.end).iter().collect();
+                squash(&block)
+            })
+            .collect()
+    };
+    let window_equals = |blocks: &[String], mid: usize, target: &str| -> bool {
+        let mut lo = mid + 1;
+        while lo > 0 {
+            lo -= 1;
+            let left_len: usize = blocks
+                .get(lo..=mid)
+                .unwrap_or_default()
+                .iter()
+                .map(String::len)
+                .sum();
+            if left_len > target.len() {
+                if lo == mid {
+                    return false;
+                }
+                continue;
+            }
+            let mut acc: String = blocks.get(lo..=mid).unwrap_or_default().concat();
+            if acc == target {
+                return true;
+            }
+            for hi in mid + 1..blocks.len() {
+                let Some(block) = blocks.get(hi) else { break };
+                acc.push_str(block);
+                if acc.len() > target.len() {
+                    break;
+                }
+                if acc == target {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let old_blocks = squashes(old_text, &old_ranges);
+    if window_equals(&squashes(new_text, &new_ranges), ni, &old_squash) {
+        return true;
+    }
+    window_equals(&old_blocks, oi, &new_squash)
+}
+
+/// The old note-wide char position of the stored quote, derived by locating
+/// its text in `old_text`. Stored offsets are not trusted for this: they may
+/// be note-wide (app-created), body-wide, or paragraph-relative (the demo
+/// seed's `anchor_in_block` sidecars), and read note-wide they name a word
+/// in some earlier paragraph. Candidates prefer a block-hash match, then
+/// paragraph-relative consistency, then the stored offset itself.
+fn stored_old_start(old_text: &str, ann: &Annotation) -> Option<usize> {
+    let old_chars: Vec<char> = old_text.chars().collect();
+    let exact_chars: Vec<char> = ann.anchor.exact.chars().collect();
+    if exact_chars.is_empty() {
+        return None;
+    }
+    let mut cands = find_all(&old_chars, &exact_chars);
+    if cands.is_empty() {
+        cands = find_normalized(&old_chars, &exact_chars)
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+    }
+    if cands.is_empty() {
+        // A later sync's old text already holds the split, inside a word of
+        // the quote: neither exact nor normalized search matches (the split
+        // reads as a space inside the word). Locate modulo all whitespace,
+        // the same squashing the structural check itself compares by.
+        cands = squashed_starts(&old_chars, &exact_chars);
+    }
+    if let Some(hash) = &ann.anchor.block_hash
+        && let Some(&c) = cands.iter().find(|&&c| &block_hash(old_text, c) == hash)
+    {
+        return Some(c);
+    }
+    let ranges = block_ranges(old_text);
+    if let Some(&c) = cands.iter().find(|&&c| {
+        ranges
+            .iter()
+            .find(|r| r.contains(&c))
+            .is_some_and(|r| c - r.start == ann.anchor.start)
+    }) {
+        return Some(c);
+    }
+    if let Some(&c) = cands.iter().find(|&&c| c == ann.anchor.start) {
+        return Some(c);
+    }
+    cands.first().copied()
+}
+
+/// Start offsets where `needle` occurs in `hay` with all whitespace removed
+/// from both (case/punctuation folding as in normalized search).
+fn squashed_starts(hay: &[char], needle: &[char]) -> Vec<usize> {
+    let mut sq_hay: Vec<char> = Vec::new();
+    let mut map: Vec<usize> = Vec::new();
+    for (i, &c) in hay.iter().enumerate() {
+        if !c.is_whitespace() {
+            sq_hay.push(fold_char(c));
+            map.push(i);
+        }
+    }
+    let sq_needle: Vec<char> = needle
+        .iter()
+        .filter(|c| !c.is_whitespace())
+        .map(|&c| fold_char(c))
+        .collect();
+    if sq_needle.is_empty() {
+        return Vec::new();
+    }
+    find_all(&sq_hay, &sq_needle)
+        .into_iter()
+        .filter_map(|i| map.get(i).copied())
+        .collect()
+}
+
+/// Rebuilds a found anchor on the new text, applying the block-hash rule: a
+/// changed block hash is Stale unless the change is only a structural
+/// rewrap (split/merge), in which case the anchor stays live with a fresh
+/// hash and its readable old quote. Returns `(anchor, stale)`.
+fn rebuild_found(
+    ann: &Annotation,
+    old_text: &str,
+    new_text: &str,
+    start: usize,
+    end: usize,
+) -> (Anchor, bool) {
+    let mut found = Anchor::from_range(new_text, start, end);
+    let mut stale = false;
+    // A structural rewrap (split/merge) keeps the readable stored quote even
+    // for hash-less seeded/imported anchors, whose slice of the new text
+    // would bake the new blank line into the quote. The hash only gates the
+    // Stale decision below.
+    let structural = stored_old_start(old_text, ann)
+        .is_some_and(|old_pos| structural_rewrap(old_text, old_pos, new_text, start));
+    if structural {
+        found.exact.clone_from(&ann.anchor.exact);
+    }
+    if let Some(old_hash) = &ann.anchor.block_hash {
+        found = found.with_block_hash(new_text);
+        stale = found.block_hash.as_ref() != Some(old_hash);
+        if stale {
+            if structural {
+                stale = false;
+            } else {
+                // Keep the original hash: the note stays Stale until the block
+                // matches again (or the user resolves it).
+                found.block_hash = Some(old_hash.clone());
+            }
+        }
+    }
+    (found, stale)
+}
+
 /// Re-anchors every annotation after the note changed from `old_text` to `new_text`.
 ///
 /// Never deletes: the output has the same annotations in the same order. For each one the
@@ -390,22 +576,13 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
             let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
             match locate_in(&new, &hint, min_score) {
                 Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
-                    let mut found = Anchor::from_range(new_text, start, end);
-                    let mut stale = false;
-                    if let Some(old_hash) = &ann.anchor.block_hash {
-                        found = found.with_block_hash(new_text);
-                        stale = found.block_hash.as_ref() != Some(old_hash);
-                        if stale {
-                            // Keep the original hash: the note stays Stale until the block
-                            // matches again (or the user resolves it).
-                            found.block_hash = Some(old_hash.clone());
-                        }
-                    }
+                    let (found, stale) = rebuild_found(ann, old_text, new_text, start, end);
                     set_state(if stale { State::Stale } else { State::Open });
                     out.anchor = found;
                 }
                 Located::Uncertain { start, end, .. } => {
-                    out.anchor = Anchor::from_range(new_text, start, end);
+                    let (found, _) = rebuild_found(ann, old_text, new_text, start, end);
+                    out.anchor = found;
                     set_state(State::Uncertain);
                 }
                 Located::NotFound => set_state(State::Detached),

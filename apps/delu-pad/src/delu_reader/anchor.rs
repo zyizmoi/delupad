@@ -48,6 +48,92 @@ pub(crate) fn locate<S: AsRef<str>>(
     best.map(|(_, l)| l)
 }
 
+/// [`locate`] across blocks: a quote may span a split (its middle now sits at
+/// a block boundary), so the block texts are also searched joined with one
+/// space, and finally whitespace-squashed (a split inside a word). Returns
+/// the first block index and a `(block index, byte range)` segment per block
+/// the quote touches.
+pub(crate) fn locate_multi<S: AsRef<str>>(
+    blocks: &[S],
+    exact: &str,
+    prefix: &str,
+    suffix: &str,
+) -> Option<(usize, Vec<(usize, Range<usize>)>)> {
+    if exact.is_empty() {
+        return None;
+    }
+    if let Some((i, r)) = locate(blocks, exact, prefix, suffix) {
+        return Some((i, vec![(i, r)]));
+    }
+    let mut joined = String::new();
+    let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        if i > 0 {
+            joined.push(' ');
+        }
+        let start = joined.len();
+        joined.push_str(b.as_ref());
+        spans.push((i, start, joined.len()));
+    }
+    let segments = |s: usize, e: usize| -> Option<(usize, Vec<(usize, Range<usize>)>)> {
+        let mut out: Vec<(usize, Range<usize>)> = Vec::new();
+        for &(bi, bs, be) in &spans {
+            let lo = s.max(bs);
+            let hi = e.min(be);
+            if lo < hi {
+                out.push((bi, lo - bs..hi - bs));
+            }
+        }
+        let first = out.first().map(|(i, _)| *i)?;
+        Some((first, out))
+    };
+    let mut best: Option<(usize, usize, usize)> = None;
+    for (at, _) in joined.match_indices(exact) {
+        let end = at + exact.len();
+        let before = joined.get(..at).unwrap_or_default();
+        let after = joined.get(end..).unwrap_or_default();
+        let score = common_suffix(prefix, before) + common_prefix(suffix, after);
+        if best.as_ref().is_none_or(|(s, _, _)| score > *s) {
+            best = Some((score, at, end));
+        }
+    }
+    if let Some((_, s, e)) = best {
+        return segments(s, e);
+    }
+    // Whitespace-squashed fallback (a split inside a word joins with a space
+    // in `joined` that the quote does not have).
+    let mut squashed = String::new();
+    let mut map: Vec<(usize, usize)> = Vec::new();
+    for (b, c) in joined.char_indices() {
+        if !c.is_whitespace() {
+            squashed.push(c);
+            map.push((b, b + c.len_utf8()));
+        }
+    }
+    let sq_exact: String = exact.chars().filter(|c| !c.is_whitespace()).collect();
+    if sq_exact.is_empty() {
+        return None;
+    }
+    let sq_prefix: String = prefix.chars().filter(|c| !c.is_whitespace()).collect();
+    let sq_suffix: String = suffix.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut best: Option<(usize, usize, usize)> = None;
+    for (at, _) in squashed.match_indices(&sq_exact) {
+        let end = at + sq_exact.len();
+        let char_start = squashed[..at].chars().count();
+        let char_end = char_start + sq_exact.chars().count();
+        let (Some(&(js, _)), Some(&(_, je))) = (map.get(char_start), map.get(char_end - 1)) else {
+            continue;
+        };
+        let score = common_suffix(&sq_prefix, &squashed[..at])
+            + common_prefix(&sq_suffix, squashed.get(end..).unwrap_or_default());
+        if best.as_ref().is_none_or(|(s, _, _)| score > *s) {
+            best = Some((score, js, je));
+        }
+    }
+    let (_, s, e) = best?;
+    segments(s, e)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +161,29 @@ mod tests {
         assert_eq!(locate(&["abc"], "xyz", "", ""), None);
         assert_eq!(locate(&["abc"], "", "", ""), None);
         assert_eq!(locate::<&str>(&[], "a", "", ""), None);
+    }
+
+    #[test]
+    fn finds_a_quote_spanning_a_split() {
+        let blocks = ["The rent carries", "the bill for all."];
+        let got = locate_multi(&blocks, "rent carries the bill", "", "").unwrap();
+        assert_eq!(got.0, 0);
+        assert_eq!(got.1.len(), 2);
+        assert_eq!(&blocks[0][got.1[0].1.clone()], "rent carries");
+        assert_eq!(&blocks[1][got.1[1].1.clone()], "the bill");
+        // A split inside a word: squashed fallback maps both halves.
+        let blocks = ["Everyone hates parking man", "dates in this town."];
+        let got = locate_multi(&blocks, "parking mandates in", "", "").unwrap();
+        assert_eq!(got.1.len(), 2);
+        assert_eq!(&blocks[0][got.1[0].1.clone()], "parking man");
+        assert_eq!(&blocks[1][got.1[1].1.clone()], "dates in");
+        // Single-block quotes keep the single segment form.
+        let blocks = ["Nothing here.", "Everyone hates traffic. Really."];
+        assert_eq!(
+            locate_multi(&blocks, "Everyone hates traffic.", "", ""),
+            Some((1, vec![(1, 0..23)]))
+        );
+        assert_eq!(locate_multi(&blocks, "not present at all", "", ""), None);
     }
 
     #[test]

@@ -33,12 +33,26 @@ pub type SharedLlm<L> = std::rc::Rc<L>;
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
 
+/// Where reading has reached in the synced note text: the block holding the
+/// frontier and a char offset in its text. Display only; never read state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadFrontier {
+    /// Current text of the block holding the frontier.
+    pub block_text: String,
+    /// Char offset of the frontier in that text.
+    pub offset: usize,
+}
+
 #[derive(Debug)]
 struct NoteState {
     /// The key this note's feedback is filed under. See [`note_key`].
     key: NoteId,
     engine: ReaderEngine,
     tracker: BlockTracker,
+    /// Read frontier as (session block id, char offset in its text). Starts
+    /// empty; advances only when a run completes. Mapped through every sync
+    /// by text identity, never a paragraph count.
+    frontier: Option<(delu_ai::BlockId, usize)>,
     /// The cards shown while this note's run streams: its run id, the cards shown and the cards
     /// per paragraph. One run per note; cleared by its `finish`. Two notes read at once each keep
     /// their own count.
@@ -74,6 +88,54 @@ mod block_tests {
         assert_eq!(block_at(text, &blocks, 3), Some(0));
         assert_eq!(block_at(text, &blocks, 99), None);
     }
+}
+
+/// Maps a frontier (block id, char offset) through one sync's lineage by text
+/// identity: a span holding the offset carries it to the new block; a deleted
+/// span clamps to the nearest preceding surviving position (or the first
+/// surviving span); a vanished block clamps to the end of the nearest
+/// preceding surviving block, else `None`.
+fn map_frontier(
+    before: Option<(delu_ai::BlockId, usize)>,
+    updates: &[delu_ai::BlockUpdate],
+    removed: &[delu_ai::BlockId],
+    old_order: &[delu_ai::BlockId],
+    tracker: &BlockTracker,
+) -> Option<(delu_ai::BlockId, usize)> {
+    let (fid, off) = before?;
+    let spans: Vec<(&delu_ai::BlockId, usize, usize, usize, usize)> = updates
+        .iter()
+        .flat_map(|u| {
+            u.from
+                .iter()
+                .filter(|s| s.block_id == fid)
+                .map(move |s| (&u.block_id, s.start, s.end, s.new_start, s.new_end))
+        })
+        .collect();
+    if !spans.is_empty() {
+        for &(new_id, start, end, new_start, _) in &spans {
+            if start <= off && off < end {
+                return Some((new_id.clone(), new_start + (off - start)));
+            }
+        }
+        if let Some(&(new_id, _, _, _, new_end)) = spans.iter().rev().find(|s| s.2 <= off) {
+            return Some((new_id.clone(), new_end));
+        }
+        let &(new_id, _, _, new_start, _) = spans.first()?;
+        return Some((new_id.clone(), new_start));
+    }
+    if removed.contains(&fid) {
+        let pos = old_order.iter().position(|id| id == &fid)?;
+        for oid in old_order[..pos].iter().rev() {
+            if let Some(text) = tracker.text_of(oid) {
+                return Some((oid.clone(), text.chars().count()));
+            }
+        }
+        return None;
+    }
+    tracker
+        .text_of(&fid)
+        .map(|text| (fid.clone(), off.min(text.chars().count())))
 }
 
 fn note_key<V: Vault, C: Clock, I: IdGen>(ws: &Workspace<V, C, I>, path: &VaultPath) -> NoteId {
@@ -390,6 +452,19 @@ impl<L: LlmClient> ReaderSession<L> {
         self.notes.get(path)?.tracker.id_at(index)
     }
 
+    /// Where reading has reached in `path` (see [`ReadFrontier`]), or `None`
+    /// before any run of this session completed. Display state only: no read
+    /// or gate decision consults it.
+    pub fn read_frontier(&self, path: &VaultPath) -> Option<ReadFrontier> {
+        let st = self.notes.get(path)?;
+        let (id, off) = st.frontier.as_ref()?;
+        let text = st.tracker.text_of(id)?;
+        Some(ReadFrontier {
+            block_text: text.to_owned(),
+            offset: (*off).min(text.chars().count()),
+        })
+    }
+
     /// Starts tracking a note. Nothing is reviewed until the author edits it or asks.
     ///
     /// # Errors
@@ -418,6 +493,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 key,
                 engine,
                 tracker,
+                frontier: None,
                 streaming: None,
             },
         );
@@ -466,22 +542,20 @@ impl<L: LlmClient> ReaderSession<L> {
             .notes
             .get_mut(path)
             .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?;
+        let old_order = st.tracker.ids_in_order();
+        let frontier_before = st.frontier.clone();
         let report = st.tracker.sync(doc.blocks(), hint);
-        for id in &report.removed {
-            st.engine.cancel_if_edited(id);
-            st.engine.remove_block(id);
-        }
-        for id in &report.changed {
-            let block = st.tracker.index_of(id).and_then(|i| doc.block(i));
-            if let Some(b) = block.filter(|b| reviewable(b)) {
-                st.engine.on_block_edited(id, &b.text, now);
-            }
-        }
-        // Pure splits of already-read paragraphs make no read (beta.2 QA F1); the engine
-        // itself decides from the parent's reviewed state.
-        for (a, a_text, b, b_text, parent) in &report.splits {
-            st.engine.note_pure_split(a, a_text, b, b_text, parent);
-        }
+        let mapped = map_frontier(
+            frontier_before,
+            &report.updates,
+            &report.removed,
+            &old_order,
+            &st.tracker,
+        );
+        st.frontier = mapped;
+        // Structural syncs carry baselines and pending through the lineage;
+        // only real word edits originate pending (spec I1).
+        st.engine.apply_sync(&report.updates, &report.removed, now);
         Ok(())
     }
 
@@ -635,7 +709,9 @@ impl<L: LlmClient> ReaderSession<L> {
                 return Err(ReaderError::UnknownBlock(format!("{r:?}")));
             };
             if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
-                st.engine.on_block_edited(id, &b.text, now);
+                // Registration only: a manual run sets the baseline on
+                // completion, so a failed Check me leaves nothing dirty.
+                st.engine.track_block(id, &b.text, now);
                 ids.push(id.clone());
                 windows_by_id.push((
                     id.clone(),
@@ -978,8 +1054,24 @@ impl<L: LlmClient> ReaderSession<L> {
                 return Err(e);
             }
         };
-        st.engine.run_completed(run_id);
+        let completed = st.engine.run_completed(run_id);
         run.request.model.model.clone_from(&served);
+        // The frontier advances to the furthest reviewed block's end (block
+        // text chars, frontmatter-independent); applied after the store.
+        let frontier_to_set = completed
+            .then(|| {
+                run.plan
+                    .blocks
+                    .iter()
+                    .filter_map(|blk| {
+                        st.tracker
+                            .index_of(&blk.block_id)
+                            .map(|i| (i, blk.block_id.clone(), blk.text.chars().count()))
+                    })
+                    .max_by_key(|(i, _, _)| *i)
+                    .map(|(_, id, n)| (id, n))
+            })
+            .flatten();
         // Cards already shown while the reply streamed count against the run's cap, and against
         // each paragraph's cap (C09-05).
         let (shown, per_block) = st
@@ -992,8 +1084,15 @@ impl<L: LlmClient> ReaderSession<L> {
         } else {
             run.plan.max_per_run.saturating_sub(shown)
         };
-        self.store(ws, &path, &run, &validated, budget, per_block)
-            .await
+        let outcome = self
+            .store(ws, &path, &run, &validated, budget, per_block)
+            .await;
+        if let Some(candidate) = frontier_to_set
+            && let Some(st) = self.notes.get_mut(&path)
+        {
+            st.frontier = Some(candidate);
+        }
+        outcome
     }
 
     /// Shows one card of a reply that is still arriving (see [`delu_ai::CardStream`]): `card` is the
@@ -1535,5 +1634,168 @@ impl PendingReply {
         llm: &'a L,
     ) -> delu_ai::LlmFuture<'a, Result<CompletionResponse, LlmError>> {
         llm.complete(self.request.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind};
+    use delu_ports::{FixedClock, MemoryVault, SeqIdGen};
+
+    type Ws = Workspace<MemoryVault, FixedClock, SeqIdGen>;
+    type Session = ReaderSession<MockLlm>;
+
+    const ENV: EnvState = EnvState {
+        focused: true,
+        on_battery: false,
+        low_power: false,
+    };
+
+    fn words(n: usize, tag: &str) -> String {
+        (0..n)
+            .map(|i| format!("{tag}{i}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn setup(text: &str) -> (Ws, Session, VaultPath, Arc<MockLlm>) {
+        let vault = MemoryVault::new();
+        vault.put("n.md", text).unwrap();
+        let ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let llm = Arc::new(MockLlm::new());
+        let model = ModelRef {
+            provider: ProviderKind::Ollama,
+            model: "mock".into(),
+        };
+        let mut session =
+            ReaderSession::new(Arc::clone(&llm), model, delu_ai::ReaderSettings::default());
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        (ws, session, path, llm)
+    }
+
+    #[test]
+    fn split_of_an_unread_paragraph_schedules_no_wake() {
+        // QA D/E at the session layer: a never-read paragraph (no engine
+        // state), Enter-split, then idle past the settle: no wake, no tick.
+        let first = words(30, "w");
+        let second = words(30, "v");
+        let para = format!("{first} {second}");
+        let text = format!("# T\n\n{para}\n\n{}\n", words(28, "x"));
+        let (mut ws, mut session, path, llm) = setup(&text);
+        futures::executor::block_on(async {
+            ws.apply_block_edit(&path, 1, &format!("{first}\n\n{second}"))
+                .await
+                .unwrap();
+        });
+        session.note_changed(&ws, &path, 1_000).unwrap();
+        session
+            .cursor_left_block(&path, &BlockRef::Index(1), 1_000)
+            .unwrap();
+        assert_eq!(session.next_wake(36_000), None, "no wake after a split");
+        assert!(
+            session.tick(&ws, 36_000, ENV).is_empty(),
+            "no run after the settle too"
+        );
+        assert_eq!(llm.calls(), 0);
+    }
+
+    #[test]
+    fn frontier_advances_on_completion_and_follows_a_split() {
+        let p1 = "Everyone always agrees that minimum parking mandates are essential for \
+                  every growing city, and nobody has ever shown that they cause any harm \
+                  to housing supply, so the debate is settled.";
+        let p2 = "Nobody ever rides the bus by choice, and transit agencies always waste \
+                  money on routes that empty buses drive around all day long without any \
+                  passengers on board in any city at all.";
+        let text = format!("# T\n\n{p1}\n\n{p2}\n");
+        let (mut ws, mut session, path, _llm) = setup(&text);
+        assert_eq!(
+            session.read_frontier(&path),
+            None,
+            "a fresh engine has no frontier (cards are not read state)"
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+                .unwrap();
+            session.run(&mut ws, run, 1_000).await.unwrap();
+        });
+        let frontier = session.read_frontier(&path).expect("a run completed");
+        assert_eq!(frontier.block_text, p2);
+        assert_eq!(frontier.offset, p2.chars().count());
+        // Split the frontier paragraph: the frontier follows its text to the
+        // end of the second half, with no paragraph count involved.
+        let (h1, h2) = p2.split_at(p2.find("without").unwrap());
+        let h2 = h2.trim_start();
+        futures::executor::block_on(async {
+            ws.apply_block_edit(&path, 2, &format!("{h1}\n\n{h2}"))
+                .await
+                .unwrap();
+        });
+        session.note_changed(&ws, &path, 2_000).unwrap();
+        let frontier = session.read_frontier(&path).expect("the frontier mapped");
+        assert_eq!(frontier.block_text, h2);
+        assert_eq!(frontier.offset, h2.chars().count());
+        assert_eq!(
+            session.next_wake(40_000),
+            None,
+            "the split itself scheduled nothing"
+        );
+    }
+
+    #[test]
+    fn frontier_mapping_insert_delete_and_merge() {
+        let a = "Alpha paragraph with several ordinary words in it for the test.";
+        let btext = "Bravo paragraph follows after the alpha one with more words here.";
+        let doc = |src: &str| delu_md::parse(src).blocks().to_vec();
+        // Insert before the frontier block: its id and offset stand.
+        let mut t = BlockTracker::default();
+        t.sync(&doc(&format!("{a}\n\n{btext}\n")), None);
+        let bid = t.id_at(1).cloned().unwrap();
+        let before = (bid.clone(), 10);
+        let old_order = t.ids_in_order();
+        let r = t.sync(
+            &doc(&format!("Inserted opening words here.\n\n{a}\n\n{btext}\n")),
+            None,
+        );
+        assert_eq!(
+            map_frontier(Some(before), &r.updates, &r.removed, &old_order, &t),
+            Some((bid.clone(), 10))
+        );
+        // Delete the frontier block: clamp to the end of the preceding block.
+        let mut t = BlockTracker::default();
+        t.sync(&doc(&format!("{a}\n\n{btext}\n")), None);
+        let bid = t.id_at(1).cloned().unwrap();
+        let aid = t.id_at(0).cloned().unwrap();
+        let old_order = t.ids_in_order();
+        let r = t.sync(&doc(&format!("{a}\n")), None);
+        assert_eq!(
+            map_frontier(
+                Some((bid, btext.chars().count())),
+                &r.updates,
+                &r.removed,
+                &old_order,
+                &t
+            ),
+            Some((aid, a.chars().count()))
+        );
+        // Merge into the frontier block: the offset shifts by the joined text.
+        let mut t = BlockTracker::default();
+        t.sync(&doc(&format!("{a}\n\n{btext}\n")), None);
+        let bid = t.id_at(1).cloned().unwrap();
+        let old_order = t.ids_in_order();
+        let merged = format!("{a}{btext}");
+        let r = t.sync(&doc(&format!("{merged}\n")), None);
+        let (mid, moff) = map_frontier(Some((bid, 5)), &r.updates, &r.removed, &old_order, &t)
+            .expect("the frontier maps into the merge");
+        assert_eq!(t.text_of(&mid), Some(merged.as_str()));
+        assert_eq!(moff, a.chars().count() + 5);
     }
 }

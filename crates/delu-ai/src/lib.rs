@@ -66,7 +66,9 @@ pub use client::{
     Thinking,
 };
 pub use cost::{DailyBudget, MicroUsd, ModelPrice, PriceTable};
-pub use engine::{EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan};
+pub use engine::{
+    BlockSpan, BlockUpdate, EngineError, EnvState, Mode, ReaderEngine, ReaderSettings, RunPlan,
+};
 pub use feedback::{Feedback, FeedbackAction, KindCounts, MUTE_DURATION_MS};
 pub use gate::{
     Gate, GateDecision, GateInput, GateReason, HeuristicGate, RemoteSignals, allowed_kinds,

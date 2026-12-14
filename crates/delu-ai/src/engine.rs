@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
+use similar::{Algorithm, DiffTag, capture_diff_slices};
+
 use crate::gate::{
     Gate, GateInput, GateReason, HeuristicGate, RemoteSignals, automatic_kinds, content_hash,
     with_related_contradiction,
@@ -187,11 +189,43 @@ pub enum EngineError {
     WaitUntil(u64),
 }
 
+/// One old block's contribution to a new block's text (char offsets in old block text).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockSpan {
+    /// The old block these chars came from.
+    pub block_id: BlockId,
+    /// Start char offset in the old block's text.
+    pub start: usize,
+    /// End char offset (exclusive) in the old block's text.
+    pub end: usize,
+    /// Start char offset in the new block's text.
+    pub new_start: usize,
+    /// End char offset (exclusive) in the new block's text.
+    pub new_end: usize,
+}
+
+/// What one sync says about a new/reused block that changed or appeared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockUpdate {
+    /// The block in the new parse.
+    pub block_id: BlockId,
+    /// Its new text.
+    pub text: String,
+    /// Where its chars came from in the old parse; empty for a fresh block.
+    pub from: Vec<BlockSpan>,
+    /// True when non-whitespace words were inserted, deleted or replaced.
+    pub edited: bool,
+}
+
 #[derive(Clone, Debug)]
 struct BlockState {
     text: String,
     last_edit_ms: u64,
     cursor_left: bool,
+    /// Reviewed text aligned to this block's extent; `None` = never read.
+    baseline: Option<String>,
+    /// A real word edit happened since the baseline (or on an unread block).
+    pending: bool,
 }
 
 /// The state machine for one note.
@@ -200,8 +234,6 @@ pub struct ReaderEngine {
     note_id: NoteId,
     settings: ReaderSettings,
     blocks: BTreeMap<BlockId, BlockState>,
-    /// Last reviewed text per block.
-    ledger: BTreeMap<BlockId, String>,
     /// Content hashes of every paragraph already read, by text alone: a block
     /// whose text matches one was read whatever id it now carries (a merge
     /// then split renames the untouched half), so it is not read again.
@@ -239,6 +271,60 @@ fn changed_enough(prev: &str, cur: &str) -> bool {
     char_change_ratio(prev, cur) >= MIN_CHANGE_RATIO || new_word_count(prev, cur) >= MIN_NEW_WORDS
 }
 
+fn char_slice(text: &str, start: usize, end: usize) -> String {
+    if end <= start {
+        return String::new();
+    }
+    text.chars().skip(start).take(end - start).collect()
+}
+
+/// The part of `baseline` that aligned to old-text chars `start..end`.
+///
+/// Maps the old range through a Myers diff from `baseline` to `old_text`:
+/// equal runs contribute their baseline chars, and baseline chars deleted
+/// inside the range are included (so a deletion still changes the ratio).
+/// A replaced run contributes its whole baseline segment when it overlaps.
+fn slice_baseline(old_text: &str, baseline: &str, start: usize, end: usize) -> String {
+    let old: Vec<char> = old_text.chars().collect();
+    let base: Vec<char> = baseline.chars().collect();
+    let end = end.min(old.len());
+    let start = start.min(end);
+    if old == base {
+        return base.get(start..end).unwrap_or_default().iter().collect();
+    }
+    let ops = capture_diff_slices(Algorithm::Myers, &base, &old);
+    let mut out: Vec<char> = Vec::new();
+    for op in &ops {
+        let (tag, a, b) = op.as_tag_tuple();
+        match tag {
+            DiffTag::Equal => {
+                let lo = b.start.max(start);
+                let hi = b.end.min(end);
+                if lo < hi {
+                    let off = lo - b.start;
+                    out.extend_from_slice(
+                        base.get(a.start + off..a.start + off + (hi - lo))
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+            DiffTag::Delete => {
+                let p = b.start;
+                if (start <= p && p < end) || (p == end && end == old.len() && p == old.len()) {
+                    out.extend_from_slice(base.get(a.clone()).unwrap_or_default());
+                }
+            }
+            DiffTag::Replace => {
+                if b.start < end && start < b.end {
+                    out.extend_from_slice(base.get(a.clone()).unwrap_or_default());
+                }
+            }
+            DiffTag::Insert => {}
+        }
+    }
+    out.into_iter().collect()
+}
+
 impl ReaderEngine {
     /// Creates an engine for one note.
     pub fn new(note_id: NoteId, settings: ReaderSettings) -> Self {
@@ -246,7 +332,6 @@ impl ReaderEngine {
             note_id,
             settings,
             blocks: BTreeMap::new(),
-            ledger: BTreeMap::new(),
             reviewed_hashes: BTreeSet::new(),
             reviewed_hash_order: VecDeque::new(),
             in_flight: None,
@@ -360,9 +445,9 @@ impl ReaderEngine {
         self.gate_skipped.iter().map(|(id, (_, r))| (id, *r))
     }
 
-    /// The text `block` had when a run last read it, if one did.
+    /// The reviewed text aligned to `block`'s current extent, if it was read.
     pub fn reviewed_text(&self, block: &BlockId) -> Option<&str> {
-        self.ledger.get(block).map(String::as_str)
+        self.blocks.get(block).and_then(|s| s.baseline.as_deref())
     }
 
     /// Current settings.
@@ -404,13 +489,40 @@ impl ReaderEngine {
                 text: String::new(),
                 last_edit_ms: now_ms,
                 cursor_left: false,
+                baseline: None,
+                pending: false,
             });
         if state.text != text {
             text.clone_into(&mut state.text);
             state.last_edit_ms = now_ms;
             state.cursor_left = false;
+            state.pending = true;
         }
         cancelled
+    }
+
+    /// Registers a block without marking an edit. A new block starts with
+    /// `pending = false` and no baseline; an already tracked block keeps its
+    /// baseline and pending flag (its text was already synced). For a manual
+    /// request, whose run sets the baseline on completion: registering must
+    /// not leave an untouched block dirty if that run fails.
+    pub fn track_block(&mut self, block: &BlockId, text: &str, now_ms: u64) {
+        match self.blocks.entry(block.clone()) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(BlockState {
+                    text: text.to_owned(),
+                    last_edit_ms: now_ms,
+                    cursor_left: false,
+                    baseline: None,
+                    pending: false,
+                });
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                if e.get().text != text {
+                    text.clone_into(&mut e.get_mut().text);
+                }
+            }
+        }
     }
 
     /// The cursor moved out of a block.
@@ -425,14 +537,25 @@ impl ReaderEngine {
     /// merge/split are not read again.
     pub fn remove_block(&mut self, block: &BlockId) {
         self.blocks.remove(block);
-        self.ledger.remove(block);
         self.remote.remove(block);
         self.related.remove(block);
         self.gate_skipped.remove(block);
     }
 
+    /// Ids among `old` whose current gate skip is a valid `Held` entry.
+    fn held_parents(&self, old: &BTreeMap<BlockId, BlockState>) -> BTreeSet<BlockId> {
+        old.iter()
+            .filter(|(id, st)| {
+                self.gate_skipped.get(*id).is_some_and(|(h, reason)| {
+                    *h == content_hash(&st.text) && matches!(reason, GateReason::Held)
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Drops the in-flight run if it covers `block`. Returns true if it did.
-    /// Its results must then be discarded and the ledger stays unchanged.
+    /// Its results must then be discarded and baselines stay unchanged.
     pub fn cancel_if_edited(&mut self, block: &BlockId) -> bool {
         let hit = self
             .in_flight
@@ -444,25 +567,31 @@ impl ReaderEngine {
         hit
     }
 
+    fn remember_hash(&mut self, hash: u64) {
+        if self.reviewed_hashes.insert(hash) {
+            self.reviewed_hash_order.push_back(hash);
+            while self.reviewed_hash_order.len() > MAX_REVIEWED_HASHES {
+                match self.reviewed_hash_order.pop_front() {
+                    Some(old) => {
+                        self.reviewed_hashes.remove(&old);
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+
     /// The model reply for `run_id` was applied: mark its blocks reviewed.
     /// Returns false for a stale (cancelled) run id.
     pub fn run_completed(&mut self, run_id: u64) -> bool {
         match self.in_flight.take_if(|p| p.run_id == run_id) {
             Some(plan) => {
                 for b in plan.blocks {
-                    let hash = content_hash(&b.text);
-                    if self.reviewed_hashes.insert(hash) {
-                        self.reviewed_hash_order.push_back(hash);
-                        while self.reviewed_hash_order.len() > MAX_REVIEWED_HASHES {
-                            match self.reviewed_hash_order.pop_front() {
-                                Some(old) => {
-                                    self.reviewed_hashes.remove(&old);
-                                }
-                                None => break,
-                            }
-                        }
+                    self.remember_hash(content_hash(&b.text));
+                    if let Some(st) = self.blocks.get_mut(&b.block_id) {
+                        st.baseline = Some(b.text.clone());
+                        st.pending = false;
                     }
-                    self.ledger.insert(b.block_id, b.text);
                 }
                 true
             }
@@ -470,43 +599,118 @@ impl ReaderEngine {
         }
     }
 
-    /// A pure split of an already-read paragraph (beta.2 QA F1): the parent text was read,
-    /// Enter divided it into `a` and `b` with no other text change, and neither half is new
-    /// words. Both halves become reviewed-through with their own text, so a later typed
-    /// change in either half reads as usual (against that half's text) while the split
-    /// itself makes no run. Does nothing unless the parent text was already read (its hash
-    /// is in the reviewed set, or `a` still carries it in the ledger).
-    pub fn note_pure_split(
-        &mut self,
-        a: &BlockId,
-        a_text: &str,
-        b: &BlockId,
-        b_text: &str,
-        parent: &str,
-    ) {
-        let parent_hash = content_hash(parent);
-        if !self.reviewed_hashes.contains(&parent_hash)
-            && self.ledger.get(a).is_none_or(|t| t != parent)
-        {
-            return;
-        }
-        for (id, text) in [(a, a_text), (b, b_text)] {
-            let hash = content_hash(text);
-            if self.reviewed_hashes.insert(hash) {
-                self.reviewed_hash_order.push_back(hash);
-                while self.reviewed_hash_order.len() > MAX_REVIEWED_HASHES {
-                    match self.reviewed_hash_order.pop_front() {
-                        Some(old) => {
-                            self.reviewed_hashes.remove(&old);
-                        }
-                        None => break,
-                    }
+    /// Applies one sync's lineage: structural moves (splits, merges) carry each
+    /// block's baseline and pending flag through the spans; only a real word
+    /// edit (`edited`) originates pending. Old parent state is dropped when
+    /// replaced by its halves.
+    pub fn apply_sync(&mut self, updates: &[BlockUpdate], removed: &[BlockId], now_ms: u64) {
+        let mut old: BTreeMap<BlockId, BlockState> = BTreeMap::new();
+        for u in updates {
+            if let Some(s) = self.blocks.get(&u.block_id) {
+                old.entry(u.block_id.clone()).or_insert_with(|| s.clone());
+            }
+            for span in &u.from {
+                if let Some(s) = self.blocks.get(&span.block_id) {
+                    old.entry(span.block_id.clone())
+                        .or_insert_with(|| s.clone());
                 }
             }
-            self.ledger.insert(id.clone(), text.to_owned());
-            self.gate_skipped.remove(id);
-            self.remote.remove(id);
-            self.related.remove(id);
+        }
+        for id in removed {
+            if let Some(s) = self.blocks.get(id) {
+                old.entry(id.clone()).or_insert_with(|| s.clone());
+            }
+        }
+        // Parents held at sync entry, snapshotted before any rekeying below
+        // overwrites a reused id's entry (a split's second half must still
+        // see the parent's hold).
+        let held_parents = self.held_parents(&old);
+        for u in updates {
+            let parent_pending = u
+                .from
+                .iter()
+                .any(|sp| old.get(&sp.block_id).is_some_and(|s| s.pending));
+            let inheriting = parent_pending && !u.edited;
+            let last_edit_ms = if inheriting {
+                u.from
+                    .iter()
+                    .filter_map(|sp| {
+                        old.get(&sp.block_id)
+                            .filter(|s| s.pending)
+                            .map(|s| s.last_edit_ms)
+                    })
+                    .max()
+                    .unwrap_or(now_ms)
+            } else {
+                now_ms
+            };
+            let mut baseline: Option<String> = None;
+            let mut prev: Option<(usize, &BlockSpan)> = None;
+            for (si, span) in u.from.iter().enumerate() {
+                let Some(old_st) = old.get(&span.block_id) else {
+                    continue;
+                };
+                let Some(old_base) = &old_st.baseline else {
+                    continue;
+                };
+                let part = slice_baseline(&old_st.text, old_base, span.start, span.end);
+                match (&mut baseline, prev) {
+                    (None, _) => baseline = Some(part),
+                    (Some(acc), Some((psi, pspan))) => {
+                        if si == psi + 1 {
+                            acc.push_str(&char_slice(&u.text, pspan.new_end, span.new_start));
+                        } else {
+                            acc.push(' ');
+                        }
+                        acc.push_str(&part);
+                    }
+                    (Some(_), None) => {}
+                }
+                prev = Some((si, span));
+            }
+            let pending = u.edited || parent_pending;
+            // A structural (unedited) sync of a held block keeps the hold on
+            // the new block: rekey the Held skip to the new text hash, so a
+            // split/merge alone cannot spend what hold_unread deferred. A
+            // real edit in the same sync does not carry it (the edit lifts
+            // the hold by hash mismatch, as on_block_edited does).
+            let carry_held =
+                !u.edited && u.from.iter().any(|sp| held_parents.contains(&sp.block_id));
+            let cancel = self.in_flight.as_ref().is_some_and(|p| {
+                p.blocks
+                    .iter()
+                    .any(|b| b.block_id == u.block_id && b.text != u.text)
+            });
+            if cancel {
+                self.in_flight = None;
+            }
+            if baseline.as_deref() == Some(u.text.as_str()) {
+                let h = content_hash(&u.text);
+                self.remember_hash(h);
+            }
+            self.blocks.insert(
+                u.block_id.clone(),
+                BlockState {
+                    text: u.text.clone(),
+                    last_edit_ms,
+                    cursor_left: false,
+                    baseline,
+                    pending,
+                },
+            );
+            if carry_held {
+                self.gate_skipped.insert(
+                    u.block_id.clone(),
+                    (content_hash(&u.text), GateReason::Held),
+                );
+            }
+        }
+        for id in removed {
+            if updates.iter().any(|u| &u.block_id == id) {
+                continue;
+            }
+            self.cancel_if_edited(id);
+            self.remove_block(id);
         }
     }
 
@@ -544,10 +748,16 @@ impl ReaderEngine {
         if self.reviewed_hashes.contains(&hash) {
             return false;
         }
-        let skipped = self.gate_skipped.get(id).is_some_and(|(h, _)| *h == hash);
-        !skipped
-            && word_count(&st.text) >= MIN_WORDS
-            && changed_enough(self.ledger.get(id).map_or("", String::as_str), &st.text)
+        if self.gate_skipped.get(id).is_some_and(|(h, _)| *h == hash) {
+            return false;
+        }
+        if word_count(&st.text) < MIN_WORDS || !st.pending {
+            return false;
+        }
+        match &st.baseline {
+            None => true,
+            Some(prev) => changed_enough(prev, &st.text),
+        }
     }
 
     fn settled(&self, now_ms: u64) -> Vec<BlockId> {
@@ -587,7 +797,7 @@ impl ReaderEngine {
                 note_id: &self.note_id,
                 block_id: &id,
                 text: &st.text,
-                reviewed_hash: self.ledger.get(&id).map(|t| content_hash(t)),
+                reviewed_hash: st.baseline.as_ref().map(|t| content_hash(t)),
                 enabled_kinds: &self.settings.enabled_kinds,
                 muted_kinds: &self.muted_kinds,
                 remote,
@@ -905,6 +1115,71 @@ mod tests {
         BlockId::new(s)
     }
 
+    /// A gate that counts its decisions and always passes.
+    struct CountingGate(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::gate::Gate for CountingGate {
+        fn decide(&self, input: &crate::gate::GateInput<'_>) -> crate::gate::GateDecision {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::gate::GateDecision::run(crate::gate::allowed_kinds(input))
+        }
+    }
+
+    fn counting_engine() -> (ReaderEngine, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut e = engine();
+        e.set_gate(Arc::new(CountingGate(Arc::clone(&calls))));
+        (e, calls)
+    }
+
+    fn gate_calls(c: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> usize {
+        c.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn sp(old: &str, start: usize, end: usize, new_start: usize, new_end: usize) -> BlockSpan {
+        BlockSpan {
+            block_id: b(old),
+            start,
+            end,
+            new_start,
+            new_end,
+        }
+    }
+
+    fn upd(id: &str, text: &str, from: Vec<BlockSpan>, edited: bool) -> BlockUpdate {
+        BlockUpdate {
+            block_id: b(id),
+            text: text.to_owned(),
+            from,
+            edited,
+        }
+    }
+
+    fn nchars(s: &str) -> usize {
+        s.chars().count()
+    }
+
+    /// Reads `text` under `id` by a manual request (no gate call), completed.
+    fn read_manual(e: &mut ReaderEngine, id: &str, text: &str) {
+        e.on_block_edited(&b(id), text, 0);
+        let plan = e.manual_request(&[b(id)], 0).unwrap();
+        assert!(e.run_completed(plan.run_id));
+    }
+
+    /// A pure 1-to-2 split update pair for `text = first + " " + second`.
+    fn split_updates(first: &str, second: &str, parent: &str) -> Vec<BlockUpdate> {
+        let fl = nchars(first);
+        vec![
+            upd("a", first, vec![sp("a", 0, fl, 0, fl)], false),
+            upd(
+                "b",
+                second,
+                vec![sp("a", fl + 1, nchars(parent), 0, nchars(second))],
+                false,
+            ),
+        ]
+    }
+
     #[test]
     fn a_filed_read_runs_on_battery_counts_in_the_cap_and_keeps_the_gap() {
         let mut e = engine();
@@ -1141,53 +1416,469 @@ mod tests {
     }
 
     #[test]
-    fn a_pure_split_of_a_read_paragraph_reads_nothing() {
-        // Beta.2 QA F1: Enter alone in a read paragraph is structural. Neither half
-        // reads; a typed change in either half reads as usual.
-        let mut e = engine();
+    fn pure_split_of_a_read_paragraph_makes_no_work() {
+        // Beta.2 QA F1: Enter alone in a read paragraph is structural through
+        // lineage: pending stays false, no wake, no gate, no read.
+        let (mut e, calls) = counting_engine();
         let first = words(30, "w");
         let second = words(30, "v");
         let text = format!("{first} {second}");
-        e.on_block_edited(&b("a"), &text, 0);
-        e.on_cursor_left_block(&b("a"), 0);
-        let plan = e.tick(0, ENV).unwrap();
-        assert!(e.run_completed(plan.run_id));
-        e.on_block_edited(&b("a"), first.as_str(), 200_000);
-        e.on_block_edited(&b("b"), second.as_str(), 200_000);
-        e.note_pure_split(&b("a"), &first, &b("b"), &second, &text);
+        read_manual(&mut e, "a", &text);
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 200_000);
+        assert_eq!(e.reviewed_text(&b("a")), Some(first.as_str()));
+        assert_eq!(e.reviewed_text(&b("b")), Some(second.as_str()));
         e.on_cursor_left_block(&b("a"), 200_000);
         e.on_cursor_left_block(&b("b"), 200_000);
         assert_eq!(e.next_wake(200_000), None, "a pure split schedules no read");
-        assert!(
-            e.tick(300_000, ENV).is_none(),
-            "neither half of a pure split is read"
-        );
-        // Typed words in the second half read as usual.
+        assert!(e.blocks_for_remote(300_000).is_empty());
+        assert!(e.blocks_for_related(300_000).is_empty());
+        assert!(e.tick(300_000, ENV).is_none(), "neither half is read");
+        assert_eq!(gate_calls(&calls), 0, "the gate never ran");
+        // Typed words in the second half read as usual (one gate, one run).
         e.on_block_edited(&b("b"), &format!("{second} {}", words(25, "n")), 400_000);
         e.on_cursor_left_block(&b("b"), 400_000);
-        assert!(
-            e.tick(500_000, ENV).is_some(),
-            "typed words in a split half still read"
-        );
+        let plan = e.tick(500_000, ENV).expect("typed words read");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(plan.blocks[0].block_id, b("b"));
+        assert_eq!(gate_calls(&calls), 1);
     }
 
     #[test]
-    fn a_pure_split_of_an_unread_paragraph_still_reads() {
-        // The split half of a paragraph never read is new text to the reader: the
-        // note_pure_split no-op leaves the ordinary dirty path in charge.
-        let mut e = engine();
+    fn pure_split_of_an_unread_paragraph_makes_no_work() {
+        // Never read, no engine state at all (QA D/E): the split alone is not
+        // a word change, so nothing is pending and nothing runs.
+        let (mut e, calls) = counting_engine();
+        let first = words(30, "w");
+        let second = words(30, "v");
+        let text = format!("{first} {second}");
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 100_000);
+        assert_eq!(e.reviewed_text(&b("a")), None);
+        assert_eq!(e.reviewed_text(&b("b")), None);
+        e.on_cursor_left_block(&b("a"), 100_000);
+        e.on_cursor_left_block(&b("b"), 100_000);
+        assert_eq!(e.next_wake(100_000), None);
+        assert!(e.blocks_for_remote(200_000).is_empty());
+        assert!(e.tick(200_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+    }
+
+    #[test]
+    fn split_inside_a_word_makes_no_work() {
+        let (mut e, calls) = counting_engine();
+        let head = words(20, "w");
+        let tail = words(20, "v");
+        let text = format!("{head} mandates {tail}");
+        read_manual(&mut e, "a", &text);
+        let first = format!("{head} man");
+        let second = format!("dates {tail}");
+        let fl = nchars(&first);
+        e.apply_sync(
+            &[
+                upd("a", &first, vec![sp("a", 0, fl, 0, fl)], false),
+                upd(
+                    "b",
+                    &second,
+                    vec![sp("a", fl, nchars(&text), 0, nchars(&second))],
+                    false,
+                ),
+            ],
+            &[],
+            200_000,
+        );
+        assert_eq!(e.reviewed_text(&b("a")), Some(first.as_str()));
+        assert_eq!(e.reviewed_text(&b("b")), Some(second.as_str()));
+        assert_eq!(e.next_wake(200_000), None);
+        assert!(e.tick(300_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+    }
+
+    #[test]
+    fn split_then_type_reads_only_the_typed_half() {
+        // (a) Split, then type in one half.
+        let (mut e, calls) = counting_engine();
+        let first = words(30, "w");
+        let second = words(30, "v");
+        let text = format!("{first} {second}");
+        read_manual(&mut e, "a", &text);
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 200_000);
+        let typed = format!("{second} {}", words(25, "n"));
+        e.on_block_edited(&b("b"), &typed, 300_000);
+        e.on_cursor_left_block(&b("b"), 300_000);
+        let plan = e.tick(400_000, ENV).expect("the typed half reads");
+        assert_eq!(plan.blocks.len(), 1, "only the typed half is reviewed");
+        assert_eq!(plan.blocks[0].block_id, b("b"));
+        assert_eq!(gate_calls(&calls), 1);
+        assert!(e.run_completed(plan.run_id));
+
+        // (b) Enter and typing in a single sync.
+        let (mut e, calls) = counting_engine();
+        read_manual(&mut e, "a", &text);
+        let fl = nchars(&first);
+        let sl = nchars(&second);
+        e.apply_sync(
+            &[
+                upd("a", &first, vec![sp("a", 0, fl, 0, fl)], false),
+                upd(
+                    "b",
+                    &typed,
+                    vec![sp("a", fl + 1, nchars(&text), 0, sl)],
+                    true,
+                ),
+            ],
+            &[],
+            200_000,
+        );
+        e.on_cursor_left_block(&b("b"), 200_000);
+        let plan = e.tick(300_000, ENV).expect("the typed half reads");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(plan.blocks[0].block_id, b("b"));
+        assert_eq!(gate_calls(&calls), 1);
+
+        // (c) Below threshold nothing reads; accumulating past it does.
+        let (mut e, calls) = counting_engine();
+        read_manual(&mut e, "a", &text);
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 200_000);
+        e.on_block_edited(&b("a"), &format!("{first} two"), 300_000);
+        e.on_cursor_left_block(&b("a"), 300_000);
+        assert!(
+            e.tick(400_000, ENV).is_none(),
+            "two words is below threshold"
+        );
+        assert_eq!(gate_calls(&calls), 0);
+        e.on_block_edited(&b("a"), &format!("{first} two {}", words(21, "n")), 500_000);
+        e.on_cursor_left_block(&b("a"), 500_000);
+        let plan = e.tick(600_000, ENV).expect("accumulated words read");
+        assert_eq!(plan.blocks[0].block_id, b("a"));
+        assert_eq!(gate_calls(&calls), 1);
+    }
+
+    /// Review finding 1 (engine mirror): the shrunk half reads, the untouched
+    /// id-carrying half does not.
+    #[test]
+    fn split_then_delete_reads_only_the_shrunk_half() {
+        let (mut e, calls) = counting_engine();
+        let first = words(50, "w");
+        let second_full = words(50, "v");
+        let second_shrunk = words(30, "v");
+        let text = format!("{first} {second_full}");
+        read_manual(&mut e, "a", &text);
+        let fl = nchars(&first);
+        e.apply_sync(
+            &[
+                upd("a", &first, vec![sp("a", 0, fl, 0, fl)], false),
+                upd(
+                    "b",
+                    &second_shrunk,
+                    vec![sp("a", fl + 1, nchars(&text), 0, nchars(&second_shrunk))],
+                    true,
+                ),
+            ],
+            &[],
+            200_000,
+        );
+        assert_eq!(
+            e.reviewed_text(&b("b")),
+            Some(second_full.as_str()),
+            "the shrunk half's baseline still counts the deleted words"
+        );
+        assert_eq!(e.reviewed_text(&b("a")), Some(first.as_str()));
+        e.on_cursor_left_block(&b("a"), 200_000);
+        e.on_cursor_left_block(&b("b"), 200_000);
+        let plan = e.tick(300_000, ENV).expect("the shrunk half reads");
+        assert_eq!(plan.blocks.len(), 1, "only the shrunk half is reviewed");
+        assert_eq!(plan.blocks[0].block_id, b("b"));
+        assert_eq!(gate_calls(&calls), 1);
+    }
+
+    /// Review finding 2: a pure split of a held (pending) paragraph keeps the
+    /// hold on both halves; an edit in a half lifts it for that half only.
+    #[test]
+    fn split_of_a_held_paragraph_stays_held() {
+        let (mut e, calls) = counting_engine();
         let first = words(30, "w");
         let second = words(30, "v");
         let text = format!("{first} {second}");
         e.on_block_edited(&b("a"), &text, 0);
-        e.on_block_edited(&b("a"), first.as_str(), 1_000);
-        e.on_block_edited(&b("b"), second.as_str(), 1_000);
-        e.note_pure_split(&b("a"), &first, &b("b"), &second, &text);
-        e.on_cursor_left_block(&b("a"), 1_000);
-        assert!(
-            e.tick(2_000, ENV).is_some(),
-            "an unread paragraph's split half still reads"
+        e.hold_unread();
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 100_000);
+        e.on_cursor_left_block(&b("a"), 100_000);
+        e.on_cursor_left_block(&b("b"), 100_000);
+        assert_eq!(
+            e.next_wake(100_000),
+            None,
+            "the held split schedules nothing"
         );
+        assert!(
+            e.tick(200_000, ENV).is_none(),
+            "the held split reads nothing"
+        );
+        assert_eq!(gate_calls(&calls), 0);
+        // Typing in one half lifts its hold; the other half stays held.
+        e.on_block_edited(&b("b"), &format!("{second} {}", words(25, "n")), 300_000);
+        e.on_cursor_left_block(&b("b"), 300_000);
+        let plan = e.tick(400_000, ENV).expect("the edited half reads");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(plan.blocks[0].block_id, b("b"));
+        assert_eq!(gate_calls(&calls), 1);
+    }
+
+    #[test]
+    fn merge_of_read_paragraphs_makes_no_work() {
+        let pa = words(30, "w");
+        let pb = words(30, "v");
+        let merged = format!("{pa} {pb}");
+        let merge_update = |edited: bool| {
+            vec![upd(
+                "a",
+                &merged,
+                vec![
+                    sp("a", 0, nchars(&pa), 0, nchars(&pa)),
+                    sp("b", 0, nchars(&pb), nchars(&pa) + 1, nchars(&merged)),
+                ],
+                edited,
+            )]
+        };
+        // Read + read.
+        let (mut e, calls) = counting_engine();
+        read_manual(&mut e, "a", &pa);
+        e.on_block_edited(&b("b"), &pb, 0);
+        let plan = e.manual_request(&[b("b")], 1).unwrap();
+        assert!(e.run_completed(plan.run_id));
+        e.apply_sync(&merge_update(false), &[b("b")], 200_000);
+        assert_eq!(
+            e.reviewed_text(&b("a")),
+            Some(merged.as_str()),
+            "the merged baseline spans both parents"
+        );
+        assert_eq!(e.next_wake(200_000), None);
+        assert!(e.tick(300_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+        // Unread + unread: no engine state, still no work.
+        let (mut e, calls) = counting_engine();
+        e.apply_sync(&merge_update(false), &[b("b")], 100_000);
+        assert_eq!(e.next_wake(100_000), None);
+        assert!(e.tick(200_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+        // Read + unread (tracked, never read): partial baseline, pending false.
+        let (mut e, calls) = counting_engine();
+        read_manual(&mut e, "a", &pa);
+        e.track_block(&b("b"), &pb, 0);
+        e.apply_sync(&merge_update(false), &[b("b")], 200_000);
+        assert_eq!(e.reviewed_text(&b("a")), Some(pa.as_str()));
+        assert!(e.tick(300_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+    }
+
+    #[test]
+    fn merge_then_split_makes_no_work() {
+        let pa = words(30, "w");
+        let pb = words(30, "v");
+        let merged = format!("{pa} {pb}");
+        let merge = vec![upd(
+            "a",
+            &merged,
+            vec![
+                sp("a", 0, nchars(&pa), 0, nchars(&pa)),
+                sp("b", 0, nchars(&pb), nchars(&pa) + 1, nchars(&merged)),
+            ],
+            false,
+        )];
+        // Merge, then split at a new boundary (inside the first parent).
+        let (mut e, calls) = counting_engine();
+        read_manual(&mut e, "a", &pa);
+        e.on_block_edited(&b("b"), &pb, 0);
+        let plan = e.manual_request(&[b("b")], 1).unwrap();
+        assert!(e.run_completed(plan.run_id));
+        e.apply_sync(&merge, &[b("b")], 200_000);
+        let head = words(10, "w");
+        let rest = merged[head.len() + 1..].to_owned();
+        let hl = nchars(&head);
+        e.apply_sync(
+            &[
+                upd("a", &head, vec![sp("a", 0, hl, 0, hl)], false),
+                upd(
+                    "c",
+                    &rest,
+                    vec![sp("a", hl + 1, nchars(&merged), 0, nchars(&rest))],
+                    false,
+                ),
+            ],
+            &[],
+            300_000,
+        );
+        assert_eq!(e.reviewed_text(&b("a")), Some(head.as_str()));
+        assert_eq!(e.reviewed_text(&b("c")), Some(rest.as_str()));
+        assert_eq!(e.next_wake(300_000), None);
+        assert!(e.tick(400_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+        // Merge, then split back at the original boundary.
+        let (mut e, calls) = counting_engine();
+        read_manual(&mut e, "a", &pa);
+        e.on_block_edited(&b("b"), &pb, 0);
+        let plan = e.manual_request(&[b("b")], 1).unwrap();
+        assert!(e.run_completed(plan.run_id));
+        e.apply_sync(&merge, &[b("b")], 200_000);
+        e.apply_sync(&split_updates(&pa, &pb, &merged), &[], 300_000);
+        assert_eq!(e.next_wake(300_000), None);
+        assert!(e.tick(400_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+    }
+
+    #[test]
+    fn undo_redo_of_split_makes_no_work() {
+        let (mut e, calls) = counting_engine();
+        let first = words(30, "w");
+        let second = words(30, "v");
+        let text = format!("{first} {second}");
+        read_manual(&mut e, "a", &text);
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 200_000);
+        // Undo the split (a merge), then redo it (the split again).
+        let merge = vec![upd(
+            "a",
+            &text,
+            vec![
+                sp("a", 0, nchars(&first), 0, nchars(&first)),
+                sp("b", 0, nchars(&second), nchars(&first) + 1, nchars(&text)),
+            ],
+            false,
+        )];
+        e.apply_sync(&merge, &[b("b")], 300_000);
+        assert_eq!(e.next_wake(300_000), None);
+        assert!(e.tick(400_000, ENV).is_none());
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 500_000);
+        assert_eq!(e.next_wake(500_000), None);
+        assert!(e.tick(600_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+    }
+
+    #[test]
+    fn undo_of_typed_edit_before_read_makes_no_work() {
+        let (mut e, calls) = counting_engine();
+        let base = words(40, "w");
+        read_manual(&mut e, "a", &base);
+        let edited = format!("{base} {}", words(25, "n"));
+        e.on_block_edited(&b("a"), &edited, 200_000);
+        // Undo before any read: an edited sync back to the reviewed text.
+        e.apply_sync(
+            &[upd(
+                "a",
+                &base,
+                vec![sp("a", 0, nchars(&edited), 0, nchars(&base))],
+                true,
+            )],
+            &[],
+            300_000,
+        );
+        e.on_cursor_left_block(&b("a"), 300_000);
+        assert_eq!(
+            e.next_wake(300_000),
+            None,
+            "undo restored the reviewed text"
+        );
+        assert!(e.tick(400_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+        // Redo restores the changed words: one gate, one read.
+        e.apply_sync(
+            &[upd(
+                "a",
+                &edited,
+                vec![sp("a", 0, nchars(&base), 0, nchars(&edited))],
+                true,
+            )],
+            &[],
+            500_000,
+        );
+        e.on_cursor_left_block(&b("a"), 500_000);
+        let plan = e.tick(600_000, ENV).expect("redo reads once");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(gate_calls(&calls), 1);
+    }
+
+    #[test]
+    fn ime_commit_reads_once() {
+        let (mut e, calls) = counting_engine();
+        let base = words(40, "w");
+        read_manual(&mut e, "a", &base);
+        // Composition updates grow the phrase; none settles, none gates.
+        for (i, extra) in ["h", "ho", "hou", "hold"].into_iter().enumerate() {
+            let at = 200_000 + (i as u64) * 1_000;
+            e.on_block_edited(&b("a"), &format!("{base} {extra}"), at);
+            assert!(e.tick(at, ENV).is_none(), "composition step {i}");
+        }
+        assert_eq!(gate_calls(&calls), 0);
+        let committed = format!("{base} {}", words(25, "n"));
+        e.on_block_edited(&b("a"), &committed, 210_000);
+        e.on_cursor_left_block(&b("a"), 210_000);
+        let plan = e.tick(220_000, ENV).expect("the commit reads once");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(plan.blocks[0].text, committed);
+        assert_eq!(gate_calls(&calls), 1);
+    }
+
+    #[test]
+    fn ime_unchanged_makes_no_work() {
+        let (mut e, calls) = counting_engine();
+        let base = words(40, "w");
+        read_manual(&mut e, "a", &base);
+        // A commit whose text equals what is already there is a no-op.
+        e.on_block_edited(&b("a"), &base, 200_000);
+        e.on_cursor_left_block(&b("a"), 200_000);
+        assert_eq!(e.next_wake(200_000), None);
+        assert!(e.tick(300_000, ENV).is_none());
+        // Whitespace-only difference through a sync: no word change, no work.
+        let spaced = format!("{base} ");
+        e.apply_sync(
+            &[upd(
+                "a",
+                &spaced,
+                vec![sp("a", 0, nchars(&base), 0, nchars(&spaced))],
+                false,
+            )],
+            &[],
+            400_000,
+        );
+        assert!(e.tick(500_000, ENV).is_none());
+        assert_eq!(gate_calls(&calls), 0);
+    }
+
+    #[test]
+    fn paste_twenty_words_reads_once() {
+        // Into a read paragraph.
+        let (mut e, calls) = counting_engine();
+        let base = words(30, "w");
+        read_manual(&mut e, "a", &base);
+        let pasted = format!("{base} {}", words(25, "n"));
+        e.apply_sync(
+            &[upd(
+                "a",
+                &pasted,
+                vec![sp("a", 0, nchars(&base), 0, nchars(&base))],
+                true,
+            )],
+            &[],
+            200_000,
+        );
+        e.on_cursor_left_block(&b("a"), 200_000);
+        let plan = e.tick(300_000, ENV).expect("the paste reads");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(gate_calls(&calls), 1);
+        assert!(e.run_completed(plan.run_id));
+        // A fresh block (a multi-paragraph paste's new blocks): one gate per
+        // dirty block, still one run.
+        let (mut e, calls) = counting_engine();
+        e.apply_sync(
+            &[
+                upd("x", &words(30, "p"), vec![], true),
+                upd("y", &words(30, "q"), vec![], true),
+            ],
+            &[],
+            100_000,
+        );
+        e.on_cursor_left_block(&b("x"), 100_000);
+        e.on_cursor_left_block(&b("y"), 100_000);
+        let plan = e.tick(200_000, ENV).expect("the pasted blocks read");
+        assert_eq!(plan.blocks.len(), 2, "one run for the batch");
+        assert_eq!(gate_calls(&calls), 2, "one gate per dirty block");
     }
 
     #[test]
