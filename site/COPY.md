@@ -19,14 +19,42 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Pad | **Writes nothing. Questions everything.** | The claim the struck buttons prove. |
 | Pad | ~~Rewrite~~ · ~~Continue writing~~ · ~~Make it shorter~~ | The picture. |
 | Graph | **See where your ideas disagree.** | Tensions are what only Delupad has. |
-| Graph captions (wide screens) | **Every link** · **Only tensions** | Name the two states of the crossfade, two words each. |
+| Graph captions | **Every link** · **Only tensions** (wide screens) · **Only tensions** (phones) | Name what is shown, two words each. |
+| Graph, phones | Switch: **Every link** · **Only tensions**. Note names in the drawing: **A street is a room without a ceiling** · **Against the lively street** | The same two views as the desktop crossfade, as a tappable switch. Until the first tap the picture moves between them by itself, so it reads as interactive with no instruction. The notes are a real tension from the demo library. |
 | Speed | **Opens before you lose the thought.** | "Fast" in the writer's terms. |
+| Speed | **Never stutters, even on an old laptop. Your battery barely notices.** | What the reader gets, not how: smooth writing, an old machine is fine, the battery lasts. The heading already covers opening at once, and the panel shows it. |
+| Speed | **Built in Rust on GPUI, the UI framework behind the Zed editor.** (small type; Zed links to zed.dev, plain type, no logo) | The one line that names the technology, as a footnote for readers who want the reason. GPUI is a UI framework, not an "engine". |
 | Speed panel | **Press ⌘K** | The shortcut the panel answers to. |
 | Files | **Your notes are just files.** | The tree shows the files. |
 | Files | **No account. No telemetry. Nothing leaves your device unless you turn it on.** | Absences cannot be pictured. |
 | Beta | **Where it runs.** | Heading for the table. |
 | Beta table | macOS, Windows, Linux, Android: **Internal beta** · iOS, Web: **Coming soon** | Status from the brief. Screen readers also get the exact sentence as the table caption: "macOS, Windows, Linux and Android are in internal beta; iOS and web are coming soon." |
 | Footer | **Go on. Write something worth arguing with.** · MIT licence · Back to top | The sign-off and two facts. |
+
+## Speed lines: before and after (14 Dec 2026)
+
+| Before | After | Why |
+| --- | --- | --- |
+| "Native, written in Rust" · "Drawn by your graphics card" · "Idle when you are" (cut in the final pass) | **Never stutters, even on an old laptop. Your battery barely notices.** | The owner: copy should say what the reader gets, not what the app does. No mechanisms ("GPU", "drawn by", "native", "idle"). |
+| "Fast when you write. Fast asleep when you don’t." (picked for a few minutes, never merged) | Same line as above | "Fast asleep" still describes the app idling, a mechanism; the reader cares that the battery lasts and old machines keep up. |
+| "Built in Rust on GPUI, the engine behind the Zed editor." | **Built in Rust on GPUI, the UI framework behind the Zed editor.** | GPUI is a UI framework, not an engine; "GPU-accelerated" dropped as a mechanism word. Kept small, as the one footnote that names the technology. |
+
+Outcome-line candidates: "Opens at once. Nothing stutters, nothing drains." (drains is vague) · "Smooth on any laptop, easy on the battery." (good, a little generic) · "Your laptop stays cool. Your writing stays smooth." (nice, but cool is the less common worry) · "Starts when you do, keeps up as you type, and lets your battery be." (long) · **"Never stutters, even on an old laptop. Your battery barely notices."** (picked: two concrete outcomes, the old-laptop detail makes "smooth" believable, the second half is friendly).
+
+### Earlier candidates for the light half
+
+Judged as a product editor would: one idea a non-technical reader gets at once, true, friendly, no jargon, and no repeat of the GPUI line under it.
+
+| Candidate | Verdict |
+| --- | --- |
+| Opens in a blink. Barely touches your battery. | Clear and true, but the heading already says "opens", so the first half repeats it. |
+| Fast as a native app, light as a text file. | "Native app" is jargon; "light as a text file" sounds clever but says little. |
+| Smooth on the GPU, gentle on your battery. | "GPU" is jargon, and the GPUI line under it already says it. |
+| Quick to open, smooth as you type, easy on your battery. | Covers everything, reads like a list. |
+| Every letter lands at once. Stop typing and it rests. | Concrete and true, but "rests" is soft; the light half is vague. |
+| Keeps up with your fastest typing, and rests when you pause. | Same idea, longer. |
+| Light on your battery, quick on every key. | Neat, a little flat. |
+| Fast when you write. Fast asleep when you don’t. | Picked first, then replaced: the owner asked for outcomes, not what the app does. |
 
 ## Cut in the final pass, and why
 
@@ -55,4 +83,4 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Where | Cut | Why |
 | --- | --- | --- |
 | Focus section | "Just the page." and the Focus mode capture | Owner: "what even is the point of this". As a still, the faded paragraphs read as a broken page and the small labels can't be read. Nothing replaces it. |
-| Speed | "Native, written in Rust" · "Drawn by your graphics card" · "Idle when you are" | Words explaining the section. The typing panel carries it: the note is found as the letters land. |
+| Speed | "Native, written in Rust" · "Drawn by your graphics card" · "Idle when you are" | Words explaining the section. Later the owner asked for the Rust and GPUI message back, and found "Idle when you are" said nothing; the two Speed lines above replace these. |

@@ -18,7 +18,6 @@ for (const [src, name] of [["raw-graph.png", "graph"], ["raw-graph-tensions.png"
   const m = await sharp(IN + src).metadata();
   await save(name, sharp(IN + src).extract({ left: 498, top: 0, width: m.width - 498, height: m.height }));
 }
-// Phones get their own, readable pictures: one Graph area and the question sheet.
-await save("graph-area", sharp(IN + "raw-graph-tensions.png").extract({ left: 800, top: 880, width: 675, height: 504 }));
+// Phones get their own picture: the question sheet. (The phone Graph is an SVG in index.astro.)
 await save("phone-sheet", sharp(IN + "raw-phone-sheet.png"));
 console.log(done.join("\n"));

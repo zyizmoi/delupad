@@ -10,7 +10,6 @@ import hero from "../assets/shots/hero.png";
 import phoneSheet from "../assets/shots/phone-sheet.png";
 import graph from "../assets/shots/graph.png";
 import graphTensions from "../assets/shots/graph-tensions.png";
-import graphArea from "../assets/shots/graph-area.png";
 
 // The draft in the Delu scene is "Cities should build for the tired" from the demo library.
 // A string is plain text; an object is a claim Delu underlines.
@@ -185,10 +184,34 @@ const providers = [
       </div>
     </div>
     <div class="graph__stage" data-graph>
+      <figure class="graph__phone" data-graph-phone data-mode="tensions">
+        <div class="modes" role="group" aria-label="Graph view" data-modes hidden>
+          <button type="button" class="modes__btn" data-mode-btn="all" aria-pressed="false">Every link</button>
+          <button type="button" class="modes__btn" data-mode-btn="tensions" aria-pressed="true">Only tensions</button>
+        </div>
+        <svg viewBox="0 0 360 400" role="img" aria-labelledby="tension-title">
+          <title id="tension-title">Two notes in the Graph joined by a plum line with a not-equal sign: "A street is a room without a ceiling" pulls against "Against the lively street". Each has a few grey links to other notes.</title>
+          <g class="tn__links" data-tn-links>
+            <path d="M92 128 L34 186 M92 128 L74 222 M92 128 L158 76 M92 128 L26 104" />
+            <path d="M268 286 L330 246 M268 286 L212 342 M268 286 L322 334 M268 286 L300 196" />
+            <path d="M92 128 L268 286 M158 76 L300 196 M74 222 L212 342" />
+          </g>
+          <g class="tn__dots" data-tn-dots>
+            <circle cx="34" cy="186" r="6" /><circle cx="74" cy="222" r="5" /><circle cx="158" cy="76" r="6" /><circle cx="26" cy="104" r="4.5" />
+            <circle cx="330" cy="246" r="5" /><circle cx="212" cy="342" r="6" /><circle cx="322" cy="334" r="4.5" /><circle cx="300" cy="196" r="5.5" />
+          </g>
+          <path class="tn__line" data-tn-line d="M92 128 L268 286" pathLength="1" />
+          <g class="tn__chip" data-tn-chip><rect x="162" y="189" width="36" height="30" rx="8" /><text x="180" y="210">≠</text></g>
+          <circle class="tn__note" cx="92" cy="128" r="10" />
+          <circle class="tn__note" cx="268" cy="286" r="10" />
+          <text class="tn__label" x="24" y="38"><tspan x="24">A street is a room</tspan><tspan x="24" dy="21">without a ceiling</tspan></text>
+          <text class="tn__label" x="336" y="356" text-anchor="end"><tspan x="336">Against the</tspan><tspan x="336" dy="21">lively street</tspan></text>
+        </svg>
+        <figcaption class="sr">Only tensions</figcaption>
+      </figure>
       <figure class="shot graph__shot graph__shot--all" data-graph-all>
         <Shot
           src={graph}
-          phone={graphArea}
           sizes="(min-width: 92em) 80rem, 92vw"
           alt="The Graph: about 150 notes as dots, gathered into named groups such as Sleep and The bench test, with lines for every link between them."
         />
@@ -209,6 +232,10 @@ const providers = [
     <div class="wrap speed__grid">
       <div class="speed__text">
         <h2 class="head__title" data-rise>Opens before you lose the <span class="mark" data-mark>thought.</span></h2>
+        <div class="built" data-rise>
+          <p class="built__lead">Never stutters, even on an old laptop. Your battery barely notices.</p>
+          <p class="built__how">Built in Rust on GPUI, the UI framework behind the <a href="https://zed.dev" rel="noopener">Zed</a> editor.</p>
+        </div>
       </div>
       <figure class="speed__demo" data-rise>
         <div class="panel" data-panel role="img" aria-label="The command panel. The word bench is typed in, and four notes with bench in their names are listed.">
@@ -282,4 +309,36 @@ const providers = [
       </div>
     </div>
   </section>
+  <script>
+    // Phone Graph: two views, like the desktop crossfade. Until the first tap it shows both in turn.
+    const fig = document.querySelector<HTMLElement>("[data-graph-phone]");
+    const bar = fig?.querySelector<HTMLElement>("[data-modes]");
+    if (fig && bar) {
+      bar.hidden = false;
+      const btns = Array.from(bar.querySelectorAll<HTMLButtonElement>("[data-mode-btn]"));
+      const cap = fig.querySelector("figcaption");
+      const set = (mode: string) => {
+        fig.dataset.mode = mode;
+        for (const b of btns) b.setAttribute("aria-pressed", String(b.dataset.modeBtn === mode));
+        if (cap) cap.textContent = mode === "all" ? "Every link" : "Only tensions";
+      };
+      let timer = 0;
+      const stop = () => { window.clearInterval(timer); timer = 0; };
+      for (const b of btns) b.addEventListener("click", () => { stop(); set(b.dataset.modeBtn ?? "tensions"); });
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!still && "IntersectionObserver" in window) {
+        set("all");
+        let touched = false;
+        bar.addEventListener("pointerdown", () => { touched = true; }, { once: true });
+        new IntersectionObserver((entries, io) => {
+          for (const e of entries) {
+            if (e.isIntersecting && !touched && !timer) {
+              window.setTimeout(() => { if (!touched) set("tensions"); }, 900);
+              timer = window.setInterval(() => { if (touched) return stop(); set(fig.dataset.mode === "all" ? "tensions" : "all"); }, 3200);
+            } else if (!e.isIntersecting) { stop(); if (touched) io.disconnect(); }
+          }
+        }, { threshold: 0.6 }).observe(fig);
+      }
+    }
+  </script>
 </Base>
