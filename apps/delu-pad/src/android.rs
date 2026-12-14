@@ -2,8 +2,10 @@
 //!
 //! `android_main` is the entry point GameActivity's glue calls on a thread of its own. There is
 //! no desktop, so the library lives in the app's private storage (`files/Demo`), seeded on the
-//! first launch from the demo bundle in the APK's assets (`demo.qmdb`, the same seed the desktop
-//! first launch unpacks: apps/delu-pad/demo, src/welcome.rs), and every other path the app
+//! first launch: from the demo bundle in the APK's assets (`demo.qmdb`, the same seed the desktop
+//! first launch unpacks: apps/delu-pad/demo, src/welcome.rs) on builds that ship the demo (alpha
+//! and dev), and from the tutorial note on the others (beta and release; owner, 14 Dec 2026).
+//! Every other path the app
 //! derives from the home directory (preferences, logs, caches) is pointed into that storage too.
 //! Opening a folder of the user's own through the Storage Access Framework and syncing it come
 //! later (docs/research/research-android-port.md).
@@ -28,21 +30,29 @@ use std::path::{Path, PathBuf};
 /// The library's folder name under the app's files directory: the Demo library the app ships.
 const LIBRARY: &str = "Demo";
 
-/// Unpacks the demo bundle from the APK's assets into `root`, unless it holds a library already
-/// (the same staging, lock and publish as the desktop first launch: `welcome::seed`).
+/// The first launch's library at `root`, unless it holds one already: the demo bundle from the
+/// APK's assets when this build ships the demo (alpha and dev), the tutorial note otherwise
+/// (beta and release; owner, 14 Dec 2026). The same staging, lock and publish as the desktop
+/// first launch: `welcome::android_first_run`.
 fn seed_library(app: &AndroidApp, root: &Path) {
-    let Some(mut asset) = app.asset_manager().open(c"demo.qmdb") else {
-        log::error!("android: assets/demo.qmdb is missing from the APK");
-        return;
-    };
-    let mut bytes = Vec::new();
-    if let Err(e) = asset.read_to_end(&mut bytes) {
-        log::error!("android: cannot read demo.qmdb: {e}");
-        return;
+    let ships_demo = crate::buildinfo::ships_demo();
+    let mut bytes = None;
+    if ships_demo {
+        let Some(mut asset) = app.asset_manager().open(c"demo.qmdb") else {
+            log::error!("android: assets/demo.qmdb is missing from the APK");
+            return;
+        };
+        let mut read = Vec::new();
+        if let Err(e) = asset.read_to_end(&mut read) {
+            log::error!("android: cannot read demo.qmdb: {e}");
+            return;
+        }
+        bytes = Some(read);
     }
-    match crate::welcome::seed(root, &bytes) {
-        Ok(()) => log::info!("android: the Demo library is ready"),
-        Err(e) => log::error!("android: the demo library: {e:#}"),
+    match crate::welcome::android_first_run(root, bytes.as_deref(), ships_demo) {
+        Ok(()) if ships_demo => log::info!("android: the Demo library is ready"),
+        Ok(()) => log::info!("android: the tutorial library is ready"),
+        Err(e) => log::error!("android: the first library: {e:#}"),
     }
 }
 

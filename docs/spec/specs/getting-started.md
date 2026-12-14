@@ -783,7 +783,13 @@ files in a folder the user owns (BRIEF Promise 2), inside the app's
 own `Delupad` folder in Documents, in a folder simply named `notes`.
 Beta builds ship no demo library at all (dev and alpha keep the
 first-launch Demo; the web demo is its own path), so a beta first run
-reaches §11.1's choice with nothing created yet.
+reaches §11.1's choice with nothing created yet. The library it creates
+starts with the tutorial note, "A short tour of the editor", and the
+picture it embeds, in a `Delupad Welcome` folder: exactly one note, only
+into a new or empty library, opened when the flow ends (owner, 14 Dec
+2026). A library that already has notes is never touched; Settings ›
+About › Open the tutorial, and the command panel's Open the tutorial,
+put the tour into an existing library that lacks it.
 
 Rules:
 
