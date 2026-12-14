@@ -38,7 +38,9 @@ const HELD_RECHECK: Duration = Duration::from_secs(60);
 
 /// Dev-only (`debug-api`, web): one `delu-reader …` console line, so a QA run can attribute
 /// a model call to the blocks a run covers and see whether a scheduled wake fired (beta.2
-/// QA F1/F5). Block ids only, never note text. Compiled out of every other build.
+/// QA F1/F5). Block ids only, never note text. The macro expands to nothing outside
+/// wasm+`debug-api`, so the literals and the formatting compile out of release and beta
+/// binaries entirely (`guard no-dev-keys` scans the release wasm for them).
 #[cfg(all(target_family = "wasm", feature = "debug-api"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 extern "C" {
@@ -47,12 +49,16 @@ extern "C" {
 }
 
 #[cfg(all(target_family = "wasm", feature = "debug-api"))]
-fn reader_dbg(line: String) {
-    reader_console_log(&line);
+macro_rules! reader_dbg {
+    ($($t:tt)*) => {
+        reader_console_log(&format!($($t)*))
+    };
 }
 
 #[cfg(not(all(target_family = "wasm", feature = "debug-api")))]
-fn reader_dbg(_line: String) {}
+macro_rules! reader_dbg {
+    ($($t:tt)*) => {};
+}
 
 /// How many notes Delu reads at once. A fourth Check me says so plainly and stops nothing.
 const MAX_RUNS: usize = 3;
@@ -987,7 +993,7 @@ impl Workspace {
         if held.is_empty() {
             // The decision gate answers first ("speak now?"); the tick follows when it has.
             if self.reader_ask_decision(now, cx) {
-                reader_dbg("delu-reader evaluate: gate asked, returning without a wake".into());
+                reader_dbg!("delu-reader evaluate: gate asked, returning without a wake");
                 return;
             }
             let runs = self
@@ -1009,21 +1015,18 @@ impl Workspace {
         let sheet_may_open = !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id());
         let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open) else {
-            reader_dbg(format!(
+            reader_dbg!(
                 "delu-reader evaluate: no wake (held={held:?} next={next:?} ticked={ticked})"
-            ));
+            );
             return;
         };
-        reader_dbg(format!(
+        reader_dbg!(
             "delu-reader evaluate: wake in {} ms (held={held:?} next={next:?} ticked={ticked})",
             delay.as_millis()
-        ));
+        );
         self.reader.wake = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            reader_dbg(format!(
-                "delu-reader wake fired after {} ms",
-                delay.as_millis()
-            ));
+            reader_dbg!("delu-reader wake fired after {} ms", delay.as_millis());
             let _ = this.update(cx, |w, cx| w.reader_evaluate(cx));
         }));
     }
@@ -1678,7 +1681,7 @@ impl Workspace {
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
     pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
-        reader_dbg(format!(
+        reader_dbg!(
             "delu-reader run start manual={} blocks={}",
             run.plan().manual,
             run.plan()
@@ -1687,7 +1690,7 @@ impl Workspace {
                 .map(|b| b.block_id.as_str().to_owned())
                 .collect::<Vec<_>>()
                 .join(",")
-        ));
+        );
         let key = self.reader_key_for(run.path().as_str());
         let top = self.reader.top.clone();
         let check = CheckKey {
@@ -3529,16 +3532,12 @@ fn wake_delay(
         }),
         // Unfocused: the evaluate that learns of the blur has just cancelled the pending
         // wake, so schedule the due read's one-shot wake again instead of losing it
-        // (beta.2 QA F5: the read waited for the next input event). Still unfocused when
-        // it fires: the slow recheck, as for the power gates — a focus event evaluates
-        // at once either way.
-        ("window not focused", Some(t)) => {
-            if t > now {
-                Duration::from_millis(t - now)
-            } else {
-                HELD_RECHECK
-            }
-        }
+        // (beta.2 QA F5: the read waited for the next input event). If that wake fires
+        // already due, no timer follows: the focus/visibility event that restores the
+        // window evaluates at once (as the consent hold below relies on its answer).
+        // One shot only — a recheck loop here would be polling while unfocused.
+        ("window not focused", Some(t)) if t > now => Duration::from_millis(t - now),
+        ("window not focused", _) => return None,
         // Nothing ticks under the hold, so a due read stays due: waking for it again would poll.
         // The sheet is the first send, so wake once when a read falls due in the future (the
         // sheet opens then); a read due now has already asked for the sheet, and an open or
@@ -3820,15 +3819,14 @@ mod wake_tests {
             );
         }
         // Window not focused: a read due later keeps its one-shot wake (the blur's own
-        // evaluate must not lose it, beta.2 QA F5); one already due rechecks slowly,
-        // like the power gates, until a focus event evaluates at once.
+        // evaluate must not lose it, beta.2 QA F5); one already due gets no timer at
+        // all — the focus event re-evaluates, so no polling loop runs while unfocused.
         assert_eq!(
             wake_delay("window not focused", Some(7_000), 10, false, true),
             Some(Duration::from_millis(6_990))
         );
         assert_eq!(
             wake_delay("window not focused", Some(5), 10, false, true),
-            Some(HELD_RECHECK)
         );
         assert_eq!(
             wake_delay("", Some(15), 10, true, true),
