@@ -1,0 +1,14 @@
+---
+// The small mark each kind of question carries in the app.
+interface Props { kind: "assume" | "counter" | "contra" | "steel" | "fallacy" }
+const { kind } = Astro.props;
+---
+<span class:list={["glyph", `glyph--${kind}`]} aria-hidden="true">
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    {kind === "counter" && <path d="M3 6h9.5L10 3.5M13 10H3.5L6 12.5" />}
+    {kind === "steel" && <path d="M8 2.5 13.5 8 8 13.5 2.5 8Z" />}
+    {kind === "fallacy" && <path d="M2 8.6c1.2-2.6 2.6-2.6 3.9 0s2.7 2.6 4 0 2.7-2.6 4.1 0" />}
+    {kind === "assume" && <circle cx="8" cy="8" r="5" stroke-dasharray="2.4 2.1" />}
+    {kind === "contra" && <path d="M4 6h8M4 10h8M10.5 3.5l-5 9" />}
+  </svg>
+</span>

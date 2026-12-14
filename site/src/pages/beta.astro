@@ -1,0 +1,38 @@
+---
+import Base from "../layouts/Base.astro";
+import { site, beta, platforms } from "../config";
+---
+<Base title="The Delupad beta, in plain words" description="Where the Delupad beta runs, who can get it, what you need to bring and what happens to your files." path="/beta/">
+  <section class="doc">
+    <div class="wrap">
+      <h1 class="head__title doc__title">The beta, in <span class="mark">plain words.</span></h1>
+      <div class="doc__list">
+        <div class="doc__item">
+          <h2>Where it runs</h2>
+          <p>{platforms}</p>
+        </div>
+        <div class="doc__item">
+          <h2>Who can get it</h2>
+          <p>For now, testers are invited by hand. When the beta opens, the button on the home page becomes a download.</p>
+        </div>
+        <div class="doc__item">
+          <h2>What you bring</h2>
+          <p>Your own AI provider. Delu, the reader inside Delupad, makes no reads until you connect one in Settings, and a sheet names the host before the first read.</p>
+        </div>
+        <div class="doc__item">
+          <h2>What stays put</h2>
+          <p>Your notes are plain .md files in a folder you pick. Delupad has no account and no telemetry.</p>
+        </div>
+        <div class="doc__item">
+          <h2>What to expect</h2>
+          <p>An early build with rough edges. Your notes stay ordinary files, so any backup or sync tool you already use works with the folder.</p>
+        </div>
+      </div>
+      <div class="actions">
+        {beta.open && <a class="btn btn--pear" href={site.betaUrl}>Download the beta</a>}
+        {site.inviteEmail && <a class="btn btn--pear" href={`mailto:${site.inviteEmail}?subject=Delupad%20beta`}>Ask for an invite</a>}
+        <a class="go" href="/">See what Delupad does</a>
+      </div>
+    </div>
+  </section>
+</Base>

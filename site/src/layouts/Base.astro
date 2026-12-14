@@ -1,0 +1,82 @@
+---
+import "../styles/tokens.css";
+import "../styles/global.css";
+// Latin subsets only: the page is English. Declared here so the HTML can preload the display face.
+import displayFont from "@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2?url";
+import draftFont from "@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?url";
+import fileFont from "@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2?url";
+import { getImage } from "astro:assets";
+import icon from "../assets/logo/app-icon.png";
+import Logo from "../components/Logo.astro";
+import { site, beta } from "../config";
+
+interface Props { title?: string; description?: string; path?: string; home?: boolean }
+const { title = site.title, description = site.description, path = "/", home = false } = Astro.props;
+const touch = await getImage({ src: icon, width: 180, format: "png" });
+const share = await getImage({ src: icon, width: 512, format: "png" });
+const canonical = site.url ? site.url + path : undefined;
+const top = home ? "#top" : "/";
+const faces = [
+  `@font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${displayFont}) format("woff2-variations")}`,
+  `@font-face{font-family:"Newsreader Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${draftFont}) format("woff2-variations")}`,
+  `@font-face{font-family:"Geist Mono";font-style:normal;font-display:swap;font-weight:400;src:url(${fileFont}) format("woff2")}`,
+].join("");
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#f9f6f1" />
+    {canonical && <link rel="canonical" href={canonical} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {site.url && <meta property="og:image" content={site.url + share.src} />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="apple-touch-icon" href={touch.src} />
+    <link rel="preload" href={displayFont} as="font" type="font/woff2" crossorigin />
+    <style is:inline set:html={faces}></style>
+    <script is:inline>
+      // Motion is an extra. The page hides things before a reveal only while this class is set,
+      // and the timer takes it away again if the motion script never arrives.
+      (function () {
+        var d = document.documentElement;
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        d.classList.add("motion");
+        window.__motionGuard = setTimeout(function () { d.classList.remove("motion"); }, 4000);
+      })();
+    </script>
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">Skip to the page</a>
+    <header class="nav" data-nav>
+      <div class="nav__inner">
+        <a class="nav__home" href={top} aria-label="Delupad, home"><Logo class="nav__logo" /></a>
+        <a class="btn btn--ink btn--small" href={home ? "#beta" : beta.href}>{beta.open ? "Download" : "Get the beta"}</a>
+      </div>
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="foot">
+      <div class="wrap">
+        <p class="foot__line" data-rise>Go on. Write something worth <span class="mark mark--late">arguing with.</span></p>
+        <div class="foot__meta">
+          <a class="foot__home" href={top} aria-label="Delupad, home"><Logo class="foot__logo" /></a>
+          <ul class="foot__links">
+            <li>MIT licence</li>
+            <li><a href="/beta/">Beta notes</a></li>
+            <li><a href="#top">Back to top</a></li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+    <script>
+      import "../scripts/motion.ts";
+    </script>
+  </body>
+</html>

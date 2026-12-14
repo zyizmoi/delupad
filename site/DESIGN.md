@@ -1,0 +1,114 @@
+# Delupad landing page: design direction
+
+Written before the build, following the Hallmark skill (v1.1.0) step by step. Where the task brief and Hallmark pull in different directions, the brief wins and the departure is listed at the end.
+
+## Pre-flight
+
+- `site/` was empty: no framework, tokens or motion library to keep.
+- The product has a locked visual system in the repo (`DESIGN.md`, `design/design-notes.md`, `design/logo/`): warm paper, ink, one pear highlighter, Bricolage Grotesque, Newsreader, Geist Mono. The page takes its colours and faces from there and nothing else.
+- Hallmark will introduce: page structure, a fluid type and space scale, motion, and the slop-test gates.
+
+## Design context (inferred from the brief)
+
+The coordinator's brief already answers Hallmark's three questions, so they are taken from it, not asked again.
+
+- **Audience:** people who think by writing (essayists, researchers, students, engineers with a notes habit) who have never heard of Delupad or Delu.
+- **Use case:** understand in one scroll what makes it different (the AI asks, it never writes), then take the beta step.
+- **Tone:** playful, on a sparse and confident frame. Apple's product pages for the pacing; the sleeping pad for the whimsy.
+
+## Picks
+
+- **Route:** custom, bespoke depth. The brief names a structure (an Apple-style product page, one idea per moment, scroll-led) and a brand palette, so no catalog theme or macrostructure is used. Every universal slop-test gate still applies.
+- **Structure:** eight moments, each with one idea and one picture. Background changes mark the chapters: paper, the pear pad, night, paper.
+- **The central idea:** *the page is read the way Delupad reads you.* The app's three type rules are kept on the page: sans is the app speaking, serif is a person's draft, mono is a file. The pear highlighter marks the page's own headlines, and in the Delu scene the five underline styles are drawn under a real draft as you scroll, each with its question.
+- **Nav:** N9 edge-aligned minimal. The mark on the left, one beta button on the right, nothing between.
+- **Footer:** Ft5 statement. One closing line, then small print.
+- **Enrichment:** real 2x captures of the app as plain figures (rounded, one soft shadow, no drawn window or phone frame), plus two moments rebuilt in HTML where motion explains them better: Delu's questions and the command panel.
+
+**Hallmark · v1.1.0**
+
+- **Macrostructure** · bespoke: eight single-idea moments, scroll-led
+- **Theme** · custom (vibe: "paper pad, one highlighter, asleep and dreaming" · paper oklch(97.5% 0.008 85) · accent oklch(91% 0.17 108) pear · Bricolage Grotesque + Newsreader, Geist Mono for files)
+- **Enrichment** · real app captures as figures; two HTML recreations
+- **Sections** · Hero · Meet Delu · It never writes · Graph · Speed · Your files · More features · Beta · Footer
+- **Motion** · scrubbed scene · rise-in · drawn line
+- **Slop test** · all gates pass after the build, with the listed departures (see the end of this file)
+- **Diversification** · first Hallmark run in `site/`
+
+## Sections
+
+1. **Hero.** "You write. It asks." in very large type, left-biased, the sleeping pad beside it. One sentence introduces the product. Below, the app itself: the editor with one question open and its three answers showing. Phones get the phone layout with the same question in a sheet.
+2. **Meet Delu.** Introduces Delu by name. A draft paragraph in the writer's serif stays in place while you scroll; five underlines are drawn under five claims, one at a time, and each brings its question. On phones and with reduced motion the same content is a still, finished page.
+3. **It never writes.** The pear pad at full size, with its turned corner and sleeping face. The buttons other tools have are struck out; the three answers Delupad does have are below.
+4. **Graph.** Night background. The whole library as dots and lines, then the same view with only the tensions left.
+5. **Speed.** One claim and a command panel that finds a note as fast as the letters land. Three plain facts, no benchmark table.
+6. **Your files.** A folder listing in mono. No account, no telemetry.
+7. **More.** Focus mode, the phone layout, voice notes, Getting started: an uneven grid, each with its own picture.
+8. **Beta.** The platform line, word for word, and a next step that works today.
+
+## Type
+
+| Role | Face | On the page |
+| --- | --- | --- |
+| The app speaking | Bricolage Grotesque (variable), 400 and 760 | headlines, body copy, buttons, Delu's questions |
+| A person's draft | Newsreader (variable), 400 | the sample essay, quoted earlier notes |
+| A file | Geist Mono 400 | paths, file names, key caps |
+
+Fluid scale built the Utopia way: 17 px at a 360 px viewport to 20 px at 1440 px, ratio 1.2 to 1.3, as `--step--1` to `--step-7`. Space is the matching Utopia scale (`--space-3xs` to `--space-4xl`, plus pairs such as `--space-l-2xl`). Nothing jumps at a breakpoint; breakpoints only change layout.
+
+Headlines are roman, weight 760, tracking -0.03em, line height 0.98 to 1.05. The hero line is 19 characters, so it may use the largest step.
+
+## Colour
+
+All values are OKLCH tokens in `src/styles/tokens.css`, copied from `design/design-notes.md` §3. One theme: the page is art-directed chapter by chapter (paper, pear, night), so it does not swap with the system setting.
+
+- **Paper and ink** carry almost everything.
+- **Pear** is the highlighter: headline marks, the primary button, and one whole chapter (the pad).
+- **The five annotation hues** appear only where the app uses them: an underline, a small glyph tile and a label, in the Delu scene.
+
+## Motion
+
+GSAP with ScrollTrigger, set up through `gsap.matchMedia()`.
+
+- **Scrubbed scenes** (60 rem and wider, motion allowed): the hero picture settles into place; the Delu scene is pinned while the five questions arrive; the Graph crossfades to tensions.
+- **Rise-in:** a block fades up 24 px once, when it first enters. Never again.
+- **Drawn line:** highlighter marks, underlines and strike-throughs draw left to right. Each is driven by one custom property (`--d`, 0 to 1) that feeds a `scaleX` or a `clip-path`.
+- Nothing that changes layout is animated: only `transform`, `opacity`, a clip and one tint. Three easings, named as tokens. No loops, no parallax, no cursor effects.
+- **After a jump** (an anchor link, the End key) everything already behind the reader appears at once, so no one lands on an empty screen.
+- **Short windows:** pinned scenes also need 35 rem of height; below that the page uses the one-shot layout.
+- **Reduced motion:** no GSAP scenes at all. Every section is laid out complete and still; the Delu scene shows all five questions in a list.
+- **No JS:** the same still page. Hidden-before-reveal states exist only under a `.motion` class that the script adds, and a timer removes it if the script fails.
+- **Phones:** no pinning or scrubbing below 60 rem; one-shot rise-ins and drawn lines only.
+
+## Departures from Hallmark, and why
+
+| Hallmark says | This page does | Reason |
+| --- | --- | --- |
+| Ask the three context questions | Inferred them and stated them above | The brief answers all three; the coordinator cannot see this terminal |
+| No scroll-scrubbed animation; IntersectionObserver only | Three scrubbed scenes with ScrollTrigger | The brief asks for immersive GSAP scroll motion. Kept to wide screens, with a complete still layout |
+| Accent under about 5 % of a view | One chapter is the pear pad | The brief asks for more pop than the app. The pad is the logo at full size, used once |
+| One accent, two at most | Five annotation hues in one scene | They are the product: each kind of question has its own underline and hue |
+| `tokens.css` at the project root | `src/styles/tokens.css` | Astro only bundles files under `src/` |
+| Dark mode follows the system | One art-directed theme | Captures and chapters are composed for one look; a second set would double the pictures |
+
+| No re-drawn UI | The command panel and Delu's question cards are HTML | The brief allows rebuilding UI moments in HTML or SVG. Neither draws a window, browser or phone frame |
+| The outlined wordmark from `design/logo` | The symbol's paths, with the name set as text in Bricolage Grotesque 700 | The outlined lockup still spells the name as two words; the product is "Delupad" |
+
+## Slop test
+
+Run on the finished build (Hallmark `references/slop-test.md`, 58 gates).
+
+**Pre-emit critique:** Philosophy 5 · Hierarchy 4 · Execution 4 · Specificity 5 · Restraint 4 · Variety 5.
+
+**Result: every gate passes, with two recorded departures** (gate 23, accent footprint on the pad chapter; gate 47, read strictly, for the HTML command panel). Both are in the table above.
+
+What was checked, and how:
+
+- **Layout safety (34, 49, 50 to 57):** no horizontal scroll and no element past the edge at 320, 360, 375, 390, 414, 768, 1024, 1280, 1440 and 1920 px, measured in the browser. Buttons and links never wrap. Every link and button is at least 40 px tall.
+- **Type (37, 38a, 51):** three families. No italic anywhere. Display type wraps inside long words if it must.
+- **Colour (7, 22, 40, 41, 48):** every colour is an OKLCH token in `tokens.css`; no pure black or white, no zero-chroma grey. Text on pear uses the pear ink. The night chapters set their own ink.
+- **Chrome (42 to 45):** nav is the mark and one button; footer is one line; the hero fits a 1280 by 720 window with its headline, sentence and button showing; the only decoration in the hero is the product's own mark.
+- **Honesty (46):** no numbers that the product has not earned. The speed section makes three plain claims and shows no benchmark.
+- **Motion (10 to 15, 27):** named properties only, no overshoot, focus rings appear at once, and reduced motion or no JS gives the complete still page (checked: nothing hidden, no pins, all marks drawn).
+
+Fixed during the test: the small glyph tiles now use each hue's ink for contrast; the quoted earlier note lost its tinted box (a card inside a card); the pinned draft scales with window height so it never runs past the fold.
