@@ -4,7 +4,7 @@
 
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    open_with_note, open_with_text, ready_remote, ready_remote_as, select_words,
+    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_words,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -451,6 +451,304 @@ fn on_battery_the_status_says_automatic_reads_are_paused(cx: &mut TestAppContext
     assert_eq!(mock.calls(), 0, "on battery nothing was read on its own");
     assert!(
         status.contains("paused on battery"),
+        "the bar says why Enter read nothing: {status}"
+    );
+}
+
+/// A note whose next paragraph is edited, synced and waiting out its settle pause: the setup
+/// the stale-index cases need. The paragraph after the caret's is dirty (edited and synced,
+/// not yet read), so leaving by a stale pre-sync index would read it at once.
+const THREE_PARAS: &str = "# Parking\n\n\
+    Everyone hates parking and nobody has ever shown otherwise in any town so the matter \
+    is settled for good and the argument is over now for every street.\n\n\
+    The council voted to double every minimum beside the station last winter and the \
+    minutes say the mayor promised office rents would fall by spring for shoppers.\n\n\
+    Shoppers keep circling the block three times before buying coffee because the prices \
+    on the corner garage rise every month and nobody posts the hourly rate anywhere.\n";
+
+/// The automatic-read rig (a counting mock behind the bridge), as in the Enter tests above.
+#[cfg(not(target_family = "wasm"))]
+fn auto_read_ready(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+) -> (std::sync::Arc<delu_ai::MockLlm>, delu_ports::ReplayHttp) {
+    draw(cx, ws, size);
+    ready_remote(ws, cx);
+    draw(cx, ws, size);
+    let ready = fake_bridge_http(ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    ready
+}
+
+/// Advance the test clock in 100 ms steps, parking between each (as the Enter tests do).
+#[cfg(not(target_family = "wasm"))]
+fn pump_clock(cx: &mut VisualTestContext, steps: usize) {
+    for _ in 0..steps {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Remember the block holding `needle` as the caret's block, without moving the editor caret:
+/// the next editor move inside that block then reports no leave, so setup edits read nothing.
+#[cfg(not(target_family = "wasm"))]
+fn remember_block(ws: &Entity<Workspace>, cx: &mut VisualTestContext, needle: &str) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        let mut found = None;
+        ed.read(cx).core.doc.for_each_block(|b| {
+            if b.text.text.contains(needle) {
+                found = Some((b.id, b.text.plain_text()));
+            }
+        });
+        let (id, text) = found.expect("a block holds the needle");
+        w.reader.caret_block = Some(id.0);
+        w.reader.caret_text = Some(text);
+    });
+}
+
+/// Put the editor caret just after `upto` in the block holding `needle` (the block's start when
+/// `upto` is empty), and remember that block as the caret's, with its full text: the state a
+/// synced mirror and a caret resting there leave behind.
+#[cfg(not(target_family = "wasm"))]
+fn put_caret_at_offset(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    needle: &str,
+    upto: &str,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        let mut found = None;
+        ed.update(cx, |e, cx| {
+            e.core.doc.for_each_block(|b| {
+                if b.text.text.contains(needle) {
+                    let at = b.text.text.find(upto).expect("upto is in the block");
+                    found = Some((b.id, at + upto.len(), b.text.plain_text()));
+                }
+            });
+            let (id, off, _) = found.clone().expect("a block holds the needle");
+            e.core.sel = Selection::caret(Pos::new(id, off));
+            cx.notify();
+        });
+        let (id, _, text) = found.expect("a block holds the needle");
+        w.reader.caret_block = Some(id.0);
+        w.reader.caret_text = Some(text);
+    });
+}
+
+/// Edits the last paragraph of `THREE_PARAS` and lets the mirror sync it (1 s of clock: past
+/// the 350 ms sync pause, far short of the 20 s settle). Nothing is read: the caret has not
+/// left the paragraph, and its bookkeeping was remembered first so the move there leaves nothing.
+#[cfg(not(target_family = "wasm"))]
+fn dirty_last_paragraph(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    remember_block(ws, cx, "Shoppers keep circling");
+    select_words(ws, cx, "hourly rate anywhere.");
+    cx.simulate_input("hourly rate in writing.");
+    pump_clock(cx, 10);
+}
+
+/// Deletes the block holding `needle` through the editor core, as a block deletion does, and
+/// reports the edit as an editor edit does (`reader_changed` schedules the mirror sync the
+/// caret observer then forces).
+#[cfg(not(target_family = "wasm"))]
+fn delete_block_with(ws: &Entity<Workspace>, cx: &mut VisualTestContext, needle: &str) {
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        let mut found = None;
+        ed.update(cx, |e, cx| {
+            e.core.doc.for_each_block(|b| {
+                if b.text.text.contains(needle) {
+                    found = Some(b.id);
+                }
+            });
+            e.core
+                .delete_block(found.expect("a block holds the needle"));
+            cx.notify();
+        });
+        w.reader_changed(window, cx);
+    });
+}
+
+/// The open note's Markdown, for setup preconditions.
+#[cfg(not(target_family = "wasm"))]
+fn open_markdown(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, note_markdown)
+}
+
+/// Backspace at a paragraph's start merges it into the previous one: the caret lands in the
+/// merged paragraph still being edited, so nothing is read at once — least of all the next
+/// paragraph, which the pre-merge index points at after the sync.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn merging_with_backspace_reads_nothing_at_once(cx: &mut TestAppContext) {
+    merging_with_backspace_reads_nothing_at_once_at(cx, (1360., 900.));
+}
+
+/// The same merge on the phone layout (the trigger is the shared editor path).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn merging_with_backspace_reads_nothing_at_once_on_the_phone_layout(cx: &mut TestAppContext) {
+    merging_with_backspace_reads_nothing_at_once_at(cx, (390., 844.));
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn merging_with_backspace_reads_nothing_at_once_at(cx: &mut TestAppContext, size: (f32, f32)) {
+    let (ws, cx) = open_with_text(cx, THREE_PARAS);
+    let (mock, _http) = auto_read_ready(&ws, cx, size);
+    dirty_last_paragraph(&ws, cx);
+    put_caret_at_offset(&ws, cx, "The council voted", "");
+    assert_eq!(mock.calls(), 0, "setup read nothing");
+    cx.simulate_keystrokes("backspace");
+    pump_clock(cx, 20);
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(
+        !open_markdown(&ws, cx).contains("\n\nThe council voted"),
+        "backspace merged the paragraph into the previous one"
+    );
+    assert_eq!(
+        mock.calls(),
+        0,
+        "merging reads nothing at once: the caret is in the merged paragraph"
+    );
+}
+
+/// Deleting the caret's paragraph puts the caret on the next block: that block is where the
+/// caret now rests, not one it left, so nothing is read at once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn deleting_the_caret_paragraph_reads_nothing_at_once(cx: &mut TestAppContext) {
+    deleting_the_caret_paragraph_reads_nothing_at_once_at(cx, (1360., 900.));
+}
+
+/// The same deletion on the phone layout.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn deleting_the_caret_paragraph_reads_nothing_at_once_on_the_phone_layout(cx: &mut TestAppContext) {
+    deleting_the_caret_paragraph_reads_nothing_at_once_at(cx, (390., 844.));
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn deleting_the_caret_paragraph_reads_nothing_at_once_at(
+    cx: &mut TestAppContext,
+    size: (f32, f32),
+) {
+    let (ws, cx) = open_with_text(cx, THREE_PARAS);
+    let (mock, _http) = auto_read_ready(&ws, cx, size);
+    dirty_last_paragraph(&ws, cx);
+    put_caret_at_offset(&ws, cx, "The council voted", "");
+    assert_eq!(mock.calls(), 0, "setup read nothing");
+    delete_block_with(&ws, cx, "The council voted");
+    pump_clock(cx, 20);
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(
+        !open_markdown(&ws, cx).contains("The council voted"),
+        "the caret paragraph was deleted"
+    );
+    assert_eq!(
+        mock.calls(),
+        0,
+        "deleting reads nothing at once: the caret rests on the next paragraph"
+    );
+}
+
+/// Undoing an Enter split merges the halves again and the caret lands in the surviving
+/// paragraph: nothing is read at once — the pre-undo index points at the next paragraph.
+/// The split is made near the paragraph's start, so the first half is under the word floor
+/// and leaving it at the split reads nothing (no run, no cooldown) before the undo.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn undoing_a_split_reads_nothing_at_once(cx: &mut TestAppContext) {
+    undoing_a_split_reads_nothing_at_once_at(cx, (1360., 900.));
+}
+
+/// The same undo on the phone layout.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn undoing_a_split_reads_nothing_at_once_on_the_phone_layout(cx: &mut TestAppContext) {
+    undoing_a_split_reads_nothing_at_once_at(cx, (390., 844.));
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn undoing_a_split_reads_nothing_at_once_at(cx: &mut TestAppContext, size: (f32, f32)) {
+    let (ws, cx) = open_with_text(cx, THREE_PARAS);
+    let (mock, _http) = auto_read_ready(&ws, cx, size);
+    dirty_last_paragraph(&ws, cx);
+    put_caret_at_offset(
+        &ws,
+        cx,
+        "The council voted",
+        "The council voted to double every minimum beside the station",
+    );
+    cx.simulate_keystrokes("enter");
+    pump_clock(cx, 5);
+    let md = open_markdown(&ws, cx);
+    assert!(
+        md.contains("last winter and the minutes") && !md.contains("station last winter"),
+        "Enter split the paragraph: {md}"
+    );
+    assert_eq!(mock.calls(), 0, "the short first half read nothing");
+    cx.simulate_keystrokes("cmd-z");
+    pump_clock(cx, 20);
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(
+        open_markdown(&ws, cx).contains("beside the station last winter"),
+        "undo merged the halves again"
+    );
+    assert_eq!(
+        mock.calls(),
+        0,
+        "undoing a split reads nothing at once: the caret is in the merged paragraph"
+    );
+}
+
+/// With no provider ready an automatic read is paused, and the status line says so instead
+/// of "idle" while Enter does nothing (as it already does on battery).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn no_provider_ready_the_status_says_automatic_reads_are_paused(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    // drop the test bridge for the default no-provider choice, consent already given
+    ws.update(cx, |w, cx| {
+        w.reader.window_active = true;
+        w.reader.choice = None;
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader_sync_client(cx);
+    });
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(&ws, cx, "for all of us.");
+    cx.simulate_input("for all of us, every time.");
+    cx.simulate_keystrokes("enter");
+    pump_clock(cx, 20);
+    let held = ws.read_with(cx, |w, _| w.reader.held.to_owned());
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(held, "no provider ready", "the evaluate named the hold");
+    assert!(
+        status.contains("no provider ready"),
         "the bar says why Enter read nothing: {status}"
     );
 }
