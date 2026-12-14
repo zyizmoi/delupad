@@ -8,6 +8,10 @@
 
 Delupad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
 
+## Credits
+
+Delupad began as a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu, released under the MIT licence. Thank you for the foundations. Its notice is kept in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The author of Quiet.md does not endorse or maintain Delupad.
+
 ## Features
 
 Write in blocks, and let Delu ask questions about what you wrote. Delu never writes your text.
@@ -70,7 +74,7 @@ There is no native iOS app planned, and the web build runs in a browser there. T
 
 | Path | Contents |
 |---|---|
-| `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar, settings, Delu's margin. Began as a fork of Quiet.md, see [docs/architecture/APP.md](docs/architecture/APP.md) |
+| `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar and settings. Began as a fork of Quiet.md, see [Credits](#credits) and [docs/architecture/APP.md](docs/architecture/APP.md) |
 | `apps/delu-cli/` | The `delu` command line for scripts and agents |
 | `crates/` | Core crates with no UI: `delu-md`, `delu-doc` (the document engine), `delu-core`, `delu-annot`, `delu-ai`, `delu-llm`, `delu-embed`, `delu-graph`, `delu-sync`, `delu-crypt`, `delu-git`, `delu-reader` and more |
 | `platforms/` | Per-OS packaging and the web build (`android`, `beta-host`, `linux`, `macos`, `web`, `windows`) |
@@ -182,4 +186,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 MIT. See [LICENSE](LICENSE).
 
-The app in `apps/delu-pad/` is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md), which is MIT licensed. Its notice is kept verbatim in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Quiet's license does not cover the Quiet name and icon.
+See [Credits](#credits) above. The upstream MIT licence does not cover the Quiet name and icon.

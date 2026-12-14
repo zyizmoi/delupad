@@ -926,6 +926,8 @@ pub struct Workspace {
     pub view: View,
     pub folder_page: crate::folder_page::FolderPage,
     pub settings_scroll: ScrollHandle,
+    /// Settings › About › Acknowledgements: the third-party notices are shown under the row.
+    pub(crate) about_notices_open: bool,
     /// 回收站 rows, refreshed when the page opens or changes.
     pub trash: Vec<crate::store::TrashEntry>,
     /// A 回收站 row's menu: the page and where it opens.
@@ -1557,6 +1559,7 @@ impl Workspace {
             view: View::Doc,
             folder_page: Default::default(),
             settings_scroll: ScrollHandle::new(),
+            about_notices_open: false,
             trash: vec![],
             trash_menu: None,
             trash_days_menu: false,
