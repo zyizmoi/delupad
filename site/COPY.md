@@ -195,7 +195,7 @@ The essay and its threads:
 
 | Kind | Underlined claim | Question | You | Delu |
 | --- | --- | --- | --- | --- |
-| Unstated assumption | Obviously a first draft written by hand will be better than one typed. | Better in what way? This takes it as given that slower writing means clearer thinking. | Better structured. I cut less when I revise a handwritten draft. | Does your first sentence say better structured, or does it still just say better? |
+| Unstated assumption | Obviously a first draft written by hand will be better than one typed. | Better for whom? This assumes one way of drafting suits every writer. | For anyone who rewrites a lot. I cut less when I revise a handwritten draft. | Does your first sentence say that, or does it still say every first draft? |
 | Contradicts an earlier note ("Draft the long pieces on screen. Keep the notebook for ideas." · Notes on my writing setup · 18 Nov) | every essay by hand, | Every essay, or only the short ones? | I changed my mind since November. | What changed your mind? Anyone who reads both notes will ask. |
 | Strongest opposing view | Typing the pages up afterwards takes a few minutes and saves hours, | Someone could argue that typing up a long draft takes an hour, and that the hour is better spent revising. Can you answer that? | I revise while I type it up, so the hour is not lost. | Is that typing up, or a second draft? The essay should say which. |
 | Fallacy: ad hominem | people who defend typing have just never tried a good pen, | Whether they have tried a pen doesn't make their reasons wrong. What are their reasons, and do they hold? | Mostly that typing is faster and easier to edit. | Does a first draft need speed? That is the claim to answer. |
@@ -217,4 +217,24 @@ Delu's replies lead with the question; the praise openers ("That is a clear grou
 | Fallacy title, as screen readers hear it | Fallacyappeal to motive | Fallacy: ad hominem |
 | Meet Delu link, as screen readers hear it | Meet Delu ↓ | Meet Delu (the arrow and the hero's "zzz" are decoration) |
 | Share picture line | Delupad, the writing app | A writing app with a reader built in |
-| Share picture sample | Obviously a city that let people rest would be a kinder place. · Kinder for whom? | Obviously a first draft written by hand will be better than one typed. · Better in what way? |
+| Share picture sample | Obviously a city that let people rest would be a kinder place. · Kinder for whom? | Obviously a first draft written by hand will be better than one typed. · Better for whom? |
+
+### Delu only points at what is in the text (owner, 14 Dec 2026)
+
+The first cut of the assumption question said "This takes it as given that slower writing means clearer thinking." The underlined sentence ("Obviously a first draft written by hand will be better than one typed.") says nothing about speed or thinking, so Delu was inventing a premise. The rule: every claim Delu makes about the draft must be traceable to its words.
+
+| Candidate | Verdict |
+| --- | --- |
+| **Better for whom? This assumes one way of drafting suits every writer.** | Picked. "A first draft ... will be better" is said of every draft and so every writer; the question points at exactly that. |
+| Better in what way? The sentence says better but never says how. | True to the text, but reads as a note on vagueness more than an assumption. |
+| Obviously to whom? This states as fact something many writers would dispute. | Natural, but "many writers would dispute" is Delu's claim about the world, not the text. |
+| Better for whom? It assumes what works for you works for everyone. | The draft never says "for me", so "what works for you" is itself a small invention. |
+
+Checked against the same rule:
+
+| Kind | What Delu says | Where it is in the draft |
+| --- | --- | --- |
+| Unstated assumption | Better for whom? One way of drafting for every writer. Reply: "does it still say every first draft?" | "a first draft written by hand will be better" (any draft, any writer) |
+| Contradicts an earlier note | Every essay, or only the short ones? Quotes "Draft the long pieces on screen. Keep the notebook for ideas." from Notes on my writing setup, 18 Nov: a set-up note a writer would keep. | "every essay by hand" |
+| Strongest opposing view | Someone could argue that typing up a long draft takes an hour. Reply: "Is that typing up, or a second draft?" | "Typing the pages up afterwards takes a few minutes"; "the second draft needs half the work" |
+| Fallacy: ad hominem | Whether they have tried a pen doesn't make their reasons wrong. Reply: "Does a first draft need speed?" | "people who defend typing have just never tried a good pen"; "Typing is too fast" |
