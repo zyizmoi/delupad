@@ -87,7 +87,7 @@ impl LlmClient for RigClient {
             let first = req.clone();
             match self.send(&req).await {
                 Ok(reply) => Ok(reply),
-                Err((e, unavailable)) => {
+                Err((e, unavailable, truncated_usage)) => {
                     // The provider refused the model itself (the free promo id withdrawn):
                     // retry this one call on the shipped model. The reply names the fallback
                     // (`CompletionResponse::model`), so the card meta line, the spend ledger
@@ -102,12 +102,15 @@ impl LlmClient for RigClient {
                                 );
                                 Ok(reply)
                             }
-                            Err((e, _)) => Err(e),
+                            Err((e, _, _)) => Err(e),
                         };
                     }
                     // A reply cut off at the output cap (a reasoning model can
                     // spend the whole cap thinking) retries once with the cap
-                    // doubled: beta.2 QA 3, Hy4 Flash Check me.
+                    // raised toward the task's ceiling: beta.2 QA 3, Hy4 Flash
+                    // Check me. Only tasks that opted in carry a ceiling; the
+                    // truncated attempt's billed usage joins the reply's, so
+                    // the spend ledger counts both attempts.
                     if e == LlmError::Truncated
                         && let Some(raised) = raised_request(&first)
                     {
@@ -118,9 +121,9 @@ impl LlmClient for RigClient {
                                     first.max_output_tokens.unwrap_or_default(),
                                     raised.max_output_tokens.unwrap_or_default()
                                 );
-                                Ok(reply)
+                                Ok(with_first_attempt_usage(reply, truncated_usage))
                             }
-                            Err((e, _)) => Err(e),
+                            Err((e, _, _)) => Err(e),
                         };
                     }
                     Err(e)
@@ -140,9 +143,13 @@ impl LlmClient for RigClient {
 
 impl RigClient {
     /// One call on `req`, keeping whether the provider refused the model itself beside the
-    /// mapped error, so the caller can retry once on the fallback model.
-    async fn send(&self, req: &CompletionRequest) -> Result<CompletionResponse, (LlmError, bool)> {
-        let built = plan::build(req, &self.auth).map_err(|e| (e, false))?;
+    /// mapped error, so the caller can retry once on the fallback model. The usage rides
+    /// along on a truncated reply (billed, though dropped) for the retry's accounting.
+    async fn send(
+        &self,
+        req: &CompletionRequest,
+    ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
+        let built = plan::build(req, &self.auth).map_err(|e| (e, false, None))?;
         let model: DynModel<Completion> = built.model;
         let usage = built.usage;
         let fut = async {
@@ -154,11 +161,14 @@ impl RigClient {
         };
         #[cfg(not(target_family = "wasm"))]
         let reply = match tokio::time::timeout(TIMEOUT, fut).await {
-            Err(_) => return Err((LlmError::Network("request timed out".into()), false)),
+            Err(_) => {
+                return Err((LlmError::Network("request timed out".into()), false, None));
+            }
             Ok(Err(e)) => {
                 return Err((
                     errors::map_model(&e, &req.model.provider, &req.model.model),
                     errors::model_unavailable(&e, &req.model.model),
+                    None,
                 ));
             }
             Ok(Ok(reply)) => reply,
@@ -169,6 +179,7 @@ impl RigClient {
                 return Err((
                     errors::map_model(&e, &req.model.provider, &req.model.model),
                     errors::model_unavailable(&e, &req.model.model),
+                    None,
                 ));
             }
             Ok(reply) => reply,
@@ -178,7 +189,7 @@ impl RigClient {
                 r.model.clone_from(&req.model.model);
                 r
             })
-            .map_err(|e| (e, false))
+            .map_err(|(e, u)| (e, false, Some(u)))
     }
 
     /// Streams the reply: reads it event by event and reports progress to `sink`, then folds it
@@ -193,7 +204,7 @@ impl RigClient {
         Box::pin(async move {
             match self.attempt_stream(&req, sink).await {
                 Ok(reply) => Ok(reply),
-                Err((e, unavailable, emitted, text_emitted)) => {
+                Err((e, unavailable, emitted, text_emitted, truncated_usage)) => {
                     if unavailable
                         && emitted == 0
                         && let Some(fallback) = fallback_request(&req)
@@ -210,12 +221,14 @@ impl RigClient {
                                 );
                                 Ok(reply)
                             }
-                            Err((e, _, _, _)) => Err(e),
+                            Err((e, _, _, _, _)) => Err(e),
                         };
                     }
                     // Cut off at the cap before any answer text arrived (the
                     // reasoning-only truncation): retry once with the cap
-                    // doubled. Text already streamed is never replayed.
+                    // raised toward the task's ceiling. Text already streamed
+                    // is never replayed; the truncated attempt's billed usage
+                    // joins the reply's (see `complete`).
                     if e == LlmError::Truncated
                         && text_emitted == 0
                         && let Some(raised) = raised_request(&req)
@@ -227,9 +240,9 @@ impl RigClient {
                                     req.max_output_tokens.unwrap_or_default(),
                                     raised.max_output_tokens.unwrap_or_default()
                                 );
-                                Ok(reply)
+                                Ok(with_first_attempt_usage(reply, truncated_usage))
                             }
-                            Err((e, _, _, _)) => Err(e),
+                            Err((e, _, _, _, _)) => Err(e),
                         };
                     }
                     Err(e)
@@ -239,13 +252,14 @@ impl RigClient {
     }
 
     /// One streamed attempt, reporting how many events (and answer-text chars)
-    /// reached the sink before any failure.
+    /// reached the sink before any failure, plus the billed usage of a
+    /// truncated reply.
     async fn attempt_stream(
         &self,
         req: &CompletionRequest,
         sink: &mut delu_ai::StreamSink<'_>,
-    ) -> Result<CompletionResponse, (LlmError, bool, usize, usize)> {
-        let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0, 0))?;
+    ) -> Result<CompletionResponse, (LlmError, bool, usize, usize, Option<delu_ai::Usage>)> {
+        let built = plan::build(req, &self.auth).map_err(|e| (e, false, 0, 0, None))?;
         let provider = req.model.provider.clone();
         let model = req.model.model.clone();
         #[cfg(not(target_family = "wasm"))]
@@ -279,8 +293,8 @@ impl RigClient {
             let text_chars = text_seen.load(Ordering::SeqCst);
             match done {
                 Ok(Ok(reply)) => Ok(reply),
-                Ok(Err((e, unavailable))) => Err((e, unavailable, seen, text_chars)),
-                Err(e) => Err((e, false, seen, text_chars)),
+                Ok(Err((e, unavailable, usage))) => Err((e, unavailable, seen, text_chars, usage)),
+                Err(e) => Err((e, false, seen, text_chars, None)),
             }
         }
         #[cfg(target_family = "wasm")]
@@ -297,24 +311,42 @@ impl RigClient {
             .await;
             match result {
                 Ok(reply) => Ok(reply),
-                Err((e, unavailable)) => Err((e, unavailable, emitted.get(), text_chars.get())),
+                Err((e, unavailable, usage)) => {
+                    Err((e, unavailable, emitted.get(), text_chars.get(), usage))
+                }
             }
         }
     }
 }
 
 /// The one retry for a reply cut off at the output cap: the same request with
-/// the cap doubled, up to a ceiling. `None` when the request set no cap (the
-/// provider's own default binds, and raising nothing changes nothing) or the
-/// cap is already at the ceiling.
+/// the cap doubled, clamped at the task's `truncated_retry_ceiling`. The
+/// ceiling is the tier/budget decision ([`delu_ai::CHECK_ME_TRUNCATED_CEILING`],
+/// [`delu_ai::ARGUE_BACK_TRUNCATED_CEILING`]); tasks that never opt in (the
+/// gate, voice titles, relation checks) carry no ceiling and never raise.
+/// `None` also when the request set no cap or the cap is already at it.
 fn raised_request(req: &CompletionRequest) -> Option<CompletionRequest> {
     let cap = req.max_output_tokens?;
-    let raised = cap.saturating_mul(2).min(32_768);
+    let ceiling = req.truncated_retry_ceiling?;
+    let raised = cap.saturating_mul(2).min(ceiling);
     (raised > cap).then(|| {
         let mut raised_req = req.clone();
         raised_req.max_output_tokens = Some(raised);
         raised_req
     })
+}
+
+/// Adds a truncated first attempt's billed usage into the retry's reply: the
+/// provider billed both calls, and the spend ledger and usage log must see
+/// both (CONSTITUTION Article 3: count a failed run against the caps).
+fn with_first_attempt_usage(
+    mut reply: CompletionResponse,
+    first: Option<delu_ai::Usage>,
+) -> CompletionResponse {
+    if let Some(first) = first {
+        reply.usage = first.plus(reply.usage);
+    }
+    reply
 }
 
 /// The one retry for a call the provider refused at the model level: the same request on the
@@ -343,7 +375,7 @@ async fn drive(
     provider: delu_ai::ProviderKind,
     model: String,
     mut emit: impl FnMut(delu_ai::StreamEvent),
-) -> Result<CompletionResponse, (LlmError, bool)> {
+) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
     use futures::StreamExt;
     use rig_core::streaming::{Item, StreamEvent as Rig};
 
@@ -351,6 +383,7 @@ async fn drive(
         (
             errors::map_model(&e, &provider, &model),
             errors::model_unavailable(&e, &model),
+            None,
         )
     })?;
     loop {
@@ -361,6 +394,7 @@ async fn drive(
                 (
                     LlmError::Network("the reply stopped arriving".into()),
                     false,
+                    None,
                 )
             })?;
         #[cfg(target_family = "wasm")]
@@ -371,6 +405,7 @@ async fn drive(
                 return Err((
                     errors::map_model(&e, &provider, &model),
                     errors::model_unavailable(&e, &model),
+                    None,
                 ));
             }
             Some(Ok(Item::Event(Rig::Text { text, .. }))) => emit(delu_ai::StreamEvent::Text(text)),
@@ -386,6 +421,7 @@ async fn drive(
         (
             errors::map_model(&e, &provider, &model),
             errors::model_unavailable(&e, &model),
+            None,
         )
     })?;
     errors::finish(&reply, &built.usage)
@@ -393,7 +429,7 @@ async fn drive(
             r.model.clone_from(&model);
             r
         })
-        .map_err(|e| (e, false))
+        .map_err(|(e, u)| (e, false, Some(u)))
 }
 
 /// The runtime every call runs on, so a caller's executor needs no tokio context of its own (the
@@ -494,7 +530,7 @@ mod tests {
     #[test]
     fn a_truncated_reply_retries_with_the_cap_doubled_once() {
         use delu_ai::{Message, ModelRef, ProviderKind, Role};
-        let req = |cap: Option<u32>| {
+        let req = |cap: Option<u32>, ceiling: Option<u32>| {
             let mut r = CompletionRequest::new(
                 ModelRef {
                     provider: ProviderKind::OpenCodeGo,
@@ -504,26 +540,59 @@ mod tests {
                 vec![Message::text(Role::User, "hi")],
             );
             r.max_output_tokens = cap;
+            r.truncated_retry_ceiling = ceiling;
             r
         };
+        let check_me = delu_ai::CHECK_ME_TRUNCATED_CEILING;
         assert_eq!(
-            raised_request(&req(Some(7168))).and_then(|r| r.max_output_tokens),
+            raised_request(&req(Some(7168), Some(check_me))).and_then(|r| r.max_output_tokens),
             Some(14_336),
-            "the Check me cap (1024 + high headroom) doubles"
+            "the Check me cap (1024 + high headroom) doubles toward its ceiling"
         );
         assert_eq!(
-            raised_request(&req(Some(20_000))).and_then(|r| r.max_output_tokens),
-            Some(32_768),
-            "clamped at the ceiling"
+            raised_request(&req(Some(10_000), Some(check_me))).and_then(|r| r.max_output_tokens),
+            Some(check_me),
+            "clamped at the task ceiling, not a generic transport cap"
         );
         assert!(
-            raised_request(&req(Some(32_768))).is_none(),
+            raised_request(&req(Some(7168), None)).is_none(),
+            "no opt-in (gate, voice titles, relation checks): never raises"
+        );
+        assert!(
+            raised_request(&req(Some(check_me), Some(check_me))).is_none(),
             "already at the ceiling: no retry"
         );
         assert!(
-            raised_request(&req(None)).is_none(),
+            raised_request(&req(None, Some(check_me))).is_none(),
             "no cap set: nothing to raise"
         );
+    }
+
+    #[test]
+    fn a_truncated_attempts_usage_joins_the_retry_reply() {
+        use delu_ai::{CompletionResponse, Usage};
+        let first = Usage {
+            input: 2604,
+            output: 7168,
+            reasoning: 6900,
+            ..Usage::default()
+        };
+        let mut reply = CompletionResponse {
+            text: "{}".into(),
+            usage: Usage {
+                input: 2604,
+                output: 10_343,
+                reasoning: 9_893,
+                ..Usage::default()
+            },
+            model: "hy4-flash".into(),
+        };
+        reply = super::with_first_attempt_usage(reply, Some(first));
+        assert_eq!(reply.usage.output, 7168 + 10_343, "both attempts billed");
+        assert_eq!(reply.usage.input, 2604 * 2, "both inputs billed");
+        assert_eq!(reply.usage.reasoning, 6900 + 9_893);
+        let untouched = super::with_first_attempt_usage(reply.clone(), None);
+        assert_eq!(untouched.usage, reply.usage, "no first attempt: unchanged");
     }
 
     #[test]
