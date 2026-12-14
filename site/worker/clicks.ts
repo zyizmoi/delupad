@@ -23,7 +23,7 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   hero_where_it_runs: [""],
   hero_meet_delu: [""],
   graph_mode: ["all", "tensions"],
-  underline_to_card: ["assume", "counter", "contra", "steel", "fallacy"],
+  underline_to_card: ["assume", "contra", "steel", "fallacy"],
   zed_link: [""],
   beta_download: [""],
   foot_home: [""],

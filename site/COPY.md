@@ -108,3 +108,20 @@ Judged as a product editor would: one idea a non-technical reader gets at once, 
 - Each card's accessible name: "n of 5: <kind>", for example "2 of 5: Counterpoint".
 - Each underline's accessible name: "<kind>: see Delu’s question", for example "Unstated assumption: see Delu’s question".
 - The collage caption stays "In Delupad".
+
+## No repeated beats (14 Dec 2026, owner)
+
+The hero owns one idea: you write, one underline draws, one question arrives. Meet Delu shows only what the hero could not. Cut or changed:
+
+| Where | Was | Now | Why |
+| --- | --- | --- | --- |
+| Hero draft, first sentence | "Every street should have a bench every hundred metres." | "Every street needs somewhere to sit." | "a bench every hundred metres" is the Meet Delu draft's claim; it now appears there only |
+| Hero question | "Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it?" | "Cheapest compared with what? A wider pavement or a safe crossing may cost less and bring more people." | The real-app capture in Meet Delu makes the same point (thirty seats, three people after dark) |
+| Meet Delu carousel | A Counterpoint card ("Benches alone, or benches with shade and a safe crossing? Which one does the work?") and its underline | Cut. Four kinds: Unstated assumption, Contradicts an earlier note, Strongest opposing view, Fallacy | The hero already shows a Counterpoint |
+| Meet Delu, Strongest opposing view | The question only | Adds an argue-back thread. You: "A bench costs less than a week of running one bus." Delu: "Good answer. Where does that number come from?" | Arguing back is something the hero cannot show |
+| Promise title | "Writes nothing. Questions everything." | "No button writes for you." | It restated the hero's "It asks." and "never writes a word of it"; the struck-out buttons are the new part |
+| Add AI card (owner) | Five provider rows with letter tiles and "Not connected" | "Works with OpenAI, Anthropic and OpenCode. More coming soon." | The list said more than it needed; "OpenAI" covers both the ChatGPT plan and API keys |
+
+Kept on purpose: the real-app shot (desktop) and crops (phones) in Meet Delu. They show a Counterpoint with Fair point and Argue back, which the hero also shows, but they are the proof that the app looks like the page.
+
+Checked and not repeated: Graph (tensions between notes), Speed (⌘K finding "bench" notes is search, not a question), Files, Beta, footer line.

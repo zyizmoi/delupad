@@ -133,3 +133,12 @@ The owner picked this page and asked for less copy: show, don't tell. What chang
 - **App collage** (below 40em): the real Delupad screenshot is too tall for a phone, so it becomes two 3x crops: the underlined paragraph, then the Counterpoint question with its buttons, offset to the right with a deeper shadow. They arrive one after the other (0.35 s apart). Each is under a third of a 390×844 screen, and no crop cuts a word or a control. Desktop keeps the full window.
 - **Underlines link to their questions**: each underline in the Meet Delu draft is a link to its card (`#q-n`). The hit area grows to about 44 px with padding, so the text does not move. A click scrolls smoothly to the card (instantly with reduced motion): on desktop to the point in the pinned scene where that card is showing, on phones to the carousel, snapped to that card. The card then pulses once in its kind's tint and takes focus. With no script the plain anchor still jumps.
 - **Image quality**: UI captures are encoded at AVIF 78 and WebP 90 (were 55 and 78), so text edges stay crisp at 3x. The srcset widths run to 2880 px. Lighthouse after the change: mobile 99/100/100/100 (LCP 1.1 s), desktop 100 on all four.
+
+## Question cards match the app (14 Dec 2026)
+
+- Every question card (hero, carousel, pinned scene) uses the app's open-note card: `--raised`, a 1 px `--rule-2` border, radius 10, the note whisper shadow (`--shadow-note`, 0 1px 2px), and padding 12 14 12 12 (design-notes §2, mockup `.mn.is-active`). The pinned desktop scene keeps its larger padding and type and adds the soft shot shadow.
+- Head row: glyph (20 px, 26 in the pinned scene), title, and "n of 4" in muted mono on the right, on the title's first baseline. A fallacy's name sits under the title.
+- One left edge: title, body, quote and thread all start at the glyph width plus 8 px, as in the app (28 px).
+- `text-wrap: pretty` on titles, questions and the thread, so no line ends on one word.
+- Carousel: each card is `100% + gutter − gap − 32px` wide, so the next card peeks 32 px (its border and glyph, never part of a word) at every phone width. Cards in the row share the tallest card's height (flex stretch).
+- Argue back: inside the Strongest opposing view card, as in the app. The writer's line is serif, Delu's answer sans, each with a small mono label (YOU, DELU).

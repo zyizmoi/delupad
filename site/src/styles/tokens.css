@@ -45,6 +45,7 @@
   --color-contra-ink: oklch(38.9% 0.14 330);
 
   --shadow-color: oklch(21% 0.012 70 / 0.16);
+  --shadow-note: 0 1px 2px oklch(21% 0.02 70 / 0.07); /* the app's open-note whisper shadow */
   --shadow-shot: 0 1.5rem 4rem -1.5rem var(--shadow-color);
 
   /* Faces: sans is the app speaking, serif is a person's draft, mono is a file */

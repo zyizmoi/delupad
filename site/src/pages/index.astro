@@ -23,31 +23,34 @@ const draft: Part[][] = [
   ],
   [
     "If councils put ",
-    { kind: "contra", n: 2, text: "a bench every hundred metres," },
-    " ",
-    { kind: "counter", n: 1, text: "people will walk more, sleep better and spend more in the shops within a year." },
-    " ",
-    { kind: "steel", n: 3, text: "The cost is small and the benefit will be enormous," },
+    { kind: "contra", n: 1, text: "a bench every hundred metres," },
+    " people will walk more, sleep better and spend more in the shops within a year. ",
+    { kind: "steel", n: 2, text: "The cost is small and the benefit will be enormous," },
     " which makes this the best thing a city can do with a modest budget.",
   ],
   [
     "Of course ",
-    { kind: "fallacy", n: 4, text: "the people who object only care about keeping rough sleepers off the street," },
+    { kind: "fallacy", n: 3, text: "the people who object only care about keeping rough sleepers off the street," },
     " and they just want a pavement nobody can stop on.",
   ],
 ];
 const words = (text: string) => text.split(" ").map((w, i, all) => (i < all.length - 1 ? w + " " : w));
 
-const notes: { kind: Kind; label: string; sub?: string; quote?: { text: string; from: string }; q: string }[] = [
+// The hero already shows a Counterpoint, so the scene shows the other kinds, and one argued back.
+const notes: { kind: Kind; label: string; sub?: string; quote?: { text: string; from: string }; q: string; reply?: { you: string; delu: string } }[] = [
   { kind: "assume", label: "Unstated assumption", q: "Kinder for whom? This takes it as given that everyone wants the same thing from a street." },
-  { kind: "counter", label: "Counterpoint", q: "Benches alone, or benches with shade and a safe crossing? Which one does the work?" },
   {
     kind: "contra",
     label: "Contradicts an earlier note",
     quote: { text: "“Put a bench outside every third doorway.”", from: "A street is a room without a ceiling · 18 Nov" },
     q: "Every third doorway, or every hundred metres?",
   },
-  { kind: "steel", label: "Strongest opposing view", q: "The best case against you: money spent on benches is money not spent on buses. Can you answer that?" },
+  {
+    kind: "steel",
+    label: "Strongest opposing view",
+    q: "The best case against you: money spent on benches is money not spent on buses. Can you answer that?",
+    reply: { you: "A bench costs less than a week of running one bus.", delu: "Good answer. Where does that number come from?" },
+  },
   { kind: "fallacy", label: "Fallacy", sub: "appeal to motive", q: "Their motive doesn’t make their worry wrong. What is the worry, and is it true?" },
 ];
 
@@ -59,17 +62,9 @@ const results = [
 ];
 const query = "bench".split("");
 /** The hero's one moment: a short draft and the claim Delu questions (COPY.md lists the candidates). */
-const momentLead = "Every street should have a bench every hundred metres. People walk further when they know they can rest.";
+const momentLead = "Every street needs somewhere to sit. People walk further when they know they can rest.";
 const momentClaim = "A bench is the cheapest way to bring a street to life.";
 
-// The app's own Add AI rows (Settings › Delu AI and the Getting started AI step): letter tiles, names as plain text.
-const providers = [
-  { tile: "C", name: "ChatGPT", sub: "Sign in with your ChatGPT plan" },
-  { tile: "O", name: "OpenAI", sub: "Add a key" },
-  { tile: "A", name: "Anthropic", sub: "Add a key" },
-  { tile: "Oc", name: "OpenCode Zen", sub: "Add a key, pay as you go" },
-  { tile: "Oc", name: "OpenCode Go", sub: "Your Go plan" },
-];
 ---
 <Base home>
   <section class="hero" id="hero">
@@ -94,14 +89,14 @@ const providers = [
         <Logo variant="symbol" class="hero__symbol" />
       </div>
     </div>
-    <figure class="moment" data-hero-shot role="img" aria-label="A short draft: Every street should have a bench every hundred metres. People walk further when they know they can rest. A bench is the cheapest way to bring a street to life. Delu underlines the last sentence in blue and asks, under the label Counterpoint: Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it? The answers offered are Fair point and Argue back.">
+    <figure class="moment" data-hero-shot role="img" aria-label="A short draft: Every street needs somewhere to sit. People walk further when they know they can rest. A bench is the cheapest way to bring a street to life. Delu underlines the last sentence in blue and asks, under the label Counterpoint: Cheapest compared with what? A wider pavement or a safe crossing may cost less and bring more people. The answers offered are Fair point and Argue back.">
       <div class="moment__page" aria-hidden="true">
         <p class="moment__file">Essays/Benches.md</p>
         <p class="moment__p">{momentLead} <span class="u u--counter" data-moment-u>{words(momentClaim).map((w) => <span class="w">{w}</span>)}</span></p>
       </div>
       <div class="note note--counter moment__card" data-moment-card aria-hidden="true">
         <p class="note__kind"><Glyph kind="counter" /><span class="note__label">Counterpoint</span></p>
-        <p class="note__q">Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it?</p>
+        <p class="note__q">Cheapest compared with what? A wider pavement or a safe crossing may cost less and bring more people.</p>
         <p class="moment__acts"><span class="moment__btn moment__btn--ink">Fair point</span><span class="moment__btn">Argue back</span></p>
       </div>
     </figure>
@@ -144,6 +139,12 @@ const providers = [
                 </blockquote>
               )}
               <p class="note__q">{note.q}</p>
+              {note.reply && (
+                <div class="note__thread">
+                  <p class="note__you"><span class="note__who">You</span> {note.reply.you}</p>
+                  <p class="note__delu"><span class="note__who">Delu</span> {note.reply.delu}</p>
+                </div>
+              )}
             </li>
           ))}
         </ol>
@@ -167,18 +168,7 @@ const providers = [
     </figure>
     <div class="wrap byo">
       <p class="byo__line" data-rise>Use your own AI, or none. Nothing is sent until you say yes.</p>
-      <div class="connect" data-rise role="img" aria-label="The Add AI screen. ChatGPT: sign in with your ChatGPT plan. OpenAI, Anthropic and OpenCode Zen: add a key. OpenCode Go: your Go plan. None is connected.">
-        <p class="connect__title" aria-hidden="true">Add AI</p>
-        <ul class="connect__rows" aria-hidden="true">
-          {providers.map((p) => (
-            <li class="connect__row">
-              <span class="connect__tile">{p.tile}</span>
-              <span class="connect__name">{p.name}<small>{p.sub}</small></span>
-              <span class="connect__state">Not connected</span>
-            </li>
-          ))}
-        </ul>
-      </div>
+      <p class="works" data-rise>Works with <b>OpenAI</b>, <b>Anthropic</b> and <b>OpenCode</b>. <span class="works__more">More coming soon.</span></p>
     </div>
   </section>
 
@@ -186,7 +176,7 @@ const providers = [
     <div class="pad" data-pad>
       <span class="pad__fold" data-pad-fold aria-hidden="true"></span>
       <div class="pad__body">
-        <h2 class="pad__title" data-rise>Writes nothing. Questions everything.</h2>
+        <h2 class="pad__title" data-rise>No button writes for you.</h2>
         <ul class="chips chips--gone" aria-label="Buttons Delupad does not have" data-rise>
           <li><s class="chip chip--gone" data-strike>Rewrite</s></li>
           <li><s class="chip chip--gone" data-strike>Continue writing</s></li>

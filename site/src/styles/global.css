@@ -124,7 +124,7 @@ html:not(.motion) .zed { opacity: 1; }
 .moment__page { display: grid; gap: var(--space-xs); padding: var(--space-m-xl) var(--space-m-xl) calc(var(--space-2xl) + 3rem); background: var(--color-raised); border-radius: var(--radius-l); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), var(--shadow-shot); }
 .moment__file { font: 400 var(--step--1)/1.3 var(--font-file); color: var(--color-ink-3); overflow-wrap: anywhere; }
 .moment__p { font-family: var(--font-draft); font-size: var(--step-2); line-height: 1.45; color: var(--color-ink); text-wrap: pretty; }
-.moment__card { position: relative; width: min(100% - var(--space-m), 30rem); margin: calc(-1 * (var(--space-2xl) + 1.5rem)) 0 0 auto; margin-right: var(--space-s); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), 0 18px 40px -18px oklch(20% 0.02 80 / 0.35); }
+.moment__card { position: relative; width: min(100% - var(--space-m), 30rem); margin: calc(-1 * (var(--space-2xl) + 1.5rem)) 0 0 auto; margin-right: var(--space-s); box-shadow: var(--shadow-note), 0 18px 40px -18px oklch(20% 0.02 80 / 0.35); }
 .moment__acts { display: flex; flex-wrap: wrap; gap: var(--space-2xs); padding-left: 2.1em; margin-top: var(--space-3xs); }
 .moment__btn { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0 var(--space-s); border-radius: var(--radius-s); box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2); font-weight: 600; font-size: var(--step--1); }
 .moment__btn--ink { background: var(--color-ink); color: var(--color-paper); box-shadow: none; }
@@ -166,7 +166,7 @@ html:not(.motion) .zed { opacity: 1; }
 a.u { color: inherit; text-decoration: none; cursor: pointer; padding-block: 0.62em; border-radius: 4px; -webkit-tap-highlight-color: transparent; }
 a.u:focus-visible { outline: 2px solid var(--color-ink); outline-offset: -0.45em; }
 .note { scroll-margin-top: 6rem; }
-@keyframes note-pulse { 0% { box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), 0 0 0 0 var(--pulse); } 35% { box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), 0 0 0 6px var(--pulse); } 100% { box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), 0 0 0 0 var(--pulse); } }
+@keyframes note-pulse { 0% { box-shadow: var(--shadow-note), 0 0 0 0 var(--pulse); } 35% { box-shadow: var(--shadow-note), 0 0 0 6px var(--pulse); } 100% { box-shadow: var(--shadow-note), 0 0 0 0 var(--pulse); } }
 .note.is-pulse { animation: note-pulse 1.1s var(--ease-out); background: color-mix(in oklch, var(--pulse) 45%, var(--color-raised)); transition: background-color 1.2s var(--ease-out); }
 .note--assume { --pulse: var(--color-assume-tint); }
 .note--counter { --pulse: var(--color-counter-tint); }
@@ -196,17 +196,27 @@ a.u:focus-visible { outline: 2px solid var(--color-ink); outline-offset: -0.45em
   /* Below the pinned layout the questions are a swipeable row: native scroll snap, a peek of the next card. */
   .notes { display: flex; gap: var(--space-s); overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scroll-padding-inline: var(--gutter); margin-inline: calc(-1 * var(--gutter)); padding: 4px var(--gutter) var(--space-xs); scrollbar-width: none; }
   .notes::-webkit-scrollbar { display: none; }
-  .note { flex: 0 0 min(84%, 24rem); scroll-snap-align: start; align-content: start; }
+  /* Wide enough that the next card peeks 32 px: its edge and glyph, never part of a word. */
+  .note { flex: 0 0 calc(100% + var(--gutter) - var(--space-s) - 32px); scroll-snap-align: start; }
   .carousel__dots:not([hidden]) { display: flex; justify-content: center; gap: 8px; margin-top: var(--space-2xs); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-rule-2); transition: background-color var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out); }
   .dot.is-on { background: var(--color-ink); transform: scale(1.25); }
 }
-.note { display: grid; gap: var(--space-2xs); padding: var(--space-s) var(--space-m); background: var(--color-raised); border-radius: var(--radius-m); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule); }
-.note__kind { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em; font-weight: 600; font-size: var(--step-0); letter-spacing: -0.01em; }
+/* The app's open question card (design-notes §2, mockup .mn.is-active): --raised, 1 px --rule-2, radius 10, the note whisper shadow, padding 12 14 12 12.
+   Head: glyph, title, count on one line; everything under it starts where the title starts (glyph + 8 px). */
+.note { --g: 20px; display: grid; gap: 6px; align-content: start; padding: 12px 14px 12px 12px; background: var(--color-raised); border: 1px solid var(--color-rule-2); border-radius: 10px; box-shadow: var(--shadow-note); }
+.note__kind { display: grid; grid-template-columns: var(--g) minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-weight: 600; font-size: var(--step-0); line-height: 1.3; letter-spacing: -0.01em; }
+.note__kind .glyph { width: var(--g); height: var(--g); align-self: center; grid-row: 1; }
+.note__label { grid-column: 2; grid-row: 1; text-wrap: pretty; }
+.note__sub { grid-column: 2; grid-row: 2; }
 .note__sub { font-weight: 400; color: var(--color-ink-3); }
-.note__count { margin-left: auto; font: 400 var(--step--1)/1 var(--font-file); color: var(--color-ink-3); }
-.note__q { font-size: var(--step-0); line-height: 1.42; color: var(--color-ink-2); padding-left: 2.1em; text-wrap: pretty; }
-.note__quote { margin-left: 2.1em; }
+.note__count { grid-column: 3; grid-row: 1; white-space: nowrap; font: 400 var(--step--1)/1 var(--font-file); color: var(--color-ink-3); }
+.note__q { font-size: var(--step-0); line-height: 1.42; color: var(--color-ink-2); padding-left: calc(var(--g) + 8px); text-wrap: pretty; }
+.note__quote { margin-left: calc(var(--g) + 8px); }
+.note__thread { display: grid; gap: var(--space-3xs); margin: var(--space-3xs) 0 0 calc(var(--g) + 8px); padding-top: var(--space-2xs); border-top: var(--rule-hair) solid var(--color-rule); }
+.note__thread p { font-size: var(--step--1); line-height: 1.4; color: var(--color-ink-2); text-wrap: pretty; }
+.note__thread .note__you { font-family: var(--font-draft); font-size: var(--step-0); color: var(--color-ink); }
+.note__who { margin-right: 0.45em; font: 400 0.75em/1.3 var(--font-file); color: var(--color-ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
 .note__quote p { font-family: var(--font-draft); font-size: var(--step-0); line-height: 1.4; }
 .note__quote cite { display: block; font: 400 var(--step--1)/1.4 var(--font-file); color: var(--color-ink-3); }
 .glyph { display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: var(--radius-s); flex: none; }
@@ -228,7 +238,7 @@ a.u:focus-visible { outline: 2px solid var(--color-ink); outline-offset: -0.45em
   .scene.is-pinned { min-height: 100svh; display: grid; align-items: center; padding-block: 5rem 1rem; margin-top: 0; }
   .scene.is-pinned .scene__grid { align-items: center; }
   .scene.is-pinned .notes { display: grid; }
-  .scene.is-pinned .note { grid-area: 1 / 1; align-self: center; box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), var(--shadow-shot); padding: var(--space-m); gap: var(--space-xs); }
+  .scene.is-pinned .note { --g: 26px; grid-area: 1 / 1; align-self: center; box-shadow: var(--shadow-note), var(--shadow-shot); padding: var(--space-m); gap: var(--space-xs); }
   .scene.is-pinned .note__kind, .scene.is-pinned .note__q { font-size: var(--step-1); }
   .scene.is-pinned .draft { padding: var(--space-l); }
   .scene.is-pinned .draft__p { font-size: clamp(1rem, min(0.6rem + 1.25vw, 2.45svh), 1.6rem); }
@@ -265,16 +275,10 @@ a.u:focus-visible { outline: 2px solid var(--color-ink); outline-offset: -0.45em
 
 /* ---------- Your own AI: the app's Add AI rows, at the end of Meet Delu ---------- */
 .byo { display: grid; gap: var(--space-l); margin-top: var(--space-2xl); align-items: center; }
+.works { font: 400 var(--step-1)/1.35 var(--font-body); color: var(--color-ink-2); max-width: 24em; text-wrap: balance; }
+.works b { font: 760 var(--step-2)/1.2 var(--font-display); letter-spacing: -0.02em; color: var(--color-ink); }
+.works__more { display: block; margin-top: var(--space-3xs); font: 400 var(--step--1)/1.4 var(--font-file); color: var(--color-ink-3); }
 .byo__line { font: 760 var(--step-3)/1.08 var(--font-display); letter-spacing: -0.03em; max-width: 16em; text-wrap: balance; }
-.connect { background: var(--color-raised); border-radius: var(--radius-l); padding: var(--space-xs) var(--space-s-l) var(--space-2xs); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), var(--shadow-shot); min-width: 0; }
-.connect__title { font-weight: 760; font-size: var(--step-1); letter-spacing: -0.02em; padding: var(--space-3xs) 0 var(--space-xs); }
-.connect__rows { display: grid; }
-.connect__row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-xs); padding-block: var(--space-xs); border-top: var(--rule-hair) solid var(--color-rule); }
-.connect__tile { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: var(--radius-s); background: var(--color-paper-2); box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2); font-weight: 760; font-size: var(--step--1); }
-.connect__name { display: grid; font-weight: 600; line-height: 1.25; min-width: 0; }
-.connect__name small { font-weight: 400; font-size: var(--step--1); color: var(--color-ink-2); }
-.connect__state { font: 400 var(--step--1)/1.2 var(--font-file); color: var(--color-ink-3); white-space: nowrap; }
-@media (max-width: 23.99em) { .connect__state { display: none; } }
 @media (min-width: 60em) {
   .byo { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: var(--space-2xl); }
 }
