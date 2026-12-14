@@ -96,9 +96,11 @@ version_of() {
 # Scan one disk image for a baked-in owner key before it can be uploaded:
 # mount it read-only and run the release guard (no dev-key reader, no baked
 # personal key, no dev-proxy entries) on both shipped binaries, plus a raw
-# search for oc_sk_ tokens and credential-shaped sk- tokens (a boundary,
-# then at least 20 alphanumerics, so CSS-token lookalikes inside ordinary
-# strings do not match). Returns non-zero when the scan fails.
+# search for credential-shaped oc_sk_ tokens (the prefix plus at least 8 token
+# characters, so the settings copy "Paste your oc_sk_ key" does not match) and
+# sk- tokens (a boundary, then at least 20 alphanumerics, so CSS-token
+# lookalikes inside ordinary strings do not match). Returns non-zero when the
+# scan fails.
 scan_dmg() {
   local dmg=$1 mount="" bin rc=0
   mount=$(mktemp -d "${TMPDIR:-/tmp}/delu-beta-scan.XXXXXX")
@@ -114,7 +116,7 @@ scan_dmg() {
       continue
     fi
     scripts/xtask.sh guard no-dev-keys --no-build "$bin" >/dev/null || rc=1
-    if LC_ALL=C grep -a -q 'oc_sk_' "$bin"; then
+    if LC_ALL=C grep -a -E -q 'oc_sk_[A-Za-z0-9_-]{8,}' "$bin"; then
       echo "beta-upload.sh: oc_sk_ key pattern found in ${bin##*/} inside ${dmg##*/}" >&2
       rc=1
     fi

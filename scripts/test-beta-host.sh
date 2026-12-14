@@ -236,6 +236,11 @@ printf '%s' "$OUT" | grep -q "oc_sk_" || fail "oc_sk_ refusal gave the wrong mes
 planted_dmg 'sk-fakeAAAAAAAAAAAAAAAAAAAAAAAAAAAA' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" || fail "could not rebuild planted sk- image"
 if OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1); then fail "sk--planted upload unexpectedly accepted: $OUT"; fi
 printf '%s' "$OUT" | grep -q "sk- pattern" || fail "sk- refusal gave the wrong message: $OUT"
+
+planted_dmg 'Paste your oc_sk_ key' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" || fail "could not build oc_sk_-prefix image"
+OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1) || fail "oc_sk_ prefix-only (settings copy) upload dry run failed: $OUT"
+printf '%s' "$OUT" | grep -q "key scan passed" || fail "oc_sk_ prefix-only image did not pass the scan: $OUT"
+pass "upload key scan accepts the bare oc_sk_ prefix in settings copy"
 pass "upload key scan refuses planted oc_sk_ and credential-shaped sk- tokens"
 
 echo "test-beta-host: all cases passed"
