@@ -101,3 +101,10 @@ Judged as a product editor would: one idea a non-technical reader gets at once, 
 | --- | --- | --- |
 | Focus section | "Just the page." and the Focus mode capture | Owner: "what even is the point of this". As a still, the faded paragraphs read as a broken page and the small labels can't be read. Nothing replaces it. |
 | Speed | "Native, written in Rust" · "Drawn by your graphics card" · "Idle when you are" | Words explaining the section. Later the owner asked for the Rust and GPUI message back, and found "Idle when you are" said nothing; the two Speed lines above replace these. |
+
+## Phones and links (14 Dec 2026)
+
+- Carousel region label (screen readers): "Delu’s questions about the draft. On small screens, swipe or use the arrow keys for the next one."
+- Each card's accessible name: "n of 5: <kind>", for example "2 of 5: Counterpoint".
+- Each underline's accessible name: "<kind>: see Delu’s question", for example "Unstated assumption: see Delu’s question".
+- The collage caption stays "In Delupad".

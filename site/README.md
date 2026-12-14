@@ -10,6 +10,7 @@ bun run dev        # http://127.0.0.1:8859
 bun run build      # writes dist/
 bun run preview    # serves dist/ on http://127.0.0.1:8858
 bun run check:copy # fails if a banned word reached the pages
+cd worker && bun install && bun test   # the click handler's tests
 ```
 
 `dist/` is plain files. Any static host works, and so does `python3 -m http.server --directory dist`.
@@ -41,6 +42,7 @@ betaUrl: "",
 | `src/assets/shots/` | The app captures the page uses |
 | `captures/` | The raw 2x captures they were cut from |
 | `scripts/prepare-captures.mjs` | Cuts `captures/raw-*.png` into `src/assets/shots/` |
+| `worker/` | The Cloudflare Worker: `index.ts` (routes `/e`), `clicks.ts` (the click handler and its allowlist), `clicks.test.ts`, `cloudflare.config.ts` (the one deploy config), `wrangler.config.ts` (build setting: the assets directory) |
 | `DESIGN.md` | The design direction and the slop-test result |
 | `COPY.md` | Every line of copy: the candidates and the pick |
 
@@ -59,27 +61,52 @@ All captures come from the quick (FAST=1) web build of main 54108318e with its d
 - Nothing in a capture is painted over. All four were retaken on 14 Dec 2026.
 - Captures are shown as plain figures: rounded corners and one soft shadow. No window or phone frame is drawn around them.
 
-## Deploy (Cloudflare Workers with static assets)
+## Deploy (Cloudflare Workers with static assets, `cf` CLI)
 
-The site deploys as one Worker that serves `dist/` and counts anonymous clicks. `wrangler.jsonc` holds the whole setup:
+The site deploys as one Worker that serves `dist/` and counts anonymous clicks. It is deployed with Cloudflare's `cf` CLI, set up by `cf migrate` from the old `wrangler.jsonc`, which is gone: `worker/cloudflare.config.ts` is the only config.
 
-- `assets.directory: "./dist"` and `assets.binding: "ASSETS"`: the Astro build, served as static assets.
-- `assets.run_worker_first: ["/e"]`: only the click endpoint runs the Worker script first; every page, picture and font is served straight from the assets with no Worker call.
-- `analytics_engine_datasets: [{ binding: "CLICKS", dataset: "delupad_clicks" }]`: the dataset is created on the first write.
+Two toolchains, on purpose:
+
+- **Bun** (checked with 1.4.5) builds the site: `bun install` and `bun run build` here in `site/`.
+- **Node.js** runs `cf` (1.1.0, pinned in `worker/package.json`). `cf` 1.1.0 needs Node `^22.23.0 || ^24.22.0 || ^26.12.0` (its `engines` field; checked with Node 24.22.3) and does not run on Bun: "When `cf` runs on Bun, commands that load `cloudflare.config.ts` fail." Run it with `npx cf …`, never `bunx cf`.
+
+The Worker lives in its own small package, `worker/`, next to the site rather than in `site/package.json`. `cf` hands a build to the detected framework first, so in `site/` it runs `astro build` and then looks for the Astro Cloudflare adapter's output, which a static site does not have. In `worker/` there is no framework, so `cf` builds with Wrangler, as the docs describe for a migrated project. The site stays a plain static build.
+
+What `worker/cloudflare.config.ts` declares:
+
+- `entrypoint: "./index.ts"`: `/e` goes to `clicks.ts`, everything else to `env.ASSETS.fetch`.
+- `assets.runWorkerFirst: ["/e"]`: only the click endpoint runs the Worker first; every page, picture and font comes straight from the assets with no Worker call. (`run_worker_first` becomes `worker.assets.runWorkerFirst`.)
+- `env.ASSETS: bindings.assets()` and, in `worker/wrangler.config.ts`, `assetsDirectory: "../dist"`: the Astro build, served as static assets. (`assets.directory` is a build setting and lives in `wrangler.config.ts`, not in `cloudflare.config.ts`.)
+- `env.CLICKS: bindings.analyticsEngineDataset({ name: "delupad_clicks" })`: the click counts. There is nothing to create first; the dataset is created on the first write.
+- `domains: ["beta.example.com"]`: the custom domain. It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
 - `observability.enabled: false`: no request logs, which would hold IP addresses and user agents.
 
 To deploy (the owner's step; nothing has been deployed, and no dataset, route or DNS record has been created):
 
 ```sh
 cd site
-bun install && bun run build
-bunx wrangler login          # once, into the owner's Cloudflare account
-bunx wrangler deploy
+bun install && bun run build        # dist/
+cd worker
+bun install                         # cf and wrangler into worker/node_modules
+npx cf auth login                   # once; cf keeps its own sign-in, separate from Wrangler's
+npx cf auth whoami
+npx cf deploy --dry-run             # builds and checks, uploads nothing
+npx cf deploy
 ```
 
-Then attach the custom domain `beta.example.com` to the Worker (dashboard: Workers & Pages › delupad-site › Settings › Domains & Routes), or add `"routes": [{ "pattern": "beta.example.com", "custom_domain": true }]` to `wrangler.jsonc` before deploying.
+`beta.example.com` must be in a zone on the same Cloudflare account (`example.com`). If your sign-in can reach more than one account, set `CLOUDFLARE_ACCOUNT_ID` or add `accountId` to `cloudflare.config.ts`. `cf` asks otherwise.
 
-Local check with no account calls: `WRANGLER_SEND_METRICS=false bunx wrangler dev --local --port 8787`, then open http://localhost:8787 (the page only sends clicks on `beta.example.com`, `localhost:8787` and `127.0.0.1:8787`; see `clicks.hosts` in `src/config.ts`). The handler's tests: `bun test worker`.
+Local check with no sign-in and no account calls:
+
+```sh
+cd site && bun run build
+cd worker
+CF_SEND_TELEMETRY=0 npx cf dev -- --port 8787 --ip localhost
+```
+
+Then open http://localhost:8787. The bindings run locally, and the page only sends clicks on `beta.example.com`, `localhost:8787` and `127.0.0.1:8787` (`clicks.hosts` in `src/config.ts`). The handler's tests: `cd worker && bun test`.
+
+Live logs are off on purpose. `cf` has no `tail` yet; the docs point to `npx wrangler tail delupad-site` for that.
 
 ## Click counts
 
@@ -109,13 +136,14 @@ The page says so in its footer: "This site counts anonymous clicks. The app send
 
 ### Querying
 
-Use the Analytics Engine SQL API with an API token that has *Account Analytics: Read*. Analytics Engine may sample at high volume, so count with `SUM(_sample_interval)`, not `COUNT()`.
+Run SQL against the dataset with `cf analytics-engine sql query` (after `npx cf auth login`; it calls the Analytics Engine SQL API, `POST /accounts/{account_id}/analytics_engine/sql`). Analytics Engine may sample at high volume, so count with `SUM(_sample_interval)`, not `COUNT()`. Add `--dry-run` to see the request without sending it.
 
 ```sh
-curl "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/analytics_engine/sql" \
-  --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-  --data "SELECT blob1 AS event, SUM(_sample_interval) AS clicks FROM delupad_clicks WHERE timestamp > NOW() - INTERVAL '7' DAY GROUP BY event ORDER BY clicks DESC"
+cd site/worker
+npx cf analytics-engine sql query --body "SELECT blob1 AS event, SUM(_sample_interval) AS clicks FROM delupad_clicks WHERE timestamp > NOW() - INTERVAL '7' DAY GROUP BY event ORDER BY clicks DESC"
 ```
+
+The result is newline-delimited JSON; add `FORMAT JSON` to the query for one JSON object. Longer queries read better from a file: `npx cf analytics-engine sql query --file query.sql`.
 
 Per CTA, phone against desktop (the header Beta button and the two hero buttons):
 
@@ -155,8 +183,16 @@ GROUP BY from_host ORDER BY clicks DESC LIMIT 20
 
 ### Sources (checked 14 Dec 2026)
 
+- `cf` migration (`cf migrate --dry-run`, `cf migrate`, the Wrangler bundler and `wrangler.config.ts`): https://developers.cloudflare.com/cf/wrangler/migrate/
+- Wrangler-to-`cf` config reference (`assets.binding` → `bindings.assets()`, `run_worker_first` → `worker.assets.runWorkerFirst`, `assets.directory` → build settings, `observability` → `worker.observability`): https://developers.cloudflare.com/cf/wrangler/reference/
+- `cloudflare.config.ts` (`runWorkerFirst`, `domains`, `bindings.analyticsEngineDataset`): https://developers.cloudflare.com/cf/projects/cloudflare-config/
+- How `cf` picks the build tool (framework command first, then Wrangler): https://developers.cloudflare.com/cf/projects/
+- Install, requirements (Node, not Bun), sign-in and account selection: https://developers.cloudflare.com/cf/get-started/
+- Using `cf` with coding agents: https://developers.cloudflare.com/cf/agents/
+- `CF_SEND_TELEMETRY`: https://developers.cloudflare.com/cf/environment-variables/
+- Custom Domains (DNS record and certificate made on attach): https://developers.cloudflare.com/workers/configuration/routing/custom-domains/
+- Analytics Engine datasets are created on the first write: https://developers.cloudflare.com/analytics/analytics-engine/get-started/
 - Static assets with a Worker script, `binding` and `run_worker_first` route patterns: https://developers.cloudflare.com/workers/static-assets/ and https://developers.cloudflare.com/workers/static-assets/routing/worker-script/
-- Wrangler configuration (`assets`, `analytics_engine_datasets`): https://developers.cloudflare.com/workers/wrangler/configuration/
 - Writing data points (non-blocking, no `await` needed): https://developers.cloudflare.com/workers/examples/analytics-engine/
 - Limits: 20 blobs, 20 doubles and 1 index per data point; 16 KB of blobs; index at most 96 bytes; 250 data points per Worker invocation; data kept three months: https://developers.cloudflare.com/analytics/analytics-engine/limits/
 - SQL API, table columns and `_sample_interval`: https://developers.cloudflare.com/analytics/analytics-engine/sql-api/
