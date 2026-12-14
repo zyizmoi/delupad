@@ -452,7 +452,9 @@ impl Workspace {
         if p.enabled {
             let secrets = self.sync.native.secrets.as_ref();
             let saved = secrets.is_some_and(|s| s.token(&p.remote).is_some());
-            let keychain_note = if secrets.is_some_and(|s| !s.in_keychain) {
+            let keychain_note = if crate::delu_settings::SESSION_ONLY_DEV {
+                " This build keeps it until you quit; no keychain is used.".to_owned()
+            } else if secrets.is_some_and(|s| !s.in_keychain) {
                 " No keychain was found, so it is kept until you quit.".to_owned()
             } else {
                 format!(
@@ -514,8 +516,13 @@ impl Workspace {
                 rows.push(row(
                     "SSH key",
                     format!(
-                        "For ssh remotes. Choose your private key file (press {} in the panel to see the hidden .ssh folder). A copy is kept in your system keychain; the file is not read again. Keys with a passphrase are not supported: use an https address and a token instead.{keychain_note}",
-                        crate::shortcuts::display_keys("\u{2318}\u{21e7}.")
+                        "For ssh remotes. Choose your private key file (press {} in the panel to see the hidden .ssh folder). {} the file is not read again. Keys with a passphrase are not supported: use an https address and a token instead.{keychain_note}",
+                        crate::shortcuts::display_keys("\u{2318}\u{21e7}."),
+                        if crate::delu_settings::SESSION_ONLY_DEV {
+                            "A copy is kept until you quit;"
+                        } else {
+                            "A copy is kept in your system keychain;"
+                        }
                     ),
                     div().flex().items_center().gap(px(8.))
                         .child(div().text_size(px(12.5)).text_color(delu::color(Token::Ink3)).child(if key_saved { "saved" } else { "none yet" }))

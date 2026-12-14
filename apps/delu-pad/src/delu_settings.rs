@@ -3,7 +3,11 @@
 //! 216 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
 //! Keys are kept in the OS keychain (`Secrets::Native`, service `pad.delu.reader`), or for the
-//! session only in a [`MemorySecretStore`] where no keychain opens (the web build). A personal
+//! session only in a [`MemorySecretStore`] where no keychain opens (the web build, and every
+//! debug build: a rebuild changes the ad-hoc signature, so macOS would re-prompt for items an
+//! earlier build created; Zed's development credentials provider makes the same trade,
+//! zed-industries/zed `crates/zed_credentials_provider`, behind `ZED_DEVELOPMENT_USE_KEYCHAIN`).
+//! A personal
 //! build can also supply a key of its own (`builtin`, feature `personal`); Settings never shows,
 //! edits or removes that one. No other build supplies a key: a dev build behaves exactly like a
 //! user build, with no provider until one is connected here. Choices other than keys (provider,
@@ -603,9 +607,10 @@ impl Provider {
         }
     }
 
-    /// The "Your key" fact: where the key lives and the only host it goes to.
+    /// The "Your key" fact: where the key lives and the only host it goes to, for a store
+    /// that is known to keep secrets for the session only when `session_only` holds.
     #[must_use]
-    pub fn key_line(self) -> String {
+    pub fn key_line_for(self, session_only: bool) -> String {
         #[cfg(feature = "dev-proxy")]
         if self.is_dev_proxy() {
             return format!(
@@ -615,14 +620,26 @@ impl Provider {
         }
         let where_ = Self::key_location();
         if self == Provider::ChatGpt {
-            return format!(
-                "Signing in keeps the account token in {where_}. The access token goes only to {}.",
-                self.host()
-            );
+            return if session_only && !cfg!(target_family = "wasm") {
+                format!(
+                    "Signing in keeps the account token for this session only. The access token goes only to {}.",
+                    self.host()
+                )
+            } else {
+                format!(
+                    "Signing in keeps the account token in {where_}. The access token goes only to {}.",
+                    self.host()
+                )
+            };
         }
         if cfg!(target_family = "wasm") {
             format!(
                 "Kept in this tab's memory, never in your notes. Goes only to {}.",
+                self.host()
+            )
+        } else if session_only {
+            format!(
+                "Kept for this session only, never in the keychain or your notes. Goes only to {}.",
                 self.host()
             )
         } else {
@@ -1135,7 +1152,8 @@ pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
     ui.key_checks.insert(p, check);
 }
 
-/// The service name tests use: never the app's real keychain entry.
+/// The service name a release-profile test run uses: never the app's real keychain entry.
+/// Debug-profile tests keep secrets in memory and never reach it.
 #[cfg(test)]
 pub(crate) fn test_secret_service() -> &'static str {
     static S: std::sync::LazyLock<String> =
@@ -1143,8 +1161,23 @@ pub(crate) fn test_secret_service() -> &'static str {
     S.as_str()
 }
 
-/// Where the keys live: the OS keychain on desktop, memory for the session on the web (or on a
-/// desktop whose keychain cannot be opened; the settings page says which).
+/// Whether this build keeps secrets for the session only and never opens the system keychain.
+///
+/// Every debug build (the dev channel: the `dev` and `desktop-dev` profiles) is session-only.
+/// A rebuild changes the ad-hoc code signature, so macOS re-prompts for keychain items an
+/// earlier build created; opening the store probes the keychain, and Settings and the reader
+/// then read each provider's entry (and any ChatGPT sign-in tokens) at startup. Zed avoids the
+/// same prompts by giving its Dev channel a non-keychain credentials provider
+/// (`ZED_DEVELOPMENT_USE_KEYCHAIN` opts back in; zed-industries/zed
+/// `crates/zed_credentials_provider/src/zed_credentials_provider.rs`). Delupad stores no key
+/// files, so the substitute is the web build's session-only [`MemorySecretStore`]. Release,
+/// beta and `personal` builds keep the keychain. `cargo xtask guard no-keychain-dev` holds
+/// every native open behind this gate.
+pub(crate) const SESSION_ONLY_DEV: bool = cfg!(all(debug_assertions, not(feature = "personal")));
+
+/// Where the keys live: the OS keychain on desktop, memory for the session on the web, in
+/// every debug build, and on a desktop whose keychain cannot be opened; the settings page
+/// says which.
 #[derive(Clone)]
 pub(crate) enum Secrets {
     /// Session only.
@@ -1259,10 +1292,12 @@ impl<S: SecretStore + Send + Sync> SecretStore for Cached<S> {
 }
 
 impl Secrets {
-    /// Opens the store for this platform.
+    /// Opens the store for this platform. A debug build never constructs
+    /// [`Secrets::Native`]: it keeps secrets in memory for the session instead (see
+    /// [`SESSION_ONLY_DEV`]).
     pub(crate) fn open() -> Self {
         #[cfg(not(target_family = "wasm"))]
-        {
+        if !SESSION_ONLY_DEV {
             #[cfg(test)]
             let service = test_secret_service();
             #[cfg(not(test))]
@@ -1272,6 +1307,11 @@ impl Secrets {
             }
         }
         Secrets::Memory(MemorySecretStore::new())
+    }
+
+    /// Whether secrets live in memory for this session only, never in the system keychain.
+    pub(crate) fn is_session_only(&self) -> bool {
+        matches!(self, Secrets::Memory(_))
     }
 }
 
@@ -2162,38 +2202,68 @@ pub(crate) const OPENAI_PRIVACY_NOTE: &str = "Billed by OpenAI per token, separa
 pub(crate) const ANTHROPIC_PRIVACY_NOTE: &str = "Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API.";
 /// OpenCode Zen tier-1 privacy note (spec §4.3, §8.4 shortened).
 pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.";
+/// The same note where the store keeps the key for this session only (a debug build, or the web).
+pub(crate) const OPENCODE_PRIVACY_NOTE_SESSION: &str = "Your key is kept for this session only, in this build's memory, and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.";
 /// OpenCode Go tier-1 privacy note (spec §4.3): the plan passes requests on.
 pub(crate) const OPENCODE_GO_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.";
+/// The same note where the store keeps the key for this session only.
+pub(crate) const OPENCODE_GO_PRIVACY_NOTE_SESSION: &str = "Your key is kept for this session only, in this build's memory, and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.";
+
+/// The OpenCode Zen note for the store in use: the keychain wording, or the session-only one.
+fn opencode_privacy_note(session_only: bool) -> &'static str {
+    if session_only {
+        OPENCODE_PRIVACY_NOTE_SESSION
+    } else {
+        OPENCODE_PRIVACY_NOTE
+    }
+}
+
+/// The OpenCode Go note for the store in use.
+fn opencode_go_privacy_note(session_only: bool) -> &'static str {
+    if session_only {
+        OPENCODE_GO_PRIVACY_NOTE_SESSION
+    } else {
+        OPENCODE_GO_PRIVACY_NOTE
+    }
+}
 
 /// The short per-provider privacy note shown under the connection control in tier 1.
-fn provider_privacy_note(p: Provider) -> Option<&'static str> {
+fn provider_privacy_note_for(p: Provider, session_only: bool) -> Option<&'static str> {
     match p {
         Provider::ChatGpt => Some(CHATGPT_PRIVACY_NOTE),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
         Provider::Anthropic => Some(ANTHROPIC_PRIVACY_NOTE),
-        Provider::OpenCode => Some(OPENCODE_PRIVACY_NOTE),
-        Provider::OpenCodeGo => Some(OPENCODE_GO_PRIVACY_NOTE),
+        Provider::OpenCode => Some(opencode_privacy_note(session_only)),
+        Provider::OpenCodeGo => Some(opencode_go_privacy_note(session_only)),
         _ => None,
     }
 }
 
 /// The full per-provider privacy text for the More block. ChatGPT's is the §15.4 form;
 /// OpenCode's is the §8.4 paragraph updated to the one OpenCode option (spec §4.3).
-fn provider_privacy_full(p: Provider) -> Option<&'static str> {
+fn provider_privacy_full_for(p: Provider, session_only: bool) -> Option<&'static str> {
     match p {
-        Provider::ChatGpt => Some(
-            "Delupad talks to OpenAI directly from this device; your sign-in tokens stay in your device keychain and are never sent to us. Delupad never asks for your ChatGPT password.",
-        ),
-        Provider::OpenCode => Some(
-            "OpenCode. You bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes.",
-        ),
+        Provider::ChatGpt => Some(if session_only {
+            "Delupad talks to OpenAI directly from this device; your sign-in tokens are kept for this session only and are never sent to us. Delupad never asks for your ChatGPT password."
+        } else {
+            "Delupad talks to OpenAI directly from this device; your sign-in tokens stay in your device keychain and are never sent to us. Delupad never asks for your ChatGPT password."
+        }),
+        Provider::OpenCode => Some(if session_only {
+            "OpenCode. You bring your own OpenCode Console API key. Delupad keeps it for this session only and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes."
+        } else {
+            "OpenCode. You bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes."
+        }),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
-        Provider::Anthropic => Some(
-            "Anthropic. Your own API key is stored in your device keychain and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password.",
-        ),
-        Provider::OpenCodeGo => Some(
-            "OpenCode Go. Your Go plan key is stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted.",
-        ),
+        Provider::Anthropic => Some(if session_only {
+            "Anthropic. Your own API key is kept for this session only and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password."
+        } else {
+            "Anthropic. Your own API key is stored in your device keychain and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password."
+        }),
+        Provider::OpenCodeGo => Some(if session_only {
+            "OpenCode Go. Your Go plan key is kept for this session only and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted."
+        } else {
+            "OpenCode Go. Your Go plan key is stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted."
+        }),
         _ => None,
     }
 }
@@ -3108,7 +3178,9 @@ impl Workspace {
         } else {
             None
         };
-        let key_line = p.is_remote().then(|| p.key_line());
+        let key_line = p
+            .is_remote()
+            .then(|| p.key_line_for(secrets.is_session_only()));
         let mut block = div()
             .mt(px(18.))
             .pt(px(14.))
@@ -3131,7 +3203,7 @@ impl Workspace {
             .child(first)
             .children(goes)
             .children(key_line)
-            .children(provider_privacy_full(p))
+            .children(provider_privacy_full_for(p, secrets.is_session_only()))
             .child("Delu never sends your own notes, highlights, the search index or the graph.")
             .child(
                 div()
@@ -3473,9 +3545,17 @@ impl Workspace {
         // The check's answer, shown once here in the field (never also on the
         // row). A fact about the key, never a mood: Works only after the
         // provider answered, or a sign-in returned.
+        let session_only = secrets.is_session_only();
         let (line, good, retry): (Option<String>, bool, bool) = if store_failed {
             (
-                Some("The keychain did not take the change. Nothing was saved; try again.".into()),
+                Some(
+                    if session_only {
+                        "The change was not saved. Nothing was kept; try again."
+                    } else {
+                        "The keychain did not take the change. Nothing was saved; try again."
+                    }
+                    .into(),
+                ),
                 false,
                 false,
             )
@@ -3546,7 +3626,13 @@ impl Workspace {
                     false,
                 ),
                 None if keyed => (
-                    Some(if bare {
+                    Some(if session_only {
+                        if bare {
+                            "Saved for this session.".into()
+                        } else {
+                            "Saved for this session. Not checked yet.".into()
+                        }
+                    } else if bare {
                         "Saved in your keychain.".into()
                     } else {
                         "Saved in your keychain. Not checked yet.".into()
@@ -3938,11 +4024,15 @@ impl Workspace {
                     }
                 })
                 .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(if desktop {
-                    "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain."
+                    if secrets.is_session_only() {
+                        "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens are kept for this session only."
+                    } else {
+                        "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain."
+                    }
                 } else {
                     "Uses your ChatGPT plan. Desktop and Android only; the web build cannot sign in."
                 }))
-                .children((!bare).then(|| provider_privacy_note(p)).flatten().map(|note| {
+                .children((!bare).then(|| provider_privacy_note_for(p, secrets.is_session_only())).flatten().map(|note| {
                     div()
                         .text_size(px(12.5))
                         .line_height(px(18.))
@@ -4162,13 +4252,18 @@ impl Workspace {
         } else {
             match p {
                 Provider::OpenCode => Some(format!(
-                    "Delupad reads the models your key can use. {OPENCODE_PRIVACY_NOTE}"
+                    "Delupad reads the models your key can use. {}",
+                    opencode_privacy_note(secrets.is_session_only())
                 )),
                 Provider::OpenCodeGo => Some(format!(
-                    "Delupad reads the models your Go plan includes. {OPENCODE_GO_PRIVACY_NOTE}"
+                    "Delupad reads the models your Go plan includes. {}",
+                    opencode_go_privacy_note(secrets.is_session_only())
                 )),
-                Provider::OpenAi => Some(format!("{} {OPENAI_PRIVACY_NOTE}", p.key_line())),
-                _ => provider_privacy_note(p).map(str::to_owned),
+                Provider::OpenAi => Some(format!(
+                    "{} {OPENAI_PRIVACY_NOTE}",
+                    p.key_line_for(secrets.is_session_only())
+                )),
+                _ => provider_privacy_note_for(p, secrets.is_session_only()).map(str::to_owned),
             }
         };
         let unavailable_card = (p == Provider::OpenCode)
@@ -6203,7 +6298,7 @@ mod tests {
             "the connected detail carries the §14 privacy consequence"
         );
         assert_eq!(
-            provider_privacy_note(Provider::ChatGpt),
+            provider_privacy_note_for(Provider::ChatGpt, false),
             Some(CHATGPT_PRIVACY_NOTE)
         );
     }
