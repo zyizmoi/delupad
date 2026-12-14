@@ -1,4 +1,4 @@
-//! The 34 provider scenarios against the rig client over one local mock server.
+//! The 35 provider scenarios against the rig client over one local mock server.
 //!
 //! Writes a matrix (`target/scenario-matrix.md`). Each check is one observable fact: a header or
 //! body field the provider would see, or a field of the decoded answer.
@@ -64,5 +64,5 @@ async fn the_rig_client_over_the_mock() {
     std::fs::write(dir.join("scenario-detail.txt"), &*DETAIL.lock().unwrap()).unwrap();
     std::fs::write(dir.join("scenario-matrix.md"), &md).unwrap();
     assert!(failed.is_empty(), "failed checks:\n{}", failed.join("\n"));
-    assert_eq!(scenarios().len(), 34,);
+    assert_eq!(scenarios().len(), 35,);
 }
