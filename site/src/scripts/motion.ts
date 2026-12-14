@@ -81,10 +81,15 @@ if (root.classList.contains("motion")) {
             scrollTrigger: { trigger: claim, start: "top 82%", once: true },
           });
         });
-        notes.forEach((note) => {
-          gsap.from(note, { opacity: 0, y: 24, duration: 0.8, ease: EASE, scrollTrigger: { trigger: note, start: "top 90%", once: true } });
-        });
+        // The question row slides in from the right, one card after another; the peek says it scrolls.
+        gsap.from(notes, { x: 64, opacity: 0, duration: 0.8, stagger: 0.12, ease: EASE, scrollTrigger: { trigger: notes[0], start: "top 88%", once: true } });
       }
+    }
+
+    // 2b. Phones: the two crops of the real app arrive one after the other.
+    const collage = all<HTMLElement>("[data-collage]");
+    if (collage.length && getComputedStyle(collage[0]!.parentElement!).display !== "none") {
+      gsap.from(collage, { opacity: 0, y: 40, duration: 0.9, stagger: 0.35, ease: EASE, scrollTrigger: { trigger: collage[0], start: "top 85%", once: true } });
     }
 
     // 3. The pad: its corner turns down, then the buttons it does not have are struck out.

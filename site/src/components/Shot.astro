@@ -17,14 +17,16 @@ interface Props {
 const { src, alt, sizes, phone, phoneSizes = "92vw", eager = false, class: cls } = Astro.props;
 
 const ladder = [480, 800, 1200, 1600, 2000, 2400, 2880];
+// UI captures are mostly text: compress lightly so letter edges stay crisp on 3x screens.
+const Q = { avif: 78, webp: 90 } as const;
 async function set(img: ImageMetadata, format: "avif" | "webp") {
   const widths = ladder.filter((w) => w < img.width).concat(img.width);
-  const out = await Promise.all(widths.map((w) => getImage({ src: img, width: w, format, quality: format === "avif" ? 55 : 78 })));
+  const out = await Promise.all(widths.map((w) => getImage({ src: img, width: w, format, quality: format === "avif" ? Q.avif : Q.webp })));
   return out.map((o, i) => `${o.src} ${widths[i]}w`).join(", ");
 }
 const wide = { avif: await set(src, "avif"), webp: await set(src, "webp") };
 const small = phone ? { avif: await set(phone, "avif"), webp: await set(phone, "webp") } : null;
-const fallback = await getImage({ src, width: Math.min(src.width, 1600), format: "webp", quality: 78 });
+const fallback = await getImage({ src, width: Math.min(src.width, 1600), format: "webp", quality: Q.webp });
 const phoneQuery = "(max-width: 39.99em)";
 ---
 <picture class:list={["shot__picture", cls]}>

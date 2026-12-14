@@ -19,6 +19,9 @@ for (const [src, name] of [["raw-graph.png", "graph"], ["raw-graph-tensions.png"
   await save(name, sharp(IN + src).extract({ left: 498, top: 0, width: m.width - 498, height: m.height }));
 }
 // Phones get their own picture: the question sheet. (The phone Graph is an SVG in index.astro.)
-// The phone picture stops under the sheet's buttons, above the swipe hint, so no line is cut.
-await save("phone-sheet", sharp(IN + "raw-phone-sheet.png").extract({ left: 0, top: 0, width: 1170, height: 2125 }));
+// Phones get two tight crops of the 3x phone capture instead of the whole screen: the underlined
+// paragraph, and the question below its kind chips (the app clips its own chip row) down to the buttons.
+// Each ends on whole lines and whole controls.
+await save("real-para", sharp(IN + "raw-phone-sheet.png").extract({ left: 60, top: 770, width: 1110, height: 280 }));
+await save("real-sheet", sharp(IN + "raw-phone-sheet.png").extract({ left: 0, top: 1329, width: 1170, height: 796 }));
 console.log(done.join("\n"));

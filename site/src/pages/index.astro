@@ -7,7 +7,8 @@ import OsIcon from "../components/OsIcon.astro";
 import { beta, platforms, platformRows } from "../config";
 
 import hero from "../assets/shots/hero.png";
-import phoneSheet from "../assets/shots/phone-sheet.png";
+import realPara from "../assets/shots/real-para.png";
+import realSheet from "../assets/shots/real-sheet.png";
 import graph from "../assets/shots/graph.png";
 import graphTensions from "../assets/shots/graph-tensions.png";
 
@@ -126,9 +127,10 @@ const providers = [
             </p>
           ))}
         </article>
-        <ol class="notes" aria-label="Delu’s questions about the draft">
+        <div class="carousel" role="region" aria-label="Delu’s questions about the draft. On small screens, swipe or use the arrow keys for the next one.">
+        <ol class="notes" data-notes>
           {notes.map((note, i) => (
-            <li class:list={["note", `note--${note.kind}`]} data-note={i}>
+            <li class:list={["note", `note--${note.kind}`]} data-note={i} tabindex="0" aria-label={`${i + 1} of ${notes.length}: ${note.label}`}>
               <p class="note__kind">
                 <Glyph kind={note.kind} />
                 <span class="note__label">{note.label}</span>
@@ -145,16 +147,22 @@ const providers = [
             </li>
           ))}
         </ol>
+        <p class="carousel__dots" data-dots hidden aria-hidden="true">{notes.map((_, i) => <span class:list={["dot", i === 0 && "is-on"]}></span>)}</p>
+        </div>
       </div>
     </div>
-    <figure class="shot real" data-rise>
-      <Shot
-        src={hero}
-        phone={phoneSheet}
-        sizes="(min-width: 92em) 88rem, 94vw"
-        phoneSizes="86vw"
-        alt="Delupad with an essay open. One sentence is underlined in blue, and beside it a question labelled Counterpoint offers three answers: Fair point, Dismiss and Argue back."
-      />
+    <figure class="shot real" id="in-app" data-real>
+      <div class="real__full" data-rise>
+        <Shot
+          src={hero}
+          sizes="(min-width: 92em) 88rem, 94vw"
+          alt="Delupad with an essay open. One sentence is underlined in blue, and beside it a question labelled Counterpoint offers three answers: Fair point, Dismiss and Argue back."
+        />
+      </div>
+      <div class="collage">
+        <div class="collage__a" data-collage><Shot src={realPara} sizes="92vw" alt="Delupad on a phone: a sentence underlined in blue, with the Counterpoint mark beside it." /></div>
+        <div class="collage__b" data-collage><Shot src={realSheet} sizes="88vw" alt="The question sheet: Counterpoint. Your own count has a square with thirty places to sit and three people after dark. Seats may be necessary without being enough. Below, an Argue back field and the buttons Fair point, Dismiss, Argue back and a pin." /></div>
+      </div>
       <figcaption class="real__cap">In Delupad</figcaption>
     </figure>
     <div class="wrap byo">
@@ -324,6 +332,27 @@ const providers = [
     </div>
   </section>
   <script>
+    // The question carousel (phones and tablets): dots follow the swipe, arrow keys move between cards.
+    const row = document.querySelector<HTMLElement>("[data-notes]");
+    const dots = document.querySelector<HTMLElement>("[data-dots]");
+    if (row && dots) {
+      const cards = Array.from(row.children) as HTMLElement[];
+      const marks = Array.from(dots.children);
+      dots.hidden = false;
+      const current = () => cards.reduce((best, c, i) => (Math.abs(c.offsetLeft - row.scrollLeft - row.offsetLeft) < Math.abs(cards[best]!.offsetLeft - row.scrollLeft - row.offsetLeft) ? i : best), 0);
+      let raf = 0;
+      row.addEventListener("scroll", () => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(() => { const at = current(); marks.forEach((m, i) => m.classList.toggle("is-on", i === at)); });
+      }, { passive: true });
+      row.addEventListener("keydown", (e) => {
+        const i = cards.indexOf(document.activeElement as HTMLElement);
+        if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+        const next = cards[i + (e.key === "ArrowRight" ? 1 : -1)];
+        if (next) { e.preventDefault(); next.focus(); }
+      });
+    }
+
     // Phone Graph: two views, like the desktop crossfade. Until the first tap it shows both in turn.
     const fig = document.querySelector<HTMLElement>("[data-graph-phone]");
     const bar = fig?.querySelector<HTMLElement>("[data-modes]");
