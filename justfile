@@ -37,7 +37,7 @@ dev *args:
 mac *args:
     env "$@" scripts/mac-dev.sh
 
-# The mac app on the demo library from a release build with dev-keys, once (RELEASE=1 scripts/mac-dev.sh): true release smoothness. 'just dev-release WATCH=1' rebuilds on change.
+# The mac app on the demo library from a release build, once (RELEASE=1 scripts/mac-dev.sh): true release smoothness. 'just dev-release WATCH=1' rebuilds on change.
 dev-release *args:
     env RELEASE=1 "$@" scripts/mac-dev.sh
 
@@ -166,7 +166,7 @@ test-queue:
 test-sccache-tmpdir:
     scripts/test-sccache-tmpdir.sh
 
-# The app tests behind non-default features: the perf-hud and devtools render tests and the dev-keys settings tests. Owner-run: CI may not name the Perf HUD feature (scripts/test-dev-features.sh).
+# The app tests behind non-default features: the perf-hud and devtools render tests and the dev-keys settings tests (the inert flag: a dev-keys build lists no built-in provider). Owner-run: CI may not name the Perf HUD feature (scripts/test-dev-features.sh).
 test-dev-features:
     scripts/test-dev-features.sh
 

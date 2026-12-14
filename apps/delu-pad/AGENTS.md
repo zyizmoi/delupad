@@ -18,5 +18,5 @@ The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI
 
 ## Checks
 - Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. The full pass is `scripts/ci-local.sh` (cicd/).
-- Features are all off by default: `dev-keys` (`just dev`, `scripts/mac-dev.sh` turn it on), `devtools`, `dev-proxy`, `dev-seed`, `hotpatch`. `cargo xtask guard no-hotpatch` keeps them out of release graphs.
+- Features are all off by default: `dev-keys` (inert in the app: it enables nothing and no recipe passes it; the app never reads the dev keychain), `devtools`, `dev-proxy`, `dev-seed`, `hotpatch`. `cargo xtask guard no-hotpatch` keeps them out of release graphs.
 - The shell is zsh. Quote glob arguments such as `'--include=*.rs'`. `grep` resolves to ugrep. On macOS use `sed -i ''`.
