@@ -434,6 +434,13 @@ fn stored_old_start(old_text: &str, ann: &Annotation) -> Option<usize> {
             .map(|(s, _)| s)
             .collect();
     }
+    if cands.is_empty() {
+        // A later sync's old text already holds the split, inside a word of
+        // the quote: neither exact nor normalized search matches (the split
+        // reads as a space inside the word). Locate modulo all whitespace,
+        // the same squashing the structural check itself compares by.
+        cands = squashed_starts(&old_chars, &exact_chars);
+    }
     if let Some(hash) = &ann.anchor.block_hash
         && let Some(&c) = cands.iter().find(|&&c| &block_hash(old_text, c) == hash)
     {
@@ -452,6 +459,31 @@ fn stored_old_start(old_text: &str, ann: &Annotation) -> Option<usize> {
         return Some(c);
     }
     cands.first().copied()
+}
+
+/// Start offsets where `needle` occurs in `hay` with all whitespace removed
+/// from both (case/punctuation folding as in normalized search).
+fn squashed_starts(hay: &[char], needle: &[char]) -> Vec<usize> {
+    let mut sq_hay: Vec<char> = Vec::new();
+    let mut map: Vec<usize> = Vec::new();
+    for (i, &c) in hay.iter().enumerate() {
+        if !c.is_whitespace() {
+            sq_hay.push(fold_char(c));
+            map.push(i);
+        }
+    }
+    let sq_needle: Vec<char> = needle
+        .iter()
+        .filter(|c| !c.is_whitespace())
+        .map(|&c| fold_char(c))
+        .collect();
+    if sq_needle.is_empty() {
+        return Vec::new();
+    }
+    find_all(&sq_hay, &sq_needle)
+        .into_iter()
+        .filter_map(|i| map.get(i).copied())
+        .collect()
 }
 
 /// Rebuilds a found anchor on the new text, applying the block-hash rule: a

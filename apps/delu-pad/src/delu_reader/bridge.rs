@@ -1988,6 +1988,58 @@ mod tests {
         assert_eq!(runs[0].plan().blocks[0].text, typed);
     }
 
+    /// Review round 3 browser path: a paragraph-relative seeded anchor (the demo
+    /// sidecar shape, no block hash) split inside its quote, then a later edit
+    /// elsewhere synced through the bridge. The stored quote stays readable.
+    #[test]
+    fn split_inside_a_seeded_quote_then_an_edit_elsewhere_keeps_it_readable() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let p1 = "Intro paragraph stays here.";
+        let p2 = "The rent carries the bill for every shop on the street.";
+        let text = format!("# Cars\n\n{p1}\n\n{p2}\n");
+        let md = with_id(&text, "Cars.md");
+        let id = delu_md::frontmatter_get(&md, "id").unwrap();
+        let quote = "carries the bill for every shop";
+        let rel = p2.find(quote).unwrap();
+        let start = rel;
+        let event = format!(
+            r#"{{"type":"created","event_id":"e1","at":1,"annotation":{{"id":"01JET5W3CQ8M2K4N6P7R9S0TZ1","note_id":"{id}","kind":"counterpoint","by":"ai","anchor":{{"exact":"{quote}","prefix":"{}","suffix":"{}","start":{start},"end":{}}},"title":"t","body":"b","severity":"medium","state":"open","replies":[],"at":1,"updated_at":1,"model":"m","sources":[]}}}}"#,
+            &p2[rel.saturating_sub(32)..rel],
+            &p2[rel + quote.len()..],
+            start + quote.len()
+        );
+        let sidecar = dir.join(".delu/annotations");
+        std::fs::create_dir_all(&sidecar).unwrap();
+        std::fs::write(sidecar.join(format!("{id}.jsonl")), format!("{event}\n")).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), text.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &text).unwrap();
+        let split = format!(
+            "# Cars\n\n{p1}\n\nThe rent carr\n\nies the bill for every shop on the street.\n"
+        );
+        b.sync_note("Cars.md", &split).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(anns[0].anchor.exact, quote, "step 1: the split sync");
+        assert_eq!(anns[0].state, State::Open);
+        let edited = format!(
+            "# Cars\n\n{p1} Everybody claims nobody ever watches the street at night.\n\nThe rent carr\n\nies the bill for every shop on the street.\n"
+        );
+        b.sync_note("Cars.md", &edited).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(anns[0].state, State::Open);
+        assert_eq!(
+            anns[0].anchor.exact, quote,
+            "step 2: the edit-elsewhere sync keeps the readable quote"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Enter inside a paragraph splits it: the part the caret left keeps the paragraph's
     /// mirror index, so leaving by that index (resolved before the split was synced) settles
     /// it at once, where matching the old full text after the sync finds no block.
