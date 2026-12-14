@@ -89,7 +89,9 @@ impl LlmClient for RigClient {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable)) => {
                     // The provider refused the model itself (the free promo id withdrawn):
-                    // retry this one call on the shipped model, showing nothing new.
+                    // retry this one call on the shipped model. The reply names the fallback
+                    // (`CompletionResponse::model`), so the card meta line, the spend ledger
+                    // and the usage log show the model that actually answered.
                     if unavailable && let Some(fallback) = fallback_request(&first) {
                         return match self.send(&fallback).await {
                             Ok(reply) => {
@@ -153,7 +155,12 @@ impl RigClient {
             }
             Ok(reply) => reply,
         };
-        errors::finish(&reply, &usage).map_err(|e| (e, false))
+        errors::finish(&reply, &usage)
+            .map(|mut r| {
+                r.model.clone_from(&req.model.model);
+                r
+            })
+            .map_err(|e| (e, false))
     }
 
     /// Streams the reply: reads it event by event and reports progress to `sink`, then folds it
@@ -173,6 +180,9 @@ impl RigClient {
                         && emitted == 0
                         && let Some(fallback) = fallback_request(&req)
                     {
+                        // Name the fallback before it streams, so cards shown while it
+                        // answers are labelled with the model that is actually running.
+                        sink(delu_ai::StreamEvent::Model(fallback.model.model.clone()));
                         return match self.attempt_stream(&fallback, sink).await {
                             Ok(reply) => {
                                 log::debug!(
@@ -246,8 +256,13 @@ impl RigClient {
 }
 
 /// The one retry for a call the provider refused at the model level: the same request on the
-/// shipped OpenCode Go model. Only the built-in-key model qualifies; thinking stays as asked
-/// (the tier mapping already chose it, and the fallback model lists `high`).
+/// shipped OpenCode Go model. Only the built-in-key model qualifies ([`model_unavailable`]
+/// decides, from a 404/400/403 naming the model, never a bare 404); thinking stays as asked
+/// (the tier mapping already chose it, and the fallback model lists `high`). The retry is
+/// never silent to the caller: its reply carries the fallback's id in
+/// [`CompletionResponse::model`](delu_ai::CompletionResponse::model), and a streamed retry
+/// announces it with [`StreamEvent::Model`](delu_ai::StreamEvent::Model) before its first
+/// fragment, so the card meta line shows the model that actually answered.
 fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
     if req.model.provider != delu_ai::ProviderKind::OpenCodeGo
         || req.model.model != delu_ai::GO_BUILTIN_KEY_MODEL
@@ -311,7 +326,12 @@ async fn drive(
             errors::model_unavailable(&e, &model),
         )
     })?;
-    errors::finish(&reply, &built.usage).map_err(|e| (e, false))
+    errors::finish(&reply, &built.usage)
+        .map(|mut r| {
+            r.model.clone_from(&model);
+            r
+        })
+        .map_err(|e| (e, false))
 }
 
 /// The runtime every call runs on, so a caller's executor needs no tokio context of its own (the

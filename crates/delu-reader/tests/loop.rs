@@ -556,6 +556,119 @@ fn check_me_ignores_the_gates_and_does_not_count_against_the_cap() {
 }
 
 #[test]
+fn a_picked_go_model_is_the_model_for_critique_check_me_and_argue_back() {
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let mut r = ReaderSession::new(
+            Arc::clone(&llm),
+            ModelRef {
+                provider: ProviderKind::OpenCodeGo,
+                model: "glm-5.2".into(),
+            },
+            ReaderSettings::default(),
+        );
+        // The built-in-key fact (a personal build's baked key, or the dev proxy's) must
+        // not override the pick.
+        r.set_builtin_key(true);
+        let path = p("essay.md");
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+        // Critique (Light): the pick, at the light tier's effort.
+        let runs = r.tick(&ws, 2_000, ENV);
+        assert_eq!(runs.len(), 1);
+        let run = runs.into_iter().next().unwrap();
+        assert_eq!(run.request().model.provider, ProviderKind::OpenCodeGo);
+        assert_eq!(run.request().model.model, "glm-5.2");
+        assert_eq!(run.request().thinking, delu_ai::Thinking::Low);
+        let out = r.run(&mut ws, run, 2_000).await.unwrap();
+        assert_eq!(out.created().len(), 1);
+        assert!(
+            matches!(&out.created()[0].author, Author::Ai { model } if model.ends_with("/glm-5.2")),
+            "{:?}",
+            out.created()[0].author
+        );
+        let ann = out.created()[0].id.clone();
+        // Check me (Heavy): the pick, at the heavy tier's effort.
+        let run = r
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
+            .unwrap();
+        assert_eq!(run.request().model.model, "glm-5.2");
+        assert_eq!(run.request().thinking, delu_ai::Thinking::High);
+        r.run(&mut ws, run, 3_001).await.unwrap();
+        // Argue back (Light): the pick again.
+        let pending = r
+            .start_reply(&ws, &path, &ann, "Why?", 4_000)
+            .await
+            .unwrap();
+        assert_eq!(pending.request().model.model, "glm-5.2");
+        assert_eq!(pending.request().thinking, delu_ai::Thinking::Low);
+    });
+}
+
+#[test]
+fn a_fallback_reply_labels_annotations_with_the_model_that_answered() {
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let path = p("essay.md");
+        let id = first_block_id(&ws, &path, 1);
+        let run_reply = critique(&id, &[json!({"quote": "Everyone always agrees"})]);
+        let llm = Arc::new(MockLlm::with_responses([
+            run_reply,
+            r#"{"reply":"Because the mandate is the whole claim."}"#.to_owned(),
+        ]));
+        let mut r = ReaderSession::new(
+            Arc::clone(&llm),
+            ModelRef {
+                provider: ProviderKind::OpenCodeGo,
+                model: "muse-ember-1.1-free".into(),
+            },
+            ReaderSettings::default(),
+        );
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+        let runs = r.tick(&ws, 2_000, ENV);
+        assert_eq!(runs.len(), 1);
+        let run = runs.into_iter().next().unwrap();
+        assert_eq!(run.request().model.model, "muse-ember-1.1-free");
+        // As the provider layer does after a model-level refusal: the fallback answers
+        // and names itself on the reply. The stored annotation must carry that model,
+        // so the card meta line ("read just now · deepseek-v4.1-flash") is truthful.
+        let mut result = run.call(&*llm).await.unwrap();
+        result.model = "deepseek-v4.1-flash".into();
+        let out = r.finish(&mut ws, run, Ok(result), 2_000).await.unwrap();
+        assert_eq!(out.created().len(), 1);
+        assert!(
+            matches!(&out.created()[0].author, Author::Ai { model } if model.ends_with("/deepseek-v4.1-flash")),
+            "{:?}",
+            out.created()[0].author
+        );
+        let ann = out.created()[0].id.clone();
+        // Argue back on a fallback answer is labelled the same way.
+        let pending = r
+            .start_reply(&ws, &path, &ann, "Why?", 3_000)
+            .await
+            .unwrap();
+        let mut result = pending.call(&*llm).await.unwrap();
+        result.model = "deepseek-v4.1-flash".into();
+        let outcome = Session::finish_reply(&ws, pending, Ok(result))
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.call.as_ref().unwrap().0,
+            "deepseek-v4.1-flash",
+            "the spend/call ledger names the model that answered"
+        );
+        let stored = ws.annotations(&path).await.unwrap();
+        assert!(
+            matches!(&stored[0].replies[1].author, Author::Ai { model } if model.ends_with("/deepseek-v4.1-flash")),
+            "{:?}",
+            stored[0].replies[1].author
+        );
+    });
+}
+
+#[test]
 fn streamed_cards_show_early_and_the_final_reply_adds_nothing_twice() {
     use delu_ai::{CardStream, StreamEvent};
     block_on(async {

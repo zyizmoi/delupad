@@ -1081,7 +1081,7 @@ impl GraphModel {
             &model.model,
             llm.builtin_key,
         ) {
-            model.model = t.model.to_owned();
+            model.model.clone_from(&t.model);
             req.model = model.clone();
             req.thinking = t.thinking;
             req.max_output_tokens = req
@@ -1118,12 +1118,21 @@ impl GraphModel {
     ) {
         self.checking = false;
         let now = now_ms();
+        // A fallback reply names the model that answered; log, spend and the proposal's
+        // author line carry that model, never the requested one.
+        let effective = delu_ai::ModelRef {
+            provider: model.provider.clone(),
+            model: result
+                .as_ref()
+                .ok()
+                .and_then(|r| (!r.model.is_empty()).then(|| r.model.clone()))
+                .unwrap_or_else(|| model.model.clone()),
+        };
+        let model = &effective;
         let name = model.to_string();
         if !test_double {
             let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
-            let cost_micro = delu_ai::PriceTable::bundled()
-                .price_for(&model.model)
-                .map_or(0, |p| p.cost(&usage).0);
+            let cost_micro = crate::delu_reader::runtime::logged_cost(&model.model, &usage);
             crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call {
                 at_ms: now,
                 task: "relation_check",

@@ -29,6 +29,21 @@ const FALLBACK: ModelPrice = ModelPrice {
     cache_write_1h: 4_000_000,
 };
 
+/// What a call on `model` cost, the way [`Spend::record`] prices it: the reported cost when
+/// the provider sent one, else the bundled table, else the Sonnet-class fallback for a model
+/// the table does not know. Usage-log lines use this so a log never reads $0 for a call the
+/// daily cap charged at the fallback price (only a genuinely free model prices at $0).
+pub(crate) fn logged_cost(model: &str, usage: &Usage) -> u64 {
+    cost_of(&PriceTable::bundled(), model, usage)
+}
+
+fn cost_of(prices: &PriceTable, model: &str, usage: &Usage) -> u64 {
+    prices
+        .cost(model, usage)
+        .unwrap_or_else(|| FALLBACK.cost(usage))
+        .0
+}
+
 /// The day number (days since the epoch) for `now_ms` in a zone `tz_offset_ms` east of UTC.
 pub(crate) fn day_number(now_ms: u64, tz_offset_ms: i64) -> u64 {
     let local = i128::from(now_ms) + i128::from(tz_offset_ms);
@@ -82,10 +97,7 @@ impl Spend {
     /// fallback price.
     pub(crate) fn record(&mut self, now_ms: u64, model: &str, usage: &Usage) -> MicroUsd {
         let day = self.day(now_ms);
-        let cost = usage
-            .reported_cost
-            .or_else(|| self.prices.cost(model, usage))
-            .unwrap_or_else(|| FALLBACK.cost(usage));
+        let cost = MicroUsd(cost_of(&self.prices, model, usage));
         if self.run_day != day {
             self.run_day = day;
             self.runs = 0;
@@ -274,6 +286,28 @@ mod tests {
             output,
             ..Usage::default()
         }
+    }
+
+    /// The usage log prices a call the way the cap does: an unpriced model counts at the
+    /// fallback price (never $0), a genuinely free one at $0, and a reported cost wins.
+    #[test]
+    fn logged_cost_matches_the_spend_ledger_pricing() {
+        let usage = run(1_000_000, 1_000_000);
+        assert_eq!(
+            logged_cost("a-model-the-table-does-not-know", &usage),
+            FALLBACK.cost(&usage).0
+        );
+        assert!(FALLBACK.cost(&usage).0 > 0);
+        assert_eq!(logged_cost("muse-ember-1.1-free", &usage), 0);
+        assert!(logged_cost("deepseek-v4.1-flash", &usage) > 0);
+        let reported = Usage {
+            reported_cost: Some(MicroUsd(42)),
+            ..usage
+        };
+        assert_eq!(
+            logged_cost("a-model-the-table-does-not-know", &reported),
+            42
+        );
     }
 
     /// A09-08: every stopped run counts toward the cap, so stopping repeatedly reaches it.
