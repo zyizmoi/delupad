@@ -8,7 +8,7 @@ use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
 
 use crate::log::Event;
 use crate::model::{Anchor, Annotation, EventId, State};
-use crate::text::{block_ranges, find_all, find_normalized, fold_char, slice, squash};
+use crate::text::{block_hash, block_ranges, find_all, find_normalized, fold_char, slice, squash};
 
 /// Default minimum similarity (0..=1) for a fuzzy match.
 pub const DEFAULT_MIN_SCORE: f64 = 0.75;
@@ -415,6 +415,45 @@ fn structural_rewrap(old_text: &str, old_pos: usize, new_text: &str, new_pos: us
     window_equals(&old_blocks, oi, &new_squash)
 }
 
+/// The old note-wide char position of the stored quote, derived by locating
+/// its text in `old_text`. Stored offsets are not trusted for this: they may
+/// be note-wide (app-created), body-wide, or paragraph-relative (the demo
+/// seed's `anchor_in_block` sidecars), and read note-wide they name a word
+/// in some earlier paragraph. Candidates prefer a block-hash match, then
+/// paragraph-relative consistency, then the stored offset itself.
+fn stored_old_start(old_text: &str, ann: &Annotation) -> Option<usize> {
+    let old_chars: Vec<char> = old_text.chars().collect();
+    let exact_chars: Vec<char> = ann.anchor.exact.chars().collect();
+    if exact_chars.is_empty() {
+        return None;
+    }
+    let mut cands = find_all(&old_chars, &exact_chars);
+    if cands.is_empty() {
+        cands = find_normalized(&old_chars, &exact_chars)
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+    }
+    if let Some(hash) = &ann.anchor.block_hash
+        && let Some(&c) = cands.iter().find(|&&c| &block_hash(old_text, c) == hash)
+    {
+        return Some(c);
+    }
+    let ranges = block_ranges(old_text);
+    if let Some(&c) = cands.iter().find(|&&c| {
+        ranges
+            .iter()
+            .find(|r| r.contains(&c))
+            .is_some_and(|r| c - r.start == ann.anchor.start)
+    }) {
+        return Some(c);
+    }
+    if let Some(&c) = cands.iter().find(|&&c| c == ann.anchor.start) {
+        return Some(c);
+    }
+    cands.first().copied()
+}
+
 /// Rebuilds a found anchor on the new text, applying the block-hash rule: a
 /// changed block hash is Stale unless the change is only a structural
 /// rewrap (split/merge), in which case the anchor stays live with a fresh
@@ -432,7 +471,8 @@ fn rebuild_found(
     // for hash-less seeded/imported anchors, whose slice of the new text
     // would bake the new blank line into the quote. The hash only gates the
     // Stale decision below.
-    let structural = structural_rewrap(old_text, ann.anchor.start, new_text, start);
+    let structural = stored_old_start(old_text, ann)
+        .is_some_and(|old_pos| structural_rewrap(old_text, old_pos, new_text, start));
     if structural {
         found.exact.clone_from(&ann.anchor.exact);
     }

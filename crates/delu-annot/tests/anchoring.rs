@@ -376,6 +376,45 @@ fn hash_less_anchor_split_inside_quote_keeps_readable_quote() {
 }
 
 #[test]
+fn paragraph_relative_seeded_anchor_split_inside_quote_keeps_readable_quote() {
+    // Review round 2: the demo library's seeded sidecars (demo_library.py
+    // `anchor_in_block`) store offsets inside the quote's own paragraph, not
+    // note-wide. The old-side block for the structural check must be derived
+    // by locating the stored text in the old note, not from those offsets
+    // (which name a word in an earlier paragraph of the old note).
+    let p1 = "Intro paragraph stays here.";
+    let p2 = "The rent carries the bill for every shop on the street.";
+    let old = format!("{p1}\n\n{p2}\n");
+    let quote = "carries the bill for every shop";
+    let rel = p2.find(quote).unwrap();
+    let mut x = ann("a", &old, quote);
+    x.anchor = delu_annot::Anchor {
+        exact: quote.to_owned(),
+        prefix: p2[rel.saturating_sub(32)..rel].to_owned(),
+        suffix: p2[rel + quote.len()..].to_owned(),
+        start: rel,
+        end: rel + quote.chars().count(),
+        block_hash: None,
+    };
+    // The fixture really is seed-shaped: the stored start, read note-wide,
+    // lands in the first paragraph.
+    assert!(
+        rel < p1.len(),
+        "fixture: relative start inside paragraph one"
+    );
+    let new = format!("{p1}\n\nThe rent carries\n\nthe bill for every shop on the street.\n");
+    let out = reanchor_all(std::slice::from_ref(&x), &old, &new);
+    assert_eq!(out[0].state, State::Open);
+    assert_eq!(
+        out[0].anchor.exact, quote,
+        "no blank line baked into the stored quote"
+    );
+    assert!(!out[0].anchor.exact.contains("\n\n"));
+    assert_eq!(out[0].anchor.block_hash, None);
+    assert_eq!(out[0].anchor.start, find(&new, "carries").0);
+}
+
+#[test]
 fn word_edit_still_marks_stale() {
     // A split plus a changed word in the same old block is a real edit.
     let old =
