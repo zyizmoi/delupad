@@ -889,6 +889,58 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
     );
 }
 
+/// The shared key check's answer shows once in the key field: Works has no
+/// retry, a refusal does, and neither appears on the provider row.
+#[gpui::test]
+fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    // Pick OpenAI, then plant the check answers (the test transport fails fast,
+    // so the answer under test is seeded, not awaited).
+    let row = cx.debug_bounds("OpenAI").expect("the OpenAI row is drawn");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_key_check(
+            cx,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-x".into()),
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-check-status").is_some(),
+        "Works shows in the field"
+    );
+    assert!(
+        cx.debug_bounds("reader-check-retry").is_none(),
+        "no retry after Works"
+    );
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_key_check(cx, Provider::OpenAi, KeyCheck::Refused);
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-check-status").is_some(),
+        "the refusal shows in the field"
+    );
+    assert!(
+        cx.debug_bounds("reader-check-retry").is_some(),
+        "a refused key offers Try again"
+    );
+}
+
 /// The Delu page's hint grows when the provider starts holding (one line to the held sentence with
 /// Review), moving every control below it down. A click at the painted segment must still reach it.
 #[gpui::test]

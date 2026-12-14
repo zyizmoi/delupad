@@ -120,6 +120,78 @@ pub async fn list_models(
     Ok(out)
 }
 
+/// Why a key check failed, classified for display: the four answers a person can act on
+/// (fix the key, fix the connection, wait, or read the provider's own reason).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyCheckError {
+    /// The provider refused the key (401/403).
+    Refused,
+    /// The call never reached the provider: no network, DNS, TLS.
+    NoNetwork,
+    /// The provider did not answer in time.
+    TimedOut,
+    /// The provider answered 5xx.
+    Unavailable,
+    /// Anything else, carrying the call's own short reason.
+    Other(String),
+}
+
+impl std::fmt::Display for KeyCheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused => f.write_str("the key was refused"),
+            Self::NoNetwork => f.write_str("no internet connection"),
+            Self::TimedOut => f.write_str("the check timed out"),
+            Self::Unavailable => f.write_str("the service is unavailable"),
+            Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for KeyCheckError {}
+
+impl From<LlmError> for KeyCheckError {
+    fn from(err: LlmError) -> Self {
+        match err {
+            LlmError::Auth => Self::Refused,
+            LlmError::Unavailable { .. } => Self::Unavailable,
+            LlmError::Network(msg) => {
+                if is_timeout(&msg) {
+                    Self::TimedOut
+                } else {
+                    Self::NoNetwork
+                }
+            }
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+/// Whether a transport failure's message means the call ran out of time. Native reqwest
+/// says "timed out"; the browser fetch says "timeout"; both are matched loosely.
+fn is_timeout(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("timed out") || m.contains("timeout") || m.contains("deadline")
+}
+
+/// The lightest authenticated call a key affords: the same `GET /models` as
+/// [`list_models`], classified for the settings page. Sends no note text and costs
+/// no tokens. On success the model ids come back (the picker reuses them as its
+/// live list).
+///
+/// # Errors
+/// [`KeyCheckError`] by failure kind.
+pub async fn check_key(
+    http: &dyn HttpClient,
+    config: &ProviderConfig,
+    auth: &Auth,
+) -> Result<Vec<String>, KeyCheckError> {
+    list_models(http, config, auth)
+        .await
+        .map_err(KeyCheckError::from)
+}
+
 /// The list endpoint for `provider`: its URL under `base` (or the provider's default root),
 /// and whether the reply uses Google's shape.
 ///
@@ -301,6 +373,7 @@ mod tests {
         seen: Arc<Mutex<Option<HttpRequest>>>,
         status: u16,
         body: String,
+        fail: Option<String>,
     }
 
     impl Stub {
@@ -316,6 +389,10 @@ mod tests {
     impl HttpClient for Stub {
         fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
             *self.seen.lock().expect("lock") = Some(request);
+            if let Some(msg) = &self.fail {
+                let msg = msg.clone();
+                return Box::pin(async move { Err(PortError::Io(msg)) });
+            }
             let response = HttpResponse {
                 status: self.status,
                 headers: Vec::new(),
@@ -497,5 +574,66 @@ mod tests {
         assert_eq!(out, ["hy4-flash"]);
         let sent = stub.seen.lock().expect("lock").clone().expect("sent");
         assert_eq!(sent.url, "https://opencode.ai/inference/go/v1/models");
+    }
+
+    fn check(stub: &Stub, provider: ProviderKind) -> Result<Vec<String>, KeyCheckError> {
+        futures::executor::block_on(check_key(
+            stub,
+            &config(provider),
+            &Auth::api_key("sk-test"),
+        ))
+    }
+
+    #[test]
+    fn check_key_works_returns_the_models() {
+        let stub = Stub::ok(r#"{"data":[{"id":"gpt-x"}]}"#);
+        assert_eq!(
+            check(&stub, ProviderKind::OpenAi),
+            Ok(vec!["gpt-x".to_owned()])
+        );
+    }
+
+    #[test]
+    fn check_key_refused_is_the_refused_key_answer() {
+        let stub = Stub {
+            status: 401,
+            ..Stub::default()
+        };
+        assert_eq!(
+            check(&stub, ProviderKind::Anthropic),
+            Err(KeyCheckError::Refused)
+        );
+    }
+
+    #[test]
+    fn check_key_no_network_and_timeout_are_distinct() {
+        let down = Stub {
+            fail: Some("dns failure: name not resolved".into()),
+            ..Stub::default()
+        };
+        assert_eq!(
+            check(&down, ProviderKind::OpenAi),
+            Err(KeyCheckError::NoNetwork)
+        );
+        let slow = Stub {
+            fail: Some("operation timed out".into()),
+            ..Stub::default()
+        };
+        assert_eq!(
+            check(&slow, ProviderKind::OpenAi),
+            Err(KeyCheckError::TimedOut)
+        );
+    }
+
+    #[test]
+    fn check_key_unavailable_on_a_server_error() {
+        let stub = Stub {
+            status: 503,
+            ..Stub::default()
+        };
+        assert_eq!(
+            check(&stub, ProviderKind::OpenAi),
+            Err(KeyCheckError::Unavailable)
+        );
     }
 }
