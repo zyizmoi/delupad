@@ -356,6 +356,14 @@ pub enum LlmError {
         /// The model id the provider refused.
         model: String,
     },
+    /// The provider turned the request down (an HTTP 4xx that is not auth, quota
+    /// or rate limiting): the request itself was refused, so the model's answer
+    /// is not at fault and retrying unchanged rarely helps.
+    #[error("provider refused the request (status {status})")]
+    ProviderRefused {
+        /// HTTP status, 0 if unknown.
+        status: u16,
+    },
     /// ChatGPT plan usage was refused for this account, workspace or grant (the SIWC
     /// `subscription_sharing_user_not_eligible` and `chatpass_v2_*` codes): explain the
     /// restriction; do not loop through sign-in or retry the same request.

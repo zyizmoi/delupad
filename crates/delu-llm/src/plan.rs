@@ -162,6 +162,21 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             "true".into(),
         ));
     }
+    // OpenCode Go refuses a text request without `x-opencode-session`
+    // (400 MissingSessionID; https://opencode.ai/docs/console/go, "Where can
+    // I use it?", checked 14 Dec 2026: send a stable session id per
+    // conversation, and the client's own user agent, which `client_for`
+    // already stamps). rig's Go dialect sets the header from the cache key
+    // on the wires it drives, but our stamp makes it unconditional on this
+    // shared path: every route shape, every platform, and through the dev
+    // proxy (which forwards it). Zen rides the same Console inference
+    // gateway, so it gets the same stable id when the request carries one.
+    // Decision and embedding calls are exempt upstream and never need it.
+    if matches!(provider, ProviderKind::OpenCodeGo | ProviderKind::OpenCode)
+        && let Some(k) = &req.session_key
+    {
+        extra.push(("x-opencode-session".into(), k.as_str().to_owned()));
+    }
     let http = Transport::new(&extra, planned.rewrite);
     let base = auth
         .base_url
