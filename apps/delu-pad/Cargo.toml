@@ -26,13 +26,17 @@ path = "src/main.rs"
 
 # Feature table. None of these is on by default, so the default graph is the shipped graph.
 # cargo xtask guard asserts that dev-keys, dev-proxy, dev-seed, hotpatch and devtools never reach a
-# release or web graph, and that hotpatch is never default. The dev recipes (just dev, scripts/mac-dev.sh)
-# pass --features dev-keys.
+# release or web graph, and that hotpatch is never default. The dev recipes (just dev, scripts/mac-dev.sh,
+# scripts/mac-hot.sh) pass no dev-keys: the app never reads the dev keychain in any build.
 [features]
 default = []
-# Debug native builds read API keys added with scripts/keys.sh from the OS keychain when the app's
-# own store has none. Compiled out of every release build (it needs debug_assertions).
-dev-keys = ["delu-native/dev-keys"]
+# Inert. This flag used to link delu-native's dev-key reader so debug builds ran on a key from
+# scripts/keys.sh; the app no longer reads the dev keychain at all, so it enables nothing. It stays
+# defined (empty) so `--features dev-keys` builds and tests still compile and prove that a dev-keys
+# build lists no built-in provider (`cargo xtask guard no-dev-keys` fails if it ever links the
+# reader again). The reader itself stays in delu-native for the dev proxy and the live test crates
+# (delu-llm, delu-evals), which read keys on their own side.
+dev-keys = []
 # The web build's "<Provider> via dev proxy" entries (scripts/dev-proxy). Only the quick web builds
 # (FAST=1: scripts/web-dev.sh and CI's check build) turn it on; the release web build
 # (scripts/web-build.sh, cicd/release-web.yaml) has none of its code or text.
@@ -76,7 +80,7 @@ trace-slices = ["gpui/trace-slices", "gpui_platform_android/trace-slices"]
 # provider key the compiler bakes in at build time (build.rs, DELU_PERSONAL_KEY_FILE). Never a
 # release or CI graph: `cargo xtask guard no-hotpatch` keeps it off by default, and the guard's
 # feature list names it with the other dev-only features. The key is a fallback after the app's own
-# store, like the dev keychain; it is not shown, editable or removable in Settings.
+# store; it is not shown, editable or removable in Settings.
 personal = []
 # `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
 # (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
