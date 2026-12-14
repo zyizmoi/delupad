@@ -439,7 +439,7 @@ pub(crate) struct DeluReader {
     /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
     /// the text stays centred and the glyph gutter hangs into the free space, as in the mockup).
     pub(crate) beside: Cell<bool>,
-    /// The number of the last paragraph that has a note ("read to ¶N").
+    /// Display number of the paragraph holding the read frontier ("read to ¶N").
     pub(crate) read_to: Option<usize>,
     /// Keys A / D / P / R go here.
     pub(crate) focus: FocusHandle,

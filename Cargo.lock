@@ -1837,6 +1837,7 @@ dependencies = [
  "delu-ports",
  "futures",
  "serde_json",
+ "similar",
  "strsim",
  "thiserror 2.0.21",
 ]
