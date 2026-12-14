@@ -38,7 +38,8 @@ impl std::fmt::Display for TitleMiss {
 
 /// Asks `model` which note the voice note belongs to and folds the answer into `local`. A failed
 /// call is an error: the caller keeps the local ranking. The usage is returned either way, for the
-/// cost ledger.
+/// cost ledger, with the model that actually answered (the requested one unless the client
+/// fell back to another), so the ledger names the model that ran.
 ///
 /// ```
 /// use delu_ai::{MockLlm, ModelRef, ProviderKind};
@@ -50,7 +51,8 @@ impl std::fmt::Display for TitleMiss {
 /// let local = suggest(&t, &notes, &RouteContext::default(), None);
 /// let llm = MockLlm::with_responses([r#"{"choice":"1","confidence":"high"}"#]);
 /// let model = ModelRef { provider: ProviderKind::Anthropic, model: "m".into() };
-/// let (folded, _usage) = futures::executor::block_on(ask_route(&llm, &model, &local, &t));
+/// let (folded, _usage, served) = futures::executor::block_on(ask_route(&llm, &model, &local, &t));
+/// assert_eq!(served, "m");
 /// assert!(folded?.with_model);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -59,21 +61,22 @@ pub async fn ask_route<C: LlmClient + ?Sized>(
     model: &ModelRef,
     local: &Suggestion,
     t: &Transcript,
-) -> (Result<Suggestion, String>, Usage) {
+) -> (Result<Suggestion, String>, Usage, String) {
     let q = choice_question(local, t);
     let reply = match client.complete(choice_request(model.clone(), &q)).await {
         Ok(r) => r,
-        Err(e) => return (Err(e.to_string()), Usage::default()),
+        Err(e) => return (Err(e.to_string()), Usage::default(), model.model.clone()),
     };
+    let served = reply.served_model(&model.model).to_owned();
     let folded = parse_choice_reply(&reply.text, &q).map(|a| with_model(local, &a));
-    (folded, reply.usage)
+    (folded, reply.usage, served)
 }
 
 /// Asks `model` for a title for a new note and checks it (§7.5). Thinking is off for the user's
 /// own model; the host passes the Light tier's override on `OpenCode Go`.
 ///
-/// The usage is returned either way. The result is a [`TitleMiss`] when the call fails or a rule
-/// drops the answer.
+/// The usage is returned either way, with the model that actually answered. The result is a
+/// [`TitleMiss`] when the call fails or a rule drops the answer.
 pub async fn ask_title<C: LlmClient + ?Sized>(
     client: &C,
     model: &ModelRef,
@@ -81,25 +84,35 @@ pub async fn ask_title<C: LlmClient + ?Sized>(
     t: &Transcript,
     taken: &TitleIndex,
     first_words: &Title,
-) -> (Result<TitleProposal, TitleMiss>, Usage) {
+) -> (Result<TitleProposal, TitleMiss>, Usage, String) {
     let reply = match client
         .complete(title_request(model.clone(), thinking, t.text()))
         .await
     {
         Ok(r) => r,
-        Err(e) => return (Err(TitleMiss::Call(e.to_string())), Usage::default()),
+        Err(e) => {
+            return (
+                Err(TitleMiss::Call(e.to_string())),
+                Usage::default(),
+                model.model.clone(),
+            );
+        }
     };
+    let served = reply.served_model(&model.model).to_owned();
     let checked = parse_title_reply(&reply.text)
         .map_err(TitleMiss::Call)
         .and_then(|answer| {
             TitleProposal::try_check(&answer, t, taken, first_words).map_err(TitleMiss::Rejected)
         });
-    (checked, reply.usage)
+    (checked, reply.usage, served)
 }
 
 #[cfg(test)]
 mod tests {
-    use delu_ai::{MockLlm, ProviderKind};
+    use delu_ai::{
+        CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, MockLlm,
+        ProviderKind,
+    };
     use delu_ports::{SpeechEngineKind, SpeechSegment};
     use futures::executor::block_on;
 
@@ -125,6 +138,48 @@ mod tests {
             provider: ProviderKind::OpenCodeGo,
             model: "hy4-flash".into(),
         }
+    }
+
+    /// Answers as a fallback model would: the reply names the model that actually ran.
+    struct FallbackClient(&'static str);
+
+    impl LlmClient for FallbackClient {
+        fn complete(
+            &self,
+            _req: CompletionRequest,
+        ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+            Box::pin(async move {
+                Ok(CompletionResponse {
+                    text: self.0.to_owned(),
+                    usage: Usage::default(),
+                    model: "fallback-model".into(),
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn a_fallback_answer_names_the_model_that_answered() {
+        let t = voice("I think sourdough is really about temperature");
+        let notes = [NoteText {
+            key: NoteKey::new("a.md"),
+            title: "Rent".into(),
+            aliases: vec![],
+            tags: vec![],
+            folder: String::new(),
+            modified_ms: 0,
+            is_journal: false,
+            body: "Rent caps cut supply.\n".into(),
+        }];
+        let local = suggest(&t, &notes, &RouteContext::default(), None);
+        let c = FallbackClient(r#"{"choice":"1","confidence":"high"}"#);
+        let (_, _, served) = block_on(ask_route(&c, &model(), &local, &t));
+        assert_eq!(served, "fallback-model");
+        let first = Title::from_first_words(&t, at());
+        let taken = TitleIndex::new(["Rent control"]);
+        let c = FallbackClient(r#"{"title":"Sourdough is about temperature"}"#);
+        let (_, _, served) = block_on(ask_title(&c, &model(), Thinking::Low, &t, &taken, &first));
+        assert_eq!(served, "fallback-model");
     }
 
     fn at() -> LocalMinute {

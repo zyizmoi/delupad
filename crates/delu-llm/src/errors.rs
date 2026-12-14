@@ -188,6 +188,8 @@ pub(crate) fn finish(
     Ok(CompletionResponse {
         text,
         usage: crate::usage::map(reply, spec),
+        // The caller (`RigClient`) stamps the model that was actually sent.
+        model: String::new(),
     })
 }
 

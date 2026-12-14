@@ -233,9 +233,11 @@ impl LlmClient for Replay {
         req: CompletionRequest,
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
         let key = request_key(&req);
+        let served = req.model.model.clone();
         let found = self.entries.get(&key).map(|c| CompletionResponse {
             text: c.text.clone(),
             usage: c.usage,
+            model: served.clone(),
         });
         Box::pin(async move {
             found.ok_or_else(|| {

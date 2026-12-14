@@ -311,6 +311,33 @@ pub struct CompletionResponse {
     pub text: String,
     /// Token usage.
     pub usage: Usage,
+    /// The model id that actually answered, when the client knows it: a fallback
+    /// retry answers under the fallback's id, so the margin card, the spend ledger
+    /// and the usage log can name the model that ran, never the one that was refused.
+    /// Empty when the client does not say (older cassettes, test doubles).
+    #[serde(default)]
+    pub model: String,
+}
+
+impl CompletionResponse {
+    /// The model that answered: [`CompletionResponse::model`] when the client named
+    /// it, else the `requested` id the caller sent.
+    ///
+    /// ```
+    /// use delu_ai::{CompletionResponse, Usage};
+    /// let mut r = CompletionResponse { text: "x".into(), usage: Usage::default(), model: String::new() };
+    /// assert_eq!(r.served_model("picked"), "picked");
+    /// r.model = "fallback".into();
+    /// assert_eq!(r.served_model("picked"), "fallback");
+    /// ```
+    #[must_use]
+    pub fn served_model<'a>(&'a self, requested: &'a str) -> &'a str {
+        if self.model.is_empty() {
+            requested
+        } else {
+            &self.model
+        }
+    }
 }
 
 /// Errors from an LLM provider.
@@ -385,6 +412,11 @@ pub enum StreamEvent {
     },
     /// A fragment of the visible reply.
     Text(String),
+    /// The requested model was refused at the model level before anything streamed,
+    /// and this call is retrying on the named fallback model. Emitted before the
+    /// retry's first fragment, so a streaming caller can label what follows with
+    /// the model that is actually answering.
+    Model(String),
 }
 
 /// Where a streamed completion reports its progress. `Send` on native, as the call may run on a

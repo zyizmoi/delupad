@@ -354,7 +354,7 @@ const TITLE_SYSTEM: &str = "You propose a title for a note that the author spoke
 /// at `none` on OpenCode Go (the light tier's `deepseek-v4.1-flash` has no effort under `low`).
 pub fn title_model(provider: &ProviderKind) -> Option<TierModel> {
     matches!(*provider, ProviderKind::OpenCodeGo).then_some(TierModel {
-        model: GO_HY4_MODEL,
+        model: GO_HY4_MODEL.to_owned(),
         // Reason: `wire_effort("hy4-flash", Low)` is "none", the model's off setting.
         thinking: Thinking::Low,
         min_severity_auto: crate::schema::Severity::Minor,
@@ -512,7 +512,7 @@ mod tests {
         );
         assert!(parse_title_reply("nope").is_err());
         let m = title_model(&ProviderKind::OpenCodeGo).unwrap();
-        assert_eq!(crate::wire_effort(m.model, m.thinking), Some("none"));
+        assert_eq!(crate::wire_effort(&m.model, m.thinking), Some("none"));
         assert!(title_model(&ProviderKind::Anthropic).is_none());
     }
 

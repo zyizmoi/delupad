@@ -139,9 +139,10 @@ pub struct ReaderSession<L> {
     model: ModelRef,
     /// Which tier each task runs on (only providers with a tier map use it).
     tiers: TierSettings,
-    /// The runs use the key the build provides (dev keychain, a personal build's baked key, or the
-    /// dev proxy's keychain key), so the `OpenCode Go` Heavy and Light tiers map to the built-in-key
-    /// model. The app sets it from the same fact that resolved the key.
+    /// The runs use the key the build provides (a personal build's baked key, or the dev proxy's
+    /// keychain key). With no model picked, the `OpenCode Go` Heavy and Light tiers then map to
+    /// the built-in-key model; a picked model always wins. The app sets it from the same fact
+    /// that resolved the key.
     builtin_key: bool,
     /// The gate every note's engine uses (`None`: the heuristics).
     gate: Option<Arc<dyn delu_ai::Gate>>,
@@ -329,7 +330,7 @@ impl<L: LlmClient> ReaderSession<L> {
             Some(m) => (
                 ModelRef {
                     provider: self.model.provider.clone(),
-                    model: m.model.to_owned(),
+                    model: m.model.clone(),
                 },
                 m.thinking,
             ),
@@ -949,6 +950,13 @@ impl<L: LlmClient> ReaderSession<L> {
             }
             return Ok(RunOutcome::Discarded);
         }
+        // The model that actually answered (a fallback retry names it on the reply);
+        // annotations from this run are stored under it, so the card meta line shows
+        // the model that ran, never the one that was refused.
+        let served = result.as_ref().map_or_else(
+            |_| run.request.model.model.clone(),
+            |r| r.served_model(&run.request.model.model).to_owned(),
+        );
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
             try_process_response(
                 &run.plan,
@@ -971,6 +979,7 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         };
         st.engine.run_completed(run_id);
+        run.request.model.model.clone_from(&served);
         // Cards already shown while the reply streamed count against the run's cap, and against
         // each paragraph's cap (C09-05).
         let (shown, per_block) = st
@@ -1462,15 +1471,18 @@ impl<L: LlmClient> ReaderSession<L> {
         match result {
             Ok(r) => {
                 let text = accept_reply(&r.text);
+                // A fallback answer is labelled with the model that actually answered.
+                let mut served_ref = request.model.clone();
+                served_ref.model = r.served_model(&request.model.model).to_owned();
                 let author = Author::Ai {
-                    model: request.model.to_string(),
+                    model: served_ref.to_string(),
                 };
                 let ai_reply = ws.reply(&path, &id, author, &text).await?;
                 Ok(ReplyOutcome {
                     user_reply,
                     ai_reply: Some(ai_reply),
                     ai_error: None,
-                    call: Some((request.model.model.clone(), r.usage)),
+                    call: Some((served_ref.model, r.usage)),
                 })
             }
             Err(e) => Ok(ReplyOutcome {
