@@ -786,6 +786,29 @@ impl JwkSet {
         Ok(Self { keys })
     }
 
+    /// True when this set holds the key an ID token names: its `kid` is present, or it
+    /// carries no `kid` and this set holds exactly one key (the same rule
+    /// [`verify_id_token`](Self::verify_id_token) applies). False for an unreadable
+    /// header. Callers refetch the JWKS once when this is false, in case the issuer
+    /// rotated its keys since the cached copy was fetched; the header is only parsed,
+    /// never trusted.
+    #[must_use]
+    pub fn has_key_for(&self, token: &str) -> bool {
+        let Some(header_b64) = token.split('.').next() else {
+            return false;
+        };
+        let Ok(bytes) = b64url_decode(header_b64) else {
+            return false;
+        };
+        let Ok(header) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return false;
+        };
+        match header.get("kid").and_then(|v| v.as_str()) {
+            Some(kid) => self.keys.iter().any(|k| k.kid.as_deref() == Some(kid)),
+            None => self.keys.len() == 1,
+        }
+    }
+
     /// Verifies an ID token: RS256 signature against this set, issuer, audience (the
     /// issued client id), expiry, and the nonce saved for the attempt. Returns the
     /// validated claims.
@@ -1411,6 +1434,27 @@ mod tests {
         assert_eq!(claims.subject, "user-42");
         assert_eq!(claims.email.as_deref(), Some("ada@example.test"));
         assert_eq!(claims.expires_at_unix, 2_000_000_000);
+    }
+
+    #[test]
+    fn has_key_for_names_the_cached_keys() {
+        let set = test_jwks();
+        assert!(set.has_key_for(&test_token(&good_claims())));
+        // A header naming an unknown kid has no key here (the rotation signal).
+        let enc = |s: &str| URL_SAFE_NO_PAD.encode(s);
+        let unknown = format!("{}.e30.sig", enc(r#"{"alg":"RS256","kid":"rotated-2"}"#));
+        assert!(!set.has_key_for(&unknown));
+        // No kid: usable only when the set holds exactly one key.
+        let kidless = format!("{}.e30.sig", enc(r#"{"alg":"RS256"}"#));
+        assert!(set.has_key_for(&kidless));
+        let two = JwkSet::from_json(&format!(
+            r#"{{"keys":[{{"kty":"RSA","kid":"a","n":"{TEST_N}","e":"AQAB"}},{{"kty":"RSA","kid":"b","n":"{TEST_N}","e":"AQAB"}}]}}"#
+        ))
+        .unwrap();
+        assert!(!two.has_key_for(&kidless));
+        assert!(two.has_key_for(&format!("{}.e30.sig", enc(r#"{"alg":"RS256","kid":"b"}"#))));
+        assert!(!set.has_key_for("not-a-jwt"));
+        assert!(!set.has_key_for(""));
     }
 
     #[test]
