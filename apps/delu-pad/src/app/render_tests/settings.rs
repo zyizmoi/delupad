@@ -1536,14 +1536,17 @@ fn remove_data_flushes_first_and_nothing_writes_it_back(cx: &mut TestAppContext)
         "the .delu folder is removed with the option on"
     );
     // The quit-time writers, run again as the quit hooks would: pending view
-    // state after the removal, tree writes, sync and the note flush.
+    // state after the removal, tree writes, sync, the note flush, the quit
+    // hook's history writer and the window-close path's Trash writer.
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
     ws.update(cx, |w, cx| {
-        w.store.remember_scroll(&id, Some((0, 12.)));
+        w.remember_scroll(cx);
         assert!(w.flush_view_state(cx), "view state is gated, not failed");
         w.settle_tree_writes(cx);
         assert!(w.sync_on_quit(cx), "the sync commit is gated, not failed");
         assert!(w.flush(cx), "the clean note flushes without writing");
+        w.forget_loaded(&id, cx);
+        w.drop_blank_quick_note(cx);
     });
     cx.run_until_parked();
     assert!(!data_root.exists(), "nothing writes the data folder back");

@@ -17,9 +17,13 @@ pub const SIDECAR: &str = ".delu";
 /// What the sheet shows and the confirm removes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
-    /// Every note folder, resolved: nothing here is deleted.
+    /// Every note folder, resolved: the comparison set removals are refused
+    /// against, and what the sheet lists. Nothing here is deleted, and no
+    /// resolved path is ever a deletion target.
     pub note_folders: Vec<PathBuf>,
-    /// App data and cache folders to remove, minus the note folders inside them.
+    /// App data and cache folders to remove, minus the note folders inside
+    /// them, in the spelling they were given (never resolved): a root that
+    /// is a link must reach removal as a link, so only the link goes.
     pub data_dirs: Vec<PathBuf>,
     /// Unsaved text waiting in the recovery folders: the sheet warns with this count.
     pub recovery_copies: usize,
@@ -37,20 +41,31 @@ impl Plan {
         data_dirs: impl IntoIterator<Item = PathBuf>,
     ) -> Self {
         let note_folders = unique(note_folders.into_iter().map(|p| resolved(&p)));
-        let data_dirs = unique(data_dirs.into_iter().map(|p| resolved(&p)));
+        // Data roots stay as given. Resolving one here would collapse a root
+        // link onto its target before removal ever lstats it, and removal
+        // would then delete the target folder — everything beside the notes
+        // in it included. The resolved form is comparison-only below, for
+        // refusing overlap with the note folders.
+        let data_dirs = unique(data_dirs);
+        let data_resolved: Vec<PathBuf> = data_dirs.iter().map(|p| resolved(p)).collect();
+        // A linked root loses only the link, so nothing behind it is counted
+        // as about to be lost.
         let recovery_copies = data_dirs
             .iter()
+            .filter(|d| !std::fs::symlink_metadata(d).is_ok_and(|m| is_link(&m)))
             .map(|d| count_recovery_copies(&d.join("recovery")))
             .sum();
         let sidecar_dirs = note_folders
             .iter()
             .map(|n| n.join(SIDECAR))
             // A `.delu` that is a link still counts: removal unlinks it, never its target.
+            // The `.delu` component itself is never resolved; `remove_tree`
+            // lstats it before touching anything.
             .filter(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() || is_link(&m)))
             .collect();
         let kept_inside = note_folders
             .iter()
-            .filter(|n| data_dirs.iter().any(|d| n.starts_with(d)))
+            .filter(|n| data_resolved.iter().any(|d| n.starts_with(d)))
             .cloned()
             .collect();
         Self {
@@ -156,15 +171,19 @@ pub fn remove(plan: &Plan, sidecars: bool, creds: &dyn Credentials) -> Report {
 /// Removes `path` and what is under it, but never a path in `protected` nor anything inside
 /// one. A path that is protected, or sits inside one, is left untouched.
 fn remove_tree(path: &Path, protected: &[PathBuf], report: &mut Report) {
+    // Every root is classified by lstat, in the spelling it was given: a
+    // root that is a link is unlinked itself, never resolved into the
+    // folder behind it. `resolved_path` is for comparison against the
+    // protected note folders only; no removal below uses it.
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return; // nothing there
     };
-    let target = resolved(path);
+    let resolved_path = resolved(path);
     if is_link(&meta) {
         // Never followed: the link goes, nothing behind it is touched. The one
         // exception is a link that *is* a protected note folder (an alias for
         // it): that entry stays, like the folder it names.
-        if protected.contains(&target) {
+        if protected.contains(&resolved_path) {
             report.errors.push(format!(
                 "{}: kept because it is a note folder",
                 path.display()
@@ -177,7 +196,7 @@ fn remove_tree(path: &Path, protected: &[PathBuf], report: &mut Report) {
         }
         return;
     }
-    if protected.iter().any(|p| same_or_inside(&target, p)) {
+    if protected.iter().any(|p| same_or_inside(&resolved_path, p)) {
         report.errors.push(format!(
             "{}: kept because it is a note folder",
             path.display()
@@ -185,19 +204,19 @@ fn remove_tree(path: &Path, protected: &[PathBuf], report: &mut Report) {
         return;
     }
     if !meta.is_dir() {
-        match std::fs::remove_file(&target) {
-            Ok(()) => report.removed.push(target),
+        match std::fs::remove_file(path) {
+            Ok(()) => report.removed.push(path.to_path_buf()),
             Err(e) => report.errors.push(format!("{}: {e}", path.display())),
         }
         return;
     }
-    let kept = remove_contents(&target, protected, report);
+    let kept = remove_contents(path, protected, report);
     if kept {
         // The notes inside stay, and the folder holding them with them.
         return;
     }
-    match std::fs::remove_dir(&target) {
-        Ok(()) => report.removed.push(target),
+    match std::fs::remove_dir(path) {
+        Ok(()) => report.removed.push(path.to_path_buf()),
         Err(e) => report.errors.push(format!("{}: {e}", path.display())),
     }
 }
@@ -234,6 +253,8 @@ fn remove_contents(dir: &Path, protected: &[PathBuf], report: &mut Report) -> bo
             }
             continue;
         }
+        // The resolved child is comparison-only; removal uses `entry_path`,
+        // the spelling lstat just classified.
         let child = resolved(&entry_path);
         if protected.iter().any(|p| same_or_inside(&child, p)) {
             kept = true;
@@ -242,14 +263,14 @@ fn remove_contents(dir: &Path, protected: &[PathBuf], report: &mut Report) -> bo
         if protected.iter().any(|p| p.starts_with(&child)) {
             // An ancestor of a note folder: go in and keep the notes, remove the rest.
             if meta.is_dir() {
-                kept |= remove_contents(&child, protected, report);
+                kept |= remove_contents(&entry_path, protected, report);
             } else {
                 kept = true;
             }
             continue;
         }
         match remove_entry_no_follow(&entry_path, &child) {
-            Ok(()) => report.removed.push(child),
+            Ok(()) => report.removed.push(entry_path),
             Err(e) => report.errors.push(format!("{}: {e}", entry_path.display())),
         }
     }
