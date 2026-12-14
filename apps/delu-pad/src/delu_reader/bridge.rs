@@ -549,12 +549,25 @@ impl Bridge {
 
     /// The caret left the block whose plain text is `text`.
     pub(crate) fn cursor_left(&mut self, path: &str, text: &str) -> Result<(), BridgeError> {
-        let vp = Self::path(path)?;
-        let Some(i) = self.block_texts(&vp).iter().position(|b| b == text.trim()) else {
+        let Some(i) = self.block_index_of(path, text) else {
             return Ok(());
         };
+        self.cursor_left_at(path, i)
+    }
+
+    /// The mirror index of the block whose plain text is `text`, looked up now. An edit that
+    /// splits a paragraph (Enter inside it) changes the paragraph's text, so the host resolves
+    /// the index before that edit reaches the mirror and leaves by index after it.
+    pub(crate) fn block_index_of(&self, path: &str, text: &str) -> Option<usize> {
+        let vp = Self::path(path).ok()?;
+        self.block_texts(&vp).iter().position(|b| b == text.trim())
+    }
+
+    /// The caret left mirror block `index` (see [`Bridge::block_index_of`]).
+    pub(crate) fn cursor_left_at(&mut self, path: &str, index: usize) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
         self.session
-            .cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+            .cursor_left_block(&vp, &BlockRef::Index(index), now_ms())?;
         Ok(())
     }
 
@@ -1744,6 +1757,40 @@ mod tests {
         assert!(
             matches!(b.check_me("Cars.md"), Err(BridgeError::Reader(_))),
             "one run at a time"
+        );
+    }
+
+    /// Enter inside a paragraph splits it: the part the caret left keeps the paragraph's
+    /// mirror index, so leaving by that index (resolved before the split was synced) settles
+    /// it at once, where matching the old full text after the sync finds no block.
+    #[test]
+    fn splitting_a_paragraph_settles_the_part_the_caret_left() {
+        let mut b = bridge();
+        let now = now_ms();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let full = format!("{PARA} {}", MORE.trim());
+        b.sync_note("Cars.md", &ESSAY.replace(PARA, &full)).unwrap();
+        let i = b
+            .block_index_of("Cars.md", &full)
+            .expect("the paragraph before the split");
+        b.sync_note(
+            "Cars.md",
+            &ESSAY.replace(PARA, &format!("{PARA}\n\n{}", MORE.trim())),
+        )
+        .unwrap();
+        assert!(
+            b.block_index_of("Cars.md", &full).is_none(),
+            "after the split no block holds the old full text"
+        );
+        assert!(
+            b.tick_at(now, env(true, false, false)).is_empty(),
+            "just edited: not settled yet"
+        );
+        b.cursor_left_at("Cars.md", i).unwrap();
+        assert_eq!(
+            b.tick_at(now, env(true, false, false)).len(),
+            1,
+            "the caret left the first half: it is read now, not after the settle pause"
         );
     }
 
