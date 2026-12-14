@@ -1825,6 +1825,9 @@ impl Workspace {
             let outcome = {
                 let phase_key = key.clone();
                 let card_key = key.clone();
+                // Cards are labelled from this copy, so a fallback announced mid-stream
+                // (`StreamEvent::Model`) relabels what follows with the model running.
+                let mut card_run = run.clone();
                 let handle = async {
                     let mut cards = CardStream::new();
                     let (mut thought, mut wrote) = (false, false);
@@ -1839,6 +1842,9 @@ impl Workspace {
                             }
                         }
                         match ev {
+                            StreamEvent::Model(m) => {
+                                card_run.set_request_model(m);
+                            }
                             StreamEvent::Reasoning { .. } if !thought => {
                                 thought = true;
                                 let _ = this.update(cx, |w, cx| {
@@ -1854,7 +1860,7 @@ impl Workspace {
                                 }
                                 for card in cards.push(&t) {
                                     let _ = this.update(cx, |w, cx| {
-                                        w.reader_card(&card_key, &run, &card, cx)
+                                        w.reader_card(&card_key, &card_run, &card, cx)
                                     });
                                 }
                             }
@@ -2083,6 +2089,14 @@ impl Workspace {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
         let notes_before = self.reader.cards.len();
+        // A fallback reply names the model that answered; the log and the spend ledger
+        // price that model, not the requested one the caller captured at the start.
+        let served = result
+            .as_ref()
+            .ok()
+            .and_then(|r| (!r.model.is_empty()).then(|| r.model.clone()))
+            .unwrap_or_else(|| model.to_owned());
+        let model = served.as_str();
         self.reader_log_call(task, model, ms, first_card_ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.test_double) {
@@ -2438,7 +2452,11 @@ impl Workspace {
         let reply_top = self.reader.reply_top(key);
         self.reader.end_reply(key);
         let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
-        let model = pending.request().model.model.clone();
+        let model = result
+            .as_ref()
+            .ok()
+            .and_then(|r| (!r.model.is_empty()).then(|| r.model.clone()))
+            .unwrap_or_else(|| pending.request().model.model.clone());
         self.reader_log_call("argue_back", &model, ms, None, &result);
         if let (Ok(r), false) = (&result, self.reader.test_double) {
             self.reader_spend(&model, &r.usage, cx);

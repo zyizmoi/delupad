@@ -90,6 +90,7 @@ impl LlmClient for MockLlm {
                 .flat_map(|m| &m.content)
                 .map(|p| p.text.len())
                 .sum::<usize>();
+        let served = req.model.model.clone();
         let out = result.map(|text| {
             let tokens = |chars: usize| u32::try_from(chars / 4).unwrap_or(u32::MAX);
             let usage = Usage {
@@ -97,7 +98,11 @@ impl LlmClient for MockLlm {
                 output: tokens(text.len()),
                 ..Usage::default()
             };
-            CompletionResponse { text, usage }
+            CompletionResponse {
+                text,
+                usage,
+                model: served.clone(),
+            }
         });
         Box::pin(futures::future::ready(out))
     }

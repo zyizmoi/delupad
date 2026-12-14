@@ -659,6 +659,7 @@ mod tests {
             Box::pin(futures::future::ready(Ok(CompletionResponse {
                 text,
                 usage,
+                model: req.model.model.clone(),
             })))
         }
     }
