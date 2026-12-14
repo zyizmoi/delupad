@@ -10,7 +10,8 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Meta description | Delupad is a writing app with a reader built in. It asks hard questions about your draft and never writes a word. Plain Markdown files, no account. | Same. |
 | Nav | Beta | One word to the platform table. |
 | Hero headline | **You write. It asks.** | The page's one promise. |
-| Hero lede | **A writing app with a reader built in, called Delu. It asks the questions a good editor would, and never writes for you.** | Says what it is, who Delu is, and what Delu does for you; the never-writes promise lives here and nowhere else. Candidates below. |
+| Hero lede | **A writing app with a reader built in. It asks the questions a good editor would, and never writes for you.** | Says what it is and what it does for you; "It" echoes the headline's "It asks." The never-writes promise lives here and nowhere else. The name Delu is introduced by "Meet Delu". |
+| Meet Delu | **Delu is the reader in Delupad.** | The first line under the heading, where the name is introduced. |
 | Hero buttons | **Where it runs** · **Meet Delu** | Two jumps. "Get the beta" went: nobody can get it yet. |
 | Hero moment | *(removed 14 Dec 2026, owner)* | The hero is the headline, the lede and the two buttons. The draft with its overlapping question now lives only in Meet Delu, where it plays. |
 | Meet Delu, real picture | **In Delupad** | Says the picture is the real app, after the recreations around it. |
@@ -238,3 +239,7 @@ Checked against the same rule:
 | Contradicts an earlier note | Every essay, or only the short ones? Quotes "Draft the long pieces on screen. Keep the notebook for ideas." from Notes on my writing setup, 18 Nov: a set-up note a writer would keep. | "every essay by hand" |
 | Strongest opposing view | Someone could argue that typing up a long draft takes an hour. Reply: "Is that typing up, or a second draft?" | "Typing the pages up afterwards takes a few minutes"; "the second draft needs half the work" |
 | Fallacy: ad hominem | Whether they have tried a pen doesn't make their reasons wrong. Reply: "Does a first draft need speed?" | "people who defend typing have just never tried a good pen"; "Typing is too fast" |
+
+### Subhead, final (owner, 14 Dec 2026)
+
+"called Delu" read clunky, so the naming clause moved to Meet Delu. Read aloud at 390, "A writing app with a reader built in. It asks the questions a good editor would, and never writes for you." keeps "It" pointing at the app, the same "It" as the headline's "It asks.", so it is not ambiguous; "The reader asks..." was the fallback and is not needed. Meet Delu now opens with "Delu is the reader in Delupad."
