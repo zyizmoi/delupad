@@ -210,12 +210,12 @@ fn list_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(String,
             true,
         ),
         ProviderKind::OpenRouter => (join(base, "https://openrouter.ai", "/api/v1/models"), false),
+        // Go's published list: GET https://opencode.ai/inference/go/v1/models
+        // (opencode.ai/docs/console/go and /console/api/models, checked
+        // 14 Dec 2026). Inference itself rides the per-model roots under
+        // /inference/go/… (plan.rs); the list is the one canonical GET.
         ProviderKind::OpenCodeGo => (
-            join(
-                base,
-                "https://opencode.ai/inference/go/openai/v1",
-                "/models",
-            ),
+            join(base, "https://opencode.ai/inference/go", "/v1/models"),
             false,
         ),
         ProviderKind::OpenCode => (
@@ -622,6 +622,24 @@ mod tests {
         assert_eq!(
             check(&slow, ProviderKind::OpenAi),
             Err(KeyCheckError::TimedOut)
+        );
+    }
+
+    #[test]
+    fn opencode_go_list_uses_the_published_go_endpoint() {
+        let stub = Stub::ok(r#"{"data":[{"id":"deepseek-v4.1-flash"}]}"#);
+        let out = futures::executor::block_on(list_models(
+            &stub,
+            &config(ProviderKind::OpenCodeGo),
+            &Auth::api_key("oc_sk_test"),
+        ))
+        .expect("listed");
+        assert_eq!(out, ["deepseek-v4.1-flash"]);
+        let sent = stub.seen.lock().expect("lock").clone().expect("sent");
+        assert_eq!(sent.url, "https://opencode.ai/inference/go/v1/models");
+        assert_eq!(
+            sent.header_value("authorization"),
+            Some("Bearer oc_sk_test")
         );
     }
 

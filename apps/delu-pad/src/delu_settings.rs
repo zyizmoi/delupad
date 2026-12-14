@@ -45,9 +45,9 @@ pub enum Provider {
     OpenRouter,
     /// OpenCode Go (opt-in, with a warning about its terms).
     OpenCodeGo,
-    /// OpenCode: the user's own Console API key (`oc_sk_…`); one option, model list read
-    /// from the key. In internal alpha builds it arrives connected with the owner's
-    /// built-in Go key instead (see [`builtin`]).
+    /// OpenCode Zen: the user's own Console API key (`oc_sk_…`), pay as you go;
+    /// the model list is read from the key. The same key type opens Go (below);
+    /// the workspace's plan decides what it can use, and the key check says so.
     OpenCode,
     /// The Vercel AI Gateway.
     VercelGateway,
@@ -155,7 +155,7 @@ impl Provider {
             Provider::Google => "Google",
             Provider::OpenRouter => "OpenRouter",
             Provider::OpenCodeGo => "OpenCode Go",
-            Provider::OpenCode => "OpenCode",
+            Provider::OpenCode => "OpenCode Zen",
             Provider::VercelGateway => "Vercel AI Gateway",
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
@@ -183,7 +183,7 @@ impl Provider {
             Provider::Google => "G",
             Provider::OpenRouter => "R",
             Provider::OpenCodeGo => "Oc",
-            Provider::OpenCode => "Oc",
+            Provider::OpenCode => "Z",
             Provider::VercelGateway => "V",
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
@@ -285,9 +285,11 @@ impl Provider {
         self.caps().runs == Where::Everywhere || !cfg!(target_family = "wasm")
     }
 
-    /// The providers this build lists, in order: the three ways to connect (ChatGPT,
-    /// OpenAI, OpenCode), each only where it can run here (ChatGPT is hidden on the web
-    /// build; OpenCode is hidden there until its inference CORS check passes), then the
+    /// The providers this build lists, in order, easiest first: ChatGPT (sign in),
+    /// OpenAI (your own key), OpenCode Zen (your own key, pay as you go) and
+    /// OpenCode Go (your Go plan), each only where it can run here (ChatGPT is
+    /// hidden on the web build; both OpenCode rows are hidden there until their
+    /// inference CORS checks pass), then the
     /// dev-only rows under the dev options (see [`dev_options`]). Every other provider
     /// is hidden from the list for now; its code, key and tests stay, and a saved hidden
     /// provider still appears as one extra row on the page (see `saved_hidden_row`), so
@@ -298,7 +300,12 @@ impl Provider {
     /// such variants and `dev_options` is false there, so a saved dev-proxy choice read
     /// by a release build runs with no provider (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
-        const SHOWN: [Provider; 3] = [Provider::ChatGpt, Provider::OpenAi, Provider::OpenCode];
+        const SHOWN: [Provider; 4] = [
+            Provider::ChatGpt,
+            Provider::OpenAi,
+            Provider::OpenCode,
+            Provider::OpenCodeGo,
+        ];
         SHOWN.into_iter().filter(|p| p.available()).chain(
             Provider::ALL
                 .into_iter()
@@ -1275,7 +1282,7 @@ pub(crate) mod builtin {
             return "Built into this personal build";
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
-        if chain::present(p) || (p == Provider::OpenCode && chain::present(Provider::OpenCodeGo)) {
+        if chain::present(p) {
             return "From dev keychain";
         }
         ""
@@ -1288,7 +1295,7 @@ pub(crate) mod builtin {
             q.kind()
                 .is_some_and(|k| delu_llm::credential_id(&k) == personal_key::PROVIDER_ID)
         };
-        belongs(p) || (p == Provider::OpenCode && belongs(Provider::OpenCodeGo))
+        belongs(p)
     }
 
     /// Whether a built-in key exists for `p`. Reading a personal key costs nothing.
@@ -1299,9 +1306,7 @@ pub(crate) mod builtin {
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
         {
-            // The alpha built-in form runs on the owner's Go key (`opencode-go`).
-            return chain::present(p)
-                || (p == Provider::OpenCode && chain::present(Provider::OpenCodeGo));
+            return chain::present(p);
         }
         #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
         false
@@ -1315,9 +1320,7 @@ pub(crate) mod builtin {
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
         {
-            return chain::key(p).or_else(|| {
-                (p == Provider::OpenCode).then(|| chain::key(Provider::OpenCodeGo))?
-            });
+            return chain::key(p);
         }
         #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
         None
@@ -2073,8 +2076,10 @@ pub(crate) const MANAGE_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 pub(crate) const CHATGPT_PRIVACY_NOTE: &str = "On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls. ChatGPT and API billing are separate.";
 /// OpenAI tier-1 privacy note (spec §4.2).
 pub(crate) const OPENAI_PRIVACY_NOTE: &str = "Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.";
-/// OpenCode tier-1 privacy note (spec §4.3, §8.4 shortened).
-pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode and the model maker keep what you send depends on the model. Check the note beside each model.";
+/// OpenCode Zen tier-1 privacy note (spec §4.3, §8.4 shortened).
+pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.";
+/// OpenCode Go tier-1 privacy note (spec §4.3): the plan passes requests on.
+pub(crate) const OPENCODE_GO_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.";
 
 /// The short per-provider privacy note shown under the connection control in tier 1.
 fn provider_privacy_note(p: Provider) -> Option<&'static str> {
@@ -2082,6 +2087,7 @@ fn provider_privacy_note(p: Provider) -> Option<&'static str> {
         Provider::ChatGpt => Some(CHATGPT_PRIVACY_NOTE),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
         Provider::OpenCode => Some(OPENCODE_PRIVACY_NOTE),
+        Provider::OpenCodeGo => Some(OPENCODE_GO_PRIVACY_NOTE),
         _ => None,
     }
 }
@@ -2097,6 +2103,9 @@ fn provider_privacy_full(p: Provider) -> Option<&'static str> {
             "OpenCode \u{2014} you bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes.",
         ),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
+        Provider::OpenCodeGo => Some(
+            "OpenCode Go \u{2014} your Go plan key, stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted.",
+        ),
         _ => None,
     }
 }
@@ -2119,10 +2128,45 @@ fn chatgpt_model_line(provider: Provider, signed_in: bool, free: bool, label: &s
 }
 
 /// Whether the OpenCode detail takes the alpha built-in form: only where the build
-/// supplies the owner's key. Beta and release builds never have it (their `builtin`
-/// stub always answers false), and the web build lists no OpenCode row to show it on.
+/// supplies the owner's key, and only on the Go row (the built-in key is a Go
+/// key; Zen is the user's own pay-as-you-go key). Beta and release builds never
+/// have it (their `builtin` stub always answers false), and the web build lists
+/// no OpenCode row to show it on.
 fn opencode_builtin_form(p: Provider, builtin_present: bool) -> bool {
-    p == Provider::OpenCode && builtin_present
+    p == Provider::OpenCodeGo && builtin_present
+}
+
+/// The alpha migration rule (14 Dec 2026), pure so it can be tested without a
+/// keychain: a library saved on the old single OpenCode row, with no key of its
+/// own saved there and a built-in Go key present (dev-keys and personal builds
+/// only — `builtin::present` is false everywhere else), moves to the Go row.
+/// Someone who saved their own OpenCode key stays on Zen: that is what the old
+/// row took, and their key keeps working there unchanged.
+fn alpha_go_migration(
+    saved: Provider,
+    has_user_zen_key: bool,
+    builtin_go_present: bool,
+) -> Option<Provider> {
+    (saved == Provider::OpenCode && !has_user_zen_key && builtin_go_present)
+        .then_some(Provider::OpenCodeGo)
+}
+
+/// Applies [`alpha_go_migration`] to loaded preferences. Returns true when the
+/// provider changed, so the caller saves the file back (once: afterwards the
+/// saved provider is Go and the rule no longer fires).
+pub(crate) fn migrate_alpha_opencode(prefs: &mut ReaderPrefs) -> bool {
+    let user_key = has_key(&Secrets::open(), Provider::OpenCode);
+    match alpha_go_migration(
+        prefs.provider,
+        user_key,
+        builtin::present(Provider::OpenCodeGo),
+    ) {
+        Some(go) => {
+            prefs.pick_provider(go);
+            true
+        }
+        None => false,
+    }
 }
 
 /// The typed Not-available check (spec §4.3): `Some(model)` when a failed OpenCode read
@@ -2173,7 +2217,10 @@ fn provider_tile_copy(
         }
         Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
         Provider::OpenAi if !keyed => "Your own API key".into(),
-        Provider::OpenCode if !keyed && !builtin::present(q) => "Your own Console key".into(),
+        Provider::OpenCode if !keyed && !builtin::present(q) => {
+            "Your own key, pay as you go".into()
+        }
+        Provider::OpenCodeGo if !keyed && !builtin::present(q) => "Your Go plan".into(),
         _ if keyed && !first.is_empty() => {
             if on {
                 Provider::model_label(model).to_owned()
@@ -3284,7 +3331,7 @@ impl Workspace {
         let caps = p.caps();
         let alpha_builtin = opencode_builtin_form(p, builtin::present(p)) && !has_key(secrets, p);
         let title: String = if alpha_builtin {
-            "OpenCode".to_owned()
+            p.name().to_owned()
         } else {
             match caps.auth {
                 Auth::Local => format!("{} server", p.name()),
@@ -3410,6 +3457,19 @@ impl Workspace {
                         ))
                     })
             });
+        // Wrong-service hint: the same oc_sk_ key type opens both OpenCode
+        // rows, so a refusal may mean the workspace lacks the other plan
+        // rather than a bad key. Offered as a possibility, with the switch.
+        let wrong_service: Option<(Provider, &'static str)> = match (&check, p) {
+            (Some(KeyCheck::Refused), Provider::OpenCode) => Some((
+                Provider::OpenCodeGo,
+                "This key may not include OpenCode Zen.",
+            )),
+            (Some(KeyCheck::Refused), Provider::OpenCodeGo) => {
+                Some((Provider::OpenCode, "This key may not include OpenCode Go."))
+            }
+            _ => None,
+        };
         // Opt-in providers show their warning first; nothing can be pasted until it is accepted.
         // The alpha built-in form keeps the Go terms box before first use (spec §4.3).
         let opt_in = if alpha_builtin {
@@ -3800,13 +3860,13 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(match shown {
                     Some(s) => div().child(s),
-                    None => div()
-                        .text_color(ink(Token::Ink3))
-                        .child(if p == Provider::OpenCode {
+                    None => div().text_color(ink(Token::Ink3)).child(
+                        if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
                             "Paste your oc_sk_ key"
                         } else {
                             "Paste your key"
-                        }),
+                        },
+                    ),
                 })
                 .on_click(cx.listener(|_, _, window, cx| {
                     let f = {
@@ -3870,12 +3930,21 @@ impl Workspace {
                 },
             )));
         }
-        let steer = (p == Provider::OpenCode && !alpha_builtin).then(|| {
+        let steer = match p {
+            Provider::OpenCode if !alpha_builtin => {
+                Some("Use a personal Console API key with Models access.")
+            }
+            Provider::OpenCodeGo if !alpha_builtin => {
+                Some("Paste the oc_sk_ key from the account that has Go.")
+            }
+            _ => None,
+        }
+        .map(|text| {
             div()
                 .text_size(px(12.5))
                 .line_height(px(18.))
                 .text_color(ink(Token::Ink3))
-                .child("Use a personal Console API key with Models access.")
+                .child(text)
                 .into_any_element()
         });
         // Bare (Getting started) carries no help paragraph: the flow's copy budget
@@ -3886,6 +3955,9 @@ impl Workspace {
             match p {
                 Provider::OpenCode => Some(format!(
                     "Delupad reads the models your key can use. {OPENCODE_PRIVACY_NOTE}"
+                )),
+                Provider::OpenCodeGo => Some(format!(
+                    "Delupad reads the models your Go plan includes. {OPENCODE_GO_PRIVACY_NOTE}"
                 )),
                 Provider::OpenAi => Some(format!("{} {OPENAI_PRIVACY_NOTE}", p.key_line())),
                 _ => provider_privacy_note(p).map(str::to_owned),
@@ -3944,6 +4016,31 @@ impl Workspace {
             .child(row)
             .children(unavailable_card)
             .children(status)
+            .children(wrong_service.map(|(other, text)| {
+                div()
+                    .id("reader-wrong-service")
+                    .debug_selector(|| "reader-wrong-service".into())
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(if td() { 13. } else { 12.5 }))
+                    .text_color(ink(Token::Ink3))
+                    .child(div().child(text))
+                    .child(
+                        button(
+                            "reader-wrong-service-switch",
+                            format!("Use {} instead", other.name()),
+                            34.,
+                        )
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.set_pref(|prefs| prefs.reader.pick_provider(other), cx);
+                            w.reader_start_key_check(other, cx);
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element()
+            }))
             .children(help.map(|h| {
                 div()
                     .text_size(px(12.5))
@@ -5593,17 +5690,23 @@ mod tests {
         assert_eq!(state, "No key yet");
     }
 
-    /// Spec §9.1: the user-facing list is the three connect choices (web drops
-    /// ChatGPT, and OpenCode until its CORS check passes); dev rows stay dev-gated.
+    /// Spec §9.1: the user-facing list is the connect choices in easiest-first
+    /// order (web drops ChatGPT and both OpenCode rows until their CORS checks
+    /// pass); dev rows stay dev-gated.
     #[test]
-    fn shown_rows_are_the_three() {
+    fn shown_rows_are_the_connect_choices() {
         let listed: Vec<Provider> = Provider::listed(false).collect();
         if cfg!(target_family = "wasm") {
             assert_eq!(listed, [Provider::OpenAi]);
         } else {
             assert_eq!(
                 listed,
-                [Provider::ChatGpt, Provider::OpenAi, Provider::OpenCode]
+                [
+                    Provider::ChatGpt,
+                    Provider::OpenAi,
+                    Provider::OpenCode,
+                    Provider::OpenCodeGo
+                ]
             );
         }
         assert!(
@@ -5772,15 +5875,62 @@ mod tests {
         );
     }
 
-    /// Spec §9.9: the alpha built-in form exists only where the build supplies a key.
+    /// Spec §9.9: the alpha built-in form exists only where the build supplies a key,
+    /// and only on the Go row (the built-in key is a Go key since the split).
     #[test]
     fn opencode_alpha_builtin_only_in_alpha_builds() {
-        assert!(!opencode_builtin_form(Provider::OpenCode, false));
-        assert!(opencode_builtin_form(Provider::OpenCode, true));
-        assert!(!opencode_builtin_form(Provider::OpenCodeGo, true));
+        assert!(!opencode_builtin_form(Provider::OpenCodeGo, false));
+        assert!(opencode_builtin_form(Provider::OpenCodeGo, true));
+        assert!(!opencode_builtin_form(Provider::OpenCode, true));
         assert!(!opencode_builtin_form(Provider::OpenAi, true));
         #[cfg(not(any(all(feature = "dev-keys", debug_assertions), feature = "personal")))]
-        assert!(!builtin::present(Provider::OpenCode));
+        assert!(!builtin::present(Provider::OpenCodeGo));
+    }
+
+    /// The split's migration: only an alpha-era Zen choice with no saved key of
+    /// its own and a built-in Go key present moves; everyone else stays put.
+    #[test]
+    fn alpha_migration_moves_only_the_keyless_builtin_choice() {
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCode, false, true),
+            Some(Provider::OpenCodeGo)
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCode, true, true),
+            None,
+            "a saved Zen key stays on Zen"
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCode, false, false),
+            None,
+            "shipped builds have no built-in key to migrate onto"
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenAi, false, true),
+            None,
+            "other providers never move"
+        );
+        assert_eq!(
+            alpha_go_migration(Provider::OpenCodeGo, false, true),
+            None,
+            "already on Go"
+        );
+    }
+
+    /// The two OpenCode rows say which plan each one is, before any key exists.
+    #[test]
+    fn opencode_tiles_name_their_plans() {
+        let (sub, _) = provider_tile_copy(Provider::OpenCode, false, false, false, "");
+        assert_eq!(sub, "Your own key, pay as you go");
+        let (sub, _) = provider_tile_copy(Provider::OpenCodeGo, false, false, false, "");
+        assert_eq!(sub, "Your Go plan");
+        assert_eq!(Provider::OpenCode.name(), "OpenCode Zen");
+        assert_eq!(Provider::OpenCodeGo.name(), "OpenCode Go");
+        assert_eq!(
+            Provider::OpenCode.disclosure_name(),
+            "OpenCode Zen",
+            "the consent sheet names the row the user picked"
+        );
     }
 
     /// Spec §9.10: the section reads "Delu AI" at its one rename point.
