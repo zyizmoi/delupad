@@ -1,4 +1,4 @@
-# Delu AI settings: three ways to connect
+# Delu AI settings: the ways to connect
 
 Status: spec for owner approval, 13 Dec 2026. No app code changes in
 this step. Mockup:
@@ -6,6 +6,13 @@ this step. Mockup:
 The Getting started flow gains a matching step the same day:
 [`getting-started.md`](getting-started.md) §3 (screen 4 of 5).
 Same-day owner update: one OpenCode option (decision 2 below).
+Update, 14 Dec 2026 (owner): the one OpenCode option becomes two rows
+— OpenCode Zen (pay as you go) and OpenCode Go (your Go plan) — and
+Anthropic returns (§4.4). Both OpenCode rows take the same `oc_sk_…`
+key type; the workspace's plan decides what it can use, and the
+shared key check reports a refusal with an offer to switch rows.
+The alpha built-in form moves to the Go row, with the load-time
+migration in §4.3.
 
 Owner decisions, 13 Dec 2026:
 
@@ -117,16 +124,19 @@ daily line, More.
 
 Phone (Compact): the existing pushed Settings screens. Page list
 row "Delu AI"; the page stacks: heading, provider cards two by two
-(ChatGPT, OpenAI, then OpenCode across the second row; in alpha
-builds OpenCode arrives connected), connection detail, cadence,
+(ChatGPT, OpenAI, then Anthropic and OpenCode Zen, then OpenCode
+Go across the next row; in alpha builds OpenCode Go arrives
+connected),
+connection detail, cadence,
 daily line, More. Touch sizes as today (48 px rows, key field 48
 high).
 
 Web: the same page minus rows that cannot run there. ChatGPT is
-hidden, not disabled (today's `caps().runs` rule). OpenCode follows
-the same rule: its key field appears on web once CORS is verified
-for the inference endpoints (dev slice, §4.3); until then the
-existing Unknown rule hides it. The alpha built-in form never
+hidden, not disabled (today's `caps().runs` rule). Both OpenCode
+rows follow the same rule: their key fields appear on web once
+CORS is verified for the inference endpoints (dev slice, §4.3);
+until then the existing Unknown/No rules hide them. The alpha
+built-in form never
 appears on web. The mockup says so in its caption.
 
 Copy rules for this screen (DESIGN.md §2): sentence case, full stops
@@ -142,12 +152,16 @@ ship them verbatim or come back through this spec.
 | List label | Connect |
 | Row: ChatGPT | ChatGPT |
 | Row: OpenAI | OpenAI |
-| Row: OpenCode | OpenCode |
+| Row: Anthropic | Anthropic |
+| Row: OpenCode Zen | OpenCode Zen |
+| Row: OpenCode Go | OpenCode Go |
 | Saved hidden provider row (§5) | The provider's existing name, plus state text as today |
 | Detail title: ChatGPT | ChatGPT |
 | Detail title: OpenAI | OpenAI API key |
-| Detail title: OpenCode | OpenCode API key |
-| Detail title: OpenCode, alpha built-in form | OpenCode |
+| Detail title: Anthropic | Anthropic API key |
+| Detail title: OpenCode Zen | OpenCode Zen API key |
+| Detail title: OpenCode Go | OpenCode Go API key |
+| Detail title: OpenCode Go, alpha built-in form | OpenCode Go |
 | Cadence label + segments | When it reads · After each paragraph · Every 5 minutes · Only when I ask |
 | Disclosure | More |
 | Daily line | As today: "4 runs today · $0.0021 of $1.00 · cache hit 82%" |
@@ -159,10 +173,22 @@ api.openai.com." and its per-platform variants) and the held lines
 ("Delu is held. Confirm where your draft goes." / "No draft leaves
 this device until you choose.") are unchanged.
 
-## 4. The three ways to connect
+## 4. The ways to connect
 
 State vocabulary is the same four states everywhere: **Not
 connected**, **Connecting**, **Connected**, **Error or limit**.
+
+A saved API key is never fully readable again (14 Dec 2026): at
+save time only a hint — the key's well-known prefix and its last
+four characters — is stored, in the preferences (`key_hints`).
+The key field shows that hint; there is no reveal and no copy.
+Replace (paste a new key) or Remove are the only operations.
+Only the request path and the key check read the secret from the
+keychain; it never goes into a view, a log, an error message or
+Debug output (tests pin Debug and saved JSON clean). A key saved
+before hints existed shows as "Saved key" until it is replaced —
+deriving a hint then would mean reading the secret back into the
+UI, which never happens.
 Status is text plus the existing check-icon rule (ink check, never
 green; `design-notes` §3). Nothing pulses or spins while connecting:
 the state is a text change ("Waiting for the browser…"), per
@@ -218,39 +244,61 @@ the change. Nothing was saved; try again.").
 
 | State | Copy |
 |---|---|
-| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one, then test it." |
-| Connecting (saving) | The save is local and instant; no connecting state is drawn. Test key keeps today's honesty: it makes no network call, so its outcomes read "Saved, not tested." / "No key yet…" exactly as now. A live key check would be a network call and belongs behind consent, not on this button |
-| Connected (saved) | Status "Saved, not tested." until a consented read succeeds; the row sub becomes the model name |
-| Error or limit | Store failure line above. A rejected key surfaces only on a consented read, as today's reader errors do; the detail then reads "OpenAI did not accept this key." with Remove beside it |
+| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one to check it." |
+| Connecting (saving) | Saving the key is local; a shared automatic check then verifies it with the provider's lightest authenticated call (the model list: no note text, no tokens, no consent sheet — the same no-user-content call the picker already makes). The field reads "Checking… Nothing from your notes is sent." while it runs; Continue is never blocked |
+| Connected (saved) | Status reads "Works · <model>" when the check answers, or "Saved in your keychain. Not checked yet." before any check ran this session; the row sub becomes the model name. The answer shows once, in the field, never also on the row. Picking a row runs no check: it shows the last stored result for that provider |
+| Error or limit | Store failure line above. A refused key reads "That key was refused. Paste a new key, or try again." at once, with Try again beside it; no internet reads "No internet. The key is saved; try again when you are back online."; a timeout or busy service names itself the same way. An answered-but-empty model list (200, no models) never reads as Works: it reads "Saved, but Delupad could not confirm this key. Try again." and keeps the wrong-service offer |
 
 Privacy note (tier 1): "Billed by OpenAI per token, separately from
 ChatGPT. OpenAI does not train on what you send; abuse-monitoring
 logs are kept up to 30 days by default." Key line (§3) names the
 keychain and `api.openai.com`.
 
-### 4.3 OpenCode (one Console key)
+### 4.3 OpenCode Zen and OpenCode Go (two rows, one key type)
 
-One option, one key field (`oc_sk_…`); users never need the words
-Zen or Go. Precedent: Raycast's single API Key preference, where Go
-models appear when the key belongs to a Go workspace
-(`provider-terms.md` §7), and OpenCode's own harness docs publish
-the same shape. Offered as documented BYOK (`provider-terms.md`
-§8.1): pay-as-you-go models through a personal Console key.
+Two rows: **OpenCode Zen** — your own Console key, pay as you go —
+and **OpenCode Go** — your Go plan. Both take the same `oc_sk_…`
+personal API key, sent as `Authorization: Bearer` (OpenCode Console
+API docs, checked 14 Dec 2026:
+`https://opencode.ai/docs/console/api` and
+`https://opencode.ai/docs/console/api/models`): the key type does
+not distinguish them, the workspace's entitlements do. What each
+row can use is settled by its own model-list check: Zen at
+`GET https://opencode.ai/inference/v1/models`, Go at
+`GET https://opencode.ai/inference/go/v1/models` (the published Go
+list, `https://opencode.ai/docs/console/go`). A refusal — or an
+answered-but-empty list, which leaves the key unconfirmed rather
+than refused — on either row shows "This key may not include
+OpenCode <plan>." with a
+one-press switch to the other row. Inference rides the per-model
+roots under `https://opencode.ai/inference/…` (Zen) and
+`…/inference/go/…` (Go). Precedent for the key shape:
+`provider-terms.md` §7–§8. Once the words only said OpenCode, the
+rows now carry their plan in their names, because they bill
+differently.
 
-The dev slice adds the unified provider: `Provider::OpenCode` and
-`ProviderKind::OpenCode` in `delu-ai` (secret name
-`reader.opencode`, frozen on creation per A06-12). Today's
-`OpenCodeGo` user-key path is superseded by it; a saved Go choice
-keeps working through the saved-hidden rule (§5) until the slice
-migrates it, and the tier machinery (light/heavy/decision routing)
-stays. Endpoints are already in OpenCode's published docs (checked
-13 Dec 2026: Console models page,
-`https://opencode.ai/docs/console/models/`): pay-as-you-go list at
-`https://opencode.ai/inference/v1/models`, Go list at
-`https://opencode.ai/inference/go/v1/models`, per-model native
-endpoints under `https://opencode.ai/inference/…`. Caps: `ApiKey`
-auth; web support starts Unknown (hidden on web) until CORS is
-checked for the inference endpoints, then Yes.
+The providers: `Provider::OpenCode` / `ProviderKind::OpenCode`
+(secret name `reader.opencode`, frozen on creation per A06-12) for
+Zen, whose picker and Not-available state below are unchanged; and
+`Provider::OpenCodeGo` / `ProviderKind::OpenCodeGo` (secret
+`reader.opencode-go`) for Go, which keeps the tier machinery
+(light/heavy/decision routing) it always had. Caps: `ApiKey` auth
+both; web support starts Unknown (Zen) / No (Go), hidden on web
+until CORS is checked for the inference endpoints, then Yes. The
+Go row keeps its terms gate (`GO_WARNING`) before a key can be
+pasted; Zen has none.
+
+**Migration (14 Dec 2026).** Saved OpenCode credentials keep their
+secret names, so nobody is disconnected: a Zen key saved on the
+old single row stays on Zen, a Go key saved on the hidden Go row
+stays on Go. The one migration is alpha-internal: in builds that
+supply the owner's built-in Go key (`dev-keys` debug builds and
+personal builds — never shipped ones), a library saved on the old
+row with no key of its own moves to Go at load
+(`migrate_alpha_opencode` in `delu_settings.rs`, called from
+`settings::load`), because that row's connected state was the
+built-in Go key all along. The alpha built-in form therefore
+lives on the Go row (§below); Zen never shows it.
 
 How it connects:
 
@@ -262,9 +310,9 @@ How it connects:
   that key (the Connecting state below) — the request carries the
   key only, no draft; it is the owner's own metadata, and consent
   still gates every draft (§6). Until a fetch lands, the picker
-  shows the bundled known models (§below). No fetch happens on
-  page open, in Getting started (no picker there), or ever without
-  a saved key.
+  shows the bundled known models (§below). The shared check
+  fetches on save (Settings and Getting started alike); nothing
+  fetches on page open or ever without a saved key.
 - **What the list means.** Paid (Console) chat models read notes.
   Models that ride only a Go plan never read notes under a user's
   own key: Delupad uses Go-plan models only for its decision calls
@@ -327,11 +375,12 @@ model under a key without Go. Listing is never entitlement
 **Alpha builds (built-in key, no field).** Only where the build
 supplies the owner's key (today's `builtin::present` conditions:
 `dev-keys` with debug assertions, or the `personal` baked-key
-build) does OpenCode show connected with no key field: the
+build) does the Go row show connected with no key field: the
 existing built-in label ("Built into this personal build" / "From
 dev keychain"), the model line naming Muse Ember 1.1 Free at high
 effort over the Responses API (the live-tested alpha path), status
-"Built in · not tested.", and no Paste, Test or Remove anywhere.
+"Built in." (the shared check replaces it once it answers), and no
+Paste or Remove anywhere.
 The `GO_WARNING` terms box still stands before first alpha use.
 Beta and release builds never have this form; a saved alpha choice
 there falls back to the mock through `effective_provider`
@@ -343,10 +392,10 @@ States:
 
 | State | Copy |
 |---|---|
-| Not connected | Field placeholder "Paste your oc_sk_ key"; status "No key yet. Paste one, then test it." |
+| Not connected | Field placeholder "Paste your oc_sk_ key"; status "No key yet. Paste one to check it." |
 | Connecting | Picker opening with a saved key: the model line reads "Reading your key's models…" — the one network wait on this screen, carrying the key only. Saving the key itself is local and draws no wait (as OpenAI) |
-| Connected (saved key) | Model line shows the picked model; picker rows carry their tags (§above). Status "Saved, not tested." until a consented read succeeds |
-| Connected (alpha built-in) | Built-in label instead of a field; "Muse Ember 1.1 Free · high" as the model line; "Built in · not tested." |
+| Connected (saved key) | Model line shows the picked model; picker rows carry their tags (§above). Status from the shared check: "Works · <model>", a named failure with Try again, or "Saved in your keychain. Not checked yet." |
+| Connected (alpha built-in) | Built-in label instead of a field; "Muse Ember 1.1 Free · high" as the model line; "Built in." until the shared check answers |
 | Error or limit | Store failure line as OpenAI. Free model refused for this key: the Not available state (§above). Go-plan limit facts ride the daily line; usage-endpoint detail (`provider-terms.md` §8.3) stays in reader errors |
 
 Privacy note (tier 1, §8.4 shortened — no blanket zero-retention
@@ -355,6 +404,49 @@ opencode.ai. How long OpenCode and the model maker keep what you
 send depends on the model. Check the note beside each model." The
 full §8.4 paragraph, updated to the one OpenCode option, is the
 More privacy block's form.
+
+### 4.4 Anthropic (the user's own API key)
+
+Restored 14 Dec 2026 (owner). The row was removed 13 Dec 2026 by
+the three-choice redesign (`440e2ffeb`, decision 2 below at its
+first form): the shown set was cut to ChatGPT, OpenAI and OpenCode,
+and Anthropic's code, key name and tests stayed behind the
+saved-hidden rule. Nothing else was missing — kind, models, host
+(`api.anthropic.com`, already in `cicd/network-allowlist.txt` and
+the web CSP), and the consent sheet's naming (`disclosure_name`)
+all survived — so the restore is listing plus row copy.
+
+- **Row order (easiest first, §4):** ChatGPT (sign in), OpenAI
+  (your own key), **Anthropic** (your own key), OpenCode Zen,
+  OpenCode Go. Authenticate with the least machinery first; the
+  two OpenCode rows last because they need a workspace plan and,
+  for Go, a terms gate.
+- **Key:** `reader.anthropic` in the device keychain, frozen name
+  as before (A06-12). Never a Claude subscription password.
+- **Default model `claude-haiku-5-5`:** the cheapest and fastest
+  Anthropic tier in the bundled price table (`delu-ai` cost
+  catalogue), which fits the reader's light, automatic critique;
+  `claude-sonnet-5-5` is one picker press away for Check me.
+- **Check:** the shared automatic check — `GET
+  https://api.anthropic.com/v1/models` with `x-api-key` and
+  `anthropic-version: 2023-06-01` (Anthropic's documented lightest
+  authenticated call, https://docs.anthropic.com/en/api/models-list),
+  sent by `delu-llm::list_models` on every platform with no
+  web-specific headers (task D).
+- **Refusals name a likely wrong service:** a refused key starting
+  `sk-` (but not `sk-ant-`/`sk-or-`) reads "This looks like an
+  OpenAI key." with a switch offer; the symmetric hints run on
+  the OpenAI row. Only the prefix is classified, inside the check.
+- **Privacy note (tier 1):** "Billed by Anthropic per token,
+  separately from Claude subscriptions. Anthropic does not train
+  on what you send through the API." The More block carries the
+  fuller form (§4.4 in code: `provider_privacy_full`).
+
+| State | Copy |
+|---|---|
+| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one to check it." |
+| Connected (saved key) | The shared check's answer, as §4.2 |
+| Error or limit | Store failure line as §4.2; a refused key adds the wrong-service line above when its prefix names another service |
 
 ## 5. Hidden for now: the rows that leave the list
 
@@ -366,7 +458,7 @@ sheet and the reader keep working for a saved hidden provider.
 
 | Hidden row | Code that stays | Bring back by |
 |---|---|---|
-| Anthropic | `Provider::Anthropic`, `ProviderKind::Anthropic`, key field, models | Add to the shown set; row copy exists in `provider_tile_copy` |
+| Anthropic (restored 14 Dec 2026, §4.4) | — | — |
 | Google | `Provider::Google`, `ProviderKind::Google` | Same |
 | OpenRouter (reseller/aggregator class) | `Provider::OpenRouter`, upstream-vendor privacy lines | Same; re-check §8-style privacy copy for its model list first |
 | Vercel AI Gateway (reseller class) | `Provider::VercelAiGateway` | Same; web support is still Unknown, so it stays off web either way |
