@@ -71,6 +71,7 @@ futures = { version = "0.3", default-features = false, features = ["std", "alloc
 getrandom = { version = "0.3", default-features = false }
 html5ever = "0.27"
 keyring-core = "1"
+ring = { version = "0.17", default-features = false, features = ["alloc"] }
 libc = "0.2"
 log = "0.4"
 markup5ever_rcdom = "0.3"

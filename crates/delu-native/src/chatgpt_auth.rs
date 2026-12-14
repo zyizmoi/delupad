@@ -5,11 +5,12 @@
 //! Everything here is a pure request builder or response parser over `delu-ports` types, so it
 //! is testable without a network. The loopback listener is [`crate::LoopbackRedirect`].
 //!
-//! Facts come from the harness research (2026-12-04, OpenAI's "siwc" docs, still a preview):
+//! Facts come from OpenAI's SIWC docs for open-source apps (read 2026-12-14; see
+//! `docs/spec/specs/chatgpt-signin-conformance.md` for the requirement-by-requirement audit):
 //! dynamic client registration with `dynamic_agent_client`, PKCE S256, a loopback redirect on
 //! `127.0.0.1`, scope `chatgpt.tokens.use.direct` required, one-hour access tokens and rotating
-//! 30-day refresh tokens. The name of the callback parameter that carries the issued client id
-//! is UNVERIFIED; verify with a real sign-in.
+//! 30-day refresh tokens, and ID-token validation against OpenAI's JWKS. The callback parameter
+//! that carries the issued client id is `client_id`.
 
 use std::fmt::Write as _;
 
@@ -19,6 +20,12 @@ use delu_ports::{CallbackParams, HttpMethod, HttpRequest, HttpResponse, SecretVa
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// OpenAI's issuer: the `iss` every ID token must carry.
+pub const ISSUER: &str = "https://auth.openai.com";
+/// The discovery document (issuer, endpoints, JWKS URI, revocation endpoint).
+pub const DISCOVERY_URL: &str = "https://auth.openai.com/.well-known/openid-configuration";
+/// OpenAI's signing keys for ID-token validation.
+pub const JWKS_URL: &str = "https://auth.openai.com/.well-known/jwks.json";
 /// Authorization endpoint.
 pub const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
 /// Token endpoint (code exchange and refresh).
@@ -61,6 +68,18 @@ pub enum AuthError {
     /// A PKCE verifier must be 43 to 128 unreserved characters.
     #[error("invalid PKCE verifier")]
     BadVerifier,
+    /// The ID token did not validate (signature, issuer, audience, expiry or nonce).
+    #[error("the ID token did not validate: {0}")]
+    BadIdToken(String),
+    /// A reauthorization callback named a different client id than the saved registration.
+    #[error("the sign-in response named a different client")]
+    ClientMismatch,
+    /// A new-registration callback carried no issued client id.
+    #[error("registration did not return a client id")]
+    RegistrationIncomplete,
+    /// The validated ID token belongs to a different account than the saved one.
+    #[error("the sign-in returned a different account")]
+    IdentityMismatch,
 }
 
 /// A PKCE verifier and its S256 challenge.
@@ -180,14 +199,32 @@ pub fn new_host_id(mut bytes: [u8; 16]) -> String {
 }
 
 /// Who is signing in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SignInConfig {
     /// The per-user client id issued on an earlier sign-in, if any.
     pub client_id: Option<String>,
     /// The stable id for this install (see [`new_host_id`]).
     pub ext_agent_host_id: String,
-    /// Shown on the consent screen.
+    /// Shown on the consent screen (new registrations only).
     pub agent_name_hint: String,
+    /// The ID token retained from this account's last successful sign-in, sent as
+    /// `id_token_hint` on reauthorization so the account selector is skipped. It may be
+    /// expired; it identifies the account, not a session. Never shown or logged.
+    pub id_token_hint: Option<SecretValue>,
+    /// The account's saved email, sent as `login_hint` on reauthorization.
+    pub login_hint: Option<String>,
+}
+
+impl std::fmt::Debug for SignInConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInConfig")
+            .field("client_id", &self.client_id)
+            .field("ext_agent_host_id", &self.ext_agent_host_id)
+            .field("agent_name_hint", &self.agent_name_hint)
+            .field("has_id_token_hint", &self.id_token_hint.is_some())
+            .field("has_login_hint", &self.login_hint.is_some())
+            .finish()
+    }
 }
 
 impl SignInConfig {
@@ -197,20 +234,65 @@ impl SignInConfig {
             client_id: None,
             ext_agent_host_id: ext_agent_host_id.into(),
             agent_name_hint: "Delupad".into(),
+            id_token_hint: None,
+            login_hint: None,
         }
     }
 }
 
 /// An authorize URL has been built and the loopback listener is waiting.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PendingSignIn {
     /// Open this in the browser.
     pub authorize_url: String,
     pkce: Pkce,
     state: String,
+    nonce: String,
     redirect_uri: String,
     client_id: String,
     ext_agent_host_id: String,
+    is_new_registration: bool,
+}
+
+impl std::fmt::Debug for PendingSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The authorize URL can carry an `id_token_hint`; never print it.
+        f.debug_struct("PendingSignIn")
+            .field(
+                "authorize_url",
+                &redacted_authorize_url(&self.authorize_url),
+            )
+            .field("client_id", &self.client_id)
+            .field("is_new_registration", &self.is_new_registration)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The authorize URL with any `id_token_hint` value blanked, for logs and Debug output.
+///
+/// ```
+/// let u = "https://auth.openai.com/api/accounts/authorize?id_token_hint=aaa.bbb.ccc&state=s";
+/// let r = delu_native::chatgpt_auth::redacted_authorize_url(u);
+/// assert!(!r.contains("aaa.bbb.ccc") && r.contains("state=s"));
+/// ```
+#[must_use]
+pub fn redacted_authorize_url(url: &str) -> String {
+    let Some((head, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let pairs: Vec<String> = query
+        .split('&')
+        .map(|kv| {
+            if let Some((k, _)) = kv.split_once('=')
+                && k == "id_token_hint"
+            {
+                "id_token_hint=<redacted>".to_owned()
+            } else {
+                kv.to_owned()
+            }
+        })
+        .collect();
+    format!("{head}?{}", pairs.join("&"))
 }
 
 /// Starts a sign-in. `redirect_uri` is [`OAuthRedirect::redirect_uri`](delu_ports::OAuthRedirect::redirect_uri)
@@ -231,6 +313,7 @@ pub fn begin_sign_in(
     state: &str,
     nonce: &str,
 ) -> PendingSignIn {
+    let is_new_registration = cfg.client_id.is_none();
     let client_id = cfg
         .client_id
         .clone()
@@ -245,18 +328,30 @@ pub fn begin_sign_in(
         ("state", state),
         ("nonce", nonce),
         ("resource", RESOURCE),
+        // Required on every attempt, first registration and reauthorization alike: the
+        // same stable host id for this host (SIWC sign-in §2).
+        ("ext_agent_host_id", cfg.ext_agent_host_id.as_str()),
     ];
-    if cfg.client_id.is_none() {
-        pairs.push(("ext_agent_host_id", cfg.ext_agent_host_id.as_str()));
+    if is_new_registration {
         pairs.push(("agent_name_hint", cfg.agent_name_hint.as_str()));
+    } else {
+        // Reauthorization: retained hints identify this account and skip the selector.
+        if let Some(hint) = &cfg.id_token_hint {
+            pairs.push(("id_token_hint", hint.expose()));
+        }
+        if let Some(login) = cfg.login_hint.as_deref().filter(|s| !s.is_empty()) {
+            pairs.push(("login_hint", login));
+        }
     }
     PendingSignIn {
         authorize_url: format!("{AUTHORIZE_URL}?{}", form(&pairs)),
         pkce,
         state: state.to_owned(),
+        nonce: nonce.to_owned(),
         redirect_uri: redirect_uri.to_owned(),
         client_id,
         ext_agent_host_id: cfg.ext_agent_host_id.clone(),
+        is_new_registration,
     }
 }
 
@@ -275,6 +370,14 @@ pub struct OAuthTokens {
     pub client_id: String,
     /// The install id used at sign-in.
     pub ext_agent_host_id: String,
+    /// The validated ID token's subject: the account identity. Empty until an ID token
+    /// has been validated for this set (tokens saved before validation existed).
+    pub subject: String,
+    /// The validated ID token's email, when it carried one.
+    pub email: Option<String>,
+    /// When the token endpoint first allows a refresh, when it said so.
+    pub earliest_refresh_at_unix: Option<u64>,
+    id_token: Option<SecretValue>,
 }
 
 impl std::fmt::Debug for OAuthTokens {
@@ -294,6 +397,14 @@ struct StoredTokens {
     scopes: Vec<String>,
     client_id: String,
     ext_agent_host_id: String,
+    #[serde(default)]
+    id_token: Option<String>,
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    earliest_refresh_at_unix: Option<u64>,
 }
 
 impl OAuthTokens {
@@ -305,6 +416,17 @@ impl OAuthTokens {
     /// The refresh token.
     pub fn refresh_token(&self) -> &SecretValue {
         &self.refresh
+    }
+
+    /// The retained ID token, sent as `id_token_hint` on the next sign-in. Never shown.
+    pub fn id_token(&self) -> Option<&SecretValue> {
+        self.id_token.as_ref()
+    }
+
+    /// Records the validated identity from an ID token.
+    pub fn set_identity(&mut self, subject: &str, email: Option<String>) {
+        subject.clone_into(&mut self.subject);
+        self.email = email;
     }
 
     /// True when the access token is expired or about to be (within [`REFRESH_MARGIN_SECS`]).
@@ -319,7 +441,10 @@ impl OAuthTokens {
     /// # Ok::<(), AuthError>(())
     /// ```
     pub fn needs_refresh(&self, now_unix: u64) -> bool {
-        now_unix.saturating_add(REFRESH_MARGIN_SECS) >= self.expires_at_unix
+        let due = now_unix.saturating_add(REFRESH_MARGIN_SECS) >= self.expires_at_unix;
+        due && self
+            .earliest_refresh_at_unix
+            .is_none_or(|e| now_unix >= e || now_unix >= self.expires_at_unix)
     }
 
     /// True when the granted scopes include plan usage (`chatgpt.tokens.use.direct`):
@@ -357,6 +482,10 @@ impl OAuthTokens {
             scopes: self.scopes.clone(),
             client_id: self.client_id.clone(),
             ext_agent_host_id: self.ext_agent_host_id.clone(),
+            id_token: self.id_token.as_ref().map(|v| v.expose().to_owned()),
+            subject: self.subject.clone(),
+            email: self.email.clone(),
+            earliest_refresh_at_unix: self.earliest_refresh_at_unix,
         };
         SecretValue::new(serde_json::to_string(&s).unwrap_or_default())
     }
@@ -375,11 +504,15 @@ impl OAuthTokens {
             scopes: s.scopes,
             client_id: s.client_id,
             ext_agent_host_id: s.ext_agent_host_id,
+            subject: s.subject,
+            email: s.email,
+            earliest_refresh_at_unix: s.earliest_refresh_at_unix,
+            id_token: s.id_token.map(SecretValue::new),
         })
     }
 }
 
-/// The issued client id the redirect may carry (the parameter name is UNVERIFIED).
+/// The issued client id the redirect may carry (`client_id`, per the sign-in guide §3).
 fn issued_client_id(params: &CallbackParams) -> Option<String> {
     params
         .get("client_id")
@@ -388,27 +521,53 @@ fn issued_client_id(params: &CallbackParams) -> Option<String> {
 }
 
 impl PendingSignIn {
+    /// The nonce this attempt sent: the returned ID token must carry the same value.
+    #[must_use]
+    pub fn nonce(&self) -> &str {
+        &self.nonce
+    }
+
+    /// Whether this attempt registers a new client (`dynamic_agent_client`).
+    #[must_use]
+    pub fn is_new_registration(&self) -> bool {
+        self.is_new_registration
+    }
+
     /// Checks the redirect and builds the code-exchange request. Returns the request and the
-    /// client id issued by the redirect (falling back to the one used to start).
+    /// client id to exchange with: the issued id on a new registration, the saved id on
+    /// reauthorization.
     ///
     /// # Errors
-    /// [`AuthError::Refused`], [`AuthError::StateMismatch`] or [`AuthError::MissingCode`].
+    /// [`AuthError::StateMismatch`] (checked first), [`AuthError::Refused`],
+    /// [`AuthError::MissingCode`], [`AuthError::RegistrationIncomplete`] when a new
+    /// registration returns no issued id, or [`AuthError::ClientMismatch`] when a
+    /// reauthorization callback names a different client.
     pub fn exchange_request(
         &self,
         params: &CallbackParams,
     ) -> Result<(HttpRequest, String), AuthError> {
+        if params.get("state") != Some(self.state.as_str()) {
+            return Err(AuthError::StateMismatch);
+        }
         if let Some(err) = params.get("error") {
             let detail = params.get("error_description").unwrap_or(err);
             return Err(AuthError::Refused(detail.chars().take(200).collect()));
-        }
-        if params.get("state") != Some(self.state.as_str()) {
-            return Err(AuthError::StateMismatch);
         }
         let code = params
             .get("code")
             .filter(|c| !c.is_empty())
             .ok_or(AuthError::MissingCode)?;
-        let client_id = issued_client_id(params).unwrap_or_else(|| self.client_id.clone());
+        let client_id = if self.is_new_registration {
+            match issued_client_id(params) {
+                Some(id) if id != DYNAMIC_CLIENT_ID => id,
+                _ => return Err(AuthError::RegistrationIncomplete),
+            }
+        } else {
+            match issued_client_id(params) {
+                Some(id) if id != self.client_id => return Err(AuthError::ClientMismatch),
+                _ => self.client_id.clone(),
+            }
+        };
         let body = form(&[
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -462,9 +621,13 @@ struct TokenReply {
     #[serde(default)]
     refresh_token: Option<String>,
     #[serde(default)]
+    id_token: Option<String>,
+    #[serde(default)]
     expires_in: Option<u64>,
     #[serde(default)]
     scope: Option<String>,
+    #[serde(default)]
+    earliest_refresh_at: Option<u64>,
 }
 
 /// Reads a token endpoint reply (code exchange or refresh). `previous` is the token set being
@@ -500,6 +663,11 @@ pub fn parse_token_response(
         Some(s) => s.split_whitespace().map(str::to_owned).collect(),
         None => SCOPES.split_whitespace().map(str::to_owned).collect(),
     };
+    let id_token = r
+        .id_token
+        .filter(|t| !t.is_empty())
+        .map(SecretValue::new)
+        .or_else(|| previous.and_then(|p| p.id_token.clone()));
     Ok(OAuthTokens {
         access: SecretValue::new(r.access_token),
         refresh: SecretValue::new(refresh),
@@ -507,6 +675,12 @@ pub fn parse_token_response(
         scopes,
         client_id: client_id.to_owned(),
         ext_agent_host_id: ext_agent_host_id.to_owned(),
+        subject: previous.map_or_else(String::new, |p| p.subject.clone()),
+        email: previous.and_then(|p| p.email.clone()),
+        earliest_refresh_at_unix: r
+            .earliest_refresh_at
+            .or_else(|| previous.and_then(|p| p.earliest_refresh_at_unix)),
+        id_token,
     })
 }
 
@@ -522,6 +696,275 @@ pub fn jwt_claims(token: &str) -> Option<serde_json::Value> {
     let payload = token.split('.').nth(1)?;
     let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// The validated claims of an ID token: the only claims a caller may trust.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdTokenClaims {
+    /// The account identity (`sub`).
+    pub subject: String,
+    /// The email claim, when present (requesting the scope does not guarantee it).
+    pub email: Option<String>,
+    /// Expiry, Unix seconds.
+    pub expires_at_unix: u64,
+}
+
+/// OpenAI's published RSA signing keys, parsed from its JWKS document. Keys come only
+/// from this document (fetched from [`JWKS_URL`]); a token header pointing at its own
+/// key URL (`jku`, `x5u`) is rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JwkSet {
+    keys: Vec<RsaKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RsaKey {
+    kid: Option<String>,
+    n: Vec<u8>,
+    e: Vec<u8>,
+}
+
+/// How many keys one JWKS document may carry here (OpenAI publishes a handful).
+const MAX_JWKS_KEYS: usize = 16;
+/// Clock-skew tolerance for `exp`/`nbf`/`iat`, in seconds (small, per the website guide).
+const CLOCK_LEEWAY_SECS: u64 = 30;
+
+#[derive(Deserialize)]
+struct JwkReply {
+    #[serde(default)]
+    keys: Vec<JwkKey>,
+}
+
+#[derive(Deserialize)]
+struct JwkKey {
+    #[serde(default)]
+    kid: Option<String>,
+    #[serde(default)]
+    kty: Option<String>,
+    #[serde(default)]
+    n: Option<String>,
+    #[serde(default)]
+    e: Option<String>,
+}
+
+fn b64url_decode(s: &str) -> Result<Vec<u8>, AuthError> {
+    URL_SAFE_NO_PAD
+        .decode(s.trim_end_matches('='))
+        .map_err(|_| AuthError::BadIdToken("unreadable base64url".into()))
+}
+
+impl JwkSet {
+    /// Parses a JWKS JSON document, keeping RSA keys only (at most [`MAX_JWKS_KEYS`]).
+    ///
+    /// # Errors
+    /// [`AuthError::Malformed`] when the document is not a JWKS or carries no RSA key.
+    pub fn from_json(json: &str) -> Result<Self, AuthError> {
+        let reply: JwkReply =
+            serde_json::from_str(json).map_err(|e| AuthError::Malformed(e.to_string()))?;
+        let mut keys = Vec::new();
+        for k in reply.keys {
+            if keys.len() >= MAX_JWKS_KEYS {
+                break;
+            }
+            if k.kty.as_deref() != Some("RSA") {
+                continue;
+            }
+            let (Some(n), Some(e)) = (k.n, k.e) else {
+                continue;
+            };
+            let (Ok(n), Ok(e)) = (b64url_decode(&n), b64url_decode(&e)) else {
+                continue;
+            };
+            if n.is_empty() || e.is_empty() {
+                continue;
+            }
+            keys.push(RsaKey { kid: k.kid, n, e });
+        }
+        if keys.is_empty() {
+            return Err(AuthError::Malformed("no RSA keys".into()));
+        }
+        Ok(Self { keys })
+    }
+
+    /// Verifies an ID token: RS256 signature against this set, issuer, audience (the
+    /// issued client id), expiry, and the nonce saved for the attempt. Returns the
+    /// validated claims.
+    ///
+    /// # Errors
+    /// [`AuthError::BadIdToken`] on any failed check.
+    pub fn verify_id_token(
+        &self,
+        token: &str,
+        issuer: &str,
+        audience: &str,
+        expected_nonce: Option<&str>,
+        now_unix: u64,
+    ) -> Result<IdTokenClaims, AuthError> {
+        let bad = |m: &str| AuthError::BadIdToken(m.to_owned());
+        let mut parts = token.split('.');
+        let (header_b64, payload_b64, signature_b64) =
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(h), Some(p), Some(s)) if parts.next().is_none() => (h, p, s),
+                _ => return Err(bad("not a three-part JWT")),
+            };
+        let header: serde_json::Value =
+            serde_json::from_slice(&b64url_decode(header_b64)?).map_err(|_| bad("bad header"))?;
+        if header.get("alg").and_then(|v| v.as_str()) != Some("RS256") {
+            return Err(bad("not RS256"));
+        }
+        // Keys come from the issuer's JWKS only, never from token-supplied URLs.
+        if header.get("jku").is_some() || header.get("x5u").is_some() {
+            return Err(bad("token-supplied key URL"));
+        }
+        let kid = header.get("kid").and_then(|v| v.as_str());
+        let key = match kid {
+            Some(kid) => self.keys.iter().find(|k| k.kid.as_deref() == Some(kid)),
+            None if self.keys.len() == 1 => self.keys.first(),
+            None => None,
+        }
+        .ok_or_else(|| bad("unknown key"))?;
+        let signature = b64url_decode(signature_b64)?;
+        let signing_input = format!("{header_b64}.{payload_b64}");
+        let components = ring::signature::RsaPublicKeyComponents {
+            n: key.n.as_slice(),
+            e: key.e.as_slice(),
+        };
+        components
+            .verify(
+                &ring::signature::RSA_PKCS1_2048_8192_SHA256,
+                signing_input.as_bytes(),
+                &signature,
+            )
+            .map_err(|_| bad("signature"))?;
+        let claims: serde_json::Value =
+            serde_json::from_slice(&b64url_decode(payload_b64)?).map_err(|_| bad("bad claims"))?;
+        if claims.get("iss").and_then(|v| v.as_str()) != Some(issuer) {
+            return Err(bad("issuer"));
+        }
+        let audience_ok = match claims.get("aud") {
+            Some(serde_json::Value::String(a)) => a == audience,
+            Some(serde_json::Value::Array(list)) => {
+                list.iter().any(|v| v.as_str() == Some(audience))
+            }
+            _ => false,
+        };
+        if !audience_ok {
+            return Err(bad("audience"));
+        }
+        let exp = claims
+            .get("exp")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| bad("expiry"))?;
+        if exp.saturating_add(CLOCK_LEEWAY_SECS) < now_unix {
+            return Err(bad("expired"));
+        }
+        if let Some(nbf) = claims.get("nbf").and_then(serde_json::Value::as_u64)
+            && nbf > now_unix.saturating_add(CLOCK_LEEWAY_SECS)
+        {
+            return Err(bad("not yet valid"));
+        }
+        if let Some(iat) = claims.get("iat").and_then(serde_json::Value::as_u64)
+            && iat > now_unix.saturating_add(CLOCK_LEEWAY_SECS)
+        {
+            return Err(bad("issued in the future"));
+        }
+        if let Some(expected) = expected_nonce
+            && claims.get("nonce").and_then(|v| v.as_str()) != Some(expected)
+        {
+            return Err(bad("nonce"));
+        }
+        let subject = claims
+            .get("sub")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| bad("subject"))?
+            .to_owned();
+        Ok(IdTokenClaims {
+            subject,
+            email: claims
+                .get("email")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            expires_at_unix: exp,
+        })
+    }
+}
+
+/// A GET for the JWKS document at `url`.
+#[must_use]
+pub fn jwks_request(url: &str) -> HttpRequest {
+    HttpRequest::new(HttpMethod::Get, url)
+        .header("accept", "application/json")
+        .timeout_ms(15_000)
+}
+
+/// A GET for the discovery document ([`DISCOVERY_URL`]).
+#[must_use]
+pub fn discovery_request() -> HttpRequest {
+    jwks_request(DISCOVERY_URL)
+}
+
+/// The `revocation_endpoint` of a discovery document.
+///
+/// # Errors
+/// [`AuthError::Malformed`] when the document carries none.
+pub fn parse_revocation_endpoint(discovery_json: &str) -> Result<String, AuthError> {
+    let doc: serde_json::Value =
+        serde_json::from_str(discovery_json).map_err(|e| AuthError::Malformed(e.to_string()))?;
+    doc.get("revocation_endpoint")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| AuthError::Malformed("no revocation_endpoint".into()))
+}
+
+/// The session-revocation request for sign-out: form POST of the refresh token, its
+/// type hint, and the issued client id, to the discovery `revocation_endpoint`. An
+/// empty HTTP 200 (even for an already-invalid token) is success.
+#[must_use]
+pub fn revocation_request(endpoint: &str, tokens: &OAuthTokens) -> HttpRequest {
+    HttpRequest::new(HttpMethod::Post, endpoint)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("accept", "application/json")
+        .body(
+            form(&[
+                ("token", tokens.refresh.expose()),
+                ("token_type_hint", "refresh_token"),
+                ("client_id", &tokens.client_id),
+            ])
+            .into_bytes(),
+        )
+        .timeout_ms(15_000)
+}
+
+/// The machine-readable OAuth error code of a token-endpoint reply, when it carries one
+/// (`error` as a string, `error.code`, or a top-level `code`).
+#[must_use]
+pub fn oauth_error_code(resp: &HttpResponse) -> Option<String> {
+    let doc: serde_json::Value = serde_json::from_slice(&resp.body).ok()?;
+    let code = match doc.get("error") {
+        Some(serde_json::Value::String(s)) => Some(s.clone()),
+        Some(obj) => obj.get("code").and_then(|v| v.as_str()).map(str::to_owned),
+        None => doc.get("code").and_then(|v| v.as_str()).map(str::to_owned),
+    }?;
+    let code = code.trim().chars().take(100).collect::<String>();
+    if code.is_empty() { None } else { Some(code) }
+}
+
+/// True when a refresh error code means the refresh token can never work again:
+/// clear the stored tokens and sign in again (errors-and-recovery guide).
+#[must_use]
+pub fn is_unusable_refresh_code(code: &str) -> bool {
+    matches!(
+        code,
+        "invalid_grant"
+            | "invalid_refresh_token"
+            | "token_expired"
+            | "refresh_token_expired"
+            | "refresh_token_invalidated"
+            | "refresh_token_reused"
+    )
 }
 
 #[cfg(test)]
@@ -635,7 +1078,38 @@ mod tests {
     fn later_sign_in_uses_the_issued_client_and_skips_registration_fields() {
         let u = pending(Some("client-9")).authorize_url;
         assert!(u.contains("client_id=client-9"));
-        assert!(!u.contains("ext_agent_host_id"));
+        // The host id is required on reauthorization too; only the name hint is skipped.
+        assert!(u.contains("ext_agent_host_id=urn%3Auuid%3Ahost"), "{u}");
+        assert!(!u.contains("agent_name_hint"));
+    }
+
+    #[test]
+    fn reauthorization_sends_retained_hints() {
+        let mut cfg = SignInConfig::new("urn:uuid:host");
+        cfg.client_id = Some("client-9".into());
+        cfg.id_token_hint = Some(SecretValue::new("tok.en.sig"));
+        cfg.login_hint = Some("ada@example.test".into());
+        let u = begin_sign_in(
+            &cfg,
+            "http://127.0.0.1:1455/auth/callback",
+            Pkce::from_random([3; 32]),
+            "st",
+            "no",
+        )
+        .authorize_url;
+        assert!(u.contains("id_token_hint=tok.en.sig"), "{u}");
+        assert!(u.contains("login_hint=ada%40example.test"), "{u}");
+        assert!(!u.contains("agent_name_hint"));
+        // Debug never prints the retained token.
+        let p = begin_sign_in(
+            &cfg,
+            "http://127.0.0.1:1455/auth/callback",
+            Pkce::from_random([3; 32]),
+            "st",
+            "no",
+        );
+        assert!(!format!("{p:?}").contains("tok.en.sig"));
+        assert!(!format!("{cfg:?}").contains("tok.en.sig"));
     }
 
     #[test]
@@ -664,11 +1138,51 @@ mod tests {
             assert!(body.contains(needle), "{needle}");
         }
         assert!(body.contains(&format!("code_verifier={}", p.pkce.verifier())));
-        // No client id in the redirect: keep the one we started with.
-        let (_, c2) = p
+        // A new registration without an issued client id is incomplete, never the
+        // dynamic entrypoint saved as a registration.
+        assert_eq!(
+            p.exchange_request(&params(&[("code", "x"), ("state", "state-1")]))
+                .unwrap_err(),
+            AuthError::RegistrationIncomplete
+        );
+        assert_eq!(
+            p.exchange_request(&params(&[
+                ("code", "x"),
+                ("state", "state-1"),
+                ("client_id", DYNAMIC_CLIENT_ID),
+            ]))
+            .unwrap_err(),
+            AuthError::RegistrationIncomplete
+        );
+    }
+
+    #[test]
+    fn reauthorization_callback_client_rules() {
+        let p = pending(Some("client-9"));
+        // No client id in the callback: keep the saved registration.
+        let (_, c) = p
             .exchange_request(&params(&[("code", "x"), ("state", "state-1")]))
             .unwrap();
-        assert_eq!(c2, DYNAMIC_CLIENT_ID);
+        assert_eq!(c, "client-9");
+        // The same client id: fine.
+        let (_, c) = p
+            .exchange_request(&params(&[
+                ("code", "x"),
+                ("state", "state-1"),
+                ("client_id", "client-9"),
+            ]))
+            .unwrap();
+        assert_eq!(c, "client-9");
+        // A different client id: rejected, never substituted for the registration.
+        assert_eq!(
+            p.exchange_request(&params(&[
+                ("code", "x"),
+                ("state", "state-1"),
+                ("client_id", "other-1"),
+            ]))
+            .unwrap_err(),
+            AuthError::ClientMismatch
+        );
     }
 
     #[test]
@@ -702,10 +1216,11 @@ mod tests {
             denied.unwrap_err(),
             AuthError::Refused("User said no".into())
         );
-        assert!(matches!(
-            p.exchange_request(&params(&[("error", "x")])),
-            Err(AuthError::Refused(_))
-        ));
+        // State is validated before the error is honoured.
+        assert_eq!(
+            p.exchange_request(&params(&[("error", "x")])).unwrap_err(),
+            AuthError::StateMismatch
+        );
     }
 
     #[test]
@@ -793,6 +1308,240 @@ mod tests {
             OAuthTokens::from_secret_json(&SecretValue::new("nope")),
             Err(AuthError::Malformed(_))
         ));
+    }
+
+    // The RFC 7515 Appendix A.2 RSA key (a published test vector, not a credential):
+    // its private components sign the tokens these tests verify.
+    const TEST_N: &str = "ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ";
+    const TEST_D: &str = "Eq5xpGnNCivDflJsRQBXHx1hdR1k6Ulwe2JZD50LpXyWPEAeP88vLNO97IjlA7_GQ5sLKMgvfTeXZx9SE-7YwVol2NXOoAJe46sui395IW_GO-pWJ1O0BkTGoVEn2bKVRUCgu-GjBVaYLU6f3l9kJfFNS3E0QbVdxzubSu3Mkqzjkn439X0M_V51gfpRLI9JYanrC4D4qAdGcopV_0ZHHzQlBjudU2QvXt4ehNYTCBr6XCLQUShb1juUO1ZdiYoFaFQT5Tw8bGUl_x_jTj3ccPDVZFD9pIuhLhBOneufuBiB4cS98l2SR_RQyGWSeWjnczT0QU91p1DhOVRuOopznQ";
+    const TEST_P: &str = "4BzEEOtIpmVdVEZNCqS7baC4crd0pqnRH_5IB3jw3bcxGn6QLvnEtfdUdiYrqBdss1l58BQ3KhooKeQTa9AB0Hw_Py5PJdTJNPY8cQn7ouZ2KKDcmnPGBY5t7yLc1QlQ5xHdwW1VhvKn-nXqhJTBgIPgtldC-KDV5z-y2XDwGUc";
+    const TEST_Q: &str = "uQPEfgmVtjL0Uyyx88GZFF1fOunH3-7cepKmtH4pxhtCoHqpWmT8YAmZxaewHgHAjLYsp1ZSe7zFYHj7C6ul7TjeLQeZD_YwD66t62wDmpe_HlB-TnBA-njbglfIsRLtXlnDzQkv5dTltRJ11BKBBypeeF6689rjcJIDEz9RWdc";
+    const TEST_DP: &str = "BwKfV3Akq5_MFZDFZCnW-wzl-CCo83WoZvnLQwCTeDv8uzluRSnm71I3QCLdhrqE2e9YkxvuxdBfpT_PI7Yz-FOKnu1R6HsJeDCjn12Sk3vmAktV2zb34MCdy7cpdTh_YVr7tss2u6vneTwrA86rZtu5Mbr1C1XsmvkxHQAdYo0";
+    const TEST_DQ: &str = "h_96-mK1R_7glhsum81dZxjTnYynPbZpHziZjeeHcXYsXaaMwkOlODsWa7I9xXDoRwbKgB719rrmI2oKr6N3Do9U0ajaHF-NKJnwgjMd2w9cjz3_-kyNlxAr2v4IKhGNpmM5iIgOS1VZnOZ68m6_pbLBSp3nssTdlqvd0tIiTHU";
+    const TEST_QI: &str = "IYd7DHOhrWvxkwPQsRM2tOgrjbcrfvtQJipd-DlcxyVuuM9sQLdgjVk2oy26F0EmpScGLq2MowX7fhd_QJQ3ydy5cY7YIBi87w93IKLEdfnbJtoOPLUW0ITrJReOgo1cq9SbsxYawBgfp_gh6A5603k2-ZQwVK0JKSHuLFkuQ3U";
+
+    fn test_jwks() -> JwkSet {
+        JwkSet::from_json(&format!(
+            r#"{{"keys":[{{"kty":"RSA","kid":"test-1","n":"{TEST_N}","e":"AQAB"}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    // RSAPrivateKey DER (RFC 8017 A.1.2): SEQUENCE of INTEGERs, built by hand
+    // because ring does not export its component-wise key constructor. Test lengths
+    // are DER lengths of a 2048-bit key, far below any truncation.
+    #[allow(clippy::cast_possible_truncation)]
+    fn der_len(len: usize, out: &mut Vec<u8>) {
+        if len < 128 {
+            out.push(len as u8);
+        } else if len < 256 {
+            out.push(0x81);
+            out.push(len as u8);
+        } else {
+            out.push(0x82);
+            out.push((len >> 8) as u8);
+            out.push(len as u8);
+        }
+    }
+
+    fn der_int(bytes: &[u8], out: &mut Vec<u8>) {
+        let body: &[u8] = if bytes.first().is_some_and(|b| b & 0x80 != 0) {
+            let mut padded = vec![0u8];
+            padded.extend_from_slice(bytes);
+            out.push(0x02);
+            der_len(padded.len(), out);
+            out.extend_from_slice(&padded);
+            return;
+        } else {
+            bytes
+        };
+        out.push(0x02);
+        der_len(body.len(), out);
+        out.extend_from_slice(body);
+    }
+
+    fn test_token(claims: &str) -> String {
+        use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+        let dec = |s: &str| URL_SAFE_NO_PAD.decode(s).unwrap();
+        let mut body = Vec::new();
+        der_int(&[0], &mut body);
+        for part in [
+            TEST_N, "AQAB", TEST_D, TEST_P, TEST_Q, TEST_DP, TEST_DQ, TEST_QI,
+        ] {
+            der_int(&dec(part), &mut body);
+        }
+        let mut der = vec![0x30];
+        der_len(body.len(), &mut der);
+        der.extend_from_slice(&body);
+        let pair = RsaKeyPair::from_der(&der).unwrap();
+        let enc = |s: &str| URL_SAFE_NO_PAD.encode(s);
+        let input = format!(
+            "{}.{}",
+            enc(r#"{"alg":"RS256","kid":"test-1"}"#),
+            enc(claims)
+        );
+        let mut sig = vec![0u8; 256];
+        pair.sign(
+            &RSA_PKCS1_SHA256,
+            &ring::rand::SystemRandom::new(),
+            input.as_bytes(),
+            &mut sig,
+        )
+        .unwrap();
+        format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig))
+    }
+
+    fn good_claims() -> String {
+        format!(
+            r#"{{"iss":"{ISSUER}","aud":"client-9","exp":2000000000,"iat":1700000000,"nonce":"nonce-1","sub":"user-42","email":"ada@example.test"}}"#
+        )
+    }
+
+    #[test]
+    fn id_token_validation_accepts_a_good_token() {
+        let claims = test_jwks()
+            .verify_id_token(
+                &test_token(&good_claims()),
+                ISSUER,
+                "client-9",
+                Some("nonce-1"),
+                1_700_000_100,
+            )
+            .unwrap();
+        assert_eq!(claims.subject, "user-42");
+        assert_eq!(claims.email.as_deref(), Some("ada@example.test"));
+        assert_eq!(claims.expires_at_unix, 2_000_000_000);
+    }
+
+    #[test]
+    fn id_token_validation_rejects_each_bad_case() {
+        let jwks = test_jwks();
+        let at = 1_700_000_100;
+        let check = |token: &str, why: &str| {
+            assert!(
+                matches!(
+                    jwks.verify_id_token(token, ISSUER, "client-9", Some("nonce-1"), at),
+                    Err(AuthError::BadIdToken(_))
+                ),
+                "{why}: {token}"
+            );
+        };
+        // Bad signature: a token signed over other claims, and a flipped signature.
+        let mut flipped = test_token(&good_claims());
+        let last = flipped.pop().unwrap();
+        flipped.push(if last == 'A' { 'B' } else { 'A' });
+        check(&flipped, "flipped signature");
+        // Wrong audience, issuer, expiry, nonce, subject, key and shape.
+        for claims in [
+            good_claims().replace("\"client-9\"", "\"other\""),
+            good_claims().replace(ISSUER, "https://evil.example"),
+            good_claims().replace("2000000000", "1600000000"),
+            good_claims().replace("\"nonce-1\"", "\"nonce-2\""),
+            good_claims().replace("\"user-42\"", "\"\""),
+        ] {
+            let token = test_token(&claims);
+            assert!(
+                matches!(
+                    jwks.verify_id_token(&token, ISSUER, "client-9", Some("nonce-1"), at),
+                    Err(AuthError::BadIdToken(_))
+                ),
+                "{claims}"
+            );
+        }
+        // Unknown kid: sign with the header naming another key.
+        let unknown = test_token(&good_claims()).replacen(
+            &URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","kid":"test-1"}"#),
+            &URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","kid":"nope"}"#),
+            1,
+        );
+        check(&unknown, "unknown kid (also breaks the signature)");
+        check("not.a.jwt", "garbage parts");
+        check("", "empty");
+        // Wrong audience argument (the issued client id is what must match).
+        assert!(matches!(
+            jwks.verify_id_token(
+                &test_token(&good_claims()),
+                ISSUER,
+                "other",
+                Some("nonce-1"),
+                at
+            ),
+            Err(AuthError::BadIdToken(_))
+        ));
+    }
+
+    #[test]
+    fn revocation_request_and_discovery_parse() {
+        let t = parse_token_response(&resp(200, OK_BODY), 0, "cid-9", "host", None).unwrap();
+        let req = revocation_request("https://auth.openai.com/revoke", &t);
+        assert_eq!(req.method, delu_ports::HttpMethod::Post);
+        let body = String::from_utf8(req.body).unwrap();
+        assert!(body.contains("token=ref"), "{body}");
+        assert!(body.contains("token_type_hint=refresh_token"), "{body}");
+        assert!(body.contains("client_id=cid-9"), "{body}");
+        assert_eq!(
+            parse_revocation_endpoint(
+                r#"{"issuer":"https://auth.openai.com","revocation_endpoint":"https://auth.openai.com/revoke"}"#
+            )
+            .unwrap(),
+            "https://auth.openai.com/revoke"
+        );
+        assert!(parse_revocation_endpoint("{}").is_err());
+    }
+
+    #[test]
+    fn oauth_error_codes_and_refresh_classification() {
+        assert_eq!(
+            oauth_error_code(&resp(400, r#"{"error":"invalid_grant"}"#)).as_deref(),
+            Some("invalid_grant")
+        );
+        assert_eq!(
+            oauth_error_code(&resp(400, r#"{"error":{"code":"invalid_client"}}"#)).as_deref(),
+            Some("invalid_client")
+        );
+        assert_eq!(oauth_error_code(&resp(500, "boom")), None);
+        for code in [
+            "invalid_grant",
+            "invalid_refresh_token",
+            "token_expired",
+            "refresh_token_expired",
+            "refresh_token_invalidated",
+            "refresh_token_reused",
+        ] {
+            assert!(is_unusable_refresh_code(code), "{code}");
+        }
+        assert!(!is_unusable_refresh_code("invalid_client"));
+        assert!(!is_unusable_refresh_code("temporarily_unavailable"));
+    }
+
+    #[test]
+    fn tokens_carry_the_id_token_and_old_secrets_still_read() {
+        let body = r#"{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":"chatgpt.tokens.use.direct","id_token":"tok.en.sig","earliest_refresh_at":500}"#;
+        let mut t = parse_token_response(&resp(200, body), 0, "c", "h", None).unwrap();
+        assert_eq!(t.id_token().map(SecretValue::expose), Some("tok.en.sig"));
+        assert_eq!(t.earliest_refresh_at_unix, Some(500));
+        t.set_identity("user-42", Some("ada@example.test".into()));
+        let secret = t.to_secret_json();
+        assert_eq!(OAuthTokens::from_secret_json(&secret).unwrap(), t);
+        // A refresh reply without an id_token keeps the retained one.
+        let kept = parse_token_response(
+            &resp(200, r#"{"access_token":"a2","refresh_token":"r2"}"#),
+            0,
+            "c",
+            "h",
+            Some(&t),
+        )
+        .unwrap();
+        assert_eq!(kept.id_token().map(SecretValue::expose), Some("tok.en.sig"));
+        assert_eq!(kept.subject, "user-42");
+        // A secret written before these fields existed still reads.
+        let old = SecretValue::new(
+            r#"{"access":"a","refresh":"r","expires_at_unix":9,"scopes":[],"client_id":"c","ext_agent_host_id":"h"}"#,
+        );
+        let old_t = OAuthTokens::from_secret_json(&old).unwrap();
+        assert_eq!(old_t.subject, "");
+        assert_eq!(old_t.id_token(), None);
+        assert!(!format!("{t:?}").contains("tok.en.sig"));
     }
 
     #[test]

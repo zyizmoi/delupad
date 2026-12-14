@@ -747,6 +747,10 @@ pub struct ReaderPrefs {
     /// confirmation (by account name), so it shows once per signed-in account.
     #[serde(default)]
     pub chatgpt_confirmed: Vec<String>,
+    /// This host's stable SIWC `ext_agent_host_id`, generated once and reused on every
+    /// sign-in (never a user identifier; the tokens themselves stay in the keychain).
+    #[serde(default)]
+    pub chatgpt_host_id: String,
     /// The OpenCode free model this key could not use, remembered across restarts so the
     /// failed pick is never left stored as usable (spec §4.3): Settings tags its picker
     /// row and shows the Not available card until the paid fallback is picked or the key
@@ -787,6 +791,7 @@ impl Default for ReaderPrefs {
             kinds: [true; 5],
             opencode_terms: false,
             chatgpt_confirmed: Vec::new(),
+            chatgpt_host_id: String::new(),
             opencode_not_available: None,
             consent_once: false,
             confirmed: Vec::new(),
@@ -1784,7 +1789,21 @@ impl Workspace {
     #[cfg(not(target_family = "wasm"))]
     fn chatgpt_sign_in(&mut self, cx: &mut Context<Self>) {
         use crate::delu_reader::chatgpt;
-        let started = match chatgpt::start(delu_native::chatgpt_auth::DEFAULT_PORT) {
+        let store = secrets(cx);
+        let saved = chatgpt::saved_tokens(&store);
+        let mut host_id = crate::settings::prefs().reader.chatgpt_host_id.clone();
+        if host_id.is_empty() {
+            let mut bytes = [0u8; 16];
+            bytes.copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            host_id = delu_native::chatgpt_auth::new_host_id(bytes);
+            let store_host = host_id.clone();
+            self.set_pref(|p| p.reader.chatgpt_host_id = store_host, cx);
+        }
+        let started = match chatgpt::start(
+            delu_native::chatgpt_auth::DEFAULT_PORT,
+            host_id,
+            saved.as_ref(),
+        ) {
             Ok(s) => s,
             Err(e) => {
                 cx.global_mut::<ReaderUi>().signin_error = Some(e);
@@ -1798,7 +1817,6 @@ impl Workspace {
             ui.signin_error = None;
         }
         cx.open_url(&started.pending.authorize_url);
-        let store = secrets(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -1808,6 +1826,7 @@ impl Workspace {
                         &started,
                         &store,
                         delu_native::chatgpt_auth::TOKEN_URL,
+                        delu_native::chatgpt_auth::JWKS_URL,
                     )
                 })
                 .await;
@@ -1832,10 +1851,36 @@ impl Workspace {
     #[cfg(target_family = "wasm")]
     fn chatgpt_sign_in(&mut self, _cx: &mut Context<Self>) {}
 
-    /// Forgets the ChatGPT tokens.
+    /// Forgets the ChatGPT tokens and revokes the session at OpenAI in the background.
     fn chatgpt_sign_out(&mut self, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
-        crate::delu_reader::chatgpt::sign_out(&secrets(cx));
+        {
+            let store = secrets(cx);
+            cx.spawn(async move |this, cx| {
+                let confirmed = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crate::delu_reader::chatgpt::revoke_and_clear_blocking(
+                            &store,
+                            delu_native::chatgpt_auth::DISCOVERY_URL,
+                        )
+                    })
+                    .await;
+                let _ = this.update(cx, |w, cx| {
+                    if !confirmed {
+                        cx.global_mut::<ReaderUi>().signin_error = Some(
+                            "You're signed out on this device. ChatGPT did not confirm \
+                             ending the session \u{2014} disconnect Delupad in ChatGPT \
+                             Settings if you want to end it there too."
+                                .into(),
+                        );
+                    }
+                    w.reader_apply_prefs(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         let ui = cx.global_mut::<ReaderUi>();
         ui.account = None;
         ui.signin_error = None;
@@ -3304,14 +3349,14 @@ impl Workspace {
                             .text_size(px(15.))
                             .font_weight(FontWeight(650.))
                             .text_color(ink(Token::Ink))
-                            .child("You're using your ChatGPT plan in Delupad"),
+                            .child("You're using your ChatGPT plan"),
                     )
                     .child(
                         div()
                             .text_size(px(12.5))
                             .line_height(px(18.))
                             .text_color(ink(Token::Ink2))
-                            .child("Delupad sends paragraphs it reads \u{2014} automatically, or when you press Check me \u{2014} only after you confirm where they go. Plan limits from ChatGPT apply."),
+                            .child("Delupad sends paragraphs it reads \u{2014} automatically, or when you press Check me \u{2014} only after you confirm where they go. Eligible requests use your ChatGPT plan, and plan limits from ChatGPT apply. You can manage usage in ChatGPT settings."),
                     )
                     .child(
                         div()
@@ -3331,16 +3376,24 @@ impl Workspace {
                                 ),
                             )
                             .child(
-                                button("reader-chatgpt-notnow", "Not now", 34.).on_click(
-                                    cx.listener(|w, _, _, cx| w.chatgpt_sign_out(cx)),
-                                ),
+                                div()
+                                    .id("reader-chatgpt-confirm-manage")
+                                    .debug_selector(|| "reader-chatgpt-confirm-manage".into())
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight(650.))
+                                    .text_color(ink(Token::Ink))
+                                    .cursor_pointer()
+                                    .child("Manage usage")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.open_url(MANAGE_USAGE_URL)
+                                    })),
                             ),
                     )
                     .into_any_element()
             });
             let limit_line = failed.as_ref().is_some_and(|e| {
                 let e = e.to_ascii_lowercase();
-                e.contains("limit") || e.contains("429")
+                e.contains("limit") || e.contains("429") || e.contains("quota")
             });
             return div()
                 .flex()
@@ -3480,22 +3533,19 @@ impl Workspace {
                                 .flex()
                                 .flex_wrap()
                                 .items_center()
-                                .gap(px(4.))
-                                .text_size(px(12.5))
-                                .text_color(ink(Token::Ink3))
-                                .child(chatgpt_limit_copy())
+                                .gap(px(8.))
                                 .child(
                                     div()
-                                        .id("reader-chatgpt-limit-link")
-                                        .font_weight(FontWeight(650.))
-                                        .text_color(ink(Token::Ink))
-                                        .cursor_pointer()
-                                        .child("Manage usage")
+                                        .text_size(px(12.5))
+                                        .text_color(ink(Token::Ink3))
+                                        .child(chatgpt_limit_copy()),
+                                )
+                                .child(
+                                    button("reader-chatgpt-limit-link", "Manage usage", 34.)
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.open_url(MANAGE_USAGE_URL)
                                         })),
-                                )
-                                .child("in ChatGPT settings."),
+                                ),
                         )
                     } else {
                         d.child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(e))
@@ -5420,10 +5470,7 @@ mod tests {
     #[test]
     fn free_identity_only_offers_api_key_and_limit_leads_with_manage_usage() {
         assert_eq!(MANAGE_USAGE_URL, "https://chatgpt.com/settings/usage");
-        assert_eq!(
-            format!("{} Manage usage in ChatGPT settings.", chatgpt_limit_copy()),
-            "ChatGPT plan limit reached. Manage usage in ChatGPT settings."
-        );
+        assert_eq!(chatgpt_limit_copy(), "ChatGPT plan limit reached.");
         assert_eq!(Provider::OpenAi.name(), "OpenAI");
     }
 
@@ -5432,10 +5479,7 @@ mod tests {
     #[test]
     fn manage_usage_link_in_connected_and_limit_states() {
         assert_eq!(MANAGE_USAGE_URL, "https://chatgpt.com/settings/usage");
-        assert_eq!(
-            format!("{} Manage usage in ChatGPT settings.", chatgpt_limit_copy()),
-            "ChatGPT plan limit reached. Manage usage in ChatGPT settings."
-        );
+        assert_eq!(chatgpt_limit_copy(), "ChatGPT plan limit reached.");
         assert!(
             CHATGPT_PRIVACY_NOTE.contains("data controls"),
             "the connected detail carries the §14 privacy consequence"
