@@ -231,7 +231,7 @@ html:not(.js) .asks__bar { display: none; }
 html:not(.js) .asks .notes > .note:not(:first-child) { display: none; }
 
 /* Phones and tablets: the old hero picture. The essay card shows only the paragraph with the open underline (all
-   paragraphs share one cell, so the card's height never changes), and the question card overlaps its bottom edge.
+   paragraphs share one cell, so the card's box never changes height; its surface fits the paragraph on show), and the question card overlaps its bottom edge.
    The card carries everything: "n of 4" and thin segments on top, the question and the argue-back, then pause and
    Next at the bottom right. */
 @media (max-width: 59.99em) {

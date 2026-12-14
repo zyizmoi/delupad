@@ -199,3 +199,7 @@ GROUP BY from_host ORDER BY clicks DESC LIMIT 20
 - Writing data points (non-blocking, no `await` needed): https://developers.cloudflare.com/workers/examples/analytics-engine/
 - Limits: 20 blobs, 20 doubles and 1 index per data point; 16 KB of blobs; index at most 96 bytes; 250 data points per Worker invocation; data kept three months: https://developers.cloudflare.com/analytics/analytics-engine/limits/
 - SQL API, table columns and `_sample_interval`: https://developers.cloudflare.com/analytics/analytics-engine/sql-api/
+
+## Link previews
+
+`src/og/share.ts` draws the share picture (1200 x 630, about 60 KB) at build time with Satori and resvg, from the page's own fonts and colour tokens; `src/pages/og.png.ts` writes it to `dist/og.png`. `src/layouts/Base.astro` carries the Open Graph and Twitter tags, which need `site.url` in `src/config.ts` for their absolute URLs. Keep what matters inside the central 1000 x 500: some apps crop the edges.

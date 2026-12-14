@@ -1,8 +1,8 @@
 /** The few values that change when the site moves or the beta opens. */
 export const site = {
   name: "Delupad",
-  /** Public address of the site, with no trailing slash. Used for the canonical link and the share picture. Empty until it has one. */
-  url: "",
+  /** Public address of the site, with no trailing slash. Used for the canonical link and the share picture. Empty when unknown: the absolute tags (canonical, og:url, og:image) are then left out. */
+  url: "https://beta.example.com",
   /** Where the beta download lives. Empty while the beta is internal; set it and a "Download the beta" button appears under the platform table. */
   betaUrl: "",
   title: "Delupad. The writing app that asks questions.",

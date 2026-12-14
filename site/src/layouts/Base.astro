@@ -9,12 +9,14 @@ import { getImage } from "astro:assets";
 import icon from "../assets/logo/app-icon.png";
 import Logo from "../components/Logo.astro";
 import { site } from "../config";
+import { SHARE, SHARE_ALT } from "../og/share";
 
 interface Props { title?: string; description?: string; path?: string; home?: boolean }
 const { title = site.title, description = site.description, path = "/", home = false } = Astro.props;
 const touch = await getImage({ src: icon, width: 180, format: "png" });
-const share = await getImage({ src: icon, width: 512, format: "png" });
 const canonical = site.url ? site.url + path : undefined;
+// The link preview picture: dist/og.png, drawn at build time by src/og/share.ts. Previews need an absolute URL.
+const shareImage = site.url ? site.url + "/og.png" : undefined;
 const top = home ? "#top" : "/";
 const faces = [
   `@font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${displayFont}) format("woff2-variations")}`,
@@ -37,9 +39,20 @@ const faces = [
     <meta name="theme-color" content="#f9f6f1" />
     {canonical && <link rel="canonical" href={canonical} />}
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={site.name} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    {site.url && <meta property="og:image" content={site.url + share.src} />}
+    {canonical && <meta property="og:url" content={canonical} />}
+    {shareImage && <meta property="og:image" content={shareImage} />}
+    {shareImage && <meta property="og:image:type" content="image/png" />}
+    {shareImage && <meta property="og:image:width" content={String(SHARE.width)} />}
+    {shareImage && <meta property="og:image:height" content={String(SHARE.height)} />}
+    {shareImage && <meta property="og:image:alt" content={SHARE_ALT} />}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    {shareImage && <meta name="twitter:image" content={shareImage} />}
+    {shareImage && <meta name="twitter:image:alt" content={SHARE_ALT} />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="apple-touch-icon" href={touch.src} />
