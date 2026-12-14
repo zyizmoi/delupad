@@ -326,6 +326,20 @@ pub fn thinking_headroom(t: Thinking) -> u32 {
     }
 }
 
+/// Output ceiling for the one raised retry of a manual Check me whose reply
+/// truncated at the tier cap (1,024 visible + headroom, 7,168 at high). A
+/// task-level budget exception to Article 3's per-run output cap: a reasoning
+/// model can spend the whole cap thinking (Hy4 Flash used 9,893 reasoning
+/// tokens of a 10,343-token whole-note answer, measured Dec 2026), and the
+/// retry buys the answer the user asked for in one press. 16,384 covers the
+/// observed worst case with margin; both attempts are billed and counted in
+/// the returned usage, and the daily dollar cap still bounds the day's total.
+pub const CHECK_ME_TRUNCATED_CEILING: u32 = 16_384;
+
+/// Output ceiling for the one raised retry of an Argue back reply: the same
+/// reasoning blowout on a smaller ask (200 visible + headroom).
+pub const ARGUE_BACK_TRUNCATED_CEILING: u32 = 12_288;
+
 /// The `reasoning_effort` value to send an OpenCode Go chat model for `thinking`, from the efforts
 /// its live model list advertises (`GET /v1/models`, `capabilities.reasoning.effort`, checked
 /// 4 Dec 2026 for deepseek and hy4, 13 Dec 2026 for muse): `deepseek-v4.1-flash` lists low, high,

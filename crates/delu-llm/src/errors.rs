@@ -168,26 +168,35 @@ pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str)
     }
 }
 
+/// Folds a rig reply into ours. The error carries the reply's usage either
+/// way: a truncated attempt was billed for every token it generated, and the
+/// caller that retries with a raised cap sums both attempts into the reply
+/// it returns, so the spend ledger and the usage log count the retry too.
 pub(crate) fn finish(
     reply: &rig::completion::CompletionResponse,
     spec: &UsageSpec,
-) -> Result<CompletionResponse, LlmError> {
+) -> Result<CompletionResponse, (LlmError, delu_ai::Usage)> {
+    let usage = crate::usage::map(reply, spec);
     match reply.finish_reason() {
-        Some(FinishReason::Length) => return Err(LlmError::Truncated),
+        Some(FinishReason::Length) => return Err((LlmError::Truncated, usage)),
         Some(FinishReason::ContentFilter) => {
-            return Err(LlmError::InvalidResponse("blocked by the provider".into()));
+            return Err((
+                LlmError::InvalidResponse("blocked by the provider".into()),
+                usage,
+            ));
         }
         _ => {}
     }
     let text = reply.text();
     if text.trim().is_empty() {
-        return Err(LlmError::InvalidResponse(
-            "the model returned no text".into(),
+        return Err((
+            LlmError::InvalidResponse("the model returned no text".into()),
+            usage,
         ));
     }
     Ok(CompletionResponse {
         text,
-        usage: crate::usage::map(reply, spec),
+        usage,
         // The caller (`RigClient`) stamps the model that was actually sent.
         model: String::new(),
     })

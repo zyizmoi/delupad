@@ -937,7 +937,7 @@ impl<L: LlmClient> ReaderSession<L> {
             plan.local_limit = true;
             plan.kinds.retain(|k| LOCAL_TIER_KINDS.contains(k));
         }
-        let request = build_prompt(&PromptInput {
+        let mut request = build_prompt(&PromptInput {
             model,
             // The run's kinds go in the volatile tail, so they never change the cached prefix.
             enabled_kinds: plan.kinds.clone(),
@@ -958,6 +958,12 @@ impl<L: LlmClient> ReaderSession<L> {
             session_key: Some(delu_ai::SessionKey::derive(&[plan.note_id.as_str()])),
             thinking,
         });
+        // A manual Check me whose reply truncates at the tier cap retries once
+        // with the cap raised toward the task ceiling (both attempts counted);
+        // an automatic run never raises (Article 3 budget decision, tiers).
+        if plan.manual {
+            request.truncated_retry_ceiling = Some(delu_ai::CHECK_ME_TRUNCATED_CEILING);
+        }
         PendingRun {
             path: path.clone(),
             plan,
@@ -1541,6 +1547,7 @@ impl<L: LlmClient> ReaderSession<L> {
         request.max_output_tokens = request
             .max_output_tokens
             .map(|n| n + delu_ai::thinking_headroom(thinking));
+        request.truncated_retry_ceiling = Some(delu_ai::ARGUE_BACK_TRUNCATED_CEILING);
         // Providers that route by session (OpenCode Go) refuse a request without a key.
         request.session_key = Some(delu_ai::SessionKey::derive(&[path.as_str(), "reply"]));
         Ok(PendingReply {
