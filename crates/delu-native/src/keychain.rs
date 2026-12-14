@@ -15,6 +15,7 @@
 //! Keychain calls are blocking and may show an OS prompt. The futures returned here run the
 //! call when polled, so spawn them off the UI thread.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
@@ -80,6 +81,33 @@ impl KeyringSecretStore {
         self.read("delu/probe").map(|_| ())
     }
 
+    /// Deletes every secret saved under this store's service name, and nothing else: the
+    /// "Remove Delupad's data" cleanup of the keychain. Returns how many entries went.
+    ///
+    /// # Errors
+    /// A store failure, or [`PortError::Unsupported`] when the platform store cannot list its
+    /// entries (Android's cannot).
+    pub fn delete_all(&self) -> Result<usize, PortError> {
+        // macOS and the Secret Service match the service attribute exactly; Windows searches
+        // its target name (`{user}.{service}`) by regex, so the service is matched at its end.
+        #[cfg(target_os = "windows")]
+        let pattern = format!(r"\.{}$", regex_escape(&self.service));
+        #[cfg(target_os = "windows")]
+        let spec = HashMap::from([("pattern", pattern.as_str())]);
+        #[cfg(not(target_os = "windows"))]
+        let spec = HashMap::from([("service", self.service.as_str())]);
+        let entries = Entry::search_in_store(&self.store, &spec).map_err(keychain_error)?;
+        let mut deleted = 0;
+        for entry in entries {
+            match entry.delete_credential() {
+                Ok(()) => deleted += 1,
+                Err(keyring_core::Error::NoEntry) => {}
+                Err(err) => return Err(keychain_error(err)),
+            }
+        }
+        Ok(deleted)
+    }
+
     fn entry(&self, key: &str) -> Result<Entry, PortError> {
         Entry::new_in_store(&self.store, &self.service, key).map_err(keychain_error)
     }
@@ -127,6 +155,19 @@ impl SecretStore for KeyringSecretStore {
     fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move { self.remove(key) })
     }
+}
+
+/// Escapes the regex characters of `text`: Windows' credential search takes a regex.
+#[cfg(target_os = "windows")]
+fn regex_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if r"\.+*?()|[]{}^$".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Maps a keychain error to a port error. The text names the problem, never a secret.
@@ -243,6 +284,29 @@ mod tests {
             .set_secret(&[0xff, 0xfe])
             .unwrap();
         assert!(matches!(block_on(s.get("k")), Err(PortError::Io(_))));
+    }
+
+    #[test]
+    fn delete_all_removes_only_this_services_entries() {
+        let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
+        let ours = KeyringSecretStore::new(backend.clone(), "delu-test-app");
+        let other = KeyringSecretStore::new(backend, "another-app");
+        block_on(ours.set("provider/anthropic", SecretValue::new("sk-1"))).unwrap();
+        block_on(ours.set("chatgpt/tokens", SecretValue::new("tokens"))).unwrap();
+        block_on(other.set("delu-sync/vault/identity", SecretValue::new("keep"))).unwrap();
+        assert_eq!(ours.delete_all().unwrap(), 2);
+        assert!(block_on(ours.get("provider/anthropic")).unwrap().is_none());
+        assert!(block_on(ours.get("chatgpt/tokens")).unwrap().is_none());
+        assert_eq!(
+            block_on(other.get("delu-sync/vault/identity"))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "keep",
+            "another app's item is never touched"
+        );
+        // Nothing left is not an error.
+        assert_eq!(ours.delete_all().unwrap(), 0);
     }
 
     #[test]
