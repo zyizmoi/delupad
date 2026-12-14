@@ -549,6 +549,13 @@ pub enum View {
     Quick(crate::delu_shell::Quick),
 }
 
+/// Set once "Remove Delupad's data" has removed the app data folder: the quit
+/// hooks must not write it back (settings, window size, a recovery copy).
+#[derive(Default)]
+pub struct DataRemoved;
+
+impl gpui::Global for DataRemoved {}
+
 /// A confirmation dialog and the pages it is about.
 #[derive(Clone, Debug)]
 pub enum Confirm {
@@ -578,6 +585,9 @@ pub enum Confirm {
     },
     /// 添加文件夹… on a code project or a very big folder: add it? The first one is asked about.
     AddFolder(Vec<(std::path::PathBuf, delu_doc::shown::Survey)>),
+    /// 设置 › 关于 → 移除 Delupad 的数据: the sheet's plan and its unchecked option.
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+    RemoveData(crate::remove_data::Ask),
 }
 
 /// What to do once the open document is safely on disk (or its changes given up).
@@ -1322,7 +1332,9 @@ impl Workspace {
             // Last resort (the system logging out): ⌘Q and the close button
             // go through `save_before` and ask when the save fails.
             cx.on_app_quit(|this, cx| {
-                crate::quick_note::persist(cx);
+                if cx.try_global::<DataRemoved>().is_none() {
+                    crate::quick_note::persist(cx);
+                }
                 this.flush_view_state();
                 #[cfg(not(target_family = "wasm"))]
                 {
@@ -1335,8 +1347,11 @@ impl Workspace {
                 if !this.store.file_task_busy() {
                     this.settle_tree_writes(cx);
                 }
+                // After a data removal the note still saves beside itself; only the
+                // recovery copy (in the removed folder) is skipped.
                 if !this.store.file_task_busy()
                     && !this.flush(cx)
+                    && cx.try_global::<DataRemoved>().is_none()
                     && let Some(ed) = &this.editor
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
                 {
@@ -1354,7 +1369,9 @@ impl Workspace {
         ];
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            crate::quick_note::persist(cx);
+            if cx.try_global::<DataRemoved>().is_none() {
+                crate::quick_note::persist(cx);
+            }
             this.update(cx, |w, cx| {
                 w.cancel_shortcut_recording(cx);
                 w.flush_view_state();

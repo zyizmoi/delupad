@@ -1392,3 +1392,78 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
     // Restore the shared defaults so later tests in this process start clean.
     ws.update(cx, reset);
 }
+
+/// 关于's last row opens the data-removal sheet: it lists the real note folders, offers the
+/// `.delu` option unchecked, fits a phone, and Cancel leaves without removing anything.
+#[gpui::test]
+fn about_remove_data_sheet_lists_the_note_folders(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    // A library keeps its index and annotations in `.delu`: the option to remove it is offered
+    // only when there is one.
+    let note = ws
+        .read_with(cx, |w, _| {
+            w.store.top_folders().first().map(|r| r.2.clone())
+        })
+        .expect("the open note folder");
+    std::fs::create_dir_all(note.join(".delu")).unwrap();
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::About, cx);
+        // The row is the page's last: paint the end of the column.
+        w.settings_scroll.set_offset(point(px(0.), px(4000.)));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 1400.));
+    let b = cx
+        .debug_bounds("remove-data")
+        .expect("the remove data button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 1400.));
+    assert!(cx.debug_bounds("dialog-card").is_some(), "the sheet is up");
+    assert!(
+        cx.debug_bounds("remove-data-note-0").is_some(),
+        "the first note folder is listed"
+    );
+    assert!(
+        cx.debug_bounds("remove-data-sidecars").is_some(),
+        "the .delu option is offered"
+    );
+    let ask = ws
+        .read_with(cx, |w, _| match &w.confirm {
+            Some(crate::app::Confirm::RemoveData(ask)) => Some(ask.clone()),
+            _ => None,
+        })
+        .expect("the confirm is the data removal");
+    assert!(!ask.sidecars, "the .delu option starts unchecked");
+    let tops: Vec<std::path::PathBuf> = ws.read_with(cx, |w, _| {
+        w.store.top_folders().into_iter().map(|r| r.2).collect()
+    });
+    for top in tops {
+        let resolved = delu_doc::top_folders::plain(
+            std::fs::canonicalize(&top).unwrap_or_else(|_| top.clone()),
+        );
+        assert!(
+            ask.plan.note_folders.contains(&resolved),
+            "the sheet lists {top:?}: {:?}",
+            ask.plan.note_folders
+        );
+    }
+    // A phone draws the same shared sheet inside its window.
+    draw(cx, &ws, (390., 844.));
+    let card = cx
+        .debug_bounds("dialog-card")
+        .expect("the sheet on a phone");
+    assert!(
+        card.left() >= px(0.) && card.right() <= px(390.5),
+        "the sheet runs off the phone: {card:?}"
+    );
+    // Cancel is the default: it closes the sheet and nothing is removed.
+    let cancel = cx
+        .debug_bounds("confirm-cancel")
+        .expect("the cancel button");
+    cx.simulate_click(cancel.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.confirm.is_none()),
+        "Cancel closes the sheet"
+    );
+}

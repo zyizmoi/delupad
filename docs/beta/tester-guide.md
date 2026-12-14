@@ -119,6 +119,42 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
 - Keep notes open while you make a small edit to the same file in another
   editor, then come back to Delupad.
 
+## Uninstalling and removing your data
+
+Deleting the app does not delete the data it made, so there is a button for
+it: **Settings → About → Remove Delupad's data…**. The sheet it opens says
+what goes (your settings and preferences, saved sign-ins and keys, the
+downloaded search model, indexes and the Graph cache), lists the note folder
+paths that stay, and warns you if the recovery folder holds unsaved text. It
+also offers an unchecked option, "Also remove Delu's comments saved beside
+your notes (.delu folders)": leave it off to keep your comments, the Graph
+data and the Trash. Choose **Remove** and Delupad deletes its data, then
+quits. Your notes are never deleted; if a note folder lives inside the app
+data folder, the sheet says so and leaves it in place.
+
+Doing it by hand (for example after the app is already gone):
+
+1. Delete the app: **Delupad** from Applications (Mac), or the AppImage file
+   (Linux).
+2. Delete the data folder:
+   - Mac: `~/Library/Containers/app.delu.pad/Data/Library/Application Support/delu-pad`
+     (the current sandboxed build); older builds used
+     `~/Library/Application Support/delu-pad`. The cache is
+     `~/Library/Caches/delu-pad`.
+   - Linux: `~/.local/share/delu-pad`, and the cache `~/.cache/delu-pad`.
+3. Delete the saved sign-ins and keys from your keychain. Delupad keeps
+   everything under two service names: `pad.delu.reader` (AI provider keys
+   and the ChatGPT sign-in) and `app.delu.pad` (the Delu Sync token, git
+   tokens and SSH keys). On a Mac, open Keychain Access, search for each
+   name, and delete every matching item. On Linux, open your keyring app
+   (for example Seahorse on GNOME), search for the same two names under
+   Passwords, and delete the matching entries. Do not touch entries of other
+   apps.
+
+Your notes folder and the `.delu` folders beside your notes are yours. If
+you delete them too, Delu's comments, the Graph data and the Trash in them
+go with them.
+
 ## Reporting a bug
 
 Send your report to the person who sent you this build, or file it on the

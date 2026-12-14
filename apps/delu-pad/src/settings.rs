@@ -4952,7 +4952,90 @@ impl Workspace {
                 button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
             .child(group("group-repo", None, vec![row(tr("项目主页", "Project page"), Some(REPO.trim_start_matches("https://").into()),
                 button("open-repo", tr("打开", "Open")).on_click(|_, _, cx| { crate::editor::open_link(cx, REPO); })).into_any_element()]))
+            .child(self.remove_data_group(cx))
             .into_any_element()
+    }
+
+    /// 关于's last row: removing this app's data. Desktop and phone share this page, so they
+    /// share the row and the sheet. Hidden on the web (the notes themselves are in browser
+    /// storage) and on Android (the library is in app storage, where a removal that keeps the
+    /// notes cannot work: the system's Clear storage is the way, and it removes notes too).
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+    fn remove_data_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        group(
+            "group-remove-data",
+            None,
+            vec![
+                row(
+                    tr("移除 Delupad 的数据…", "Remove Delupad's data…"),
+                    Some(
+                        tr(
+                            "删除这个应用的设置、登录和缓存，然后退出。你的笔记不会删除。",
+                            "Deletes this app's settings, sign-ins and caches, then quits. Your notes are not deleted.",
+                        )
+                        .into(),
+                    ),
+                    Button::destructive("remove-data")
+                        .debug_name("remove-data")
+                        .sized(ButtonSize::Sm)
+                        .label(tr("移除…", "Remove…"))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            let plan = w.remove_data_plan();
+                            w.confirm = Some(crate::app::Confirm::RemoveData(
+                                crate::remove_data::Ask::new(plan),
+                            ));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            ],
+        )
+        .into_any_element()
+    }
+
+    /// The web and Android build draw no row (see the native one).
+    #[cfg(any(target_family = "wasm", target_os = "android"))]
+    fn remove_data_group(&self, _cx: &mut Context<Self>) -> AnyElement {
+        div().into_any_element()
+    }
+
+    /// What "Remove Delupad's data…" asks about: every note folder, the app data and caches
+    /// this run uses, and what the sheet warns about.
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+    fn remove_data_plan(&self) -> crate::remove_data::Plan {
+        let notes = self.store.top_folders().into_iter().map(|r| r.2);
+        let library = crate::store::Store::legacy_dir();
+        let mut data = vec![delu_doc::app_dirs::data_dir()];
+        // Tests run against the temp root only: never the real home.
+        #[cfg(target_os = "macos")]
+        if !cfg!(test)
+            && let Some(home) = dirs::home_dir()
+        {
+            // Builds before the sandbox kept it here, and the sandboxed app's container is
+            // another copy of the same data.
+            data.push(home.join("Library/Application Support/delu-pad"));
+            if let Some(container) = delu_doc::app_dirs::macos_container_data_dir(&home) {
+                data.push(container);
+            }
+        }
+        data.push(delu_doc::app_dirs::cache_dir());
+        crate::remove_data::Plan::build(notes.chain(std::iter::once(library)), data)
+    }
+
+    /// Confirms "Remove Delupad's data": removes the app data and Delupad's own credential
+    /// items, then quits. Stays open with the error when something could not go.
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+    pub(crate) fn remove_data(&mut self, ask: crate::remove_data::Ask, cx: &mut Context<Self>) {
+        let report =
+            crate::remove_data::remove(&ask.plan, ask.sidecars, &crate::remove_data::Keychain);
+        if report.ok() {
+            // The quit hooks must not write the data folder back.
+            cx.set_global(crate::app::DataRemoved);
+            cx.quit();
+        } else {
+            let msg = report.errors.join("; ");
+            self.show_toast_kind(crate::ui::ToastKind::Error, &msg, cx);
+        }
     }
 }
 

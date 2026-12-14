@@ -43,7 +43,7 @@ futures.workspace = true
 apple-native-keyring-store = { version = "1", default-features = false, features = ["keychain"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = { version = "1", default-features = false }
+windows-native-keyring-store = { version = "1", default-features = false, features = ["search"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", default-features = false, features = ["rt-async-io-crypto-rust"] }
