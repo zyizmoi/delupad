@@ -758,6 +758,10 @@ impl DeluReader {
                 s.push_str(" \u{b7} ");
                 s.push_str(suffix);
             }
+            if let Some(held) = self.held_suffix() {
+                s.push_str(" \u{b7} ");
+                s.push_str(held);
+            }
             return s;
         }
         let mut parts = Vec::new();
@@ -771,7 +775,22 @@ impl DeluReader {
         if let Some(suffix) = self.cadence_suffix() {
             parts.push(suffix.to_owned());
         }
+        if let Some(held) = self.held_suffix() {
+            parts.push(held.to_owned());
+        }
         parts.join(" \u{b7} ")
+    }
+
+    /// Why an automatic read is paused right now, in the words the bar shows ("paused on
+    /// battery"); the consent hold has its own line above, and a lost window nobody sees.
+    /// Without this the bar says "idle" while Enter and ⌘S do nothing.
+    fn held_suffix(&self) -> Option<&'static str> {
+        match self.held {
+            "on battery" => Some("paused on battery"),
+            "low-power mode" => Some("paused in low-power mode"),
+            "daily limit reached" => Some("paused at the daily limit"),
+            _ => None,
+        }
     }
 
     /// The schedule fact the status carries only off the default, short enough to fold away

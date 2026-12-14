@@ -205,6 +205,256 @@ fn check_on_save_fires_only_on_an_explicit_save(cx: &mut TestAppContext) {
     );
 }
 
+/// The paragraph trigger: finishing a paragraph (Enter at its end) reads it once,
+/// without waiting for the settle timer, and the read that follows is the only one.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn enter_at_the_end_of_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    // the test machine's power state must not decide the test
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        // Turn on Delu: the hold answered
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        // the test platform reports its window inactive; the focus gate needs it true
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    // type at the end of the paragraph, then finish it
+    select_words(&ws, cx, "for all of us.");
+    cx.simulate_input("for all of us, every time.");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(mock.calls(), 1, "the finished paragraph was read once");
+}
+
+/// Enter inside a paragraph splits it: the part the caret left is a finished paragraph
+/// and is read once, as Enter at the end is.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn enter_inside_a_paragraph_reads_the_part_left_once(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us, every single time.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    // the caret ends mid-paragraph, after a long enough left half
+    select_words(&ws, cx, "the rent carries the bill");
+    cx.simulate_input("the rent carries the bill");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(mock.calls(), 1, "the half the caret left was read once");
+}
+
+/// Moving the caret to another paragraph (a click, an arrow) finishes the one left: read once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn leaving_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n\nA second paragraph sits here.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(&ws, cx, "for all of us.");
+    cx.simulate_input("for all of us, always.");
+    // the caret moves to the next paragraph, as a click there does
+    ws.update(cx, |w, cx| {
+        use delu_doc::editor::core::{Pos, Selection};
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            let mut second = None;
+            e.core.doc.for_each_block(|b| {
+                if b.text.text.contains("A second paragraph sits here") {
+                    second = Some(b.id);
+                }
+            });
+            e.core.sel = Selection::caret(Pos::new(second.expect("a second block"), 0));
+            cx.notify();
+        });
+    });
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(mock.calls(), 1, "the left paragraph was read once");
+}
+
+/// "Also check when I save" with a connected provider: ⌘S reads the dirty paragraph once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn check_on_save_reads_once_with_a_connected_provider(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.set_pref(|p| p.reader.on_save_check = true, cx);
+        w.reader.window_active = true;
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text(" Every city, always.");
+        });
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        cx.notify();
+        w.schedule_save(window, cx);
+    });
+    cx.simulate_keystrokes("cmd-s");
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(mock.calls(), 1, "the saved paragraph was read once");
+}
+
+/// Enter inside a paragraph on the phone layout: the part the caret left is read once,
+/// as on the desktop (the trigger is the shared editor path, not the chrome around it).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn enter_inside_a_paragraph_reads_the_part_left_once_on_the_phone_layout(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us, every single time.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (390., 844.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(&ws, cx, "the rent carries the bill");
+    cx.simulate_input("the rent carries the bill");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(mock.calls(), 1, "the half the caret left was read once");
+}
+
+/// On battery (the default switch on) an automatic read is paused, and the status line
+/// says so instead of "idle" while Enter does nothing; Check me is unaffected (covered by
+/// the bridge tests).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn on_battery_the_status_says_automatic_reads_are_paused(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(true), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(&ws, cx, "for all of us.");
+    cx.simulate_input("for all of us, every time.");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(mock.calls(), 0, "on battery nothing was read on its own");
+    assert!(
+        status.contains("paused on battery"),
+        "the bar says why Enter read nothing: {status}"
+    );
+}
+
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
 #[gpui::test]
 fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {
