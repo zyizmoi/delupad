@@ -163,11 +163,11 @@ impl Workspace {
             "Ready".to_owned()
         } else {
             match st.held {
-                "off" => "Automatic checks are off".to_owned(),
+                "off" => "Delu's automatic checks are off".to_owned(),
                 h => format!("Held: {h}"),
             }
         };
-        let state_head = if waiting_download && st.held.is_empty() {
+        let state_head = if waiting_download {
             "Waiting for one download".to_owned()
         } else {
             held_text

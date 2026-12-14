@@ -6,7 +6,7 @@ Point Delupad at an existing folder of Markdown, such as an Obsidian vault, and 
 
 ## Sync
 
-There is no account and no server. Sync the folder with whatever you already use: git, Syncthing, iCloud Drive or Dropbox. Margin notes live in `.delu/` as append-only files, so copies from two computers merge cleanly.
+There is no account and no server. Sync the folder with whatever you already use: git, Syncthing, iCloud Drive or Dropbox. Delu's notes live in `.delu/` as append-only files, so copies from two computers merge cleanly.
 
 ## Leaving is easy
 

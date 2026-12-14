@@ -83,10 +83,10 @@ impl Progress {
     /// at how long the model will take, so there is no percentage.
     pub(crate) fn text(&self, now_ms: u64) -> String {
         if self.cards > 0 {
-            return format!("Writing in the margin \u{b7} {} so far", self.cards);
+            return format!("Writing notes \u{b7} {} so far", self.cards);
         }
         if self.writing {
-            return "Writing in the margin\u{2026}".into();
+            return "Writing notes\u{2026}".into();
         }
         if self.thinking {
             let s = now_ms.saturating_sub(self.started_ms) / 1_000;
@@ -1028,10 +1028,10 @@ mod tests {
         assert!(!p.refresh(24_900), "the same second reads the same");
         p.writing = true;
         p.refresh(30_000);
-        assert_eq!(p.shown, "Writing in the margin\u{2026}");
+        assert_eq!(p.shown, "Writing notes\u{2026}");
         p.cards = 2;
         p.refresh(31_000);
-        assert_eq!(p.shown, "Writing in the margin \u{b7} 2 so far");
+        assert_eq!(p.shown, "Writing notes \u{b7} 2 so far");
         assert!(!p.shown.contains('%'));
     }
 

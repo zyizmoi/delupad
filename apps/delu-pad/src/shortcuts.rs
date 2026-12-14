@@ -1006,7 +1006,7 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "MoveSelectionDown" => (2, "下移选中文字", "Move selection down"),
         "CheckMe" => (2, "让 Delu 现在读", "Ask Delu to read now"),
         "Highlight" => (3, "高亮", "Highlight"),
-        "MarginNote" => (3, "旁注", "Add margin note"),
+        "MarginNote" => (3, "旁注", "Add your note"),
         "ToggleTodo" => (2, "切换任务完成状态", "Check / uncheck to-do"),
         "Bold" => (3, "加粗", "Bold"),
         "Italic" => (3, "斜体", "Italic"),

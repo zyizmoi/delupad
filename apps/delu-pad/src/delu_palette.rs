@@ -1347,12 +1347,8 @@ impl Workspace {
                     )
                     .child(div().flex_1().min_w_0().flex().child(self.search.clone()))
                     .child(
-                        ib("pal-clear", "x").on_click(cx.listener(|w, _, window, cx| {
-                            let s = w.search.clone();
-                            s.update(cx, |s, cx| s.set_text("", cx));
-                            window.focus(&s.focus_handle(cx), cx);
-                            w.notify_palette(cx);
-                        })),
+                        ib("pal-clear", "x")
+                            .on_click(cx.listener(|w, _, window, cx| w.close_search(window, cx))),
                     ),
             )
         } else {

@@ -618,7 +618,7 @@ F35 also finds that the title path does not refuse `CON`, `NUL`, `PRN`, `AUX`, `
 
 ### 8.1 The guide page
 
-New file: `apps/delu-pad/welcome/Learn/Network and privacy.md`. It is an ordinary welcome note, embedded by `crates/delu-doc/build.rs` and importable from Settings › About (the first launch opens the Demo library now, not the welcome notes). It links only to existing notes: `[[Welcome to Delupad]]`, `[[Delu in the margin]]`, `[[Your files]]`. The audit names `apps/delu-pad/shared-mock/guides/`; that directory is not on this tree. The welcome notes under `apps/delu-pad/welcome/` are what the build embeds.
+New file: `apps/delu-pad/welcome/Learn/Network and privacy.md`. It is an ordinary welcome note, embedded by `crates/delu-doc/build.rs` and importable from Settings › About (the first launch opens the Demo library now, not the welcome notes). It links only to existing notes: `[[Welcome to Delupad]]`, `[[Meet Delu]]`, `[[Your files]]`. The audit names `apps/delu-pad/shared-mock/guides/`; that directory is not on this tree. The welcome notes under `apps/delu-pad/welcome/` are what the build embeds.
 
 The page sits in the library beside the other guides, and the same note is what Settings opens:
 
@@ -627,7 +627,7 @@ Sidebar                         Settings › Delu AI
 Delupad Welcome                 ...
   Welcome to Delupad            [ Network and privacy ]  ← opens this note
   Learn                          ...
-    Delu in the margin
+    Meet Delu
     Markdown basics
     Shortcuts and tips
     Your files
@@ -716,7 +716,7 @@ No account, analytics, crash reports, update check, remote fonts or third-party 
 
 Settings › General › Network and privacy repeats the switches. The repository file `docs/architecture/network.md` lists every host, what it sends and the switch that turns it on; `cargo xtask guard network` fails if a shipped source names a host that is not on the allowlist.
 
-Back to [[Welcome to Delupad]]. See also [[Delu in the margin]] and [[Your files]].
+Back to [[Welcome to Delupad]]. See also [[Meet Delu]] and [[Your files]].
 ```
 
 Adapt the Markdown to the repo's guide voice and keep it under the 32 KB welcome budget. The exact prose can be edited; the facts and the table must stay.
@@ -724,7 +724,7 @@ Adapt the Markdown to the repo's guide voice and keep it under the 32 KB welcome
 ### 8.2 The other guide edits
 
 - `apps/delu-pad/welcome/Welcome to Delupad.md`: add to `## Start here`: `- Open [[Network and privacy]] to see every way something can leave your device, and the switch for each one.`
-- `apps/delu-pad/welcome/Learn/Delu in the margin.md`: after the paragraph about reading on its own, add: `Before the first read, Delu names the provider and the host and asks when it should read. Until you choose, nothing is sent. When it looks for contradictions, up to five short passages from earlier notes go with the draft.`
+- `apps/delu-pad/welcome/Learn/Meet Delu.md`: after the paragraph about reading on its own, add: `Before the first read, Delu names the provider and the host and asks when it should read. Until you choose, nothing is sent. When it looks for contradictions, up to five short passages from earlier notes go with the draft.`
 - `apps/delu-pad/welcome/Learn/Your files.md`: in the web note, add the F24 sentence: `Browser storage is not encrypted; anything on the same site can read it. Keep real work in a folder.` This is the guide sentence the audit assigns to B8.
 
 ### 8.3 README
@@ -800,7 +800,7 @@ B8 (F6, F7, F14, F27, F36):
 | `apps/delu-pad/src/delu_shell.rs` | Top-bar chip, status bar, phone dock and cadence menu held copy |
 | `apps/delu-pad/welcome/Learn/Network and privacy.md` | New guide page (§8.1) |
 | `apps/delu-pad/welcome/Welcome to Delupad.md` | Link to the new guide |
-| `apps/delu-pad/welcome/Learn/Delu in the margin.md` | One disclosure paragraph |
+| `apps/delu-pad/welcome/Learn/Meet Delu.md` | One disclosure paragraph |
 | `apps/delu-pad/welcome/Learn/Your files.md` | Web storage sentence (F24) |
 | `README.md` | Privacy and network section; `?debug` row marked dev-only |
 | `docs/architecture/network.md` | CDN row, web-search rows, browser-speech row, Groq planned, date |
