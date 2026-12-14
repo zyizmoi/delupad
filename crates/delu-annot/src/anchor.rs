@@ -8,7 +8,7 @@ use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
 
 use crate::log::Event;
 use crate::model::{Anchor, Annotation, EventId, State};
-use crate::text::{find_all, find_normalized, fold_char, slice};
+use crate::text::{block_ranges, find_all, find_normalized, fold_char, slice, squash};
 
 /// Default minimum similarity (0..=1) for a fuzzy match.
 pub const DEFAULT_MIN_SCORE: f64 = 0.75;
@@ -338,6 +338,113 @@ pub fn remap(anchor: &Anchor, old_text: &str, new_text: &str) -> Option<Anchor> 
     Some(out)
 }
 
+/// True when the block enclosing `old_pos` in `old_text` and the block
+/// enclosing `new_pos` in `new_text` hold the same words under a different
+/// wrapping: the squashed old block equals the squashed new block, a
+/// concatenation of the new blocks around `new_pos` (a split), or the
+/// squashed new block equals a concatenation of old blocks around `old_pos`
+/// (a merge). Whitespace and block boundaries only; any changed word fails.
+fn structural_rewrap(old_text: &str, old_pos: usize, new_text: &str, new_pos: usize) -> bool {
+    let squash_block = |text: &str, ranges: &[std::ops::Range<usize>], idx: usize| -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let block: String = ranges.get(idx).map_or_else(String::new, |r| {
+            slice(&chars, r.start, r.end).iter().collect()
+        });
+        squash(&block)
+    };
+    let old_ranges = block_ranges(old_text);
+    let new_ranges = block_ranges(new_text);
+    let Some(oi) = old_ranges.iter().position(|r| r.contains(&old_pos)) else {
+        return false;
+    };
+    let Some(ni) = new_ranges.iter().position(|r| r.contains(&new_pos)) else {
+        return false;
+    };
+    let old_squash = squash_block(old_text, &old_ranges, oi);
+    let new_squash = squash_block(new_text, &new_ranges, ni);
+    if old_squash == new_squash {
+        return true;
+    }
+    let squashes = |text: &str, ranges: &[std::ops::Range<usize>]| -> Vec<String> {
+        let chars: Vec<char> = text.chars().collect();
+        ranges
+            .iter()
+            .map(|r| {
+                let block: String = slice(&chars, r.start, r.end).iter().collect();
+                squash(&block)
+            })
+            .collect()
+    };
+    let window_equals = |blocks: &[String], mid: usize, target: &str| -> bool {
+        let mut lo = mid + 1;
+        while lo > 0 {
+            lo -= 1;
+            let left_len: usize = blocks
+                .get(lo..=mid)
+                .unwrap_or_default()
+                .iter()
+                .map(String::len)
+                .sum();
+            if left_len > target.len() {
+                if lo == mid {
+                    return false;
+                }
+                continue;
+            }
+            let mut acc: String = blocks.get(lo..=mid).unwrap_or_default().concat();
+            if acc == target {
+                return true;
+            }
+            for hi in mid + 1..blocks.len() {
+                let Some(block) = blocks.get(hi) else { break };
+                acc.push_str(block);
+                if acc.len() > target.len() {
+                    break;
+                }
+                if acc == target {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let old_blocks = squashes(old_text, &old_ranges);
+    if window_equals(&squashes(new_text, &new_ranges), ni, &old_squash) {
+        return true;
+    }
+    window_equals(&old_blocks, oi, &new_squash)
+}
+
+/// Rebuilds a found anchor on the new text, applying the block-hash rule: a
+/// changed block hash is Stale unless the change is only a structural
+/// rewrap (split/merge), in which case the anchor stays live with a fresh
+/// hash and its readable old quote. Returns `(anchor, stale)`.
+fn rebuild_found(
+    ann: &Annotation,
+    old_text: &str,
+    new_text: &str,
+    start: usize,
+    end: usize,
+) -> (Anchor, bool) {
+    let mut found = Anchor::from_range(new_text, start, end);
+    let mut stale = false;
+    if let Some(old_hash) = &ann.anchor.block_hash {
+        found = found.with_block_hash(new_text);
+        stale = found.block_hash.as_ref() != Some(old_hash);
+        if stale {
+            if structural_rewrap(old_text, ann.anchor.start, new_text, start) {
+                stale = false;
+                found.exact.clone_from(&ann.anchor.exact);
+            } else {
+                // Keep the original hash: the note stays Stale until the block
+                // matches again (or the user resolves it).
+                found.block_hash = Some(old_hash.clone());
+            }
+        }
+    }
+    (found, stale)
+}
+
 /// Re-anchors every annotation after the note changed from `old_text` to `new_text`.
 ///
 /// Never deletes: the output has the same annotations in the same order. For each one the
@@ -390,22 +497,13 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
             let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
             match locate_in(&new, &hint, min_score) {
                 Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
-                    let mut found = Anchor::from_range(new_text, start, end);
-                    let mut stale = false;
-                    if let Some(old_hash) = &ann.anchor.block_hash {
-                        found = found.with_block_hash(new_text);
-                        stale = found.block_hash.as_ref() != Some(old_hash);
-                        if stale {
-                            // Keep the original hash: the note stays Stale until the block
-                            // matches again (or the user resolves it).
-                            found.block_hash = Some(old_hash.clone());
-                        }
-                    }
+                    let (found, stale) = rebuild_found(ann, old_text, new_text, start, end);
                     set_state(if stale { State::Stale } else { State::Open });
                     out.anchor = found;
                 }
                 Located::Uncertain { start, end, .. } => {
-                    out.anchor = Anchor::from_range(new_text, start, end);
+                    let (found, _) = rebuild_found(ann, old_text, new_text, start, end);
+                    out.anchor = found;
                     set_state(State::Uncertain);
                 }
                 Located::NotFound => set_state(State::Detached),

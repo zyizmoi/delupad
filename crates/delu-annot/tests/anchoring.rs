@@ -287,6 +287,92 @@ fn stale_when_block_hash_changes() {
 }
 
 #[test]
+fn split_keeps_annotation_open_and_refreshes_hash() {
+    let old = "Para one stays here.\n\nThe claim is bold. And the rent carries the bill for all of us.\n\nLast para stays.\n";
+    let mut x = ann("a", old, "The claim is bold.");
+    x.anchor = x.anchor.clone().with_block_hash(old);
+    let old_hash = x.anchor.block_hash.clone();
+    // Split the paragraph after the quote sentence.
+    let new = "Para one stays here.\n\nThe claim is bold.\n\nAnd the rent carries the bill for all of us.\n\nLast para stays.\n";
+    let out = reanchor_all(std::slice::from_ref(&x), old, new);
+    assert_eq!(out[0].state, State::Open, "a split is not a word edit");
+    assert_eq!(out[0].anchor.exact, "The claim is bold.");
+    assert_eq!(
+        out[0].anchor.block_hash,
+        Some(block_hash(new, out[0].anchor.start))
+    );
+    assert_ne!(out[0].anchor.block_hash, old_hash);
+    assert_eq!(
+        (out[0].anchor.start, out[0].anchor.end),
+        find(new, "The claim is bold.")
+    );
+    // Merge back, then split at a new boundary: two syncs, open throughout.
+    let merged_back = reanchor_all(&out, new, old);
+    assert_eq!(merged_back[0].state, State::Open);
+    let rewrap = "Para one stays here.\n\nThe claim is bold. And the rent carries\n\nthe bill for all of us.\n\nLast para stays.\n";
+    let out2 = reanchor_all(&merged_back, old, rewrap);
+    assert_eq!(out2[0].state, State::Open);
+    assert_eq!(out2[0].anchor.exact, "The claim is bold.");
+    assert_eq!(
+        out2[0].anchor.block_hash,
+        Some(block_hash(rewrap, out2[0].anchor.start))
+    );
+}
+
+#[test]
+fn merge_keeps_both_annotations_open() {
+    let old =
+        "First para holds the rent claim here.\n\nSecond para holds the transit claim there.\n";
+    let mut a = ann("a", old, "rent claim");
+    a.anchor = a.anchor.clone().with_block_hash(old);
+    let mut b = ann("b", old, "transit claim");
+    b.anchor = b.anchor.clone().with_block_hash(old);
+    let new = "First para holds the rent claim here. Second para holds the transit claim there.\n";
+    let out = reanchor_all(&[a, b], old, new);
+    assert_eq!(out[0].state, State::Open);
+    assert_eq!(out[1].state, State::Open);
+    let hash = Some(block_hash(new, out[0].anchor.start));
+    assert_eq!(out[0].anchor.block_hash, hash);
+    assert_eq!(out[1].anchor.block_hash, hash, "one enclosing block now");
+    assert_eq!(out[1].anchor.exact, "transit claim");
+}
+
+#[test]
+fn split_inside_quote_keeps_it_attached() {
+    let old = "Intro stays.\n\nThe rent carries the bill for every shop on the street.\n";
+    let mut x = ann("a", old, "the rent carries the bill");
+    x.anchor = x.anchor.clone().with_block_hash(old);
+    let new = "Intro stays.\n\nThe rent carries\n\nthe bill for every shop on the street.\n";
+    let out = reanchor_all(std::slice::from_ref(&x), old, new);
+    assert_eq!(out[0].state, State::Open);
+    assert_eq!(
+        out[0].anchor.exact, "The rent carries the bill",
+        "the readable quote, not a slice holding the blank line"
+    );
+    assert!(!out[0].anchor.exact.contains("\n\n"));
+    assert_eq!(out[0].anchor.start, find(new, "rent").0 - 4);
+    assert_eq!(
+        out[0].anchor.block_hash,
+        Some(block_hash(new, out[0].anchor.start))
+    );
+}
+
+#[test]
+fn word_edit_still_marks_stale() {
+    // A split plus a changed word in the same old block is a real edit.
+    let old =
+        "Para one stays here.\n\nThe claim is bold. And the rent carries the bill for all of us.\n";
+    let mut x = ann("a", old, "The claim is bold.");
+    x.anchor = x.anchor.clone().with_block_hash(old);
+    let new = "Para one stays here.\n\nThe claim is bold.\n\nAnd the rent carries the tab for all of us.\n";
+    let out = reanchor_all(std::slice::from_ref(&x), old, new);
+    assert_eq!(out[0].state, State::Stale);
+    // A deleted quote is still Detached (covered above too, kept explicit).
+    let gone = reanchor_all(std::slice::from_ref(&x), old, "Para one stays here.\n");
+    assert_eq!(gone[0].state, State::Detached);
+}
+
+#[test]
 fn pinned_and_dismissed_keep_state_but_move() {
     let old = "Hello brave new world, indeed.";
     let new = "Oh. Hello brave new world, indeed.";
