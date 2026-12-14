@@ -85,6 +85,7 @@ const faces = [
     <footer class="foot">
       <div class="wrap">
         <p class="foot__line" data-rise>Go on. Write something worth <span class="mark mark--late">arguing with.</span></p>
+        {home && <a class="go go--up foot__next" href="#beta" data-ev="foot_where_it_runs">Where it runs</a>}
         <div class="foot__meta">
           <a class="foot__home" href={top} aria-label="Delupad, home" data-ev="foot_home"><Logo class="foot__logo" /></a>
           <ul class="foot__links">
@@ -93,7 +94,7 @@ const faces = [
             <li><a href="#top" data-ev="foot_top">Back to top</a></li>
           </ul>
         </div>
-        <p class="foot__note">This site counts anonymous clicks. The app sends nothing.</p>
+        <p class="foot__note">This site counts anonymous clicks. The app sends nothing unless you turn on AI.</p>
       </div>
     </footer>
     <script>

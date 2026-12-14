@@ -82,7 +82,7 @@ kbd { font-family: var(--font-file); font-size: 0.85em; padding: 0.1em 0.4em; bo
 .btn--small { min-height: 2.5rem; padding: 0 var(--space-s); font-size: var(--step--1); }
 .btn:active, .go:active { transform: translateY(1px); }
 .go { display: inline-flex; align-items: center; min-height: 3rem; font-weight: 600; white-space: nowrap; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; text-decoration-color: var(--color-rule-2); transition: text-decoration-color var(--dur-short) var(--ease-out); }
-.go::after { content: "↓"; padding-left: 0.4em; }
+.go::after { content: "↓" / ""; padding-left: 0.4em; } /* the arrow is decoration: the link's name stays "Meet Delu" */
 @media (hover: hover) and (pointer: fine) {
   .btn--pear:hover { background: var(--color-pear-edge); }
   .btn--ink:hover { background: var(--color-ink-2); }
@@ -226,7 +226,7 @@ html:not(.js) .asks__bar { display: none; }
 /* One title line at every size: "Fallacy · appeal to motive". */
 .asks .note__kind { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; }
 .asks .note__sub { margin-left: -8px; font-weight: 500; }
-.asks .note__sub::before { content: "\00a0·\00a0"; }
+.asks .note__sub::before { content: "\00a0·\00a0" / ""; } /* decoration only: screen readers hear "Fallacy: appeal to motive" */
 /* With no script there is no player: the first kind shows, finished. */
 html:not(.js) .asks .notes > .note:not(:first-child) { display: none; }
 
@@ -492,7 +492,9 @@ a.u.is-on { --t: 1; }
 .doc__item h2 { font: 760 var(--step-2)/1.1 var(--font-display); letter-spacing: -0.025em; }
 .doc__item p { font-size: var(--step-1); line-height: 1.4; color: var(--color-ink-2); text-wrap: pretty; }
 .doc .actions { margin-top: var(--space-xl); }
-.doc .go::after { content: "→"; }
+.doc .go::after { content: "→" / ""; }
+.go--up::after { content: "↑" / ""; }
+.foot__next { margin-top: var(--space-s); }
 
 /* ---------- Motion: starting states exist only while the script is in charge ---------- */
 .motion [data-rise] { opacity: 0; transform: translateY(1.5rem); }

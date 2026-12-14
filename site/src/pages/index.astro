@@ -12,26 +12,26 @@ import realSheet from "../assets/shots/real-sheet.png";
 import graph from "../assets/shots/graph.png";
 import graphTensions from "../assets/shots/graph-tensions.png";
 
-// The draft in the Delu scene is "Cities should build for the tired" from the demo library.
+// The draft in the Delu scene is "Write the first draft by hand". Delu questions its reasoning, never the idea itself.
 // A string is plain text; an object is a claim Delu underlines.
 type Kind = "assume" | "counter" | "contra" | "steel" | "fallacy";
 type Part = string | { kind: Kind; n: number; text: string };
 const draft: Part[][] = [
   [
-    { kind: "assume", n: 0, text: "Obviously a city that let people rest would be a kinder place." },
-    " The evidence is on every platform and at every bus stop, where people lean on walls because there is nothing else to lean on.",
+    { kind: "assume", n: 0, text: "Obviously a first draft written by hand will be better than one typed." },
+    " Typing is too fast: the fingers outrun the thinking, and the screen invites you to fix every sentence before the next one exists.",
   ],
   [
-    "If councils put ",
-    { kind: "contra", n: 1, text: "a bench every hundred metres," },
-    " people will walk more, sleep better and spend more in the shops within a year. ",
-    { kind: "steel", n: 2, text: "The cost is small and the benefit will be enormous," },
-    " which makes this the best thing a city can do with a modest budget.",
+    "If you draft ",
+    { kind: "contra", n: 1, text: "every essay by hand," },
+    " you will finish sooner, because the second draft needs half the work. ",
+    { kind: "steel", n: 2, text: "Typing the pages up afterwards takes a few minutes and saves hours," },
+    " which makes a notebook the best tool a writer can own.",
   ],
   [
     "Of course ",
-    { kind: "fallacy", n: 3, text: "the people who object only care about keeping rough sleepers off the street," },
-    " and they just want a pavement nobody can stop on.",
+    { kind: "fallacy", n: 3, text: "people who defend typing have just never tried a good pen," },
+    " and a week with one would change their minds.",
   ],
 ];
 const words = (text: string) => text.split(" ").map((w, i, all) => (i < all.length - 1 ? w + " " : w));
@@ -41,38 +41,38 @@ const notes: { kind: Kind; label: string; sub?: string; quote?: { text: string; 
   {
     kind: "assume",
     label: "Unstated assumption",
-    q: "Kinder for whom? This takes it as given that everyone wants the same thing from a street.",
-    reply: { you: "For anyone who gets tired: older people, parents, people in pain.", delu: "That is a clear group. Does your first sentence name them, or does it still say everyone?" },
+    q: "Better in what way? This takes it as given that slower writing means clearer thinking.",
+    reply: { you: "Better structured. I cut less when I revise a handwritten draft.", delu: "Does your first sentence say better structured, or does it still just say better?" },
   },
   {
     kind: "contra",
     label: "Contradicts an earlier note",
-    quote: { text: "“Put a bench outside every third doorway.”", from: "A street is a room without a ceiling · 18 Nov" },
-    q: "Every third doorway, or every hundred metres?",
-    reply: { you: "I changed my mind since November.", delu: "Fair enough. What changed it? Anyone who reads both notes will ask." },
+    quote: { text: "“Draft the long pieces on screen. Keep the notebook for ideas.”", from: "Notes on my writing setup · 18 Nov" },
+    q: "Every essay, or only the short ones?",
+    reply: { you: "I changed my mind since November.", delu: "What changed your mind? Anyone who reads both notes will ask." },
   },
   {
     kind: "steel",
     label: "Strongest opposing view",
-    q: "The best case against you: money spent on benches is money not spent on buses. Can you answer that?",
-    reply: { you: "A bench costs less than a week of running one bus.", delu: "Good answer. Where does that number come from?" },
+    q: "Someone could argue that typing up a long draft takes an hour, and that the hour is better spent revising. Can you answer that?",
+    reply: { you: "I revise while I type it up, so the hour is not lost.", delu: "Is that typing up, or a second draft? The essay should say which." },
   },
   {
     kind: "fallacy",
     label: "Fallacy",
-    sub: "appeal to motive",
-    q: "Their motive doesn’t make their worry wrong. What is the worry, and is it true?",
-    reply: { you: "The worry is that benches bring rough sleepers.", delu: "Then that is the claim to answer. Do streets with more benches have more people sleeping on them?" },
+    sub: "ad hominem",
+    q: "Whether they have tried a pen doesn’t make their reasons wrong. What are their reasons, and do they hold?",
+    reply: { you: "Mostly that typing is faster and easier to edit.", delu: "Does a first draft need speed? That is the claim to answer." },
   },
 ];
 
 const results = [
-  { pre: "The ", post: " that moved", folder: "Cities", date: "24 Oct" },
-  { pre: "What a ", post: " knows", folder: "Essays", date: "18 Oct" },
-  { pre: "The ", post: " survey", folder: "Projects", date: "16 Oct" },
-  { pre: "The ", post: " test", folder: "Cities", date: "14 Oct" },
+  { pre: "First ", post: " by hand", folder: "Essays", date: "24 Oct" },
+  { pre: "The ", post: " that stalled", folder: "Daily", date: "18 Oct" },
+  { pre: "Second ", post: " checklist", folder: "Writing", date: "16 Oct" },
+  { pre: "One ", post: " a week", folder: "Writing", date: "14 Oct" },
 ];
-const query = "bench".split("");
+const query = "draft".split("");
 
 ---
 <Base home>
@@ -84,7 +84,7 @@ const query = "bench".split("");
           <span class="hero__line" data-hero><span class="mark" data-mark>It asks.</span></span>
         </h1>
         <p class="lede" data-hero>
-          Delupad is a writing app. Delu, the reader inside, asks about your draft and never writes a word of it.
+          A writing app with a reader built in, called Delu. It asks the questions a good editor would, and never writes for you.
         </p>
         <div class="actions" data-hero>
           <a class="btn btn--pear" href="#beta" data-ev="hero_where_it_runs">Where it runs</a>
@@ -145,11 +145,12 @@ const query = "bench".split("");
             </div>
             <div class="notes" data-notes>
               {notes.map((note, i) => (
-                <div class:list={["note", `note--${note.kind}`, i === 0 && "is-active"]} id={`q-${i}`} data-note={i} tabindex="-1" aria-label={note.label}>
+                <div class:list={["note", `note--${note.kind}`, i === 0 && "is-active"]} id={`q-${i}`} data-note={i} tabindex="-1" aria-label={note.sub ? `${note.label}: ${note.sub}` : note.label}>
                   <p class="note__kind">
                     <Glyph kind={note.kind} />
-                    <span class="note__label">{note.label}</span>
-                    {note.sub && <span class="note__sub">{note.sub}</span>}
+                    {note.sub && <span class="sr">{`${note.label}: ${note.sub}`}</span>}
+                    <span class="note__label" aria-hidden={note.sub ? "true" : undefined}>{note.label}</span>
+                    {note.sub && <span class="note__sub" aria-hidden="true">{note.sub}</span>}
                   </p>
                   {note.quote && (
                     <blockquote class="note__quote">
@@ -195,7 +196,6 @@ const query = "bench".split("");
     <div class="pad" data-pad>
       <span class="pad__fold" data-pad-fold aria-hidden="true"></span>
       <div class="pad__body">
-        <h2 class="pad__title" data-rise>No button writes for you.</h2>
         <ul class="chips chips--gone" aria-label="Buttons Delupad does not have" data-rise>
           <li><s class="chip chip--gone" data-strike>Rewrite</s></li>
           <li><s class="chip chip--gone" data-strike>Continue writing</s></li>
@@ -221,7 +221,7 @@ const query = "bench".split("");
           <button type="button" class="modes__btn" data-mode-btn="tensions" aria-pressed="true" data-ev="graph_mode" data-ev-label="tensions">Only tensions</button>
         </div>
         <svg viewBox="0 0 360 400" role="img" aria-labelledby="tension-title">
-          <title id="tension-title">Two notes in the Graph joined by a plum line with a not-equal sign: "A street is a room without a ceiling" pulls against "Against the lively street". Each has a few grey links to other notes.</title>
+          <title id="tension-title">Two notes in the Graph joined by a plum line with a not-equal sign: "Notes on my writing setup" pulls against "Write the first draft by hand". Each has a few grey links to other notes.</title>
           <g class="tn__links" data-tn-links>
             <path d="M92 128 L34 186 M92 128 L74 222 M92 128 L158 76 M92 128 L26 104" />
             <path d="M268 286 L330 246 M268 286 L212 342 M268 286 L322 334 M268 286 L300 196" />
@@ -235,8 +235,8 @@ const query = "bench".split("");
           <g class="tn__chip" data-tn-chip><rect x="162" y="189" width="36" height="30" rx="8" /><text x="180" y="210">≠</text></g>
           <circle class="tn__note" cx="92" cy="128" r="10" />
           <circle class="tn__note" cx="268" cy="286" r="10" />
-          <text class="tn__label" x="24" y="38"><tspan x="24">A street is a room</tspan><tspan x="24" dy="21">without a ceiling</tspan></text>
-          <text class="tn__label" x="336" y="356" text-anchor="end"><tspan x="336">Against the</tspan><tspan x="336" dy="21">lively street</tspan></text>
+          <text class="tn__label" x="24" y="38"><tspan x="24">Notes on my</tspan><tspan x="24" dy="21">writing setup</tspan></text>
+          <text class="tn__label" x="336" y="356" text-anchor="end"><tspan x="336">Write the first</tspan><tspan x="336" dy="21">draft by hand</tspan></text>
         </svg>
         <figcaption class="sr">Only tensions</figcaption>
       </figure>
@@ -264,12 +264,12 @@ const query = "bench".split("");
       <div class="speed__text">
         <h2 class="head__title" data-rise>Opens before you lose the <span class="mark" data-mark>thought.</span></h2>
         <div class="built" data-rise>
-          <p class="built__lead">Never stutters, even on an old laptop. Your battery barely notices.</p>
+          <p class="built__lead">Stays smooth on older laptops, and light on battery.</p>
           <p class="built__how">Built in Rust on GPUI, the UI framework behind the <a href="https://zed.dev" rel="noopener" data-ev="zed_link">Zed</a> editor.</p>
         </div>
       </div>
       <figure class="speed__demo" data-rise>
-        <div class="panel" data-panel role="img" aria-label="The command panel. The word bench is typed in, and four notes with bench in their names are listed.">
+        <div class="panel" data-panel role="img" aria-label="The command panel. The word draft is typed in, and four notes with draft in their names are listed.">
           <div class="panel__search" aria-hidden="true">
             <svg class="panel__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
             <span class="panel__typed">{query.map((c) => <span class="panel__key" data-key>{c}</span>)}<span class="panel__caret"></span></span>
@@ -299,7 +299,7 @@ const query = "bench".split("");
           <li class="tree__dir">Essays/
             <ul>
               <li>Slowness is a feature.md</li>
-              <li><span class="mark mark--file" data-mark>What a bench knows.md</span></li>
+              <li><span class="mark mark--file" data-mark>Write the first draft by hand.md</span></li>
               <li>Talent is a rumour.md</li>
             </ul>
           </li>
@@ -312,9 +312,9 @@ const query = "bench".split("");
         </ul>
       </div>
       <div class="files__text">
-        <h2 class="head__title" data-rise>Your notes are just files.</h2>
+        <h2 class="head__title" data-rise>Your notes are plain Markdown files.</h2>
         <p class="head__body" data-rise>
-          No account. No telemetry. Nothing leaves your device unless you turn it on.
+          There's no account and no tracking, and your files stay on your device.
         </p>
       </div>
     </div>
@@ -331,7 +331,7 @@ const query = "bench".split("");
             {platformRows.map((row) => (
               <tr class:list={["os__row", row.beta ? "is-beta" : "is-soon"]}>
                 <th scope="row"><OsIcon os={row.icon} /><span>{row.name}</span></th>
-                <td><span class="os__status">{row.beta ? "Internal beta" : "Coming soon"}</span></td>
+                <td><span class="os__status">{row.beta ? "Closed beta, by invitation" : "Coming soon"}</span></td>
               </tr>
             ))}
           </tbody>

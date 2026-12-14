@@ -10,7 +10,7 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Meta description | Delupad is a writing app with a reader built in. It asks hard questions about your draft and never writes a word. Plain Markdown files, no account. | Same. |
 | Nav | Beta | One word to the platform table. |
 | Hero headline | **You write. It asks.** | The page's one promise. |
-| Hero lede | **Delupad is a writing app. Delu, the reader inside, asks about your draft and never writes a word of it.** | The picture cannot say what kind of app this is, cannot introduce Delu by name, and cannot show something that never happens. |
+| Hero lede | **A writing app with a reader built in, called Delu. It asks the questions a good editor would, and never writes for you.** | Says what it is, who Delu is, and what Delu does for you; the never-writes promise lives here and nowhere else. Candidates below. |
 | Hero buttons | **Where it runs** · **Meet Delu** | Two jumps. "Get the beta" went: nobody can get it yet. |
 | Hero moment | *(removed 14 Dec 2026, owner)* | The hero is the headline, the lede and the two buttons. The draft with its overlapping question now lives only in Meet Delu, where it plays. |
 | Meet Delu, real picture | **In Delupad** | Says the picture is the real app, after the recreations around it. |
@@ -24,15 +24,15 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Graph captions | **Every link** · **Only tensions** (wide screens) · **Only tensions** (phones) | Name what is shown, two words each. |
 | Graph, phones | Switch: **Every link** · **Only tensions**. Note names in the drawing: **A street is a room without a ceiling** · **Against the lively street** | The same two views as the desktop crossfade, as a tappable switch. Until the first tap the picture moves between them by itself, so it reads as interactive with no instruction. The notes are a real tension from the demo library. |
 | Speed | **Opens before you lose the thought.** | "Fast" in the writer's terms. |
-| Speed | **Never stutters, even on an old laptop. Your battery barely notices.** | What the reader gets, not how: smooth writing, an old machine is fine, the battery lasts. The heading already covers opening at once, and the panel shows it. |
+| Speed | **Stays smooth on older laptops, and light on battery.** | The perf probes (cicd/perf.yaml, tools/perf) run on an idle M-series Mac, so "never stutters, even on an old laptop" was not backed. |
 | Speed | **Built in Rust on GPUI, the UI framework behind the Zed editor.** (small type; Zed links to zed.dev, plain type, no logo) | The one line that names the technology, as a footnote for readers who want the reason. GPUI is a UI framework, not an "engine". |
 | Speed panel | **Press ⌘K** | The shortcut the panel answers to. |
-| Files | **Your notes are just files.** | The tree shows the files. |
-| Files | **No account. No telemetry. Nothing leaves your device unless you turn it on.** | Absences cannot be pictured. |
+| Files | **Your notes are plain Markdown files.** | The tree shows the files; the heading names the format. |
+| Files | **There's no account and no tracking, and your files stay on your device.** | One plain sentence. Sending to an AI is promised once, in Add AI. |
 | Beta | **Where it runs.** | Heading for the table. |
-| Beta table | macOS, Windows, Linux, Android: **Internal beta** · iOS, Web: **Coming soon** | Status from the brief. Screen readers also get the exact sentence as the table caption: "macOS, Windows, Linux and Android are in internal beta; iOS and web are coming soon." |
-| Footer | **Go on. Write something worth arguing with.** · MIT licence · Made by **Delupad contributors** · Back to top | The sign-off, the licence, the credit (linked to example.com, same tab), and the way back up. |
-| Footer | **This site counts anonymous clicks. The app sends nothing.** | Honest about the one thing the site does collect, and keeps it apart from the app's promise. README.md lists exactly what is counted. |
+| Beta table | macOS, Windows, Linux, Android: **Closed beta, by invitation** · iOS, Web: **Coming soon** | Says who can get it. There is no way to ask yet (owner, 14 Dec 2026), so no email or form. The caption for screen readers is now just "Where Delupad runs": the old caption repeated the table. |
+| Footer | **Go on. Write something worth arguing with.** · **Where it runs ↑** · MIT licence · Made by **Delupad contributors** · Back to top | The sign-off is paired with the one real next step: the platform table and its "by invitation" status. |
+| Footer | **This site counts anonymous clicks. The app sends nothing unless you turn on AI.** | Owner wording. README.md lists exactly what is counted. |
 
 ## Hero moment candidates (14 Dec 2026)
 
@@ -126,7 +126,7 @@ Kept on purpose: the real-app shot (desktop) and crops (phones) in Meet Delu. Th
 
 Checked and not repeated: Graph (tensions between notes), Speed (⌘K finding "bench" notes is search, not a question), Files, Beta, footer line.
 
-## Argue-back replies, one per kind (14 Dec 2026, owner)
+## Argue-back replies, one per kind (14 Dec 2026, owner; superseded below by the new topic)
 
 Each kind plays a short exchange under its question: your reply, then Delu's answer. Rules: Delu asks and never rewrites; plain English; no em dashes; none of the banned words in `scripts/check-copy.mjs`. The pick is bold.
 
@@ -163,3 +163,58 @@ Rules:
 - Reduced motion: no player; every kind opens finished, and the bars are plain tabs. No script: the first kind shows, finished.
 - Events: `question_tab` (kind), `questions_play` (play or pause), `next_click`, `underline_to_card` (kind).
 - The file path label above the draft went: the sample is not a file anyone has.
+
+## Owner decisions, second pass (14 Dec 2026)
+
+### Hero subhead candidates
+
+The old line: "Delupad is a writing app. Delu, the reader inside, asks about your draft and never writes a word of it." Its problems: "the reader inside" is insider talk, Delu arrives unexplained, two sentences open the same way, and "never writes a word of it" restates the headline.
+
+| # | Candidate | Verdict |
+| --- | --- | --- |
+| 1 | **A writing app with a reader built in, called Delu. It asks the questions a good editor would, and never writes for you.** | Picked. Says what it is, names Delu as it introduces it (so "Meet Delu" makes sense), and the benefit is in the reader's terms. |
+| 2 | Write as you always do. Delu, the reader built into Delupad, asks the questions a good editor would. The words stay yours. | Close second: warm and clear, one sentence longer. |
+| 3 | Delupad is a writing app that questions your draft. Its reader, Delu, asks what a sharp editor would, and never writes for you. | Third: plain, but "questions your draft" and "asks" say the same thing twice. |
+| 4 | A writing app with a built-in reader. Delu reads your draft and asks the questions a good editor would. | The owner's direction. Good, but loses the never-writes promise, which now lives only here. |
+| 5 | Write your draft. Delu, the editor built into Delupad, asks what doesn't hold up. Every word stays yours. | "Editor" could be read as a text editor. |
+| 6 | A writing app with an editor's eye. Delu questions your draft, so every word you keep is yours. | Clever, a little abstract. |
+| 7 | Delupad is a writing app with a built-in reader called Delu. It asks the hard questions; you write the answers. | Neat, but the semicolon reads as a slogan. |
+| 8 | Write as usual. Delu, your built-in reader, asks the hard questions. The words stay yours. | The owner's third direction. Three short sentences feel clipped under a two-line headline. |
+
+### Sample topic (owner: Delu must not argue with a kind idea)
+
+The old draft argued that a city that lets people rest is kinder, and Delu ended up challenging it. Delu should question reasoning, never values.
+
+| Option | Verdict |
+| --- | --- |
+| **Write the first draft by hand** (handwriting beats typing for first drafts) | **Picked.** Arguable both ways, nobody is hurt by either answer, and it is about writing, so it fits a writing app. |
+| Offices should ban meetings on Fridays | Fine, but office politics invites side-taking. |
+| Remote work kills good ideas | Too close to a live workplace debate. |
+
+The essay and its threads:
+
+| Kind | Underlined claim | Question | You | Delu |
+| --- | --- | --- | --- | --- |
+| Unstated assumption | Obviously a first draft written by hand will be better than one typed. | Better in what way? This takes it as given that slower writing means clearer thinking. | Better structured. I cut less when I revise a handwritten draft. | Does your first sentence say better structured, or does it still just say better? |
+| Contradicts an earlier note ("Draft the long pieces on screen. Keep the notebook for ideas." · Notes on my writing setup · 18 Nov) | every essay by hand, | Every essay, or only the short ones? | I changed my mind since November. | What changed your mind? Anyone who reads both notes will ask. |
+| Strongest opposing view | Typing the pages up afterwards takes a few minutes and saves hours, | Someone could argue that typing up a long draft takes an hour, and that the hour is better spent revising. Can you answer that? | I revise while I type it up, so the hour is not lost. | Is that typing up, or a second draft? The essay should say which. |
+| Fallacy: ad hominem | people who defend typing have just never tried a good pen, | Whether they have tried a pen doesn't make their reasons wrong. What are their reasons, and do they hold? | Mostly that typing is faster and easier to edit. | Does a first draft need speed? That is the claim to answer. |
+
+Delu's replies lead with the question; the praise openers ("That is a clear group.", "Fair enough.", "Good answer.") are gone. The Graph labels ("Notes on my writing setup" against "Write the first draft by hand"), the ⌘K panel (it now types "draft") and the file tree ("Write the first draft by hand.md") follow the new topic. The app captures (In Delupad, the Graph pictures) still show the demo library's street notes; they change when the captures are retaken.
+
+### The rest, before and after
+
+| Where | Before | After |
+| --- | --- | --- |
+| Beta table | Internal beta | Closed beta, by invitation |
+| Beta caption (screen readers) | macOS, Windows, Linux and Android are in internal beta; iOS and web are coming soon. | Where Delupad runs |
+| Promise | "No button writes for you." over the struck-out Rewrite, Continue writing, Make it shorter | The struck-out buttons alone (the list is labelled "Buttons Delupad does not have") |
+| Speed | Never stutters, even on an old laptop. Your battery barely notices. | Stays smooth on older laptops, and light on battery. |
+| Files heading | Your notes are just files. | Your notes are plain Markdown files. |
+| Files body | No account. No telemetry. Nothing leaves your device unless you turn it on. | There's no account and no tracking, and your files stay on your device. |
+| Footer note | This site counts anonymous clicks. The app sends nothing. | This site counts anonymous clicks. The app sends nothing unless you turn on AI. |
+| Footer | Go on. Write something worth arguing with. | The same line, then "Where it runs ↑" |
+| Fallacy title, as screen readers hear it | Fallacyappeal to motive | Fallacy: ad hominem |
+| Meet Delu link, as screen readers hear it | Meet Delu ↓ | Meet Delu (the arrow and the hero's "zzz" are decoration) |
+| Share picture line | Delupad, the writing app | A writing app with a reader built in |
+| Share picture sample | Obviously a city that let people rest would be a kinder place. · Kinder for whom? | Obviously a first draft written by hand will be better than one typed. · Better in what way? |

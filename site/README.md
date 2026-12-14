@@ -123,6 +123,7 @@ How it works:
 | `nav_home` | Header logo | |
 | `nav_beta` | Header "Beta" button | |
 | `hero_where_it_runs` | Hero "Where it runs" | |
+| `foot_where_it_runs` | Footer "Where it runs", under the closing line | |
 | `hero_meet_delu` | Hero "Meet Delu ↓" | |
 | `graph_mode` | Phone Graph switch | `all` or `tensions` (the mode chosen) |
 | `underline_to_card` | An underline in the Meet Delu draft (shows its question) | `assume`, `contra`, `steel` or `fallacy` |

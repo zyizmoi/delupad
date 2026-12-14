@@ -10,7 +10,7 @@ import sharp from "sharp";
 
 export const SHARE = { width: 1200, height: 630 } as const;
 export const SHARE_ALT =
-  "Delupad's sleeping pad and the words You write. It asks. Beside them a sentence from a draft is underlined, and a question card asks: Unstated assumption. Kinder for whom?";
+  "Delupad's sleeping pad and the words You write. It asks. Beside them a sentence from a draft is underlined, and a question card asks: Unstated assumption. Better in what way?";
 
 const color = {
   paper: "#f9f6f1", // --color-paper
@@ -55,16 +55,16 @@ function picture(): Node {
       { display: "flex", paddingTop: 8, transform: "translateX(-12px)" },
       h("div", { display: "flex", fontSize: 100, fontWeight: 800, letterSpacing: -4.5, lineHeight: 0.94, color: color.pearInk, background: color.pearMark, borderRadius: 10, padding: "4px 12px 10px" }, "It asks."),
     ),
-    h("div", { display: "flex", paddingTop: 30, fontSize: 30, fontWeight: 500, color: color.ink2 }, "Delupad, the writing app"),
+    h("div", { display: "flex", paddingTop: 30, fontSize: 28, fontWeight: 500, letterSpacing: -0.3, whiteSpace: "nowrap", color: color.ink2 }, "A writing app with a reader built in"),
   );
   ((left.props.children as Node[])[0]!.props.children as Node).props.src = pad(104);
 
   const draft = h(
     "div",
     { display: "flex", flexDirection: "column", gap: 6, width: 400, padding: "26px 28px 60px", background: color.raised, borderRadius: 22, boxShadow: `0 24px 60px -20px ${color.shadow}`, fontFamily: "Newsreader", fontSize: 30, lineHeight: 1.25, color: color.ink },
-    claim("Obviously a city that let"),
-    claim("people rest would be a"),
-    claim("kinder place."),
+    claim("Obviously a first draft"),
+    claim("written by hand will be"),
+    claim("better than one typed."),
   );
   const card = h(
     "div",
@@ -75,8 +75,8 @@ function picture(): Node {
       h("div", { display: "flex", width: 26, height: 26, borderRadius: 13, border: `3.5px dashed ${color.assume}` }, ""),
       "Unstated assumption",
     ),
-    h("div", { display: "flex", paddingTop: 12, fontSize: 36, fontWeight: 600, letterSpacing: -0.5, color: color.ink }, "Kinder for whom?"),
-    h("div", { display: "flex", paddingTop: 6, fontSize: 25, lineHeight: 1.3, color: color.ink2 }, "This takes it as given that everyone wants the same thing from a street."),
+    h("div", { display: "flex", paddingTop: 12, fontSize: 36, fontWeight: 600, letterSpacing: -0.5, color: color.ink }, "Better in what way?"),
+    h("div", { display: "flex", paddingTop: 6, fontSize: 25, lineHeight: 1.3, color: color.ink2 }, "This takes it as given that slower writing means clearer thinking."),
   );
   // The card is lifted onto the draft with a translate, which takes no room; the padding keeps the pair centred.
   const right = h("div", { display: "flex", flexDirection: "column", paddingTop: 42, paddingRight: 48 }, draft, card);

@@ -3,7 +3,7 @@ export const site = {
   name: "Delupad",
   /** Public address of the site, with no trailing slash. Used for the canonical link and the share picture. Empty when unknown: the absolute tags (canonical, og:url, og:image) are then left out. */
   url: "https://beta.example.com",
-  /** Where the beta download lives. Empty while the beta is internal; set it and a "Download the beta" button appears under the platform table. */
+  /** Where the beta download lives. Empty while the beta is closed; set it and a "Download the beta" button appears under the platform table. */
   betaUrl: "",
   title: "Delupad. The writing app that asks questions.",
   description:
@@ -20,8 +20,8 @@ export const beta = {
   href: site.betaUrl,
 } as const;
 
-/** The platform line, word for word. The table shows it; screen readers also get it as the table's caption. */
-export const platforms = "macOS, Windows, Linux and Android are in internal beta; iOS and web are coming soon.";
+/** The table's caption, for screen readers: the table itself says which platforms are in the closed beta. */
+export const platforms = "Where Delupad runs";
 
 /** The rows of the platform table, in the order of the line above. */
 export const platformRows = [

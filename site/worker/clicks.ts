@@ -21,6 +21,7 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   nav_home: [""],
   nav_beta: [""],
   hero_where_it_runs: [""],
+  foot_where_it_runs: [""],
   hero_meet_delu: [""],
   graph_mode: ["all", "tensions"],
   underline_to_card: ["assume", "contra", "steel", "fallacy"],
