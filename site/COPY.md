@@ -12,10 +12,10 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Hero headline | **You write. It asks.** | The page's one promise. |
 | Hero lede | **Delupad is a writing app. Delu, the reader inside, asks about your draft and never writes a word of it.** | The picture cannot say what kind of app this is, cannot introduce Delu by name, and cannot show something that never happens. |
 | Hero buttons | **Where it runs** · **Meet Delu** | Two jumps. "Get the beta" went: nobody can get it yet. |
-| Hero moment | *Essays/Benches.md* · **Every street should have a bench every hundred metres. People walk further when they know they can rest.** <u>A bench is the cheapest way to bring a street to life.</u> · **Counterpoint**: **Plenty of streets have benches and still empty out after dark. Is it the bench that brings people, or what is around it?** · Fair point · Argue back | One moment that makes sense alone: a plain claim, its underline, and a question about only what is on screen. The kind label and the two buttons are the app's own. Candidates below. |
+| Hero moment | *(removed 14 Dec 2026, owner)* | The hero is the headline, the lede and the two buttons. The draft with its overlapping question now lives only in Meet Delu, where it plays. |
 | Meet Delu, real picture | **In Delupad** | Says the picture is the real app, after the recreations around it. |
 | Delu scene | **Meet Delu.** | The name, once, as a heading. The underlines and question cards do the rest. |
-| Delu scene | The sample draft and five questions | They are the picture. The labels are the app's own. |
+| Delu scene | The sample draft, four questions, each with its own argue-back · **n of 4** · *Pause* / *Play* / *Next question* (accessible names) | The draft and the cards are the picture. The labels are the app's own. |
 | Your own AI (end of Meet Delu) | **Use your own AI, or none. Nothing is sent until you say yes.** | The one line the Add AI card cannot say: the app works with no AI, and nothing leaves before consent. Candidates: "Use your own AI: sign in with your ChatGPT plan, or add a key." (the card already shows that), "Bring your own AI." (sounds like jargon to a first-time reader), "Your AI, your key." (says nothing about using none). |
 | Add AI card | **Add AI** · ChatGPT, *Sign in with your ChatGPT plan* · OpenAI, *Add a key* · Anthropic, *Add a key* · OpenCode Zen, *Add a key, pay as you go* · OpenCode Go, *Your Go plan* · *Not connected* | The app's own connect rows (Settings › Delu AI, Getting started), rebuilt in HTML. Names are plain text with the app's letter tiles, no logos. No prices. |
 | Pad | **Writes nothing. Questions everything.** | The claim the struck buttons prove. |
@@ -125,3 +125,41 @@ The hero owns one idea: you write, one underline draws, one question arrives. Me
 Kept on purpose: the real-app shot (desktop) and crops (phones) in Meet Delu. They show a Counterpoint with Fair point and Argue back, which the hero also shows, but they are the proof that the app looks like the page.
 
 Checked and not repeated: Graph (tensions between notes), Speed (⌘K finding "bench" notes is search, not a question), Files, Beta, footer line.
+
+## Argue-back replies, one per kind (14 Dec 2026, owner)
+
+Each kind plays a short exchange under its question: your reply, then Delu's answer. Rules: Delu asks and never rewrites; plain English; no em dashes; none of the banned words in `scripts/check-copy.mjs`. The pick is bold.
+
+| Kind | Your reply: options | Delu's answer: options |
+| --- | --- | --- |
+| Unstated assumption | **For anyone who gets tired: older people, parents, people in pain.** · Everyone, really. · For people who walk. | **That is a clear group. Does your first sentence name them, or does it still say everyone?** · Who is left out of that? · Then say so in the draft. *(rewrites: cut)* |
+| Contradicts an earlier note | **I changed my mind since November.** · November was a different street. · Both can be true. | **Fair enough. What changed it? Anyone who reads both notes will ask.** · Which one do you stand by now? · Then which note is wrong? |
+| Strongest opposing view | **A bench costs less than a week of running one bus.** · Buses and benches are different budgets. · People still need to sit. | **Good answer. Where does that number come from?** · Is that true in every city? · Would a bus user agree? |
+| Fallacy · appeal to motive | **The worry is that benches bring rough sleepers.** · They just do not want people sitting outside. · I was being unfair to them. | **Then that is the claim to answer. Do streets with more benches have more people sleeping on them?** · Is the worry true? · What would change their mind? |
+
+Why the picks: each reply is something a real writer would type, and each answer moves the argument on with one question instead of agreeing or correcting. "Then say so in the draft" went because it tells the writer what to write.
+
+## Question player: timings and rules (14 Dec 2026)
+
+Timings scale with the words on the card (a word is about 100 to 180 ms of reading at a relaxed pace):
+
+| Beat | Rule | Range across the four kinds |
+| --- | --- | --- |
+| Read the question | 100 ms a word of label, quote and question; at least 1.0 s, at most 1.8 s | 1.8 s |
+| Your reply comes in | right after the read, fades up over 240 ms | 1.8 s |
+| Delu answers | 450 ms after your reply, plus 80 ms a word of your reply | 3.0 to 3.4 s |
+| Hold | 180 ms a word of Delu's answer, plus 0.8 s | 2.4 to 4.0 s |
+| One kind, start to end | | 5.9 to 7.5 s (about a third less than the first cut) |
+
+Transitions are 240 to 300 ms: the reply and the answer fade up in 240 ms, the card's height glides in 280 ms, a new paragraph cross-fades in 240 ms.
+
+Rules:
+
+- A kind plays its whole sequence the first time it opens (tab, Next, swipe or the player). Once it has finished it is *seen* for this visit (in memory only, no storage) and opens finished.
+- The player moves on to the next unseen kind and stops when all four are seen; the bars then show full and the controls stay for browsing.
+- **Next question** (and Right arrow on the tabs) finishes the open kind, marks it seen, and opens the next, wrapping from the last to the first. It keeps playing, or stays paused.
+- Pause and play (WCAG 2.2.2). Nothing moves while the section is off screen. The pointer on a card, or focus on a card or a tab, holds the move to the next kind.
+- It always opens at kind 1 and starts the first time the card is in view, after the entrance. Reload and back/forward start over at kind 1.
+- Reduced motion: no player; every kind opens finished, and the bars are plain tabs. No script: the first kind shows, finished.
+- Events: `question_tab` (kind), `questions_play` (play or pause), `next_click`, `underline_to_card` (kind).
+- The file path label above the draft went: the sample is not a file anyone has.

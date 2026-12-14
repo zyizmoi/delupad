@@ -73,9 +73,6 @@ const results = [
   { pre: "The ", post: " test", folder: "Cities", date: "14 Oct" },
 ];
 const query = "bench".split("");
-/** The hero's one moment: a short draft and the claim Delu questions (COPY.md lists the candidates). */
-const momentLead = "Every street needs somewhere to sit. People walk further when they know they can rest.";
-const momentClaim = "A bench is the cheapest way to bring a street to life.";
 
 ---
 <Base home>
@@ -101,17 +98,6 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
         <Logo variant="symbol" class="hero__symbol" />
       </div>
     </div>
-    <figure class="moment" data-hero-shot role="img" aria-label="A short draft: Every street needs somewhere to sit. People walk further when they know they can rest. A bench is the cheapest way to bring a street to life. Delu underlines the last sentence in blue and asks, under the label Counterpoint: Cheapest compared with what? A wider pavement or a safe crossing may cost less and bring more people. The answers offered are Fair point and Argue back.">
-      <div class="moment__page" aria-hidden="true">
-        <p class="moment__file">Essays/Benches.md</p>
-        <p class="moment__p">{momentLead} <span class="u u--counter" data-moment-u>{words(momentClaim).map((w) => <span class="w">{w}</span>)}</span></p>
-      </div>
-      <div class="note note--counter moment__card" data-moment-card aria-hidden="true">
-        <p class="note__kind"><Glyph kind="counter" /><span class="note__label">Counterpoint</span></p>
-        <p class="note__q">Cheapest compared with what? A wider pavement or a safe crossing may cost less and bring more people.</p>
-        <p class="moment__acts"><span class="moment__btn moment__btn--ink">Fair point</span><span class="moment__btn">Argue back</span></p>
-      </div>
-    </figure>
   </section>
 
   <section class="delu" id="delu">
@@ -124,7 +110,7 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
       <div class="wrap scene__grid">
         <article class="draft" aria-label="A sample draft" data-enter>
           {draft.map((para) => (
-            <p class="draft__p">
+            <p class:list={["draft__p", para.some((part) => typeof part !== "string" && part.n === 0) && "is-shown"]} data-para>
               {para.map((part) =>
                 typeof part === "string" ? part : (
                   <a class:list={["u", `u--${part.kind}`]} data-u={part.n} href={`#q-${part.n}`} aria-label={`${notes[part.n]?.label ?? "Question"}: see Delu’s question`} data-ev="underline_to_card" data-ev-label={part.kind}>{words(part.text).map((w) => <span class="w">{w}</span>)}</a>
@@ -133,9 +119,9 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
             </p>
           ))}
         </article>
-        <div class="asks" id="questions" data-asks role="region" aria-label="Delu’s questions about the draft">
+        <div class="asks" id="questions" data-asks data-enter role="region" aria-label="Delu’s questions about the draft">
           <div class="asks__panel" data-asks-panel>
-            <div class="asks__bar" data-asks-bar data-enter hidden>
+            <div class="asks__bar" data-asks-bar>
               <div class="asks__head">
                 <p class="asks__pos" data-asks-pos aria-hidden="true">1 of {notes.length}</p>
                 <div class="asks__ctl">
@@ -157,9 +143,9 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
                 ))}
               </div>
             </div>
-            <ol class="notes" data-notes data-enter>
+            <div class="notes" data-notes>
               {notes.map((note, i) => (
-                <li class:list={["note", `note--${note.kind}`, i === 0 && "is-active"]} id={`q-${i}`} data-note={i} tabindex="-1" aria-label={note.label}>
+                <div class:list={["note", `note--${note.kind}`, i === 0 && "is-active"]} id={`q-${i}`} data-note={i} tabindex="-1" aria-label={note.label}>
                   <p class="note__kind">
                     <Glyph kind={note.kind} />
                     <span class="note__label">{note.label}</span>
@@ -178,9 +164,9 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
                       <div class="thread__them"><p class="thread__who">Delu</p><p>{note.reply.delu}</p></div>
                     </div>
                   )}
-                </li>
+                </div>
               ))}
-            </ol>
+            </div>
           </div>
         </div>
       </div>
@@ -373,6 +359,7 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
       const tabs = Array.from(asks.querySelectorAll<HTMLButtonElement>("[role=tab]"));
       const cards = Array.from(asks.querySelectorAll<HTMLElement>("[data-note]"));
       const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]"));
+      const paras = Array.from(document.querySelectorAll<HTMLElement>("[data-para]"));
       const play = asks.querySelector<HTMLButtonElement>("[data-play]")!;
       const next = asks.querySelector<HTMLButtonElement>("[data-next]")!;
       const pos = asks.querySelector<HTMLElement>("[data-asks-pos]");
@@ -391,6 +378,7 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
         return { youAt, deluAt, end, thread: card.querySelector<HTMLElement>("[data-thread]") };
       });
       asks.classList.add("is-stepper");
+      asks.closest("[data-scene]")?.classList.add("has-player");
       if (still) asks.classList.add("is-still");
       asksBar.hidden = false;
       cards.forEach((card, i) => { card.setAttribute("role", "tabpanel"); card.setAttribute("aria-labelledby", `t-${i}`); card.removeAttribute("aria-label"); });
@@ -403,18 +391,35 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
       const held = { hover: false, focus: false, away: true, intro: true };
       // The section's entrance (motion.ts) says when it has landed; with no motion there is nothing to wait for.
       const motionOn = () => document.documentElement.classList.contains("motion");
-      document.addEventListener("delu:asks-ready", () => { held.intro = false; }, { once: true });
+      document.addEventListener("delu:asks-ready", () => { held.intro = false; maybeStart(); kick(); }, { once: true });
 
       // The question area keeps the tallest finished step's height, so the page below never moves; each card fits its content.
       const notesBox = asks.querySelector<HTMLElement>("[data-notes]")!;
-      // Phones keep the tallest kind's height so nothing below jumps. Beside the essay the card fits its content and
-      // moves to its underline instead.
-      const reserve = () => {
-        notesBox.style.minHeight = "";
-        if (beside.matches) return;
-        asks.classList.add("is-measuring");
-        notesBox.style.minHeight = `${Math.max(...cards.map((c) => c.offsetHeight))}px`;
-        asks.classList.remove("is-measuring");
+      // The card's surface fits what is on it; the card's box always holds the tallest kind (CSS stacks them), so
+      // nothing on the page moves while it plays. This only sets custom properties that a pseudo-element and a
+      // transform read: no layout changes.
+      let surfaceT = 0;
+      const measure = () => {
+        const card = cards[at];
+        if (!card) return;
+        const parts = Array.from(card.querySelectorAll<HTMLElement>(".note__kind, .note__quote, .note__q, .thread__you, .thread__them"))
+          .filter((el) => getComputedStyle(el).visibility !== "hidden");
+        const bottom = Math.max(...parts.map((el) => el.getBoundingClientRect().bottom));
+        if (beside.matches) {
+          const pad = parseFloat(getComputedStyle(card).paddingBottom) || 0;
+          card.style.setProperty("--card-h", `${Math.round(bottom - card.getBoundingClientRect().top + pad)}px`);
+        } else {
+          const box = panel.getBoundingClientRect();
+          const h = Math.round(bottom - box.top + 52);
+          panel.style.setProperty("--card-h", `${h}px`);
+          panel.style.setProperty("--card-lift", `${Math.max(0, Math.round(box.height - h))}px`);
+        }
+      };
+      const surface = () => {
+        measure();
+        // Cards and replies slide a few px as they come in; measure again once they have landed.
+        window.clearTimeout(surfaceT);
+        surfaceT = window.setTimeout(measure, 300);
       };
       const place = () => {
         if (!beside.matches) { panel.style.removeProperty("--y"); return; }
@@ -429,14 +434,17 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
         const step = plan[at]!;
         const phase = (t >= step.deluAt ? 2 : t >= step.youAt ? 1 : 0);
         if (step.thread && Number(step.thread.dataset.phase ?? -1) !== phase) {
-          step.thread.dataset.phase = String(phase);
-          step.thread.classList.toggle("is-you", phase >= 1);
-          step.thread.classList.toggle("is-delu", phase >= 2);
+          const th = step.thread;
+          th.dataset.phase = String(phase);
+          th.classList.toggle("is-you", phase >= 1);
+          th.classList.toggle("is-delu", phase >= 2);
+          surface();
           place();
         }
         tabs.forEach((tab, n) => tab.style.setProperty("--p", seen.has(n) ? "1" : n === at ? String(Math.min(1, t / step.end)) : "0"));
       };
-      const show = (i: number, how: { user?: boolean; focus?: "tab" | "card" } = {}) => {
+      const show = (i: number, how: { user?: boolean; focus?: "tab" | "card" } = {}) => { open(i, how); surface(); };
+      const open = (i: number, how: { user?: boolean; focus?: "tab" | "card" } = {}) => {
         at = (i + cards.length) % cards.length;
         // A kind the reader picks shows its whole exchange at once; a kind the player reaches starts from the top.
         // An unseen kind plays from the top; a seen one, or any kind while paused or still, opens finished.
@@ -446,12 +454,17 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
         cards.forEach((c, n) => { const on = n === at; c.classList.toggle("is-active", on); c.inert = !on; });
         links.forEach((l) => l.classList.toggle("is-on", Number(l.dataset.u) === at));
         if (pos) pos.textContent = `${at + 1} of ${cards.length}`;
+        // On phones only the paragraph that holds the open kind's underline shows, so the card sits right under it.
+        const link = links.find((l) => Number(l.dataset.u) === at);
+        paras.forEach((p) => p.classList.toggle("is-shown", !!link && p.contains(link)));
         plan.forEach((p, n) => { if (n !== at && p.thread) { p.thread.classList.remove("is-you", "is-delu"); delete p.thread.dataset.phase; } });
         paint();
         place();
         if (how.focus === "tab") tabs[at]?.focus();
         if (how.focus === "card") cards[at]?.focus({ preventScroll: true });
+        kick();
         if (how.user) {
+          touched = true;
           dwell = performance.now() + 2500;
           const card = cards[at]!;
           card.classList.remove("is-pulse"); void card.offsetWidth; card.classList.add("is-pulse");
@@ -464,25 +477,42 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
         play.setAttribute("aria-label", on ? "Pause" : "Play");
         play.dataset.evLabel = on ? "play" : "pause"; // what this click did, read by the click counter after this handler
         if (!on) { t = plan[at]!.end; seen.add(at); }
+        touched = true;
         paint();
+        kick();
       };
       // After a pick the player carries on from the next kind once the reader moves on.
-      let last = performance.now();
+      // The clock only runs while something can move: on screen, entrance landed, not paused. Nothing runs before the
+      // card first comes into view, and the frame loop stops itself whenever it has nothing to do.
+      let last = 0, raf = 0, started = false, touched = false;
+      const live = () => wanted && !held.away && !(held.intro && motionOn());
+      const kick = () => { if (!raf && started && live()) { last = performance.now(); raf = requestAnimationFrame(tick); } };
+      // The first time the card is in view (after the entrance), the player starts at kind 1 from the top, whatever
+      // happened before, unless the reader has already picked something.
+      const maybeStart = () => {
+        if (started || still || held.away || (held.intro && motionOn())) return;
+        started = true;
+        if (!touched) { seen.clear(); show(0); }
+        kick();
+      };
       const tick = (now: number) => {
+        raf = 0;
+        if (!live()) return;
         const dt = Math.min(100, now - last);
         last = now;
-        if (wanted && !held.away && !(held.intro && motionOn())) {
-          const step = plan[at]!;
-          if (t < step.end) {
-            t = Math.min(step.end, t + dt);
-            if (t >= step.end) seen.add(at);
-            paint();
-          } else if (!held.hover && !held.focus && now > dwell && seen.size < cards.length) {
-            const nextUnseen = [1, 2, 3, 4].map((d) => (at + d) % cards.length).find((n) => !seen.has(n));
-            if (nextUnseen !== undefined) show(nextUnseen);
-          }
+        const step = plan[at]!;
+        let again = true;
+        if (t < step.end) {
+          t = Math.min(step.end, t + dt);
+          if (t >= step.end) seen.add(at);
+          paint();
+        } else if (seen.size >= cards.length || held.hover || held.focus) {
+          again = false; // all seen, or the reader is holding it: wait for them
+        } else if (now > dwell) {
+          const nextUnseen = [1, 2, 3, 4].map((d) => (at + d) % cards.length).find((n) => !seen.has(n));
+          if (nextUnseen !== undefined) show(nextUnseen);
         }
-        requestAnimationFrame(tick);
+        if (again) raf = requestAnimationFrame(tick);
       };
 
       tabs.forEach((tab, n) => tab.addEventListener("click", () => show(n, { user: true })));
@@ -496,12 +526,12 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
       });
       links.forEach((link) => link.addEventListener("click", (e) => {
         e.preventDefault();
+        touched = true;
         show(Number(link.dataset.u), { user: true, focus: "card" });
-        history.replaceState(null, "", link.hash);
         panel.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "nearest" });
       }));
       // Next finishes the open kind (it counts as seen) and opens the next one, which plays if it is new.
-      const skip = (focus?: "tab") => { t = plan[at]!.end; seen.add(at); show(at + 1, focus ? { focus } : {}); };
+      const skip = (focus?: "tab") => { touched = true; t = plan[at]!.end; seen.add(at); show(at + 1, focus ? { focus } : {}); };
       next.addEventListener("click", () => skip());
       if (still) {
         play.hidden = true;
@@ -510,14 +540,22 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
         // Reading holds it: the pointer on a card, or focus on a card or a tab. The play and Next buttons do not.
         const notesHold = asks.querySelector<HTMLElement>("[data-notes]")!;
         notesHold.addEventListener("pointerenter", (e) => { if ((e as PointerEvent).pointerType === "mouse") held.hover = true; });
-        notesHold.addEventListener("pointerleave", () => { held.hover = false; });
+        notesHold.addEventListener("pointerleave", () => { held.hover = false; kick(); });
         const holds = (n: EventTarget | null) => n instanceof Node && (notesHold.contains(n) || tablist.contains(n));
         asks.addEventListener("focusin", (e) => { held.focus = holds(e.target); });
-        asks.addEventListener("focusout", (e) => { if (!holds((e as FocusEvent).relatedTarget)) held.focus = false; });
+        asks.addEventListener("focusout", (e) => { if (!holds((e as FocusEvent).relatedTarget)) { held.focus = false; kick(); } });
         if ("IntersectionObserver" in window) {
-          new IntersectionObserver((entries) => { for (const e of entries) held.away = !e.isIntersecting; }, { threshold: 0.35 }).observe(asks);
-        } else held.away = false;
-        requestAnimationFrame(tick);
+          // Watch the card itself, not the whole column: scrolling on past it pauses at once.
+          new IntersectionObserver((entries) => {
+            for (const e of entries) held.away = !e.isIntersecting;
+            maybeStart(); kick();
+          }, { threshold: 0.6 }).observe(panel);
+        } else { held.away = false; maybeStart(); }
+        // A page restored from the back/forward cache starts over at kind 1.
+        addEventListener("pageshow", (e) => {
+          if (!(e as PageTransitionEvent).persisted) return;
+          started = false; touched = false; seen.clear(); show(0); maybeStart();
+        });
       }
       // Phones: a swipe across the card steps to the next or previous kind.
       const notesEl = asks.querySelector<HTMLElement>("[data-notes]")!;
@@ -529,9 +567,9 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
         const dx = e.clientX - sx, dy = e.clientY - sy;
         if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) show(at + (dx < 0 ? 1 : -1), { user: true });
       });
-      const hashAt = /^#q-(\d)$/.exec(location.hash);
-      show(hashAt ? Number(hashAt[1]) : 0, hashAt ? { user: true } : {});
-      const settle = () => { reserve(); place(); };
+      // Always kind 1 at first. (No start from a #q-n link: an old link or a reload would open on any kind.)
+      show(0);
+      const settle = () => { surface(); place(); };
       // Width decides line breaks, so measure again whenever the column changes width (not height: the reserve
       // itself changes that).
       let lastW = 0;

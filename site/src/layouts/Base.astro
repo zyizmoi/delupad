@@ -45,6 +45,7 @@ const faces = [
       // and the timer takes it away again if the motion script never arrives.
       (function () {
         var d = document.documentElement;
+        d.classList.add("js"); // CSS lays the page out for its scripted state from the first paint
         if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         d.classList.add("motion");
         window.__motionGuard = setTimeout(function () { d.classList.remove("motion"); }, 4000);

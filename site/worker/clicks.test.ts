@@ -43,6 +43,10 @@ describe("POST /e", () => {
     expect(parseClicks(beacon([{ n: "question_tab", l: "steel", s: "delu" }]))?.[0]?.label).toBe("steel");
     expect(parseClicks(beacon([{ n: "questions_play", l: "stop", s: "delu" }]))).toBeNull();
   });
+  test("next has no label and refuses one", () => {
+    expect(parseClicks(beacon([{ n: "next_click", s: "delu" }]))?.[0]?.name).toBe("next_click");
+    expect(parseClicks(beacon([{ n: "next_click", l: "steel", s: "delu" }]))).toBeNull();
+  });
   test("a bad referrer is blanked, not stored", () => {
     expect(parseClicks(beacon([{ n: "nav_beta", s: "nav" }], { r: "https://x.com/path?q=1" }))?.[0]?.referrer).toBe("");
   });

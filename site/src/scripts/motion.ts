@@ -37,14 +37,6 @@ if (root.classList.contains("motion")) {
         .to(".hero .mark", { "--d": 1, duration: 0.7 }, 0.35)
         .from(".hero__symbol", { rotate: -24, scale: 0.8, opacity: 0, duration: 0.9 }, 0.15)
         .to(".zed", { opacity: 1, y: -6, duration: 0.6, stagger: 0.18 }, 0.9);
-      // The moment: the page arrives, the claim is underlined word by word, then the question slides up.
-      const shot = document.querySelector<HTMLElement>("[data-hero-shot]");
-      if (shot) {
-        // The page itself is there from the first paint (it is the largest thing on a phone screen).
-        intro
-          .to(all(".w", shot), { "--d": 1, duration: 0.18, stagger: 0.05, ease: "none" }, 0.9)
-          .to("[data-moment-card]", { opacity: 1, y: 0, duration: 0.8 }, ">-0.1");
-      }
     }
 
     // 2. Meet Delu: the underlines are drawn once as the draft arrives. Which question shows is the page's own
@@ -56,6 +48,7 @@ if (root.classList.contains("motion")) {
       gsap.to(enter, {
         opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08,
         scrollTrigger: { trigger: scene, start: "top 80%", once: true },
+        clearProps: "transform", // the question column moves itself beside the essay afterwards
         onComplete: () => document.dispatchEvent(new Event("delu:asks-ready")),
       });
     }
