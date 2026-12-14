@@ -972,9 +972,9 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
         "an unchecked key offers Try again"
     );
     assert!(
-        cx.debug_bounds("Could not check this key. Try again.")
+        cx.debug_bounds("Saved. Couldn't check it from the browser.")
             .is_some(),
-        "an unchecked key says it could not be checked"
+        "an unchecked key says it is saved but could not be checked from the browser"
     );
     assert!(
         cx.debug_bounds("No internet. The key is saved; try again when you are back online.")

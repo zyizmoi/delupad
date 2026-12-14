@@ -709,18 +709,6 @@ fn path() -> std::path::PathBuf {
     crate::store::Store::settings_dir().join("preferences.json")
 }
 
-/// A web page load forgets the consent answer saved by an earlier page, because the key lives in
-/// this page's memory. Within the page, only answers given since its first load survive: a second
-/// `load` at startup must not bring an old answer back from disk. Native tests drive this helper.
-#[cfg(any(test, target_family = "wasm"))]
-fn page_consent(cleared: &AtomicBool, page: bool, loaded: &mut bool) {
-    if cleared.swap(true, Ordering::Relaxed) {
-        *loaded = page;
-    } else {
-        *loaded = false;
-    }
-}
-
 /// Reads a JSON settings file. A missing file is `None`. A file that cannot be read or parsed is
 /// logged, and one that does not parse is moved aside to `<name>.bad` (replacing an older one),
 /// so the defaults used in its place never overwrite it on the next save (A06-02).
@@ -778,28 +766,17 @@ pub fn load() {
     // the library saved no key of its own on Zen. A no-op in shipped builds.
     let opencode_migrated = crate::delu_settings::migrate_alpha_opencode(&mut p.reader);
     // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
-    // This runs before the page-only web state below: a consent answer and a dev proxy pick belong
-    // to this page, not to the saved file. A failed write re-runs next launch, which is harmless.
+    // This runs before the page-only web state below (the dev proxy pick belongs to this page,
+    // not to the saved file). A failed write re-runs next launch, which is harmless.
     if (migrate_prefs(&mut p) || consent_migrated || opencode_migrated)
         && let Err(e) = write_prefs(&p)
     {
         log::warn!("settings: migrating preferences: {e:#}");
     }
-    // The web keeps a key in the tab's memory only, so a page load starts a new key session: the
-    // consent answer does not outlive the key (design §4.1). Later loads in the same page (a top
-    // folder coming to the front) keep the answer.
-    #[cfg(target_family = "wasm")]
-    {
-        static CLEARED: AtomicBool = AtomicBool::new(false);
-        // What this page has confirmed so far; the disk may still hold another page's answer.
-        let page = PREFS
-            .read()
-            .unwrap()
-            .as_ref()
-            .map(|q| q.reader.consent_once)
-            .unwrap_or_default();
-        page_consent(&CLEARED, page, &mut p.reader.consent_once);
-    }
+    // The consent answer is the once-ever library answer (docs/design/privacy-ux.md section 2.1:
+    // never shown again after "Turn on Delu" is confirmed), so a persisted answer survives a web
+    // page reload like any other preference. Only the web key itself is session-only; forgetting
+    // consent stays the explicit Forget/remove-key paths (beta.2 QA 8).
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
     apply(p);
@@ -6613,7 +6590,7 @@ mod tests {
 
 #[cfg(test)]
 mod prefs_tests {
-    use super::{AtomicBool, Preferences, page_consent};
+    use super::Preferences;
 
     /// 快捷新建默认类型 decides what ⌘N and a folder's right-click 新建文档 make, after a restart too.
     #[test]
@@ -6652,28 +6629,6 @@ mod prefs_tests {
         p.sidebar_closed = true;
         let back: Preferences = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert!(back.sidebar_closed);
-    }
-
-    /// The first load of a web page forgets a stored answer; a second startup load cannot bring it
-    /// back; an answer given in this page survives; a new page starts clear.
-    #[test]
-    fn the_web_consent_is_once_per_page() {
-        let flag = AtomicBool::new(false);
-        let mut loaded = true;
-        page_consent(&flag, false, &mut loaded);
-        assert!(!loaded, "the first load forgets the stored answer");
-
-        // A second load before the person answers still sees nothing from disk.
-        page_consent(&flag, false, &mut loaded);
-        assert!(!loaded, "the stored answer stays out");
-
-        // Once this page answers, later loads keep the page's answer.
-        page_consent(&flag, true, &mut loaded);
-        assert!(loaded, "the page's answer survives a reload");
-
-        let fresh = AtomicBool::new(false);
-        page_consent(&fresh, false, &mut loaded);
-        assert!(!loaded, "a new page starts clear");
     }
 
     /// Slice 13 at the load boundary: an old file's per-provider answers become the

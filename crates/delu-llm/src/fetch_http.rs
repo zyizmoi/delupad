@@ -134,7 +134,32 @@ impl FetchHttp {
         let req = b
             .body(bytes::Bytes::from(request.body))
             .map_err(io_without_url)?;
-        let res = client.send(req).await.map_err(io_without_url)?;
+        let res = match client.send(req).await {
+            Ok(res) => res,
+            Err(e) => {
+                // rig-reqwest turns a non-success reply into an error carrying its
+                // status, headers and body. The ports contract (and NativeHttp)
+                // deliver that reply as the response, so callers classify it
+                // themselves: the key check reads a readable 401/403 as a refused
+                // key, where a transport error read as unchecked/no-network.
+                if let Some(status) = e.non_success_status() {
+                    let headers: Vec<(String, String)> =
+                        e.non_success_headers().map_or_default(|hs| {
+                            hs.iter()
+                                .filter_map(|(k, v)| {
+                                    Some((k.to_string(), v.to_str().ok()?.to_owned()))
+                                })
+                                .collect()
+                        });
+                    return Ok(HttpResponse {
+                        status: status.as_u16(),
+                        headers,
+                        body: e.non_success_body().unwrap_or_default().as_bytes().to_vec(),
+                    });
+                }
+                return Err(io_without_url(e));
+            }
+        };
         let (parts, body) = res.into_parts();
         let body = body.await.map_err(io_without_url)?;
         let headers = parts
@@ -261,6 +286,41 @@ mod tests {
         let err = outcome.expect_err("a stalled endpoint fails");
         assert!(err.to_string().contains("timed out"), "{err}");
         assert!(!err.to_string().contains("secret"), "{err}");
+    }
+
+    /// rig-reqwest reports a non-success reply as an error; FetchHttp hands it
+    /// back as the response (the NativeHttp contract), so a readable 401
+    /// reaches the key check as a refusal instead of a transport failure.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_refused_status_comes_back_as_a_response() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 9\r\ncontent-type: application/json\r\n\r\nbad key!!",
+            )
+            .await
+            .expect("write");
+        });
+        let http = FetchHttp::new();
+        let request = HttpRequest::new(
+            delu_ports::HttpMethod::Get,
+            format!("http://{addr}/v1/models"),
+        );
+        let res = http
+            .send(request)
+            .await
+            .expect("a refused reply is a response, not a transport error");
+        server.await.expect("server");
+        assert_eq!(res.status, 401);
+        assert_eq!(res.body, b"bad key!!");
     }
 
     #[cfg(not(target_family = "wasm"))]

@@ -1,7 +1,7 @@
 //! The reader engine: a pure state machine that decides when to review.
 //! Time is passed in as milliseconds; nothing here reads a clock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
@@ -21,6 +21,10 @@ const MIN_NEW_WORDS: usize = 20;
 const SWEEP_MS: u64 = 5 * 60 * 1000;
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const MAX_BLOCKS_PER_RUN: usize = 8;
+/// Bound on content hashes of paragraphs already read, kept across block-id
+/// changes (a split-off half returns under a new id with its text untouched).
+/// Oldest hashes fall out first; the cap keeps this a few hundred KiB at most.
+const MAX_REVIEWED_HASHES: usize = 4096;
 
 /// When the reader runs by itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -198,6 +202,12 @@ pub struct ReaderEngine {
     blocks: BTreeMap<BlockId, BlockState>,
     /// Last reviewed text per block.
     ledger: BTreeMap<BlockId, String>,
+    /// Content hashes of every paragraph already read, by text alone: a block
+    /// whose text matches one was read whatever id it now carries (a merge
+    /// then split renames the untouched half), so it is not read again.
+    /// Bounded by [`MAX_REVIEWED_HASHES`], oldest first.
+    reviewed_hashes: BTreeSet<u64>,
+    reviewed_hash_order: VecDeque<u64>,
     in_flight: Option<RunPlan>,
     next_run_id: u64,
     run_starts: Vec<u64>,
@@ -237,6 +247,8 @@ impl ReaderEngine {
             settings,
             blocks: BTreeMap::new(),
             ledger: BTreeMap::new(),
+            reviewed_hashes: BTreeSet::new(),
+            reviewed_hash_order: VecDeque::new(),
             in_flight: None,
             next_run_id: 1,
             run_starts: Vec::new(),
@@ -408,7 +420,9 @@ impl ReaderEngine {
         }
     }
 
-    /// Forgets a deleted block.
+    /// Forgets a deleted block. Its text's content hash stays in the reviewed
+    /// set (bounded), so the same words returning under a new id after a
+    /// merge/split are not read again.
     pub fn remove_block(&mut self, block: &BlockId) {
         self.blocks.remove(block);
         self.ledger.remove(block);
@@ -436,6 +450,18 @@ impl ReaderEngine {
         match self.in_flight.take_if(|p| p.run_id == run_id) {
             Some(plan) => {
                 for b in plan.blocks {
+                    let hash = content_hash(&b.text);
+                    if self.reviewed_hashes.insert(hash) {
+                        self.reviewed_hash_order.push_back(hash);
+                        while self.reviewed_hash_order.len() > MAX_REVIEWED_HASHES {
+                            match self.reviewed_hash_order.pop_front() {
+                                Some(old) => {
+                                    self.reviewed_hashes.remove(&old);
+                                }
+                                None => break,
+                            }
+                        }
+                    }
                     self.ledger.insert(b.block_id, b.text);
                 }
                 true
@@ -470,10 +496,15 @@ impl ReaderEngine {
     }
 
     fn is_dirty(&self, id: &BlockId, st: &BlockState) -> bool {
-        let skipped = self
-            .gate_skipped
-            .get(id)
-            .is_some_and(|(h, _)| *h == content_hash(&st.text));
+        let hash = content_hash(&st.text);
+        // Text already read under another id (a split-off half whose words
+        // never changed) is not read again: one model call per distinct
+        // paragraph text, not per block id. A real edit hashes differently
+        // and reads as before; a manual Check me bypasses this entirely.
+        if self.reviewed_hashes.contains(&hash) {
+            return false;
+        }
+        let skipped = self.gate_skipped.get(id).is_some_and(|(h, _)| *h == hash);
         !skipped
             && word_count(&st.text) >= MIN_WORDS
             && changed_enough(self.ledger.get(id).map_or("", String::as_str), &st.text)
@@ -933,7 +964,9 @@ mod tests {
         );
         for (i, t) in [0u64, 1_000].into_iter().enumerate() {
             let id = b(&format!("x{i}"));
-            e.on_block_edited(&id, &words(30, "w"), t);
+            // Distinct texts: identical words under a second id are already
+            // read (content hash) and would not spend the second run.
+            e.on_block_edited(&id, &words(30, if i == 0 { "w" } else { "v" }), t);
             e.on_cursor_left_block(&id, t);
             let p = e.tick(t, ENV).unwrap();
             e.run_completed(p.run_id);
@@ -1038,6 +1071,33 @@ mod tests {
         e2.on_block_edited(&b("a"), &format!("{long} {}", words(20, "n")), 200_000);
         e2.on_cursor_left_block(&b("a"), 200_000);
         assert!(e2.tick(200_001, ENV).is_some());
+    }
+
+    #[test]
+    fn a_split_half_with_already_read_text_is_not_read_again() {
+        // Merge, type into the merged paragraph, split: the untouched half
+        // returns under a new block id with its old words. Reading it again
+        // would spend a model call on text already read (beta.2 QA 6).
+        let mut e = engine();
+        let text = words(40, "w");
+        e.on_block_edited(&b("a"), &text, 0);
+        e.on_cursor_left_block(&b("a"), 0);
+        let plan = e.tick(0, ENV).unwrap();
+        assert!(e.run_completed(plan.run_id));
+        e.remove_block(&b("a"));
+        e.on_block_edited(&b("split"), &text, 200_000);
+        e.on_cursor_left_block(&b("split"), 200_000);
+        assert!(
+            e.tick(300_000, ENV).is_none(),
+            "the same words under a new id are not read again"
+        );
+        // A real edit to those words still reads.
+        e.on_block_edited(&b("split"), &format!("{text} {}", words(25, "n")), 400_000);
+        e.on_cursor_left_block(&b("split"), 400_000);
+        assert!(
+            e.tick(500_000, ENV).is_some(),
+            "edited words read as before"
+        );
     }
 
     #[test]

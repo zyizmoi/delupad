@@ -264,6 +264,47 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Beta.2 QA 1 (recheck): ending or advancing a flow that is already closed
+/// writes nothing. Back keeps the step where it was, so a late press after a
+/// Back close at the last screen (Enter/Right during the leave fade, a footer
+/// handler firing twice) must not turn into a finish that consumes the first
+/// run. Before the guard, both `gs_end` and `gs_next` at the last screen
+/// wrote `seen` unconditionally.
+#[gpui::test]
+fn ending_a_closed_flow_writes_no_seen(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+
+    // Never opened: end/next/skip are inert.
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.getting_started_seen = false, cx)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.gs_end(window, cx);
+        w.gs_next(window, cx);
+        w.gs_skip(window, cx);
+    });
+    assert!(!seen(), "a never-opened flow writes no seen");
+    assert!(!ws.read_with(cx, |w, _| w.getting_started.open));
+
+    // Back-closed at the last screen: step stays last, flow is closed, and a
+    // late end/next/skip still writes nothing.
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, _window, cx| w.gs_end_back(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "the Back close wrote no seen");
+    assert!(!ws.read_with(cx, |w, _| w.getting_started.open));
+    ws.update_in(cx, |w, window, cx| {
+        w.gs_end(window, cx);
+        w.gs_next(window, cx);
+        w.gs_skip(window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "a late end after Back writes no seen");
+    crate::design::motion::set_test_level(None);
+}
+
 /// Beta.2 QA 1: loading or restoring routes never sets the flag. The Back ladder
 /// (what a browser popstate off the card's layer entry, system Back, and the app's
 /// own Back all run) closes the card without writing `seen`; a further route step
