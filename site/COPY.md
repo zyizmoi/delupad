@@ -10,7 +10,7 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Meta description | Delupad is a writing app with a reader built in. It asks hard questions about your draft and never writes a word. Plain Markdown files, no account. | Same. |
 | Nav | Beta | One word to the platform table. |
 | Hero headline | **You write. It asks.** | The page's one promise. |
-| Hero lede | **A writing app with a reader built in. Your ideas get sharper, your draft keeps moving, and every word is still yours.** | What it is, what it does for your writing, and that the words stay yours, without repeating Meet Delu's "never writes for you". Candidates below. |
+| Hero lede | **A writing app with a reader that pushes back. Your ideas get sharper, and every word stays yours.** | Owner-approved final (14 Dec 2026). What it is, what it does for your ideas, and that the words stay yours; "never writes for you" stays in Meet Delu. |
 | Meet Delu | **The reader in Delupad. It asks the questions a good editor would, and never writes for you.** | Introduces Delu under its name; the never-writes promise lives here and nowhere else. |
 | Hero buttons | **Where it runs** · **Meet Delu** | Two jumps. "Get the beta" went: nobody can get it yet. |
 | Hero moment | *(removed 14 Dec 2026, owner)* | The hero is the headline, the lede and the two buttons. The draft with its overlapping question now lives only in Meet Delu, where it plays. |
@@ -262,3 +262,7 @@ The never-writes promise moved to Meet Delu ("The reader in Delupad. It asks the
 | 10 | Write as you always do. Leave with sharper ideas, a draft that keeps moving, and every word still yours. | Close to the pick, but loses "a writing app", which a first-time reader needs. |
 
 The share picture line stays "A writing app with a reader built in", the first sentence of the pick.
+
+### Hero subtext, final (owner, 14 Dec 2026)
+
+Approved and used exactly: **"A writing app with a reader that pushes back. Your ideas get sharper, and every word stays yours."** The share picture line under the headline follows it: "A writing app with a reader that pushes back" (was "A writing app with a reader built in").

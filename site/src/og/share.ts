@@ -55,7 +55,7 @@ function picture(): Node {
       { display: "flex", paddingTop: 8, transform: "translateX(-12px)" },
       h("div", { display: "flex", fontSize: 100, fontWeight: 800, letterSpacing: -4.5, lineHeight: 0.94, color: color.pearInk, background: color.pearMark, borderRadius: 10, padding: "4px 12px 10px" }, "It asks."),
     ),
-    h("div", { display: "flex", paddingTop: 30, fontSize: 28, fontWeight: 500, letterSpacing: -0.3, whiteSpace: "nowrap", color: color.ink2 }, "A writing app with a reader built in"),
+    h("div", { display: "flex", paddingTop: 30, fontSize: 28, fontWeight: 500, letterSpacing: -0.3, maxWidth: 370, lineHeight: 1.3, color: color.ink2 }, "A writing app with a reader that pushes back"),
   );
   ((left.props.children as Node[])[0]!.props.children as Node).props.src = pad(104);
 
