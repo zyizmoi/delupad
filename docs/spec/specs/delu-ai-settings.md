@@ -218,10 +218,10 @@ the change. Nothing was saved; try again.").
 
 | State | Copy |
 |---|---|
-| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one, then test it." |
-| Connecting (saving) | The save is local and instant; no connecting state is drawn. Test key keeps today's honesty: it makes no network call, so its outcomes read "Saved, not tested." / "No key yet…" exactly as now. A live key check would be a network call and belongs behind consent, not on this button |
-| Connected (saved) | Status "Saved, not tested." until a consented read succeeds; the row sub becomes the model name |
-| Error or limit | Store failure line above. A rejected key surfaces only on a consented read, as today's reader errors do; the detail then reads "OpenAI did not accept this key." with Remove beside it |
+| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one to check it." |
+| Connecting (saving) | Saving the key is local; a shared automatic check then verifies it with the provider's lightest authenticated call (the model list: no note text, no tokens, no consent sheet — the same no-user-content call the picker already makes). The field reads "Checking… Nothing from your notes is sent." while it runs; Continue is never blocked |
+| Connected (saved) | Status reads "Works · <model>" when the check answers, or "Saved in your keychain. Not checked yet." before any check ran this session; the row sub becomes the model name. The answer shows once, in the field, never also on the row |
+| Error or limit | Store failure line above. A refused key reads "That key was refused. Paste a new key, or try again." at once, with Try again beside it; no internet reads "No internet. The key is saved; try again when you are back online."; a timeout or busy service names itself the same way |
 
 Privacy note (tier 1): "Billed by OpenAI per token, separately from
 ChatGPT. OpenAI does not train on what you send; abuse-monitoring
@@ -331,7 +331,8 @@ build) does OpenCode show connected with no key field: the
 existing built-in label ("Built into this personal build" / "From
 dev keychain"), the model line naming Muse Ember 1.1 Free at high
 effort over the Responses API (the live-tested alpha path), status
-"Built in · not tested.", and no Paste, Test or Remove anywhere.
+"Built in." (the shared check replaces it once it answers), and no
+Paste or Remove anywhere.
 The `GO_WARNING` terms box still stands before first alpha use.
 Beta and release builds never have this form; a saved alpha choice
 there falls back to the mock through `effective_provider`
@@ -343,10 +344,10 @@ States:
 
 | State | Copy |
 |---|---|
-| Not connected | Field placeholder "Paste your oc_sk_ key"; status "No key yet. Paste one, then test it." |
+| Not connected | Field placeholder "Paste your oc_sk_ key"; status "No key yet. Paste one to check it." |
 | Connecting | Picker opening with a saved key: the model line reads "Reading your key's models…" — the one network wait on this screen, carrying the key only. Saving the key itself is local and draws no wait (as OpenAI) |
-| Connected (saved key) | Model line shows the picked model; picker rows carry their tags (§above). Status "Saved, not tested." until a consented read succeeds |
-| Connected (alpha built-in) | Built-in label instead of a field; "Muse Ember 1.1 Free · high" as the model line; "Built in · not tested." |
+| Connected (saved key) | Model line shows the picked model; picker rows carry their tags (§above). Status from the shared check: "Works · <model>", a named failure with Try again, or "Saved in your keychain. Not checked yet." |
+| Connected (alpha built-in) | Built-in label instead of a field; "Muse Ember 1.1 Free · high" as the model line; "Built in." until the shared check answers |
 | Error or limit | Store failure line as OpenAI. Free model refused for this key: the Not available state (§above). Go-plan limit facts ride the daily line; usage-endpoint detail (`provider-terms.md` §8.3) stays in reader errors |
 
 Privacy note (tier 1, §8.4 shortened — no blanket zero-retention

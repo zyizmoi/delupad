@@ -25,9 +25,10 @@ stuffed in; let the UI do the talking.
 
 Six screens, one pop-up, under a minute. No account, no key and no
 library choice stands between first launch and the first typed
-word: screen 5 offers AI connection in place, but nothing is sent
-until the consent sheet is accepted (§5.5) and the flow itself
-makes no AI call. Every pick applies at once through the same
+word: screen 5 offers AI connection in place, but no note text is
+sent until the consent sheet is accepted (§5.5); the only call the
+flow can make is the shared key check (a model list, no note text).
+Every pick applies at once through the same
 preference writes Settings already uses, so skipping keeps what was
 already picked. Screen 4 needs no provider: its picture is a fixed
 sample, and its similar-notes switch is the one control that touches
@@ -287,9 +288,10 @@ closed/open), one renderer.
   showing it until closed.
 - It is a pop-up over the app: a centred card on a flat scrim token
   (desktop, medium layouts) or a bottom sheet (Compact). It opens no
-  panel, drawer, sheet or note, makes no AI call, and writes nothing
-  except the preferences in §4 and §7 and any credential saved on
-  screen 5 (§5.5). Screen 4 writes nothing except its own switch (§5.4).
+  panel, drawer, sheet or note, sends no note text, and writes
+  nothing except the preferences in §4 and §7 and any credential
+  saved on screen 5 (§5.5). Screen 4 writes nothing except its own
+  switch (§5.4).
 - **It never blocks writing.** There is no required step: Skip
   advances to the next screen from any screen, and the close
   affordance, Esc and system Back leave the flow from any screen
@@ -452,16 +454,19 @@ would put a key field inside the teaching image.
   API-key field with Paste — reusing the Settings controls, not
   copies. A saved credential shows the same check and state text as
   Settings. No model picker, cadence or caps here, and no Test key
-  (a live check would be a network call; Settings' test makes
-  none): connecting is the step's whole job.
-- **Nothing is sent.** Picking saves the credential through the same
-  paths Settings uses (key to the keychain, sign-in tokens
+  button: saving a key runs the shared automatic check in place
+  (Settings › Delu AI, same path), so there is nothing left for a
+  button to do. Connecting is the step's whole job.
+- **No note text is sent.** Picking saves the credential through the
+  same paths Settings uses (key to the keychain, sign-in tokens
   likewise) and the SIWC first-use confirmation may appear
-  (`delu-ai-settings.md` §4.1). The flow makes no AI call, opens no
-  consent sheet and writes no consent answer: the first send is
-  still gated just in time, whenever it happens. Sign-in's browser
-  trip is authentication, not a reader call, and it is the user's
-  own press that starts it.
+  (`delu-ai-settings.md` §4.1). The one call the flow can make is
+  that check — the provider's model list with the saved key, no
+  note text and no tokens — and a sign-in's browser trip is
+  authentication, not a reader call. The flow opens no consent
+  sheet and writes no consent answer: the first send of writing is
+  still gated just in time, whenever it happens, and the user's
+  own press starts every one of these.
 - **Skipping.** Skip on this screen advances to screen 6 without
   connecting, exactly as on every other screen; Continue with a
   row picked does the same with the credential saved. Back

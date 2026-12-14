@@ -1055,6 +1055,19 @@ pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
     put_key(&store, p, key).expect("the test store takes the key");
 }
 
+/// Seeds one provider's check answer for render tests (the transport is a
+/// failing stub under test, so the answer is planted, not awaited).
+#[cfg(test)]
+pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
+    if !cx.has_global::<ReaderUi>() {
+        return;
+    }
+    let ui = cx.global_mut::<ReaderUi>();
+    // Take ownership of the generation so an in-flight check cannot overwrite.
+    *ui.check_gens.entry(p).or_insert(0) += 1;
+    ui.key_checks.insert(p, check);
+}
+
 /// The service name tests use: never the app's real keychain entry.
 #[cfg(test)]
 pub(crate) fn test_secret_service() -> &'static str {
@@ -1441,6 +1454,46 @@ fn uses_builtin_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
     secret_of(secrets, p).is_none() && builtin::present(p)
 }
 
+/// The transport the key check rides: the model list's no-user-content egress.
+/// Tests never make a live call: their check fails as no-network at once (the
+/// classification is covered where the transport is a stub, in delu-llm).
+#[cfg(not(test))]
+fn key_check_http() -> crate::delu_egress::HttpArc {
+    crate::delu_egress::models_http()
+}
+
+/// Test double for [`key_check_http`]: every send fails as an I/O error, which
+/// the check classifies as no-network.
+#[cfg(test)]
+struct FailingHttp;
+
+#[cfg(test)]
+impl delu_ports::HttpClient for FailingHttp {
+    fn send(
+        &self,
+        _request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        Box::pin(async {
+            Err(delu_ports::PortError::Io(
+                "test transport: no network".into(),
+            ))
+        })
+    }
+
+    fn send_with_progress(
+        &self,
+        request: delu_ports::HttpRequest,
+        _reporter: delu_ports::ProgressReporter,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        self.send(request)
+    }
+}
+
+#[cfg(test)]
+fn key_check_http() -> crate::delu_egress::HttpArc {
+    std::sync::Arc::new(FailingHttp)
+}
+
 /// The live `/models` ids already fetched for `provider` this session, if any.
 fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
     if !cx.has_global::<ReaderUi>() {
@@ -1532,19 +1585,39 @@ pub fn mask(key: &str) -> String {
     format!("{head}{}{tail}", "\u{2022}".repeat(20))
 }
 
-/// What the last "Test" said.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Test {
-    /// The key is still untested: the Test button made no network call, and says so.
-    Untested,
-    /// There is no key to test.
-    NoKey,
-    /// The check found the local server.
-    Found,
-    /// The check found no local server.
-    Down,
-    /// Saving or removing the key failed: the secret store refused it.
-    StoreFailed,
+/// What the automatic key check last said about one provider. The check is the
+/// lightest authenticated call the provider offers (the model list, no note text):
+/// it runs when a key is saved or a sign-in returns, and its answer is shown once,
+/// in the key field, never on the provider row too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum KeyCheck {
+    /// The check is on its way.
+    Checking,
+    /// The provider answered. Carries a model id it listed (or, for ChatGPT, the
+    /// signed-in account name: the validated sign-in result is its check).
+    Works(String),
+    /// The provider refused the key.
+    Refused,
+    /// The call never reached the provider.
+    NoNetwork,
+    /// The provider did not answer in time.
+    TimedOut,
+    /// The provider answered 5xx.
+    Unavailable,
+    /// Anything else; the detail offers Try again.
+    Failed,
+}
+
+impl From<&delu_llm::KeyCheckError> for KeyCheck {
+    fn from(err: &delu_llm::KeyCheckError) -> Self {
+        match err {
+            delu_llm::KeyCheckError::Refused => Self::Refused,
+            delu_llm::KeyCheckError::NoNetwork => Self::NoNetwork,
+            delu_llm::KeyCheckError::TimedOut => Self::TimedOut,
+            delu_llm::KeyCheckError::Unavailable => Self::Unavailable,
+            delu_llm::KeyCheckError::Other(_) | _ => Self::Failed,
+        }
+    }
 }
 
 /// The window changed size: an open model menu closes (it hangs from the field, which has moved).
@@ -1562,7 +1635,16 @@ pub(crate) struct ReaderUi {
     secrets: Secrets,
     field: Entity<TextField>,
     editing: bool,
-    test: Option<Test>,
+    /// The last automatic check per provider, with the generation that owns it:
+    /// a slower earlier check never overwrites a newer key's answer.
+    key_checks: std::collections::HashMap<Provider, KeyCheck>,
+    check_gens: std::collections::HashMap<Provider, u64>,
+    /// Saving or removing a key failed: the secret store refused it. Shown in the
+    /// key field until the next save succeeds.
+    store_failed: bool,
+    /// The local-server Test button's last answer (locals have no key to check):
+    /// `Some(true)` found the server.
+    local_test: Option<bool>,
     /// The key's Remove confirmation is open.
     removing: bool,
     /// The signed-in ChatGPT account (desktop), read from the secret store.
@@ -1726,20 +1808,28 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             let secrets = cx.global::<ReaderUi>().secrets.clone();
             if !text.is_empty() && put_key(&secrets, p, &text).is_err() {
                 // Keep the field open with the text in it, and say the save failed.
-                cx.global_mut::<ReaderUi>().test = Some(Test::StoreFailed);
+                cx.global_mut::<ReaderUi>().store_failed = true;
                 cx.notify();
                 return;
             }
-            if !text.is_empty() {
+            let saved = !text.is_empty();
+            if saved {
                 clear_opencode_unavailable(w, cx);
                 crate::delu_consent::key_saved(w, cx);
                 w.reader_apply_prefs(cx);
             }
             f.update(cx, |f, cx| f.set_text("", cx));
-            let ui = cx.global_mut::<ReaderUi>();
-            ui.editing = false;
-            ui.test = None;
-            ui.removing = false;
+            {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.editing = false;
+                ui.store_failed = false;
+                ui.removing = false;
+            }
+            if saved {
+                // One shared check: the saved key is verified against the
+                // provider's model list, no note text sent (task A).
+                w.reader_start_key_check(p, cx);
+            }
             cx.notify();
         }
         TextFieldEvent::Cancel => {
@@ -1753,7 +1843,10 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         secrets,
         field,
         editing: false,
-        test: None,
+        key_checks: std::collections::HashMap::new(),
+        check_gens: std::collections::HashMap::new(),
+        store_failed: false,
+        local_test: None,
         removing: false,
         account,
         waiting: false,
@@ -1822,6 +1915,8 @@ impl Workspace {
                     Err(e) => ui.signin_error = Some(format!("Sign-in did not finish: {e}")),
                 }
                 w.reader_apply_prefs(cx);
+                // The validated sign-in result is ChatGPT's check (no network call).
+                w.reader_start_key_check(Provider::ChatGpt, cx);
                 cx.notify();
             });
         })
@@ -1839,6 +1934,8 @@ impl Workspace {
         let ui = cx.global_mut::<ReaderUi>();
         ui.account = None;
         ui.signin_error = None;
+        ui.key_checks.remove(&Provider::ChatGpt);
+        ui.check_gens.remove(&Provider::ChatGpt);
         self.reader_apply_prefs(cx);
         cx.notify();
     }
@@ -2084,19 +2181,21 @@ fn provider_tile_copy(
                 Provider::model_label(first).to_owned()
             }
         }
-        _ if keyed => "Saved, not tested".into(),
+        _ if keyed => "Saved key".into(),
         _ => "No key yet".into(),
     };
+    // The row's right side is presence only ("Saved", "Built in"): the check's
+    // answer (Works, refused, no internet) is shown once, in the key field.
     let state: &'static str = match q {
         Provider::NotConnected => "",
         #[cfg(feature = "dev-proxy")]
-        p if p.is_dev_proxy() => "Saved, not tested",
+        p if p.is_dev_proxy() => "Dev proxy",
         Provider::Ollama | Provider::LmStudio => "Not running",
-        Provider::ChatGpt if signed_in => "Saved, not tested",
+        // The field shows the signed-in account; the row does not repeat it.
+        Provider::ChatGpt if signed_in => "",
         Provider::ChatGpt => "Sign in",
-        Provider::OpenCode if builtin::present(q) => "Built in \u{b7} not tested",
-        _ if builtin::present(q) => "Saved, not tested",
-        _ if keyed => "Saved, not tested",
+        _ if builtin::present(q) => "Built in",
+        _ if keyed => "Saved",
         _ => "No key yet",
     };
     (sub, state)
@@ -2560,12 +2659,23 @@ impl Workspace {
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, editing, test, model_open, field, removing, signed_in, advanced) = {
+        let (
+            secrets,
+            editing,
+            store_failed,
+            local_test,
+            model_open,
+            field,
+            removing,
+            signed_in,
+            advanced,
+        ) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
                 ui.editing,
-                ui.test,
+                ui.store_failed,
+                ui.local_test,
                 ui.model_open,
                 ui.field.clone(),
                 ui.removing,
@@ -2574,6 +2684,7 @@ impl Workspace {
             )
         };
         let p = prefs.provider;
+        let check = cx.global::<ReaderUi>().key_checks.get(&p).cloned();
 
         let layout = delu_mobile::metrics::current();
         // The two-column page needs room for the provider list, the gutter and the fields.
@@ -2631,7 +2742,18 @@ impl Workspace {
         let daily_line = self.daily_line(&prefs, cx);
         let advanced_row = self.advanced_row(cx);
         let key = self.key_field(
-            p, &prefs, &secrets, editing, test, removing, &field, window, cx, false,
+            p,
+            &prefs,
+            &secrets,
+            editing,
+            check,
+            store_failed,
+            local_test,
+            removing,
+            &field,
+            window,
+            cx,
+            false,
         );
         let model = self.model_field(&prefs, model_open, cx);
         let keyed = has_key(&secrets, p)
@@ -2913,12 +3035,16 @@ impl Workspace {
             let ui = cx.global_mut::<ReaderUi>();
             ui.model_open = false;
             ui.editing = false;
-            ui.test = None;
+            ui.store_failed = false;
+            ui.local_test = None;
             ui.removing = false;
             w.set_pref(|p| p.reader.pick_provider(q), cx);
             if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
                 crate::delu_consent::key_saved(w, cx);
             }
+            // Picking a row re-checks its saved key (or sign-in): the check's
+            // answer is the field's status, shown once there.
+            w.reader_start_key_check(q, cx);
         });
         if tile_mode {
             // the phone's two-column cards (design: `.provgrid .pt`)
@@ -2978,11 +3104,7 @@ impl Workspace {
                                     .line_height(px(16.))
                                     .text_color(ink(Token::Ink3))
                                     .whitespace_nowrap()
-                                    .child(if q == Provider::NotConnected {
-                                        div().child(sub.clone()).into_any_element()
-                                    } else {
-                                        state
-                                    }),
+                                    .child(div().child(sub.clone())),
                             ),
                     ),
                 10.,
@@ -3115,18 +3237,31 @@ impl Workspace {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
         let p = effective_provider(&prefs);
-        let (secrets, editing, test, removing, field) = {
+        let (secrets, editing, check, store_failed, local_test, removing, field) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
                 ui.editing,
-                ui.test,
+                ui.key_checks.get(&p).cloned(),
+                ui.store_failed,
+                ui.local_test,
                 ui.removing,
                 ui.field.clone(),
             )
         };
         self.key_field(
-            p, &prefs, &secrets, editing, test, removing, &field, window, cx, true,
+            p,
+            &prefs,
+            &secrets,
+            editing,
+            check,
+            store_failed,
+            local_test,
+            removing,
+            &field,
+            window,
+            cx,
+            true,
         )
     }
 
@@ -3137,7 +3272,9 @@ impl Workspace {
         prefs: &ReaderPrefs,
         secrets: &Secrets,
         editing: bool,
-        test: Option<Test>,
+        check: Option<KeyCheck>,
+        store_failed: bool,
+        local_test: Option<bool>,
         removing: bool,
         field: &Entity<TextField>,
         window: &Window,
@@ -3160,52 +3297,96 @@ impl Workspace {
         let keyed = has_key(secrets, p)
             || builtin::present(p)
             || (p.caps().auth == Auth::SignIn && signed_in);
-        // A fact about the key, never a mood: no "Key works" without a live call.
-        let (line, good): (Option<&'static str>, bool) = match test {
-            Some(Test::Untested) => (
-                Some("No network call was made, so this key is still untested."),
+        // The check's answer, shown once here in the field (never also on the
+        // row). A fact about the key, never a mood: Works only after the
+        // provider answered, or a sign-in returned.
+        let (line, good, retry): (Option<String>, bool, bool) = if store_failed {
+            (
+                Some("The keychain did not take the change. Nothing was saved; try again.".into()),
                 false,
-            ),
-            Some(Test::NoKey) => (Some("No key yet. Paste one, then test it."), false),
-            Some(Test::Found) => (
-                Some("Found 3 models (sample check: no network call was made)."),
-                true,
-            ),
-            Some(Test::Down) => (
-                Some("Not running (sample check: no network call was made)."),
                 false,
-            ),
-            Some(Test::StoreFailed) => (
-                Some("The keychain did not take the change. Nothing was saved; try again."),
-                false,
-            ),
-            None if p.is_local() => (Some("Not running. Start it, then test again."), false),
-            None if builtin::present(p) && !has_key(secrets, p) => {
-                (Some("Built in \u{b7} not tested."), false)
-            }
-            None if p.caps().auth == Auth::SignIn && !signed_in => {
-                (Some("Sign in with ChatGPT to use this provider."), false)
-            }
-            None if keyed => (Some("Saved, not tested."), false),
-            None => (Some("No key yet. Paste one, then test it."), false),
-        };
-        // Bare (Getting started): no Test key exists to point at, so the status never
-        // says "then test it" (review Lower): the mockup's saved line instead.
-        let (line, good) = if bare {
-            match line {
-                Some("No key yet. Paste one, then test it.") => (Some("No key yet."), good),
-                Some("Saved, not tested.") => (
-                    Some("Saved in your keychain \u{b7} Saved, not tested."),
-                    good,
-                ),
-                other => (other, good),
-            }
+            )
         } else {
-            (line, good)
+            match &check {
+                Some(KeyCheck::Checking) => (
+                    Some("Checking… Nothing from your notes is sent.".into()),
+                    false,
+                    false,
+                ),
+                Some(KeyCheck::Works(id)) => {
+                    let text = if id.is_empty() {
+                        "Works".to_owned()
+                    } else {
+                        format!("Works · {}", Provider::model_label(id))
+                    };
+                    (Some(text), true, false)
+                }
+                Some(KeyCheck::Refused) => (
+                    Some("That key was refused. Paste a new key, or try again.".into()),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::NoNetwork) => (
+                    Some(
+                        "No internet. The key is saved; try again when you are back online.".into(),
+                    ),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::TimedOut) => {
+                    (Some("Checking timed out. Try again.".into()), false, true)
+                }
+                Some(KeyCheck::Unavailable) => (
+                    Some("The service is busy right now. Try again.".into()),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::Failed) => (
+                    Some("Could not check this key. Try again.".into()),
+                    false,
+                    true,
+                ),
+                None if p.is_local() => (
+                    Some(match local_test {
+                        Some(true) => "Server found.".into(),
+                        _ => "Not running. Start it, then test again.".into(),
+                    }),
+                    local_test == Some(true),
+                    false,
+                ),
+                None if builtin::present(p) && !has_key(secrets, p) => {
+                    (Some("Built in.".into()), false, false)
+                }
+                None if p.caps().auth == Auth::SignIn && !signed_in => (
+                    Some("Sign in with ChatGPT to use this provider.".into()),
+                    false,
+                    false,
+                ),
+                None if keyed => (
+                    Some(if bare {
+                        "Saved in your keychain.".into()
+                    } else {
+                        "Saved in your keychain. Not checked yet.".into()
+                    }),
+                    false,
+                    false,
+                ),
+                None => (
+                    Some(if bare {
+                        "No key yet.".into()
+                    } else {
+                        "No key yet. Paste one to check it.".into()
+                    }),
+                    false,
+                    false,
+                ),
+            }
         };
-        let status = |line: Option<&'static str>| {
+        let status =
             line.map(|l| {
                 div()
+                    .id("reader-check-status")
+                    .debug_selector(|| "reader-check-status".into())
                     .flex()
                     .items_start()
                     .gap(px(6.))
@@ -3223,8 +3404,12 @@ impl Workspace {
                         )))
                     })
                     .child(div().flex_1().min_w_0().child(l))
-            })
-        };
+                    .when(retry, |d| {
+                        d.child(button("reader-check-retry", "Try again", 34.).on_click(
+                            cx.listener(move |w, _, _, cx| w.reader_start_key_check(p, cx)),
+                        ))
+                    })
+            });
         // Opt-in providers show their warning first; nothing can be pasted until it is accepted.
         // The alpha built-in form keeps the Go terms box before first use (spec §4.3).
         let opt_in = if alpha_builtin {
@@ -3418,8 +3603,8 @@ impl Workspace {
                                                     if put_key(&secrets, Provider::OpenAi, &t)
                                                         .is_err()
                                                     {
-                                                        cx.global_mut::<ReaderUi>().test =
-                                                            Some(Test::StoreFailed);
+                                                        cx.global_mut::<ReaderUi>().store_failed =
+                                                            true;
                                                         cx.notify();
                                                         return;
                                                     }
@@ -3433,6 +3618,10 @@ impl Workspace {
                                                     );
                                                     crate::delu_consent::key_saved(w, cx);
                                                     w.reader_apply_prefs(cx);
+                                                    w.reader_start_key_check(
+                                                        Provider::OpenAi,
+                                                        cx,
+                                                    );
                                                     cx.notify();
                                                 }
                                             }
@@ -3563,14 +3752,16 @@ impl Workspace {
                                     if put_key(&secrets, p, "").is_err() {
                                         let ui = cx.global_mut::<ReaderUi>();
                                         ui.removing = false;
-                                        ui.test = Some(Test::StoreFailed);
+                                        ui.store_failed = true;
                                         cx.notify();
                                         return;
                                     }
                                     w.set_pref(|prefs| prefs.reader.forget(), cx);
                                     let ui = cx.global_mut::<ReaderUi>();
                                     ui.removing = false;
-                                    ui.test = None;
+                                    ui.store_failed = false;
+                                    ui.key_checks.remove(&p);
+                                    ui.check_gens.remove(&p);
                                     w.reader_apply_prefs(cx);
                                     cx.notify();
                                 },
@@ -3641,37 +3832,32 @@ impl Workspace {
                         if !t.is_empty() {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             if put_key(&secrets, p, &t).is_err() {
-                                cx.global_mut::<ReaderUi>().test = Some(Test::StoreFailed);
+                                cx.global_mut::<ReaderUi>().store_failed = true;
                                 cx.notify();
                                 return;
                             }
                             clear_opencode_unavailable(w, cx);
                             crate::delu_consent::key_saved(w, cx);
                             w.reader_apply_prefs(cx);
-                            let ui = cx.global_mut::<ReaderUi>();
-                            ui.editing = false;
-                            ui.test = None;
+                            {
+                                let ui = cx.global_mut::<ReaderUi>();
+                                ui.editing = false;
+                                ui.store_failed = false;
+                            }
+                            // The shared check verifies the pasted key at once.
+                            w.reader_start_key_check(p, cx);
                             cx.notify();
                         }
                     }
                 },
             )));
         }
-        if !alpha_builtin && !bare {
+        // API-key providers check themselves on save; only a local server keeps
+        // a Test button (it has no key and no check call to make).
+        if p.is_local() && !bare {
             row = row.child(button("reader-test", "Test key", 34.).on_click(cx.listener(
                 move |_, _, _, cx| {
-                    let secrets = cx.global::<ReaderUi>().secrets.clone();
-                    let result = if p == Provider::Ollama {
-                        Test::Found
-                    } else if p == Provider::LmStudio {
-                        Test::Down
-                    } else if has_key(&secrets, p) || builtin::present(p) {
-                        Test::Untested
-                    } else {
-                        Test::NoKey
-                    };
-                    let ui = cx.global_mut::<ReaderUi>();
-                    ui.test = Some(result);
+                    cx.global_mut::<ReaderUi>().local_test = Some(p == Provider::Ollama);
                     cx.notify();
                 },
             )));
@@ -3757,7 +3943,7 @@ impl Workspace {
             .children(steer)
             .child(row)
             .children(unavailable_card)
-            .children(status(line))
+            .children(status)
             .children(help.map(|h| {
                 div()
                     .text_size(px(12.5))
@@ -3767,6 +3953,86 @@ impl Workspace {
                     .into_any_element()
             }))
             .into_any_element()
+    }
+
+    /// Runs the one shared key check for `provider`: the lightest authenticated
+    /// call it offers (its model list; for ChatGPT the validated sign-in result,
+    /// no call at all). Triggered when a key is saved, a sign-in returns, a row
+    /// is picked, or Try again is pressed. Never blocks anything: the answer
+    /// lands in the key field when it arrives, and a success also fills the
+    /// picker's live list. Local servers and dev-proxy entries have no key here
+    /// to check and keep their own words.
+    pub(crate) fn reader_start_key_check(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        if provider.is_dev_proxy() || provider.is_local() {
+            return;
+        }
+        if provider == Provider::ChatGpt {
+            let account = cx.global::<ReaderUi>().account.clone();
+            let ui = cx.global_mut::<ReaderUi>();
+            match account {
+                Some(who) => {
+                    ui.key_checks.insert(provider, KeyCheck::Works(who));
+                }
+                None => {
+                    ui.key_checks.remove(&provider);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let Some(kind) = provider.kind() else {
+            return;
+        };
+        if provider.caps().auth != Auth::ApiKey {
+            return;
+        }
+        let secrets = cx.global::<ReaderUi>().secrets.clone();
+        // The check is one of the two readers of the secret (with the request
+        // path); the value itself never reaches a view.
+        let Some(key) = resolve_key(&secrets, provider) else {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.key_checks.remove(&provider);
+            ui.check_gens.remove(&provider);
+            cx.notify();
+            return;
+        };
+        let generation = {
+            let ui = cx.global_mut::<ReaderUi>();
+            let gen_now = ui.check_gens.entry(provider).or_insert(0);
+            *gen_now += 1;
+            ui.key_checks.insert(provider, KeyCheck::Checking);
+            *gen_now
+        };
+        let mut auth = delu_llm::Auth::default();
+        auth.api_key = Some(key);
+        let config =
+            delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
+        let http = key_check_http();
+        cx.spawn(async move |this, cx| {
+            let result = delu_llm::check_key(&*http, &config, &auth).await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global_mut::<ReaderUi>();
+                // A newer save owns this provider now; drop the stale answer.
+                if ui.check_gens.get(&provider) != Some(&generation) {
+                    return;
+                }
+                match &result {
+                    Ok(ids) => {
+                        ui.live_models.insert(provider, ids.clone());
+                        ui.key_checks.insert(
+                            provider,
+                            KeyCheck::Works(ids.first().cloned().unwrap_or_default()),
+                        );
+                    }
+                    Err(e) => {
+                        ui.key_checks.insert(provider, KeyCheck::from(e));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Fetches the provider's live model list once per session, when the picker opens
@@ -5316,7 +5582,10 @@ mod tests {
         assert_eq!(sub, "Sign in with your ChatGPT plan");
         assert_eq!(state, "Sign in");
         let (_, state) = provider_tile_copy(Provider::ChatGpt, false, true, true, "gpt-x");
-        assert_eq!(state, "Saved, not tested");
+        assert_eq!(
+            state, "",
+            "the check result shows in the field, not the row"
+        );
         let (_, state) = provider_tile_copy(Provider::Ollama, false, false, false, "");
         assert_eq!(state, "Not running");
         let (sub, state) = provider_tile_copy(Provider::Anthropic, false, false, false, "c");
