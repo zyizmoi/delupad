@@ -6,6 +6,13 @@ this step. Mockup:
 The Getting started flow gains a matching step the same day:
 [`getting-started.md`](getting-started.md) §3 (screen 4 of 5).
 Same-day owner update: one OpenCode option (decision 2 below).
+Update, 14 Dec 2026 (owner): the one OpenCode option becomes two rows
+— OpenCode Zen (pay as you go) and OpenCode Go (your Go plan) — and
+Anthropic returns (§4.4). Both OpenCode rows take the same `oc_sk_…`
+key type; the workspace's plan decides what it can use, and the
+shared key check reports a refusal with an offer to switch rows.
+The alpha built-in form moves to the Go row, with the load-time
+migration in §4.3.
 
 Owner decisions, 13 Dec 2026:
 
@@ -117,16 +124,18 @@ daily line, More.
 
 Phone (Compact): the existing pushed Settings screens. Page list
 row "Delu AI"; the page stacks: heading, provider cards two by two
-(ChatGPT, OpenAI, then OpenCode across the second row; in alpha
-builds OpenCode arrives connected), connection detail, cadence,
+(ChatGPT, OpenAI, then OpenCode Zen and OpenCode Go across the
+second row; in alpha builds OpenCode Go arrives connected),
+connection detail, cadence,
 daily line, More. Touch sizes as today (48 px rows, key field 48
 high).
 
 Web: the same page minus rows that cannot run there. ChatGPT is
-hidden, not disabled (today's `caps().runs` rule). OpenCode follows
-the same rule: its key field appears on web once CORS is verified
-for the inference endpoints (dev slice, §4.3); until then the
-existing Unknown rule hides it. The alpha built-in form never
+hidden, not disabled (today's `caps().runs` rule). Both OpenCode
+rows follow the same rule: their key fields appear on web once
+CORS is verified for the inference endpoints (dev slice, §4.3);
+until then the existing Unknown/No rules hide them. The alpha
+built-in form never
 appears on web. The mockup says so in its caption.
 
 Copy rules for this screen (DESIGN.md §2): sentence case, full stops
@@ -142,12 +151,14 @@ ship them verbatim or come back through this spec.
 | List label | Connect |
 | Row: ChatGPT | ChatGPT |
 | Row: OpenAI | OpenAI |
-| Row: OpenCode | OpenCode |
+| Row: OpenCode Zen | OpenCode Zen |
+| Row: OpenCode Go | OpenCode Go |
 | Saved hidden provider row (§5) | The provider's existing name, plus state text as today |
 | Detail title: ChatGPT | ChatGPT |
 | Detail title: OpenAI | OpenAI API key |
-| Detail title: OpenCode | OpenCode API key |
-| Detail title: OpenCode, alpha built-in form | OpenCode |
+| Detail title: OpenCode Zen | OpenCode Zen API key |
+| Detail title: OpenCode Go | OpenCode Go API key |
+| Detail title: OpenCode Go, alpha built-in form | OpenCode Go |
 | Cadence label + segments | When it reads · After each paragraph · Every 5 minutes · Only when I ask |
 | Disclosure | More |
 | Daily line | As today: "4 runs today · $0.0021 of $1.00 · cache hit 82%" |
@@ -228,29 +239,49 @@ ChatGPT. OpenAI does not train on what you send; abuse-monitoring
 logs are kept up to 30 days by default." Key line (§3) names the
 keychain and `api.openai.com`.
 
-### 4.3 OpenCode (one Console key)
+### 4.3 OpenCode Zen and OpenCode Go (two rows, one key type)
 
-One option, one key field (`oc_sk_…`); users never need the words
-Zen or Go. Precedent: Raycast's single API Key preference, where Go
-models appear when the key belongs to a Go workspace
-(`provider-terms.md` §7), and OpenCode's own harness docs publish
-the same shape. Offered as documented BYOK (`provider-terms.md`
-§8.1): pay-as-you-go models through a personal Console key.
+Two rows: **OpenCode Zen** — your own Console key, pay as you go —
+and **OpenCode Go** — your Go plan. Both take the same `oc_sk_…`
+personal API key, sent as `Authorization: Bearer` (OpenCode Console
+API docs, checked 14 Dec 2026:
+`https://opencode.ai/docs/console/api` and
+`https://opencode.ai/docs/console/api/models`): the key type does
+not distinguish them, the workspace's entitlements do. What each
+row can use is settled by its own model-list check: Zen at
+`GET https://opencode.ai/inference/v1/models`, Go at
+`GET https://opencode.ai/inference/go/v1/models` (the published Go
+list, `https://opencode.ai/docs/console/go`). A refusal on either
+row shows "This key may not include OpenCode <plan>." with a
+one-press switch to the other row. Inference rides the per-model
+roots under `https://opencode.ai/inference/…` (Zen) and
+`…/inference/go/…` (Go). Precedent for the key shape:
+`provider-terms.md` §7–§8. Once the words only said OpenCode, the
+rows now carry their plan in their names, because they bill
+differently.
 
-The dev slice adds the unified provider: `Provider::OpenCode` and
-`ProviderKind::OpenCode` in `delu-ai` (secret name
-`reader.opencode`, frozen on creation per A06-12). Today's
-`OpenCodeGo` user-key path is superseded by it; a saved Go choice
-keeps working through the saved-hidden rule (§5) until the slice
-migrates it, and the tier machinery (light/heavy/decision routing)
-stays. Endpoints are already in OpenCode's published docs (checked
-13 Dec 2026: Console models page,
-`https://opencode.ai/docs/console/models/`): pay-as-you-go list at
-`https://opencode.ai/inference/v1/models`, Go list at
-`https://opencode.ai/inference/go/v1/models`, per-model native
-endpoints under `https://opencode.ai/inference/…`. Caps: `ApiKey`
-auth; web support starts Unknown (hidden on web) until CORS is
-checked for the inference endpoints, then Yes.
+The providers: `Provider::OpenCode` / `ProviderKind::OpenCode`
+(secret name `reader.opencode`, frozen on creation per A06-12) for
+Zen, whose picker and Not-available state below are unchanged; and
+`Provider::OpenCodeGo` / `ProviderKind::OpenCodeGo` (secret
+`reader.opencode-go`) for Go, which keeps the tier machinery
+(light/heavy/decision routing) it always had. Caps: `ApiKey` auth
+both; web support starts Unknown (Zen) / No (Go), hidden on web
+until CORS is checked for the inference endpoints, then Yes. The
+Go row keeps its terms gate (`GO_WARNING`) before a key can be
+pasted; Zen has none.
+
+**Migration (14 Dec 2026).** Saved OpenCode credentials keep their
+secret names, so nobody is disconnected: a Zen key saved on the
+old single row stays on Zen, a Go key saved on the hidden Go row
+stays on Go. The one migration is alpha-internal: in builds that
+supply the owner's built-in Go key (`dev-keys` debug builds and
+personal builds — never shipped ones), a library saved on the old
+row with no key of its own moves to Go at load
+(`migrate_alpha_opencode` in `delu_settings.rs`, called from
+`settings::load`), because that row's connected state was the
+built-in Go key all along. The alpha built-in form therefore
+lives on the Go row (§below); Zen never shows it.
 
 How it connects:
 
@@ -262,9 +293,9 @@ How it connects:
   that key (the Connecting state below) — the request carries the
   key only, no draft; it is the owner's own metadata, and consent
   still gates every draft (§6). Until a fetch lands, the picker
-  shows the bundled known models (§below). No fetch happens on
-  page open, in Getting started (no picker there), or ever without
-  a saved key.
+  shows the bundled known models (§below). The shared check
+  fetches on save (Settings and Getting started alike); nothing
+  fetches on page open or ever without a saved key.
 - **What the list means.** Paid (Console) chat models read notes.
   Models that ride only a Go plan never read notes under a user's
   own key: Delupad uses Go-plan models only for its decision calls
@@ -327,7 +358,7 @@ model under a key without Go. Listing is never entitlement
 **Alpha builds (built-in key, no field).** Only where the build
 supplies the owner's key (today's `builtin::present` conditions:
 `dev-keys` with debug assertions, or the `personal` baked-key
-build) does OpenCode show connected with no key field: the
+build) does the Go row show connected with no key field: the
 existing built-in label ("Built into this personal build" / "From
 dev keychain"), the model line naming Muse Ember 1.1 Free at high
 effort over the Responses API (the live-tested alpha path), status

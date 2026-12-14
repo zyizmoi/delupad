@@ -93,9 +93,8 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
             });
             return Ok(Some(Target { kind, auth }));
         }
-        // The alpha built-in form runs on the owner's built-in Go key over the Go
-        // endpoint (the live-tested Ember path); a user's own Console key uses Zen.
-        Provider::OpenCode if c.builtin_key => ProviderKind::OpenCodeGo,
+        // The alpha built-in form is the Go row's (its key is a Go key), so no
+        // remapping: each OpenCode row runs its own kind, user's key or built-in.
         p => p
             .kind()
             .ok_or_else(|| "this provider is not available".to_owned())?,
@@ -253,14 +252,26 @@ mod tests {
             .unwrap();
         assert_eq!(t.kind, ProviderKind::OpenCode);
         assert!(target(&choice(Provider::OpenCode, None)).is_err());
+        // The alpha built-in form lives on the Go row now (14 Dec 2026 split):
+        // the built-in key is a Go key and runs over the Go endpoint there.
         let alpha = Choice {
             builtin_key: true,
-            ..choice(Provider::OpenCode, Some("oc_sk_builtin"))
+            ..choice(Provider::OpenCodeGo, Some("oc_sk_builtin"))
         };
         assert_eq!(
             target(&alpha).unwrap().unwrap().kind,
             ProviderKind::OpenCodeGo,
             "the built-in alpha key runs over the Go endpoint"
+        );
+        // A built-in key on the Zen row is still Zen: no silent remapping.
+        let zen_builtin = Choice {
+            builtin_key: true,
+            ..choice(Provider::OpenCode, Some("oc_sk_builtin"))
+        };
+        assert_eq!(
+            target(&zen_builtin).unwrap().unwrap().kind,
+            ProviderKind::OpenCode,
+            "Zen stays Zen"
         );
     }
 

@@ -192,9 +192,10 @@ What each preview shows, and why no more words are needed:
    13 Dec 2026): the second line says where the Graph lives.
    Idea words are a sample note's own, trimmed (§5.4). Under the
    picture, the similar-notes switch's row (§5.4a).
-5. **Add AI.** Three connect rows (ChatGPT, OpenAI, OpenCode; in
-   internal alpha builds OpenCode arrives connected with the
-   built-in key), each a row like Settings › Delu AI's list.
+5. **Add AI.** Connect rows in easiest-first order (ChatGPT, OpenAI,
+   OpenCode Zen, OpenCode Go; rows that cannot run here are absent,
+   and in internal alpha builds OpenCode Go arrives connected with
+   the built-in key), each a row like Settings › Delu AI's list.
    Tapping a row selects it and opens its
    control in place: "Continue with ChatGPT", or the API-key field
    with its Paste button. A connected row shows the same check and
@@ -473,11 +474,12 @@ would put a key field inside the teaching image.
   returns to screen 4 (Your notes, connected). Esc and the close affordance
   leave the whole flow (§5.2).
 - **Platform variance is the Settings rule, not a second one.** Rows
-  that cannot run here are absent: ChatGPT on web. The
-  OpenCode key field works everywhere it can run; alpha builds
-  arrive with OpenCode already connected (built-in key, no field,
-  `delu-ai-settings.md` §4.3). On web the screen shows OpenAI and
-  OpenCode (once its CORS support is verified), never ChatGPT.
+  that cannot run here are absent: ChatGPT on web, both OpenCode
+  rows on web until their CORS support is verified. The OpenCode
+  Zen and Go key fields work everywhere they can run; alpha builds
+  arrive with OpenCode Go already connected (built-in key, no
+  field, `delu-ai-settings.md` §4.3). On web the screen shows
+  OpenAI, never ChatGPT or an OpenCode row.
 - **Reopen.** Starting at screen 2 (§5.2), the flow passes through
   this screen with the current connection preselected — unless a
   provider is already connected, when reopen skips this screen

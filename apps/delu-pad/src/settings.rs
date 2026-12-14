@@ -773,10 +773,14 @@ pub fn load() {
     // per-provider answer in the file becomes the once-ever answer and the legacy list
     // never reaches disk again.
     let consent_migrated = p.reader.migrate_consent();
+    // The OpenCode split (14 Dec 2026): a saved single-OpenCode choice from an
+    // alpha build moves to the Go row when the build supplies its Go key and
+    // the library saved no key of its own on Zen. A no-op in shipped builds.
+    let opencode_migrated = crate::delu_settings::migrate_alpha_opencode(&mut p.reader);
     // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
     // This runs before the page-only web state below: a consent answer and a dev proxy pick belong
     // to this page, not to the saved file. A failed write re-runs next launch, which is harmless.
-    if (migrate_prefs(&mut p) || consent_migrated)
+    if (migrate_prefs(&mut p) || consent_migrated || opencode_migrated)
         && let Err(e) = write_prefs(&p)
     {
         log::warn!("settings: migrating preferences: {e:#}");
