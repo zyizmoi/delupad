@@ -295,6 +295,10 @@ pub(crate) fn resolve_picked(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 /// the same `delu_native::NativeSecretStore` the git token and (later) the model keys use.
 fn probe_keystore() {
     use delu_ports::{SecretStore as _, SecretValue};
+    // A debug build never opens the system store (see `delu_settings::SESSION_ONLY_DEV`).
+    if crate::delu_settings::SESSION_ONLY_DEV {
+        return;
+    }
     let store = match delu_native::NativeSecretStore::open("app.delu.pad", None) {
         Ok(store) => store,
         Err(e) => return log::warn!("android: keystore unavailable: {e}"),
