@@ -1416,6 +1416,127 @@ fn card_survives_a_split_and_a_merge(cx: &mut TestAppContext) {
     assert_eq!(gates, 0);
 }
 
+/// Beta.2 QA 1: a split inside a carded quote keeps the card Open, and its
+/// underline must paint in both halves (the mark's block slice is the segment,
+/// not the whole quote).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_split_inside_a_quote_paints_its_underline_in_both_halves(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, _http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let rent_card = ws
+        .read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .find(|c| c.quote.contains("rent"))
+                .map(|c| (c.id.clone(), c.quote.clone()))
+        })
+        .expect("a card quoting the rent sentence");
+    let target = rent_card
+        .1
+        .trim_start_matches('\u{2026}')
+        .trim_start()
+        .to_owned();
+    let words: Vec<&str> = target.split_whitespace().collect();
+    let upto = words[..words.len() / 2].join(" ");
+    let needle = words[..3].join(" ");
+    put_caret_at_offset(&ws, cx, &needle, &upto);
+    cx.simulate_keystrokes("enter");
+    pump_seconds(cx, 5);
+    draw(cx, &ws, (1360., 900.));
+    let (states, painted_tops) = ws.read_with(cx, |w, cx| {
+        let states: Vec<delu_annot::State> = w
+            .reader
+            .cards
+            .iter()
+            .filter(|c| c.id == rent_card.0)
+            .map(|c| c.state)
+            .collect();
+        let ed = w.editor.as_ref().expect("the note is open");
+        let tops: Vec<f32> = ed
+            .read(cx)
+            .margin
+            .painted
+            .borrow()
+            .get(&rent_card.0)
+            .map(|rs| rs.iter().map(|r| f32::from(r.top())).collect())
+            .unwrap_or_default();
+        (states, tops)
+    });
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(
+        states,
+        [delu_annot::State::Open],
+        "the split keeps the card Open"
+    );
+    assert!(
+        !painted_tops.is_empty(),
+        "the split quote's underline painted somewhere"
+    );
+    let span = painted_tops.iter().copied().fold(f32::MIN, f32::max)
+        - painted_tops.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        span > 20.,
+        "the underline painted in both halves (top span {span:.1}px)"
+    );
+}
+
+/// Beta.2 QA 2 (design-notes §Anchoring, BRIEF §4.3): typing inside a carded
+/// quote turns the card Stale and grey, it stays visible, and restoring the
+/// text (backspaces here) returns it to Open.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn typing_inside_a_quote_stales_the_card_and_restoring_reopens_it(cx: &mut TestAppContext) {
+    let text = format!("# Parking\n\n{LONG_A}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, _http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let rent_id = ws
+        .read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .find(|c| c.quote.contains("rent"))
+                .map(|c| c.id.clone())
+        })
+        .expect("a card quoting the rent sentence");
+    let card_state = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .find(|c| c.id == rent_id)
+                .map(|c| c.state)
+        })
+    };
+    // Type inside "rent" in the quoted sentence: after "re", insert "zq".
+    put_caret_at_offset(
+        &ws,
+        cx,
+        "the rent carries",
+        "Everyone always agrees that the re",
+    );
+    cx.simulate_input("zq");
+    pump_seconds(cx, 2);
+    assert_eq!(
+        card_state(&ws, cx),
+        Some(delu_annot::State::Stale),
+        "typing inside the quote stales the card, still visible"
+    );
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_keystrokes("backspace");
+    pump_seconds(cx, 2);
+    assert_eq!(
+        card_state(&ws, cx),
+        Some(delu_annot::State::Open),
+        "restoring the quoted text reopens the card"
+    );
+    crate::delu_reader::env::set_power_for_test(None);
+}
+
 /// With no provider ready an automatic read is paused, and the status line says so instead
 /// of "idle" while Enter does nothing (as it already does on battery).
 #[cfg(not(target_family = "wasm"))]
