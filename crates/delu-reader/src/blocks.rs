@@ -5,7 +5,7 @@
 //! by `^id`, then by position hint, then by identical text, then by text similarity.
 //! Nothing is written to the note.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use delu_ai::BlockId;
 use delu_md::{Block, BlockKind};
@@ -82,6 +82,23 @@ fn pure_splits(
     assign: &[Option<usize>],
     blocks: &[Block],
 ) -> Vec<(String, usize, usize)> {
+    // Index the old texts by a streaming hash (FNV-1a over the bytes; collisions are
+    // settled by the exact `is_split_of` check on the rare hash hit). One pass over
+    // the old texts and one over the new pairs: linear in total text, where the
+    // pairwise scan allocated a formatted string per comparison on every sync.
+    let mut by_hash: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    for (j, (_, t)) in old.iter().enumerate() {
+        by_hash.entry(text_hash(&t.text)).or_default().push(j);
+    }
+    // Each old block's assigned new index, if any (the parent must sit in the pair).
+    let mut at: Vec<Option<usize>> = vec![None; old.len()];
+    for (i, a) in assign.iter().enumerate() {
+        if let Some(j) = a
+            && let Some(slot) = at.get_mut(*j)
+        {
+            *slot = Some(i);
+        }
+    }
     let mut out = Vec::new();
     let mut used_old = vec![false; old.len()];
     for i in 0..blocks.len().saturating_sub(1) {
@@ -94,25 +111,50 @@ fn pure_splits(
         if a_old.is_some() && b_old.is_some() {
             continue;
         }
-        let Some((j, (_, t))) = old.iter().enumerate().find(|(j, (_, t))| {
-            if used_old.get(*j).copied().unwrap_or(true) || !is_split_of(&t.text, &a.text, &b.text)
-            {
-                return false;
-            }
-            // The parent's own assignment, if it has one, must be one of the pair.
-            match assign.iter().position(|x| *x == Some(*j)) {
-                None => true,
-                Some(at) => at == i || at == i + 1,
-            }
-        }) else {
-            continue;
-        };
-        if let Some(slot) = used_old.get_mut(j) {
+        let found = [false, true].iter().find_map(|space| {
+            let candidates = by_hash.get(&concat_hash(&a.text, &b.text, *space))?;
+            candidates.iter().find_map(|j| {
+                if used_old.get(*j).copied().unwrap_or(true) {
+                    return None;
+                }
+                let parent = &old[*j].1.text;
+                if !is_split_of(parent, &a.text, &b.text) {
+                    return None;
+                }
+                match at.get(*j).copied().flatten() {
+                    None => Some((*j, parent.clone())),
+                    Some(p) if p == i || p == i + 1 => Some((*j, parent.clone())),
+                    _ => None,
+                }
+            })
+        });
+        if let Some((j, parent)) = found
+            && let Some(slot) = used_old.get_mut(j)
+        {
             *slot = true;
+            out.push((parent, i, i + 1));
         }
-        out.push((t.text.clone(), i, i + 1));
     }
     out
+}
+
+/// FNV-1a step: enough to bucket block texts for one sync (exact checks settle hits).
+fn fnv1a(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+fn text_hash(s: &str) -> u64 {
+    fnv1a(0xcbf2_9ce4_8422_2325, s.as_bytes())
+}
+
+fn concat_hash(a: &str, b: &str, space: bool) -> u64 {
+    let h = fnv1a(0xcbf2_9ce4_8422_2325, a.as_bytes());
+    let h = if space { fnv1a(h, b" ") } else { h };
+    fnv1a(h, b.as_bytes())
 }
 
 /// Block ids for one note.
@@ -436,6 +478,50 @@ mod tests {
         assert_eq!(r.splits[0].4, A);
         assert_eq!(r.splits[0].1.trim_end(), h1.trim_end());
         assert_eq!(r.splits[0].3, h2);
+    }
+
+    /// `pure_splits` is linear: a 4,000-paragraph sync (one paragraph split in the
+    /// middle) stays fast. The old pairwise scan formatted a string per comparison
+    /// (n² allocations) and took far longer than this bound at this size.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a perf-bound test needs a real clock; the sync itself takes no clock"
+    )]
+    fn a_split_in_a_large_note_is_found_linearly() {
+        let para = |i: usize| format!("Paragraph {i} has some ordinary words in it for testing.");
+        let mut source = String::new();
+        for i in 0..4_000 {
+            source.push_str(&para(i));
+            source.push_str("\n\n");
+        }
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&source), None);
+        let mid = para(2_000);
+        let (h1, h2) = mid.split_at(mid.find("ordinary").unwrap());
+        let mut edited = String::new();
+        for i in 0..2_000 {
+            edited.push_str(&para(i));
+            edited.push_str("\n\n");
+        }
+        edited.push_str(h1.trim_end());
+        edited.push_str("\n\n");
+        edited.push_str(h2.trim_start());
+        edited.push_str("\n\n");
+        for i in 2_001..4_000 {
+            edited.push_str(&para(i));
+            edited.push_str("\n\n");
+        }
+        let parsed = blocks(&edited);
+        let start = std::time::Instant::now();
+        let r = t.sync(&parsed, None);
+        let elapsed = start.elapsed();
+        assert_eq!(r.splits.len(), 1, "the one split is found: {r:?}");
+        assert_eq!(r.splits[0].4, mid);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "a 4,000-paragraph sync stays linear, took {elapsed:?}"
+        );
     }
 
     #[test]
