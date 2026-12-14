@@ -1739,7 +1739,10 @@ impl Editor {
     pub fn receive_document(&mut self, core: &Core, cx: &mut Context<Self>) {
         let sel = self.core.sel;
         let generation = self.core.generation;
-        self.core = core.clone();
+        let old = std::mem::replace(&mut self.core, core.clone());
+        // The Enter seam record survives the swap (re-keyed by exact halves
+        // when the incoming document came from a fresh parse).
+        self.core.carry_split_seam_from(&old);
         self.core.sel = sel;
         self.core.block_sel = None;
         self.core.cell_sel = None;

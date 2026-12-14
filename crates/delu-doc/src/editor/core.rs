@@ -5503,6 +5503,7 @@ impl Core {
                     second: id,
                     head,
                     tail: tail_text,
+                    caret: head_spaces.len(),
                     spaces: format!("{head_spaces}{tail_spaces}"),
                 });
                 return;
@@ -5512,6 +5513,7 @@ impl Core {
                 second,
                 head,
                 tail: String::new(),
+                caret: head_spaces.len(),
                 spaces: format!("{head_spaces}{tail_spaces}"),
             });
             return;
@@ -5657,6 +5659,7 @@ impl Core {
             tail: self
                 .text_of(nid)
                 .map_or_else(String::new, |t| t.text.clone()),
+            caret: head_spaces.len(),
             spaces: format!("{head_spaces}{tail_spaces}"),
         });
     }
@@ -5833,6 +5836,65 @@ impl Core {
         })
     }
 
+    /// Carries an Enter seam record across a Core replacement (the Editor
+    /// swaps Cores on peer sync, external adoption and history picks).
+    /// A valid incoming seam wins; otherwise the outgoing seam is inherited
+    /// when both halves still exist adjacently with exactly the recorded
+    /// texts. Fresh parses have new block ids, so there the pair is matched
+    /// by exact full-block texts and accepted only when that adjacent pair
+    /// occurs exactly once; ambiguity or any mismatch drops the record
+    /// rather than risk restoring spaces under the wrong blocks.
+    pub fn carry_split_seam_from(&mut self, old: &Core) {
+        if self.split_seam.is_none() && old.split_seam.is_none() {
+            return;
+        }
+        let halves_match = |core: &Core, first: BlockId, second: BlockId, seam: &SplitSeam| {
+            core.units()
+                .windows(2)
+                .any(|w| matches!(w, [a, b] if a.id == first && b.id == second))
+                && core.text_of(first).is_some_and(|t| t.text == seam.head)
+                && core.text_of(second).is_some_and(|t| t.text == seam.tail)
+        };
+        if let Some(seam) = &self.split_seam {
+            if halves_match(self, seam.first, seam.second, seam) {
+                return;
+            }
+            self.split_seam = None;
+        }
+        let Some(seam) = old.split_seam.clone() else {
+            return;
+        };
+        if self.text_of(seam.first).is_some() || self.text_of(seam.second).is_some() {
+            // The original pair (or one half of it) survived the swap: accept
+            // only the intact pair here, never search elsewhere.
+            if halves_match(self, seam.first, seam.second, &seam) {
+                self.split_seam = Some(seam);
+            }
+            return;
+        }
+        let units = self.units();
+        let mut found: Option<(BlockId, BlockId)> = None;
+        let mut count = 0usize;
+        for w in units.windows(2) {
+            let [a, b] = w else { continue };
+            if self.text_of(a.id).is_some_and(|t| t.text == seam.head)
+                && self.text_of(b.id).is_some_and(|t| t.text == seam.tail)
+            {
+                count += 1;
+                found = Some((a.id, b.id));
+            }
+        }
+        if count == 1
+            && let Some((first, second)) = found
+        {
+            self.split_seam = Some(SplitSeam {
+                first,
+                second,
+                ..seam
+            });
+        }
+    }
+
     fn merge_into_previous(&mut self, id: BlockId) {
         let us = self.units();
         let Some(i) = self.unit_index(&us, id) else {
@@ -5922,20 +5984,22 @@ impl Core {
             text
         };
         // Verbatim join, except the `enter` seam record: merging the exact
-        // halves a split left restores the spaces it trimmed. Anything else
-        // (an authored paragraph, a code block's indent) joins as written.
-        let seam_spaces = match &self.split_seam {
+        // halves a split left restores the spaces it trimmed, and the caret
+        // lands where it was before the split (after the restored head
+        // spaces). Anything else (an authored paragraph, a code block's
+        // indent) joins as written.
+        let seam_applied = match &self.split_seam {
             Some(s)
                 if s.first == prev.id
                     && s.second == id
                     && self.text_of(prev.id).is_some_and(|t| t.text == s.head)
                     && self.text_of(id).is_some_and(|t| t.text == s.tail) =>
             {
-                Some(s.spaces.clone())
+                Some((s.spaces.clone(), s.caret))
             }
             _ => None,
         };
-        if seam_spaces.is_some() {
+        if seam_applied.is_some() {
             self.split_seam = None;
         }
         let kids = self
@@ -5945,8 +6009,8 @@ impl Core {
         let Some(pt) = self.text_mut(prev.id) else {
             return;
         };
-        let at = pt.len();
-        if let Some(spaces) = &seam_spaces
+        let at = pt.len() + seam_applied.as_ref().map_or(0, |(_, caret)| *caret);
+        if let Some((spaces, _)) = &seam_applied
             && !spaces.is_empty()
         {
             let sp = RichText::plain(spaces);
@@ -8774,6 +8838,9 @@ struct SplitSeam {
     head: String,
     tail: String,
     spaces: String,
+    /// Char offset of the pre-split caret within `spaces` (the head spaces'
+    /// length): merging restores the caret to where it was before the split.
+    caret: usize,
 }
 
 /// Drops trailing spaces and returns them: the first half of a split never
@@ -9804,7 +9871,8 @@ mod tests {
         assert_eq!(c.text_of(c.sel.head.block).unwrap().text, "world again");
         c.backspace();
         assert_eq!(xml(&c), "<title>T</title>\n<p>hello world again</p>\n");
-        assert_eq!(c.sel.head, Pos::new(b, 5));
+        // The caret returns to its pre-split offset (after the restored space).
+        assert_eq!(c.sel.head, Pos::new(b, 6));
     }
 
     #[test]
@@ -9849,6 +9917,133 @@ mod tests {
         assert_eq!(c.text_of(c.sel.head.block).unwrap().text, "world");
         c.backspace();
         assert_eq!(xml(&c), "<title>T</title>\n<p>hello  world</p>\n");
+    }
+
+    #[test]
+    fn split_seam_is_carried_to_a_fresh_core_by_its_halves() {
+        // B2: a fresh parse (new block ids) rebinds the seam by the exact
+        // adjacent half texts, when that pair occurs exactly once.
+        let mut c = doc("<title>T</title><p>hello world</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 5));
+        c.enter();
+        assert_eq!(c.text_of(c.sel.head.block).unwrap().text, "world");
+        let mut fresh = doc(&xml(&c));
+        let fresh_second = id(&fresh, 2);
+        assert_ne!(fresh_second, c.sel.head.block, "fresh parse, new ids");
+        fresh.carry_split_seam_from(&c);
+        fresh.sel = Selection::caret(Pos::new(fresh_second, 0));
+        fresh.backspace();
+        assert_eq!(xml(&fresh), "<title>T</title>\n<p>hello world</p>\n");
+        assert!(fresh.split_seam.is_none(), "consumed by the merge");
+    }
+
+    #[test]
+    fn split_seam_is_dropped_when_halves_changed_or_ambiguous() {
+        let mut c = doc("<title>T</title><p>hello world</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 5));
+        c.enter();
+        // (a) One half edited in the fresh document: not carried, verbatim join.
+        let mut edited = doc("<title>T</title><p>hello</p><p>world!</p>");
+        edited.carry_split_seam_from(&c);
+        assert!(edited.split_seam.is_none());
+        let second = id(&edited, 2);
+        edited.sel = Selection::caret(Pos::new(second, 0));
+        edited.backspace();
+        assert_eq!(xml(&edited), "<title>T</title>\n<p>helloworld!</p>\n");
+        // (b) Two identical adjacent pairs: ambiguous, dropped, no space.
+        let mut dup = doc("<title>T</title><p>hello</p><p>world</p><p>hello</p><p>world</p>");
+        dup.carry_split_seam_from(&c);
+        assert!(dup.split_seam.is_none(), "ambiguous pair must not bind");
+    }
+
+    #[test]
+    fn split_seam_survives_intervening_typing_and_undo() {
+        // Type in the second half, delete it again: merge restores the space.
+        let mut c = doc("<title>T</title><p>hello world</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 5));
+        c.enter();
+        c.insert_text("zq");
+        c.backspace();
+        c.backspace();
+        assert_eq!(xml(&c), "<title>T</title>\n<p>hello</p>\n<p>world</p>\n");
+        c.backspace();
+        assert_eq!(xml(&c), "<title>T</title>\n<p>hello world</p>\n");
+        // Type, undo the typing, merge.
+        let mut c = doc("<title>T</title><p>hello world</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 5));
+        c.enter();
+        c.break_coalescing();
+        c.insert_text("zq");
+        assert!(c.undo(), "undo the typing");
+        assert_eq!(c.text_of(c.sel.head.block).unwrap().text, "world");
+        c.sel = Selection::caret(Pos::new(c.sel.head.block, 0));
+        c.backspace();
+        assert_eq!(xml(&c), "<title>T</title>\n<p>hello world</p>\n");
+        // Undo the split itself, redo it, merge.
+        let mut c = doc("<title>T</title><p>hello world</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 5));
+        c.enter();
+        assert!(c.undo(), "undo the split");
+        assert!(c.redo(), "redo the split");
+        let second = c.sel.head.block;
+        c.sel = Selection::caret(Pos::new(second, 0));
+        c.backspace();
+        assert_eq!(xml(&c), "<title>T</title>\n<p>hello world</p>\n");
+    }
+
+    #[test]
+    fn split_seam_is_replaced_by_the_next_split_and_only_applied_on_exact_match() {
+        let mut c = doc("<title>T</title><p>one two three</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 3));
+        c.enter();
+        // Split the second half again: the record now describes the new seam.
+        let second = c.sel.head.block;
+        c.sel = Selection::caret(Pos::new(second, 3));
+        c.enter();
+        let third = c.sel.head.block;
+        c.sel = Selection::caret(Pos::new(third, 0));
+        c.backspace();
+        assert_eq!(
+            xml(&c),
+            "<title>T</title>\n<p>one</p>\n<p>two three</p>\n",
+            "second seam restored, first seam's space not invented"
+        );
+        // A mutated half blocks the restore: verbatim join, no wrong space.
+        let mut c = doc("<title>T</title><p>hello world</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 5));
+        c.enter();
+        let second = c.sel.head.block;
+        c.sel = Selection::caret(Pos::new(second, 5));
+        c.insert_text("!");
+        c.sel = Selection::caret(Pos::new(second, 0));
+        c.backspace();
+        assert_eq!(xml(&c), "<title>T</title>\n<p>helloworld!</p>\n");
+    }
+
+    #[test]
+    fn carry_split_seam_from_does_not_override_a_valid_incoming_peer_seam() {
+        // The incoming Core (peer clone) has its own seam; it wins over the
+        // outgoing Core's when its halves still match exactly.
+        let mut peer = doc("<title>T</title><p>peer seam here</p>");
+        let pb = id(&peer, 1);
+        peer.sel = Selection::caret(Pos::new(pb, 4));
+        peer.enter();
+        let peer_second = peer.sel.head.block;
+        let mut outgoing = doc("<title>T</title><p>hello world</p>");
+        let b = id(&outgoing, 1);
+        outgoing.sel = Selection::caret(Pos::new(b, 5));
+        outgoing.enter();
+        peer.carry_split_seam_from(&outgoing);
+        peer.sel = Selection::caret(Pos::new(peer_second, 0));
+        peer.backspace();
+        assert_eq!(xml(&peer), "<title>T</title>\n<p>peer seam here</p>\n");
     }
 
     #[test]
