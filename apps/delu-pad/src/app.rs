@@ -5094,12 +5094,9 @@ impl Workspace {
                     })
                     .child(crate::design::motion::slide_x(tx, package))
             });
-            // A panel on its way out (or in) is paint only: its hitboxes would sit over
-            // the page's strip for the whole move and eat presses meant for the page
-            // under it, window drags included. The settled sidebar (flow) stays live.
-            let overlay = |p: gpui::Div| {
-                crate::design::motion::inert(div().absolute().top_0().left_0().h_full().child(p))
-            };
+            // The sliding panel stays live: drawn is what answers, mid-slide included
+            // (the touch sidebar answers where it paints through its slide).
+            let overlay = |p: gpui::Div| div().absolute().top_0().left_0().h_full().child(p);
             if sb_shown && sb_p > 0. {
                 // Closing: the panel glides out over the page, and the page's paper runs under it
                 // for the whole move (`page_room` below keeps its content where the room put it).
