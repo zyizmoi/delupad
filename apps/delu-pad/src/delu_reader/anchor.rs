@@ -130,8 +130,37 @@ pub(crate) fn locate_multi<S: AsRef<str>>(
             best = Some((score, js, je));
         }
     }
-    let (_, s, e) = best?;
-    segments(s, e)
+    if let Some((_, s, e)) = best {
+        return segments(s, e);
+    }
+    // Fuzzy fallback: the quote was edited inside its span (a split quote
+    // typed in after the split), so neither the verbatim nor the squashed
+    // search matches. The store's own fuzzy locate over the joined text
+    // finds the span; without it the card drops to the detached list even
+    // though the store still holds it (review r1 finding 5).
+    let anchor = delu_annot::Anchor {
+        exact: exact.to_owned(),
+        prefix: prefix.to_owned(),
+        suffix: suffix.to_owned(),
+        start: 0,
+        end: 0,
+        block_hash: None,
+    };
+    let (cs, ce) = match delu_annot::locate_with(&joined, &anchor, 0.75) {
+        delu_annot::Located::Exact { start, end }
+        | delu_annot::Located::Fuzzy { start, end, .. }
+        | delu_annot::Located::Uncertain { start, end, .. } => (start, end),
+        delu_annot::Located::NotFound => return None,
+        _ => return None,
+    };
+    let byte_at = |ci: usize| {
+        joined
+            .char_indices()
+            .nth(ci)
+            .map(|(b, _)| b)
+            .unwrap_or(joined.len())
+    };
+    segments(byte_at(cs), byte_at(ce))
 }
 
 #[cfg(test)]
@@ -184,6 +213,26 @@ mod tests {
             Some((1, vec![(1, 0..23)]))
         );
         assert_eq!(locate_multi(&blocks, "not present at all", "", ""), None);
+    }
+
+    #[test]
+    fn finds_a_split_quote_edited_in_its_second_half() {
+        // Review r1 finding 5: the store keeps the readable quote (Stale)
+        // after typing in the second half; the glue must still locate the
+        // span or the card drops to the detached list.
+        let blocks = [
+            "Put a bench outside every",
+            "zthird doorway and the street would look after itself.",
+        ];
+        let quote =
+            "Put a bench outside every third doorway and the street would look after itself.";
+        let got = locate_multi(&blocks, quote, "", "").expect("fuzzy span");
+        assert_eq!(got.1.len(), 2);
+        assert_eq!(&blocks[0][got.1[0].1.clone()], "Put a bench outside every");
+        assert_eq!(
+            &blocks[1][got.1[1].1.clone()],
+            "zthird doorway and the street would look after itself."
+        );
     }
 
     #[test]

@@ -723,3 +723,33 @@ fn typing_inside_a_seeded_quote_stales_then_recovers() {
     assert_eq!(back[0].state, State::Open, "the text restored");
     assert_eq!(back[0].anchor.exact, quote);
 }
+
+#[test]
+fn typing_in_a_later_half_after_a_split_stales_then_recovers() {
+    // Review r1 finding 5: after a split inside the quote, typing in the
+    // second half is a real edit inside the quote, not another rewrap:
+    // Stale (not Open, not Detached), and restoring the text reopens it.
+    let quote = "Put a bench outside every third doorway and the street would look after itself.";
+    let bench = format!("{quote} It is the cheapest piece of public safety a council can buy.");
+    let front = "---\nid: X\n---\n\n# Title\n\nFiller paragraph one stays put here.\n\n";
+    let old = format!("{front}{bench}\n");
+    let mut x = ann("a", &old, quote);
+    x.anchor = x.anchor.clone().with_block_hash(&old);
+    let (h1, h2all) = bench.split_at(bench.find("every ").unwrap() + 6);
+    let split = format!("{front}{h1}\n\n{h2all}\n");
+    let s1 = reanchor_all(std::slice::from_ref(&x), &old, &split);
+    assert_eq!(s1[0].state, State::Open, "the split alone is structural");
+    assert_eq!(
+        s1[0].anchor.exact, quote,
+        "readable quote kept across the split"
+    );
+    let typed = split.replacen("third doorway", "zthird doorway", 1);
+    let s2 = reanchor_all(&s1, &split, &typed);
+    assert_eq!(
+        s2[0].state,
+        State::Stale,
+        "typed inside the quote's second half"
+    );
+    let back = reanchor_all(&s2, &typed, &split);
+    assert_eq!(back[0].state, State::Open, "the text restored");
+}

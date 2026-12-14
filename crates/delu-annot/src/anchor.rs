@@ -503,9 +503,22 @@ fn rebuild_found(
     // for hash-less seeded/imported anchors, whose slice of the new text
     // would bake the new blank line into the quote. The hash only gates the
     // Stale decision below.
-    let structural = stored_old_start(old_text, ann)
+    // The rewrap check compares the block the quote starts in, so a split
+    // quote edited in a later half still looks structural there. The found
+    // span must also match the stored quote (whitespace aside), or the edit
+    // inside the quote is real and the note goes Stale below.
+    let span_matches = {
+        let slice: String = new_text.chars().skip(start).take(end - start).collect();
+        squash(&slice) == squash(&ann.anchor.exact)
+    };
+    let rewrap = stored_old_start(old_text, ann)
         .is_some_and(|old_pos| structural_rewrap(old_text, old_pos, new_text, start));
-    if structural {
+    let structural = rewrap && span_matches;
+    // A rewrap whose span no longer matches was edited in a later half: keep
+    // the readable stored quote (so restoring the text can reopen it) and
+    // force Stale below, since the first block's hash cannot see the edit.
+    let edited_after_split = rewrap && !span_matches;
+    if structural || edited_after_split {
         found.exact.clone_from(&ann.anchor.exact);
     }
     if let Some(old_hash) = &ann.anchor.block_hash {
@@ -520,6 +533,9 @@ fn rebuild_found(
                 found.block_hash = Some(old_hash.clone());
             }
         }
+    }
+    if edited_after_split {
+        stale = true;
     }
     (found, stale)
 }
