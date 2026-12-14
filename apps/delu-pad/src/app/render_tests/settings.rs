@@ -956,6 +956,31 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
         cx.debug_bounds("reader-check-retry").is_some(),
         "a refused key offers Try again"
     );
+    // An unchecked key (the web's opaque refusal) also offers Try again,
+    // beside a status that does not blame the connection.
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_key_check(cx, Provider::OpenAi, KeyCheck::Unchecked);
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-check-status").is_some(),
+        "an unchecked key shows its status in the field"
+    );
+    assert!(
+        cx.debug_bounds("reader-check-retry").is_some(),
+        "an unchecked key offers Try again"
+    );
+    assert!(
+        cx.debug_bounds("Could not check this key. Try again.")
+            .is_some(),
+        "an unchecked key says it could not be checked"
+    );
+    assert!(
+        cx.debug_bounds("No internet. The key is saved; try again when you are back online.")
+            .is_none(),
+        "an unchecked key never reads as no internet"
+    );
 }
 
 /// F3 (addendum E): a saved key is never fully readable again — the rendered
