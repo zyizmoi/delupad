@@ -542,6 +542,18 @@ impl ReaderEngine {
         self.gate_skipped.remove(block);
     }
 
+    /// Ids among `old` whose current gate skip is a valid `Held` entry.
+    fn held_parents(&self, old: &BTreeMap<BlockId, BlockState>) -> BTreeSet<BlockId> {
+        old.iter()
+            .filter(|(id, st)| {
+                self.gate_skipped.get(*id).is_some_and(|(h, reason)| {
+                    *h == content_hash(&st.text) && matches!(reason, GateReason::Held)
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Drops the in-flight run if it covers `block`. Returns true if it did.
     /// Its results must then be discarded and baselines stay unchanged.
     pub fn cancel_if_edited(&mut self, block: &BlockId) -> bool {
@@ -609,6 +621,10 @@ impl ReaderEngine {
                 old.entry(id.clone()).or_insert_with(|| s.clone());
             }
         }
+        // Parents held at sync entry, snapshotted before any rekeying below
+        // overwrites a reused id's entry (a split's second half must still
+        // see the parent's hold).
+        let held_parents = self.held_parents(&old);
         for u in updates {
             let parent_pending = u
                 .from
@@ -653,6 +669,13 @@ impl ReaderEngine {
                 prev = Some((si, span));
             }
             let pending = u.edited || parent_pending;
+            // A structural (unedited) sync of a held block keeps the hold on
+            // the new block: rekey the Held skip to the new text hash, so a
+            // split/merge alone cannot spend what hold_unread deferred. A
+            // real edit in the same sync does not carry it (the edit lifts
+            // the hold by hash mismatch, as on_block_edited does).
+            let carry_held =
+                !u.edited && u.from.iter().any(|sp| held_parents.contains(&sp.block_id));
             let cancel = self.in_flight.as_ref().is_some_and(|p| {
                 p.blocks
                     .iter()
@@ -675,6 +698,12 @@ impl ReaderEngine {
                     pending,
                 },
             );
+            if carry_held {
+                self.gate_skipped.insert(
+                    u.block_id.clone(),
+                    (content_hash(&u.text), GateReason::Held),
+                );
+            }
         }
         for id in removed {
             if updates.iter().any(|u| &u.block_id == id) {
@@ -1520,6 +1549,76 @@ mod tests {
         e.on_cursor_left_block(&b("a"), 500_000);
         let plan = e.tick(600_000, ENV).expect("accumulated words read");
         assert_eq!(plan.blocks[0].block_id, b("a"));
+        assert_eq!(gate_calls(&calls), 1);
+    }
+
+    /// Review finding 1 (engine mirror): the shrunk half reads, the untouched
+    /// id-carrying half does not.
+    #[test]
+    fn split_then_delete_reads_only_the_shrunk_half() {
+        let (mut e, calls) = counting_engine();
+        let first = words(50, "w");
+        let second_full = words(50, "v");
+        let second_shrunk = words(30, "v");
+        let text = format!("{first} {second_full}");
+        read_manual(&mut e, "a", &text);
+        let fl = nchars(&first);
+        e.apply_sync(
+            &[
+                upd("a", &first, vec![sp("a", 0, fl, 0, fl)], false),
+                upd(
+                    "b",
+                    &second_shrunk,
+                    vec![sp("a", fl + 1, nchars(&text), 0, nchars(&second_shrunk))],
+                    true,
+                ),
+            ],
+            &[],
+            200_000,
+        );
+        assert_eq!(
+            e.reviewed_text(&b("b")),
+            Some(second_full.as_str()),
+            "the shrunk half's baseline still counts the deleted words"
+        );
+        assert_eq!(e.reviewed_text(&b("a")), Some(first.as_str()));
+        e.on_cursor_left_block(&b("a"), 200_000);
+        e.on_cursor_left_block(&b("b"), 200_000);
+        let plan = e.tick(300_000, ENV).expect("the shrunk half reads");
+        assert_eq!(plan.blocks.len(), 1, "only the shrunk half is reviewed");
+        assert_eq!(plan.blocks[0].block_id, b("b"));
+        assert_eq!(gate_calls(&calls), 1);
+    }
+
+    /// Review finding 2: a pure split of a held (pending) paragraph keeps the
+    /// hold on both halves; an edit in a half lifts it for that half only.
+    #[test]
+    fn split_of_a_held_paragraph_stays_held() {
+        let (mut e, calls) = counting_engine();
+        let first = words(30, "w");
+        let second = words(30, "v");
+        let text = format!("{first} {second}");
+        e.on_block_edited(&b("a"), &text, 0);
+        e.hold_unread();
+        e.apply_sync(&split_updates(&first, &second, &text), &[], 100_000);
+        e.on_cursor_left_block(&b("a"), 100_000);
+        e.on_cursor_left_block(&b("b"), 100_000);
+        assert_eq!(
+            e.next_wake(100_000),
+            None,
+            "the held split schedules nothing"
+        );
+        assert!(
+            e.tick(200_000, ENV).is_none(),
+            "the held split reads nothing"
+        );
+        assert_eq!(gate_calls(&calls), 0);
+        // Typing in one half lifts its hold; the other half stays held.
+        e.on_block_edited(&b("b"), &format!("{second} {}", words(25, "n")), 300_000);
+        e.on_cursor_left_block(&b("b"), 300_000);
+        let plan = e.tick(400_000, ENV).expect("the edited half reads");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(plan.blocks[0].block_id, b("b"));
         assert_eq!(gate_calls(&calls), 1);
     }
 

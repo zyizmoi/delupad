@@ -428,13 +428,20 @@ fn rebuild_found(
 ) -> (Anchor, bool) {
     let mut found = Anchor::from_range(new_text, start, end);
     let mut stale = false;
+    // A structural rewrap (split/merge) keeps the readable stored quote even
+    // for hash-less seeded/imported anchors, whose slice of the new text
+    // would bake the new blank line into the quote. The hash only gates the
+    // Stale decision below.
+    let structural = structural_rewrap(old_text, ann.anchor.start, new_text, start);
+    if structural {
+        found.exact.clone_from(&ann.anchor.exact);
+    }
     if let Some(old_hash) = &ann.anchor.block_hash {
         found = found.with_block_hash(new_text);
         stale = found.block_hash.as_ref() != Some(old_hash);
         if stale {
-            if structural_rewrap(old_text, ann.anchor.start, new_text, start) {
+            if structural {
                 stale = false;
-                found.exact.clone_from(&ann.anchor.exact);
             } else {
                 // Keep the original hash: the note stays Stale until the block
                 // matches again (or the user resolves it).
