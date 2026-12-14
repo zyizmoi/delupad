@@ -788,6 +788,38 @@ fn close_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext) 
         crate::store::Store::is_library(&parent.join("notes")),
         "the default was created so the user can write"
     );
+    let (pages, open) = ws.read_with(cx, |w, _| {
+        // The new library's own notes: another top-level folder may still be listed.
+        let tour = w
+            .entries
+            .iter()
+            .find(|e| e.title == "A short tour of the editor")
+            .expect("closing a first run still seeds the tutorial");
+        let top = w.store.top_of(&tour.id);
+        let pages: Vec<String> = w
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none() && w.store.top_of(&e.id) == top)
+            .map(|e| e.title.clone())
+            .collect();
+        let open = w.current.clone().and_then(|id| {
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.title.clone())
+        });
+        (pages, open)
+    });
+    assert_eq!(
+        pages,
+        ["A short tour of the editor"],
+        "the library holds exactly the tutorial"
+    );
+    assert_eq!(
+        open.as_deref(),
+        Some("A short tour of the editor"),
+        "the tutorial opens"
+    );
     let _ = std::fs::remove_dir_all(&parent);
     crate::design::motion::set_test_level(None);
 }

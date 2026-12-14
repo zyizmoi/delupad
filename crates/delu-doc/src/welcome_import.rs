@@ -7,6 +7,56 @@
 //! every entry gets an id of its own. Pages come before folders, each by name.
 
 use super::*;
+use std::borrow::Cow;
+
+/// The file an import writes at the top of its folder, marking the folder as
+/// Delupad's own welcome folder. A top-level folder with the welcome name but
+/// without it is the user's own: an import never writes into it. Hidden (a dot
+/// name is never listed), so it never shows in the folder.
+const WELCOME_MARKER: &str = ".delupad-welcome";
+
+/// What [`WELCOME_MARKER`] holds.
+const WELCOME_MARKER_BODY: &[u8] = b"Delupad welcome notes\n";
+
+/// Whether a bundle file is a picture a note embeds: under `.assets/` (where
+/// the notes name it, so the link also resolves in the repo), or a top-level
+/// picture file.
+fn is_asset(name: &str) -> bool {
+    (!name.starts_with('.') || name.starts_with(".assets/"))
+        && ["png", "jpg", "jpeg", "gif", "webp"]
+            .iter()
+            .any(|ext| name.to_ascii_lowercase().ends_with(&format!(".{ext}")))
+}
+
+/// `bytes` with each renamed picture's `.assets/<old>` link pointing at
+/// `<new>`, so a page written by this import shows the picture this import
+/// placed. Borrowed, untouched, when no link moves.
+fn asset_links<'a>(bytes: &'a [u8], renames: &[(String, String)]) -> Cow<'a, [u8]> {
+    let mut out: Option<Vec<u8>> = None;
+    for (old, new) in renames {
+        let needle = format!(".assets/{old}");
+        let needle = needle.as_bytes();
+        let repl = format!(".assets/{new}");
+        let hay: &[u8] = out.as_deref().unwrap_or(bytes);
+        let mut next = Vec::with_capacity(hay.len());
+        let mut moved = false;
+        let mut i = 0;
+        while i < hay.len() {
+            if hay[i..].starts_with(needle) {
+                moved = true;
+                next.extend(repl.as_bytes());
+                i += needle.len();
+            } else {
+                next.push(hay[i]);
+                i += 1;
+            }
+        }
+        if moved {
+            out = Some(next);
+        }
+    }
+    out.map_or(Cow::Borrowed(bytes), Cow::Owned)
+}
 
 impl Store {
     /// `files` (`welcome::FILES`) into a new folder `title` at this library's top,
@@ -41,19 +91,19 @@ impl Store {
         Ok(folder)
     }
 
-    /// The tour note's id: `files` (`welcome::tour_files`) into the top-level `folder`,
-    /// made when missing, unless a page called `title` is there already. A tour already in
-    /// the library is kept as it is: nothing is overwritten or merged into.
+    /// The tour note's id: `files` (`welcome::tour_files`) into our welcome folder —
+    /// the top-level folder an earlier import marked ([`WELCOME_MARKER`]) — made when
+    /// there is none. A folder merely named `folder` is the user's own until an import
+    /// marks it: the tour never joins it, and a note called `title` outside our folder
+    /// neither blocks the tour nor stands in for it. A tour already in our folder is
+    /// kept as it is: nothing is overwritten or merged into.
     pub fn import_tutorial(
         &mut self,
         files: &[(&str, &[u8])],
         folder: &str,
         title: &str,
     ) -> Result<String> {
-        if let Some(id) = self.page_named(title) {
-            return Ok(id);
-        }
-        let existing = self
+        let mut ours: Vec<(String, String)> = self
             .index
             .iter()
             .find(|(_, m)| m.parent.is_none() && m.folder.is_some() && m.rel == folder)
@@ -62,12 +112,12 @@ impl Store {
             // No welcome folder yet: the whole import makes it, first at the top.
             self.import_welcome(files, folder)?;
             return self
-                .page_named(title)
+                .page_in(&folder_id, title)
                 .ok_or_else(|| anyhow::anyhow!("the tour was not written"));
         };
         self.begin_batch()?;
         let mut made = vec![];
-        let r = self.put_tutorial(files, &folder_id, folder, &mut made);
+        let r = self.put_tutorial(files, &folder_id, &rel, &mut made);
         let ids = match &r {
             Ok(ids) => ids.clone(),
             Err(_) => vec![],
@@ -91,11 +141,11 @@ impl Store {
         for id in &ids {
             self.record_file_change(id, None);
         }
-        self.page_named(title)
+        self.page_in(&folder_id, title)
             .ok_or_else(|| anyhow::anyhow!("the tour was not written"))
     }
 
-    /// The tour's files into an existing top-level folder `dir` (id `folder`): the page,
+    /// The tour's files into our existing top-level folder `dir` (id `folder`): the page,
     /// its picture in the library's `.assets/`, and their index entries after the folder's
     /// last child. Every entry made is in `made`; the page ids.
     fn put_tutorial(
@@ -106,6 +156,24 @@ impl Store {
         made: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>> {
         let top = self.abs(dir);
+        // Pictures first: a name taken by different bytes is the user's own
+        // picture, never shown for the tour — this copy takes a numbered name
+        // and the page's link follows (see `write_asset`).
+        let mut renames: Vec<(String, String)> = vec![];
+        for (n, b) in files.iter().filter(|(n, _)| is_asset(n)) {
+            let name = n.rsplit('/').next().unwrap_or(n);
+            let placed = self.write_asset(name, b, made)?;
+            if placed != name {
+                renames.push((name.to_string(), placed));
+            }
+        }
+        // The marker stays (an earlier import wrote it); write it if it is
+        // somehow missing, so the folder stays recognised as ours.
+        let marker = top.join(WELCOME_MARKER);
+        if !marker.fs_exists() {
+            self.write_file(&marker, WELCOME_MARKER_BODY)?;
+            made.push(marker);
+        }
         let pages: Vec<&(&str, &[u8])> = files
             .iter()
             .filter(|(n, _)| !n.starts_with('.') && n.ends_with(".md"))
@@ -118,24 +186,8 @@ impl Store {
             if let Some(up) = p.parent() {
                 crate::vfs::create_dir_all(up)?;
             }
-            self.write_file(&p, b)?;
-            made.push(p);
-        }
-        // Pictures the note embeds: the library's own `.assets/`, never indexed as pages,
-        // and only when the name is free there (an earlier import's copy stays).
-        for (n, b) in files.iter().filter(|(n, _)| {
-            (!n.starts_with('.') || n.starts_with(".assets/"))
-                && ["png", "jpg", "jpeg", "gif", "webp"]
-                    .iter()
-                    .any(|ext| n.to_ascii_lowercase().ends_with(&format!(".{ext}")))
-        }) {
-            let name = n.rsplit('/').next().unwrap_or(n);
-            let p = Self::assets_in(&self.top_dir).join(name);
-            if p.fs_is_file() {
-                continue;
-            }
-            crate::vfs::create_dir_all(p.parent().expect("an assets path has a parent directory"))?;
-            self.write_file(&p, b)?;
+            let bytes = asset_links(b, &renames);
+            self.write_file(&p, &bytes)?;
             made.push(p);
         }
         let t = now();
@@ -176,7 +228,11 @@ impl Store {
         let file = format!("{}.md", file_name_for(title));
         self.index
             .iter()
-            .find(|(_, m)| m.folder.is_none() && m.rel.rsplit('/').next() == Some(file.as_str()))
+            .find(|(_, m)| {
+                m.parent.as_deref() == Some(folder)
+                    && m.folder.is_none()
+                    && m.rel.rsplit('/').next() == Some(file.as_str())
+            })
             .map(|(k, _)| k.clone())
     }
 
@@ -224,6 +280,22 @@ impl Store {
         let top = self.abs(&dir);
         crate::vfs::create_dir(&top)?;
         made.push(top.clone());
+        // The marker: this folder is ours from now on (`import_tutorial` reuses
+        // only marked folders). Hidden, so it never shows in the folder.
+        let marker = top.join(WELCOME_MARKER);
+        self.write_file(&marker, WELCOME_MARKER_BODY)?;
+        made.push(marker);
+        // Pictures the notes embed first, so a page's link can follow a
+        // renamed copy: a name holding different bytes is the user's own
+        // picture, never shown for these notes (`write_asset`).
+        let mut renames: Vec<(String, String)> = vec![];
+        for (n, b) in files.iter().filter(|(n, _)| is_asset(n)) {
+            let name = n.rsplit('/').next().unwrap_or(n);
+            let placed = self.write_asset(name, b, made)?;
+            if placed != name {
+                renames.push((name.to_string(), placed));
+            }
+        }
         let pages: Vec<&(&str, &[u8])> = files
             .iter()
             .filter(|(n, _)| !n.starts_with('.') && n.ends_with(".md"))
@@ -233,28 +305,8 @@ impl Store {
             if let Some(up) = p.parent() {
                 crate::vfs::create_dir_all(up)?;
             }
-            self.write_file(&p, b)?;
-            made.push(p);
-        }
-        // Pictures the notes embed (`![alt](.assets/harbour-bench.png)`): written to the
-        // library's own `.assets/`, never indexed as pages, and only when the name is free
-        // there — an earlier import's copy (the same bytes) stays, so undoing a later import
-        // never takes the picture the earlier import's notes show.
-        for (n, b) in files.iter().filter(|(n, _)| {
-            // In the bundle a picture lives under `.assets/` (where the notes name it, so
-            // the link also resolves in the repo); a top-level picture is taken too.
-            (!n.starts_with('.') || n.starts_with(".assets/"))
-                && ["png", "jpg", "jpeg", "gif", "webp"]
-                    .iter()
-                    .any(|ext| n.to_ascii_lowercase().ends_with(&format!(".{ext}")))
-        }) {
-            let name = n.rsplit('/').next().unwrap_or(n);
-            let p = Self::assets_in(&self.top_dir).join(name);
-            if p.fs_is_file() {
-                continue;
-            }
-            crate::vfs::create_dir_all(p.parent().expect("an assets path has a parent directory"))?;
-            self.write_file(&p, b)?;
+            let bytes = asset_links(b, &renames);
+            self.write_file(&p, &bytes)?;
             made.push(p);
         }
         // The folders and pages, in the bundle's order.

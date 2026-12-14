@@ -575,6 +575,7 @@ fn main() {
     // top-level folder; the window opens on its first note (`open_start`). That and opening
     // the top-level folders run beside GPUI's own start-up, which takes longer; `start` waits
     // for them.
+    // DELU_HOME seeding is the release self-test's and dev-only; no normal first run reaches it.
     let seed = (fixed || !existed) && (!scripted || selftest::active()) && !first_without_demo;
     let opening = std::thread::spawn(move || {
         if seed && let Err(err) = welcome::initialize(&root) {

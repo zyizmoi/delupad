@@ -884,19 +884,36 @@ impl Workspace {
             return;
         };
         // Kept anyway: an empty folder starts on the tutorial like a made one.
+        // Open the tour by the id the seed returns, not by whatever lists first.
         #[cfg(not(target_family = "wasm"))]
-        if let Err(e) = crate::welcome::seed_tutorial(&dir) {
-            crate::logging::write(&format!("Could not seed the tutorial: {e:#}"));
-        }
+        let seeded = match crate::welcome::seed_tutorial(&dir) {
+            Ok(id) => id,
+            Err(e) => {
+                crate::logging::write(&format!("Could not seed the tutorial: {e:#}"));
+                self.show_toast_kind(
+                    crate::ui::ToastKind::Error,
+                    tr("未能添加教程笔记", "Could not add the tutorial note"),
+                    cx,
+                );
+                None
+            }
+        };
+        #[cfg(target_family = "wasm")]
+        let seeded: Option<String> = None;
         self.add_folders(&[dir], window, cx);
         self.getting_started.awaiting_create = false;
         self.getting_started.materializing = true;
         self.gs_refresh_folder_line();
-        if let Some(id) = self
-            .entries
-            .iter()
-            .find(|e| e.meta.folder.is_none())
-            .map(|e| e.id.clone())
+        if let Some(id) = seeded.as_deref() {
+            self.open(id, window, cx);
+        }
+        #[cfg(target_family = "wasm")]
+        if seeded.is_none()
+            && let Some(id) = self
+                .entries
+                .iter()
+                .find(|e| e.meta.folder.is_none())
+                .map(|e| e.id.clone())
         {
             self.open(&id, window, cx);
         }
@@ -946,13 +963,27 @@ impl Workspace {
             Some(parent) => crate::store::Store::notes_in(parent),
             None => crate::store::Store::default_dir(),
         };
+        #[cfg(not(target_family = "wasm"))]
+        let mut seeded: Option<String> = None;
+        #[cfg(not(target_family = "wasm"))]
+        let mut seed_failed = false;
         let added = match delu_doc::vfs::create_dir_all(&root) {
             Ok(()) => {
                 // A first library starts on the tutorial, never empty (owner, 14 Dec 2026):
                 // only a new or empty one gets it, an existing library is left as it is.
+                // Open it by the id the seed returns, not by whatever lists first.
                 #[cfg(not(target_family = "wasm"))]
-                if let Err(e) = crate::welcome::seed_tutorial(&root) {
-                    crate::logging::write(&format!("Could not seed the tutorial: {e:#}"));
+                match crate::welcome::seed_tutorial(&root) {
+                    Ok(id) => seeded = id,
+                    Err(e) => {
+                        seed_failed = true;
+                        crate::logging::write(&format!("Could not seed the tutorial: {e:#}"));
+                        self.show_toast_kind(
+                            crate::ui::ToastKind::Error,
+                            tr("未能添加教程笔记", "Could not add the tutorial note"),
+                            cx,
+                        );
+                    }
                 }
                 self.store.add_folder(&root)
             }
@@ -979,6 +1010,22 @@ impl Workspace {
         }
         self.getting_started.awaiting_create = false;
         self.getting_started.create_error = None;
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(id) = seeded.as_deref() {
+            self.open(id, window, cx);
+        } else if !seed_failed {
+            // An existing library kept its own notes: land on its first page.
+            // A failed seed opened nothing rather than a note from another library.
+            if let Some(id) = self
+                .entries
+                .iter()
+                .find(|e| e.meta.folder.is_none())
+                .map(|e| e.id.clone())
+            {
+                self.open(&id, window, cx);
+            }
+        }
+        #[cfg(target_family = "wasm")]
         if let Some(id) = self
             .entries
             .iter()
