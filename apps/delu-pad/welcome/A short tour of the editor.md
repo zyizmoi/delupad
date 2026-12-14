@@ -69,9 +69,9 @@ Drag a picture file onto the page to add one, or pick **Image or embed** in the 
 
 ## Linking to another note
 
-To link to another note, type `@` (or `[[`) and pick its title from the list: [[Welcome to Delupad]] is a link made that way. The other note shows your link under **Linked here**.
+To link to another note, type `@` (or `[[`) and pick its title from the list. The other note shows your link under **Linked here**.
 
-Three other ways, all opening the same list. Type `/` and pick **Link to a note**. Select some words, then choose **Link to a note** in the selection bar — your words become the link's text. Or press `Cmd+K` (`Ctrl+K` on Windows and Linux) and run **Link to a note**. Try one: link this sentence to [[Markdown basics]].
+Three other ways, all opening the same list. Type `/` and pick **Link to a note**. Select some words, then choose **Link to a note** in the selection bar — your words become the link's text. Or press `Cmd+K` (`Ctrl+K` on Windows and Linux) and run **Link to a note**. Try one: link this sentence to a note in your library.
 
 ## The / menu
 
@@ -80,4 +80,4 @@ On an empty line, type `/` and a list appears: headings, lists, to-dos, quotes, 
 ## Selecting words
 
 Double-click a word (double-tap on a phone) to select it. Handles appear at both ends; drag them to select more. The bar above offers **Highlight**, **Note** and **Copy** first, because those are what this app is for. **Note** marks the words and opens a small card beside your words for you to write in — your note stays there, never in the text.
-More on the basics in [[Markdown basics]]. Back to [[Welcome to Delupad]].
+More tips are in Settings › About › Import the welcome notes.
