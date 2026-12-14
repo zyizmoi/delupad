@@ -2787,7 +2787,12 @@ fn join_once(core: &mut Core) -> bool {
     }
     core.sel = Selection::caret(Pos::new(h.block, le));
     core.delete_forward();
-    if sp {
+    // The merge may already have put the seam space in (`merge_into_previous`):
+    // only add J's own when the junction has none.
+    let joined_has_space = core
+        .text_of(h.block)
+        .is_some_and(|t| t.text[le.min(t.text.len())..].starts_with(' '));
+    if sp && !joined_has_space {
         core.insert_text(" ");
     }
     core.sel = Selection::caret(Pos::new(h.block, le));

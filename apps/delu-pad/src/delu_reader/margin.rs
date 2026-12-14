@@ -1089,6 +1089,23 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
                 small(Token::Ink3).child(crate::settings::tr("· 不确定位置", "· not sure where")),
             )
         })
+        .when(c.state == State::Stale && open, |d| {
+            d.child(
+                div()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(ink(Token::Rule2))
+                    .px(px(7.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(10.5))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .child(crate::settings::tr("文字已改动", "text changed")),
+            )
+        })
+        .when(c.state == State::Stale && !open, |d| {
+            d.child(small(Token::Ink3).child(crate::settings::tr("· 文字已改动", "· text changed")))
+        })
         .child(div().flex_1())
         .when(open && pos.1 > 1, |d| {
             d.child(small(Token::Ink3).child(format!("{} of {}", pos.0, pos.1)))
@@ -1179,7 +1196,7 @@ fn card(
         if !shown.is_empty() {
             col = col.child(div().pl(px(28.)).child(text(
                 shown,
-                if c.state == State::Uncertain {
+                if matches!(c.state, State::Uncertain | State::Stale) {
                     Token::Ink3
                 } else {
                     Token::Ink2
@@ -1216,7 +1233,7 @@ fn card(
     if !c.body.is_empty() {
         col = col.child(text(
             c.body.clone(),
-            if c.state == State::Uncertain {
+            if matches!(c.state, State::Uncertain | State::Stale) {
                 Token::Ink2
             } else {
                 Token::Ink
