@@ -6,7 +6,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 gsap.registerPlugin(ScrollTrigger);
 
 declare global {
-  interface Window { __motionGuard?: number; __deluNoteAt?: (i: number) => number | null }
+  interface Window { __motionGuard?: number }
 }
 
 const root = document.documentElement;
@@ -47,51 +47,24 @@ if (root.classList.contains("motion")) {
       }
     }
 
-    // 2. Meet Delu: the draft stays put while five underlines are drawn and five questions arrive.
+    // 2. Meet Delu: the underlines are drawn once as the draft arrives. Which question shows is the page's own
+    // small script (index.astro), so it works the same with or without motion.
     const scene = document.querySelector<HTMLElement>("[data-scene]");
-    if (scene) {
-      const notes = all<HTMLElement>("[data-note]", scene);
-      const claims = notes.map((_, i) => scene.querySelector<HTMLElement>(`[data-u="${i}"]`));
-      if (wide) {
-        scene.classList.add("is-pinned");
-        cleanups.push(() => scene.classList.remove("is-pinned"));
-        gsap.set(notes, { autoAlpha: 0, y: 24 });
-        const tl = gsap.timeline({
-          defaults: { ease: "none" },
-          scrollTrigger: { trigger: scene, start: "top top", end: () => "+=" + notes.length * 560, pin: true, scrub: 0.6, anticipatePin: 1 },
-        });
-        notes.forEach((note, i) => {
-          const claim = claims[i];
-          if (!claim) return;
-          if (i > 0) {
-            tl.to(notes[i - 1]!, { autoAlpha: 0, y: -24, duration: 0.3 });
-            const before = claims[i - 1];
-            if (before) tl.to(before, { "--t": 0, duration: 0.3 }, "<");
-          }
-          tl.to(all(".w", claim), { "--d": 1, duration: 0.2, stagger: 0.07 })
-            .to(claim, { "--t": 1, duration: 0.3 }, ">-0.1")
-            .to(note, { autoAlpha: 1, y: 0, duration: 0.4 }, "<")
-            .addLabel(`note${i}`)
-            .to({}, { duration: 0.7 });
-        });
-        // An underline link asks for the scroll position where its question is on show.
-        const st = tl.scrollTrigger;
-        window.__deluNoteAt = (i: number) => {
-          const at = tl.labels[`note${i}`];
-          return st && at !== undefined ? st.start + (st.end - st.start) * (at + 0.2) / tl.duration() : null;
-        };
-        cleanups.push(() => { window.__deluNoteAt = undefined; });
-      } else {
-        claims.forEach((claim) => {
-          if (!claim) return;
-          gsap.to(all(".w", claim), {
-            "--d": 1, duration: 0.24, stagger: 0.05, ease: "none",
-            scrollTrigger: { trigger: claim, start: "top 82%", once: true },
-          });
-        });
-        // The question row slides in from the right, one card after another; the peek says it scrolls.
-        gsap.from(notes, { x: 64, opacity: 0, duration: 0.8, stagger: 0.12, ease: EASE, scrollTrigger: { trigger: notes[0], start: "top 88%", once: true } });
-      }
+    const enter = all<HTMLElement>("[data-enter]", scene ?? document);
+    if (scene && enter.length) {
+      // The draft, the tab row and the question come in like every other section; the player starts once they land.
+      gsap.to(enter, {
+        opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08,
+        scrollTrigger: { trigger: scene, start: "top 80%", once: true },
+        onComplete: () => document.dispatchEvent(new Event("delu:asks-ready")),
+      });
+    }
+    const draft = document.querySelector<HTMLElement>("[data-scene] .draft");
+    if (draft) {
+      gsap.to(all(".u .w", draft), {
+        "--d": 1, duration: 0.2, stagger: 0.035, ease: "none",
+        scrollTrigger: { trigger: draft, start: "top 78%", once: true },
+      });
     }
 
     // 2b. Phones: the two crops of the real app arrive one after the other.

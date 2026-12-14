@@ -125,7 +125,10 @@ How it works:
 | `hero_where_it_runs` | Hero "Where it runs" | |
 | `hero_meet_delu` | Hero "Meet Delu ↓" | |
 | `graph_mode` | Phone Graph switch | `all` or `tensions` (the mode chosen) |
-| `underline_to_card` | An underline in the Meet Delu draft (jumps to its question) | `assume`, `contra`, `steel` or `fallacy` |
+| `underline_to_card` | An underline in the Meet Delu draft (shows its question) | `assume`, `contra`, `steel` or `fallacy` |
+| `question_tab` | A progress segment above the Meet Delu question (picks that kind) | `assume`, `contra`, `steel` or `fallacy` |
+| `questions_play` | The play/pause button beside the segments | `pause` or `play` (what the click did) |
+| `next_click` | The Next question button beside play/pause | |
 | `zed_link` | "Zed" in the Speed footnote (zed.dev) | |
 | `beta_download` | "Download the beta" (shown once `site.betaUrl` is set) | |
 | `foot_home` | Footer logo | |

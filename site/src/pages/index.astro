@@ -36,14 +36,20 @@ const draft: Part[][] = [
 ];
 const words = (text: string) => text.split(" ").map((w, i, all) => (i < all.length - 1 ? w + " " : w));
 
-// The hero already shows a Counterpoint, so the scene shows the other kinds, and one argued back.
+// The hero already shows a Counterpoint, so the scene shows the other kinds, each argued back once (COPY.md has the options).
 const notes: { kind: Kind; label: string; sub?: string; quote?: { text: string; from: string }; q: string; reply?: { you: string; delu: string } }[] = [
-  { kind: "assume", label: "Unstated assumption", q: "Kinder for whom? This takes it as given that everyone wants the same thing from a street." },
+  {
+    kind: "assume",
+    label: "Unstated assumption",
+    q: "Kinder for whom? This takes it as given that everyone wants the same thing from a street.",
+    reply: { you: "For anyone who gets tired: older people, parents, people in pain.", delu: "That is a clear group. Does your first sentence name them, or does it still say everyone?" },
+  },
   {
     kind: "contra",
     label: "Contradicts an earlier note",
     quote: { text: "“Put a bench outside every third doorway.”", from: "A street is a room without a ceiling · 18 Nov" },
     q: "Every third doorway, or every hundred metres?",
+    reply: { you: "I changed my mind since November.", delu: "Fair enough. What changed it? Anyone who reads both notes will ask." },
   },
   {
     kind: "steel",
@@ -51,7 +57,13 @@ const notes: { kind: Kind; label: string; sub?: string; quote?: { text: string; 
     q: "The best case against you: money spent on benches is money not spent on buses. Can you answer that?",
     reply: { you: "A bench costs less than a week of running one bus.", delu: "Good answer. Where does that number come from?" },
   },
-  { kind: "fallacy", label: "Fallacy", sub: "appeal to motive", q: "Their motive doesn’t make their worry wrong. What is the worry, and is it true?" },
+  {
+    kind: "fallacy",
+    label: "Fallacy",
+    sub: "appeal to motive",
+    q: "Their motive doesn’t make their worry wrong. What is the worry, and is it true?",
+    reply: { you: "The worry is that benches bring rough sleepers.", delu: "Then that is the claim to answer. Do streets with more benches have more people sleeping on them?" },
+  },
 ];
 
 const results = [
@@ -110,8 +122,7 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
     </div>
     <div class="scene" data-scene>
       <div class="wrap scene__grid">
-        <article class="draft" aria-label="A sample draft">
-          <p class="draft__file">Essays/Cities should build for the tired.md</p>
+        <article class="draft" aria-label="A sample draft" data-enter>
           {draft.map((para) => (
             <p class="draft__p">
               {para.map((part) =>
@@ -122,33 +133,55 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
             </p>
           ))}
         </article>
-        <div class="carousel" role="region" aria-label="Delu’s questions about the draft. On small screens, swipe or use the arrow keys for the next one.">
-        <ol class="notes" data-notes>
-          {notes.map((note, i) => (
-            <li class:list={["note", `note--${note.kind}`]} id={`q-${i}`} data-note={i} tabindex="0" aria-label={`${i + 1} of ${notes.length}: ${note.label}`}>
-              <p class="note__kind">
-                <Glyph kind={note.kind} />
-                <span class="note__label">{note.label}</span>
-                {note.sub && <span class="note__sub">{note.sub}</span>}
-                <span class="note__count">{i + 1} of {notes.length}</span>
-              </p>
-              {note.quote && (
-                <blockquote class="note__quote">
-                  <p>{note.quote.text}</p>
-                  <cite>{note.quote.from}</cite>
-                </blockquote>
-              )}
-              <p class="note__q">{note.q}</p>
-              {note.reply && (
-                <div class="note__thread">
-                  <p class="note__you"><span class="note__who">You</span> {note.reply.you}</p>
-                  <p class="note__delu"><span class="note__who">Delu</span> {note.reply.delu}</p>
+        <div class="asks" id="questions" data-asks role="region" aria-label="Delu’s questions about the draft">
+          <div class="asks__panel" data-asks-panel>
+            <div class="asks__bar" data-asks-bar data-enter hidden>
+              <div class="asks__head">
+                <p class="asks__pos" data-asks-pos aria-hidden="true">1 of {notes.length}</p>
+                <div class="asks__ctl">
+                  <button type="button" class="asks__btn" data-play aria-label="Pause" data-ev="questions_play" data-ev-label="pause">
+                    <svg class="asks__icon asks__icon--pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9" /></svg>
+                    <svg class="asks__icon asks__icon--play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6L12.8 8Z" /></svg>
+                  </button>
+                  <button type="button" class="asks__btn" data-next aria-label="Next question" data-ev="next_click">
+                    <svg class="asks__icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M8.5 4l4 4-4 4" /></svg>
+                  </button>
                 </div>
-              )}
-            </li>
-          ))}
-        </ol>
-        <p class="carousel__dots" data-dots hidden aria-hidden="true">{notes.map((_, i) => <span class:list={["dot", i === 0 && "is-on"]}></span>)}</p>
+              </div>
+              <div class="asks__tabs" role="tablist" aria-label="Questions">
+                {notes.map((note, i) => (
+                  <button type="button" role="tab" class:list={["seg", `seg--${note.kind}`]} id={`t-${i}`} aria-controls={`q-${i}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1} aria-label={note.label} data-tab={i} data-ev="question_tab" data-ev-label={note.kind}>
+                    <span class="seg__chip"><Glyph kind={note.kind} /></span>
+                    <span class="seg__bar" aria-hidden="true"><span class="seg__fill"></span></span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <ol class="notes" data-notes data-enter>
+              {notes.map((note, i) => (
+                <li class:list={["note", `note--${note.kind}`, i === 0 && "is-active"]} id={`q-${i}`} data-note={i} tabindex="-1" aria-label={note.label}>
+                  <p class="note__kind">
+                    <Glyph kind={note.kind} />
+                    <span class="note__label">{note.label}</span>
+                    {note.sub && <span class="note__sub">{note.sub}</span>}
+                  </p>
+                  {note.quote && (
+                    <blockquote class="note__quote">
+                      <p>{note.quote.text}</p>
+                      <cite>{note.quote.from}</cite>
+                    </blockquote>
+                  )}
+                  <p class="note__q">{note.q}</p>
+                  {note.reply && (
+                    <div class="thread" data-thread aria-label="Argued back">
+                      <div class="thread__you"><p class="thread__who">You</p><p>{note.reply.you}</p></div>
+                      <div class="thread__them"><p class="thread__who">Delu</p><p>{note.reply.delu}</p></div>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
         </div>
       </div>
     </div>
@@ -322,53 +355,191 @@ const momentClaim = "A bench is the cheapest way to bring a street to life.";
     </div>
   </section>
   <script>
-    // Underlines link to their questions: smooth scroll (instant with reduced motion), a short pulse, focus.
-    const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]").forEach((link) => {
-      link.addEventListener("click", (e) => {
-        const i = Number(link.dataset.u);
-        const card = document.getElementById(`q-${i}`);
-        if (!card) return;
-        e.preventDefault();
-        const behavior: ScrollBehavior = still() ? "auto" : "smooth";
-        const pinnedAt = (window as Window & { __deluNoteAt?: (n: number) => number | null }).__deluNoteAt?.(i);
-        if (typeof pinnedAt === "number") {
-          window.scrollTo({ top: pinnedAt, behavior });
-        } else {
-          card.scrollIntoView({ behavior, block: "center", inline: "start" });
+    // Meet Delu: one question at a time, as in the app, played like a short story. Each step: the card arrives,
+    // there is time to read the question, your reply fades in, a beat, Delu's answer, then time to read it.
+    // Timings follow reading speed (about 230 words a minute):
+    //   read the card   100 ms a word of label, quote and question, at least 1 s, at most 1.8 s
+    //   your reply      comes in over 0.24 s; Delu answers 0.45 s plus 80 ms a word of your reply later
+    //   hold            180 ms a word of Delu's answer plus 0.8 s, then the next kind
+    // That is about 5.5 to 7.5 s a kind, a third less than the first cut (COPY.md has the table).
+    // A kind plays its sequence the first time it opens (by a tab, Next or the player); once it has finished, it is
+    // "seen" for this visit (in memory only) and opens finished. The player moves on to the next unseen kind and stops
+    // when all four are seen. Off screen or paused, nothing moves; the pointer on a card or focus on a card or tab
+    // only holds the move to the next kind. With reduced motion every kind opens finished and the bars are plain tabs.
+    const asks = document.querySelector<HTMLElement>("[data-asks]");
+    const asksBar = asks?.querySelector<HTMLElement>("[data-asks-bar]");
+    if (asks && asksBar) {
+      const panel = asks.querySelector<HTMLElement>("[data-asks-panel]")!;
+      const tabs = Array.from(asks.querySelectorAll<HTMLButtonElement>("[role=tab]"));
+      const cards = Array.from(asks.querySelectorAll<HTMLElement>("[data-note]"));
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]"));
+      const play = asks.querySelector<HTMLButtonElement>("[data-play]")!;
+      const next = asks.querySelector<HTMLButtonElement>("[data-next]")!;
+      const pos = asks.querySelector<HTMLElement>("[data-asks-pos]");
+      const tablist = asks.querySelector<HTMLElement>("[role=tablist]")!;
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const beside = matchMedia("(min-width: 60em)");
+      const words = (el: Element | null | undefined) => (el?.textContent ?? "").trim().split(/\s+/).filter(Boolean).length;
+      const clamp = (lo: number, v: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      const plan = cards.map((card) => {
+        const read = clamp(1000, 100 * (words(card.querySelector(".note__kind")) + words(card.querySelector(".note__quote")) + words(card.querySelector(".note__q"))), 1800);
+        const you = card.querySelector(".thread__you p:last-child");
+        const them = card.querySelector(".thread__them p:last-child");
+        const youAt = read;
+        const deluAt = youAt + 240 + 450 + 80 * words(you);
+        const end = deluAt + 240 + 180 * words(them) + 800;
+        return { youAt, deluAt, end, thread: card.querySelector<HTMLElement>("[data-thread]") };
+      });
+      asks.classList.add("is-stepper");
+      if (still) asks.classList.add("is-still");
+      asksBar.hidden = false;
+      cards.forEach((card, i) => { card.setAttribute("role", "tabpanel"); card.setAttribute("aria-labelledby", `t-${i}`); card.removeAttribute("aria-label"); });
+
+      let at = 0;
+      let t = 0;
+      let wanted = !still; // the reader's play or pause
+      const seen = new Set<number>();
+      let dwell = 0; // after a pick, the player waits at least this long before it moves on
+      const held = { hover: false, focus: false, away: true, intro: true };
+      // The section's entrance (motion.ts) says when it has landed; with no motion there is nothing to wait for.
+      const motionOn = () => document.documentElement.classList.contains("motion");
+      document.addEventListener("delu:asks-ready", () => { held.intro = false; }, { once: true });
+
+      // The question area keeps the tallest finished step's height, so the page below never moves; each card fits its content.
+      const notesBox = asks.querySelector<HTMLElement>("[data-notes]")!;
+      // Phones keep the tallest kind's height so nothing below jumps. Beside the essay the card fits its content and
+      // moves to its underline instead.
+      const reserve = () => {
+        notesBox.style.minHeight = "";
+        if (beside.matches) return;
+        asks.classList.add("is-measuring");
+        notesBox.style.minHeight = `${Math.max(...cards.map((c) => c.offsetHeight))}px`;
+        asks.classList.remove("is-measuring");
+      };
+      const place = () => {
+        if (!beside.matches) { panel.style.removeProperty("--y"); return; }
+        const link = links.find((l) => Number(l.dataset.u) === at);
+        if (!link) return;
+        const head = asksBar.offsetHeight + 8;
+        const room = asks.clientHeight - head - (cards[at]?.offsetHeight ?? 0);
+        const y = link.getBoundingClientRect().top - asks.getBoundingClientRect().top - head;
+        panel.style.setProperty("--y", `${Math.round(Math.max(0, Math.min(room, y)))}px`);
+      };
+      const paint = () => {
+        const step = plan[at]!;
+        const phase = (t >= step.deluAt ? 2 : t >= step.youAt ? 1 : 0);
+        if (step.thread && Number(step.thread.dataset.phase ?? -1) !== phase) {
+          step.thread.dataset.phase = String(phase);
+          step.thread.classList.toggle("is-you", phase >= 1);
+          step.thread.classList.toggle("is-delu", phase >= 2);
+          place();
         }
-        history.replaceState(null, "", `#q-${i}`);
-        // Focus and pulse once the card is on show (in the pinned scene it fades in as the page arrives).
-        let tries = 0;
-        const land = () => {
-          if (getComputedStyle(card).visibility === "hidden" && tries++ < 20) { window.setTimeout(land, 120); return; }
-          card.focus({ preventScroll: true });
+        tabs.forEach((tab, n) => tab.style.setProperty("--p", seen.has(n) ? "1" : n === at ? String(Math.min(1, t / step.end)) : "0"));
+      };
+      const show = (i: number, how: { user?: boolean; focus?: "tab" | "card" } = {}) => {
+        at = (i + cards.length) % cards.length;
+        // A kind the reader picks shows its whole exchange at once; a kind the player reaches starts from the top.
+        // An unseen kind plays from the top; a seen one, or any kind while paused or still, opens finished.
+        if (still || !wanted) seen.add(at);
+        t = seen.has(at) ? plan[at]!.end : 0;
+        tabs.forEach((tab, n) => { const on = n === at; tab.setAttribute("aria-selected", String(on)); tab.tabIndex = on ? 0 : -1; });
+        cards.forEach((c, n) => { const on = n === at; c.classList.toggle("is-active", on); c.inert = !on; });
+        links.forEach((l) => l.classList.toggle("is-on", Number(l.dataset.u) === at));
+        if (pos) pos.textContent = `${at + 1} of ${cards.length}`;
+        plan.forEach((p, n) => { if (n !== at && p.thread) { p.thread.classList.remove("is-you", "is-delu"); delete p.thread.dataset.phase; } });
+        paint();
+        place();
+        if (how.focus === "tab") tabs[at]?.focus();
+        if (how.focus === "card") cards[at]?.focus({ preventScroll: true });
+        if (how.user) {
+          dwell = performance.now() + 2500;
+          const card = cards[at]!;
           card.classList.remove("is-pulse"); void card.offsetWidth; card.classList.add("is-pulse");
           window.setTimeout(() => card.classList.remove("is-pulse"), 1400);
-        };
-        window.setTimeout(land, behavior === "smooth" ? 600 : 0);
-      });
-    });
+        }
+      };
+      const setWanted = (on: boolean) => {
+        wanted = on;
+        asks.classList.toggle("is-paused", !on);
+        play.setAttribute("aria-label", on ? "Pause" : "Play");
+        play.dataset.evLabel = on ? "play" : "pause"; // what this click did, read by the click counter after this handler
+        if (!on) { t = plan[at]!.end; seen.add(at); }
+        paint();
+      };
+      // After a pick the player carries on from the next kind once the reader moves on.
+      let last = performance.now();
+      const tick = (now: number) => {
+        const dt = Math.min(100, now - last);
+        last = now;
+        if (wanted && !held.away && !(held.intro && motionOn())) {
+          const step = plan[at]!;
+          if (t < step.end) {
+            t = Math.min(step.end, t + dt);
+            if (t >= step.end) seen.add(at);
+            paint();
+          } else if (!held.hover && !held.focus && now > dwell && seen.size < cards.length) {
+            const nextUnseen = [1, 2, 3, 4].map((d) => (at + d) % cards.length).find((n) => !seen.has(n));
+            if (nextUnseen !== undefined) show(nextUnseen);
+          }
+        }
+        requestAnimationFrame(tick);
+      };
 
-    // The question carousel (phones and tablets): dots follow the swipe, arrow keys move between cards.
-    const row = document.querySelector<HTMLElement>("[data-notes]");
-    const dots = document.querySelector<HTMLElement>("[data-dots]");
-    if (row && dots) {
-      const cards = Array.from(row.children) as HTMLElement[];
-      const marks = Array.from(dots.children);
-      dots.hidden = false;
-      const current = () => cards.reduce((best, c, i) => (Math.abs(c.offsetLeft - row.scrollLeft - row.offsetLeft) < Math.abs(cards[best]!.offsetLeft - row.scrollLeft - row.offsetLeft) ? i : best), 0);
-      let raf = 0;
-      row.addEventListener("scroll", () => {
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(() => { const at = current(); marks.forEach((m, i) => m.classList.toggle("is-on", i === at)); });
-      }, { passive: true });
-      row.addEventListener("keydown", (e) => {
-        const i = cards.indexOf(document.activeElement as HTMLElement);
-        if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
-        const next = cards[i + (e.key === "ArrowRight" ? 1 : -1)];
-        if (next) { e.preventDefault(); next.focus(); }
+      tabs.forEach((tab, n) => tab.addEventListener("click", () => show(n, { user: true })));
+      asks.querySelector("[role=tablist]")?.addEventListener("keydown", (e) => {
+        const k = (e as KeyboardEvent).key;
+        if (k === "ArrowRight" || k === "ArrowDown") { e.preventDefault(); skip("tab"); return; } // same as Next
+        const to = k === "ArrowLeft" || k === "ArrowUp" ? at - 1 : k === "Home" ? 0 : k === "End" ? cards.length - 1 : null;
+        if (to === null) return;
+        e.preventDefault();
+        show(to, { user: true, focus: "tab" });
       });
+      links.forEach((link) => link.addEventListener("click", (e) => {
+        e.preventDefault();
+        show(Number(link.dataset.u), { user: true, focus: "card" });
+        history.replaceState(null, "", link.hash);
+        panel.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "nearest" });
+      }));
+      // Next finishes the open kind (it counts as seen) and opens the next one, which plays if it is new.
+      const skip = (focus?: "tab") => { t = plan[at]!.end; seen.add(at); show(at + 1, focus ? { focus } : {}); };
+      next.addEventListener("click", () => skip());
+      if (still) {
+        play.hidden = true;
+      } else {
+        play.addEventListener("click", () => setWanted(!wanted));
+        // Reading holds it: the pointer on a card, or focus on a card or a tab. The play and Next buttons do not.
+        const notesHold = asks.querySelector<HTMLElement>("[data-notes]")!;
+        notesHold.addEventListener("pointerenter", (e) => { if ((e as PointerEvent).pointerType === "mouse") held.hover = true; });
+        notesHold.addEventListener("pointerleave", () => { held.hover = false; });
+        const holds = (n: EventTarget | null) => n instanceof Node && (notesHold.contains(n) || tablist.contains(n));
+        asks.addEventListener("focusin", (e) => { held.focus = holds(e.target); });
+        asks.addEventListener("focusout", (e) => { if (!holds((e as FocusEvent).relatedTarget)) held.focus = false; });
+        if ("IntersectionObserver" in window) {
+          new IntersectionObserver((entries) => { for (const e of entries) held.away = !e.isIntersecting; }, { threshold: 0.35 }).observe(asks);
+        } else held.away = false;
+        requestAnimationFrame(tick);
+      }
+      // Phones: a swipe across the card steps to the next or previous kind.
+      const notesEl = asks.querySelector<HTMLElement>("[data-notes]")!;
+      let sx = 0, sy = 0, sid = -1;
+      notesEl.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; sx = e.clientX; sy = e.clientY; sid = e.pointerId; });
+      notesEl.addEventListener("pointerup", (e) => {
+        if (e.pointerId !== sid) return;
+        sid = -1;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) show(at + (dx < 0 ? 1 : -1), { user: true });
+      });
+      const hashAt = /^#q-(\d)$/.exec(location.hash);
+      show(hashAt ? Number(hashAt[1]) : 0, hashAt ? { user: true } : {});
+      const settle = () => { reserve(); place(); };
+      // Width decides line breaks, so measure again whenever the column changes width (not height: the reserve
+      // itself changes that).
+      let lastW = 0;
+      new ResizeObserver(([e]) => { const w = Math.round(e!.contentRect.width); if (w !== lastW) { lastW = w; settle(); } }).observe(notesBox);
+      addEventListener("resize", settle, { passive: true });
+      document.fonts?.ready.then(settle);
+      addEventListener("load", settle);
+      settle();
     }
 
     // Phone Graph: two views, like the desktop crossfade. Until the first tap it shows both in turn.

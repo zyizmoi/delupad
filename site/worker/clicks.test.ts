@@ -38,6 +38,11 @@ describe("POST /e", () => {
     expect(parseClicks(beacon([{ n: "underline_to_card", l: "contra", s: "delu" }]))?.[0]?.label).toBe("contra");
     expect(parseClicks(beacon([{ n: "underline_to_card", l: "other", s: "delu" }]))).toBeNull();
   });
+  test("the question player's events keep their labels", () => {
+    expect(parseClicks(beacon([{ n: "questions_play", l: "pause", s: "delu" }]))?.[0]?.label).toBe("pause");
+    expect(parseClicks(beacon([{ n: "question_tab", l: "steel", s: "delu" }]))?.[0]?.label).toBe("steel");
+    expect(parseClicks(beacon([{ n: "questions_play", l: "stop", s: "delu" }]))).toBeNull();
+  });
   test("a bad referrer is blanked, not stored", () => {
     expect(parseClicks(beacon([{ n: "nav_beta", s: "nav" }], { r: "https://x.com/path?q=1" }))?.[0]?.referrer).toBe("");
   });
