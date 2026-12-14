@@ -547,10 +547,45 @@ impl Bridge {
             .unwrap_or_default()
     }
 
-    /// The caret left the block whose plain text is `text`.
-    pub(crate) fn cursor_left(&mut self, path: &str, text: &str) -> Result<(), BridgeError> {
+    /// The mirror index of the block whose plain text is `text`, looked up now. An edit that
+    /// splits a paragraph (Enter inside it) changes the paragraph's text, so the host resolves
+    /// the index before that edit reaches the mirror and leaves by index after it.
+    pub(crate) fn block_index_of(&self, path: &str, text: &str) -> Option<usize> {
+        let vp = Self::path(path).ok()?;
+        self.block_texts(&vp).iter().position(|b| b == text.trim())
+    }
+
+    /// The caret left a paragraph: by its mirror `index` (resolved before a pending edit was
+    /// synced, see [`Bridge::block_index_of`]) when the block now at that index is still the
+    /// paragraph that was left — its text equals the old text, or is a prefix of it (the first
+    /// half of a split). A stale index (the old paragraph was merged away, deleted, or its
+    /// split undone, so the index now points at the next paragraph) falls back to matching
+    /// the old text, which then finds nothing and reads nothing at once.
+    pub(crate) fn leave(
+        &mut self,
+        path: &str,
+        index: Option<usize>,
+        old: Option<&str>,
+    ) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
-        let Some(i) = self.block_texts(&vp).iter().position(|b| b == text.trim()) else {
+        if index.is_none() && old.is_none() {
+            return Ok(());
+        }
+        let texts = self.block_texts(&vp);
+        if let (Some(i), Some(old)) = (index, old)
+            && let Some(now) = texts.get(i).map(|t| t.trim())
+        {
+            let old = old.trim();
+            if !now.is_empty() && old.starts_with(now) {
+                self.session
+                    .cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+                return Ok(());
+            }
+        }
+        let Some(old) = old else {
+            return Ok(());
+        };
+        let Some(i) = texts.iter().position(|b| b == old.trim()) else {
             return Ok(());
         };
         self.session
@@ -1714,13 +1749,101 @@ mod tests {
 
     const MORE: &str = "Meanwhile the evidence keeps piling up against that view. ";
 
+    const PARA_A: &str = "Everyone hates parking and nobody has ever shown otherwise in any town so the matter is settled for good and the argument is over now for every street.";
+    const PARA_B: &str = "The council voted to double every minimum beside the station last winter and the minutes say the mayor promised office rents would fall by spring for shoppers.";
+    const PARA_C_EDITED: &str = "Shoppers keep circling the block three times before buying coffee because the prices on the corner garage rise every month and nobody posts the hourly rate in writing.";
+
+    /// Three paragraphs under a heading, the last one edited and synced (dirty, not yet read):
+    /// the paragraph a stale pre-sync index would read after B disappears.
+    fn three_paras_edited() -> String {
+        format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n\n{PARA_C_EDITED}\n")
+    }
+
+    /// Backspace at B's start merges B into A and the caret lands in the merged block. Leaving
+    /// by B's pre-sync index must not read C at once; the finished text reads after the settle.
+    #[test]
+    fn merging_a_paragraph_does_not_read_the_next_one_at_once() {
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        b.sync_note("Cars.md", &three_paras_edited()).unwrap();
+        let i = b
+            .block_index_of("Cars.md", PARA_B)
+            .expect("B before the merge");
+        let merged = format!("# Cars\n\n{PARA_A}{PARA_B}\n\n{PARA_C_EDITED}\n");
+        b.sync_note("Cars.md", &merged).unwrap();
+        let now = now_ms();
+        b.leave("Cars.md", Some(i), Some(PARA_B)).unwrap();
+        assert!(
+            b.tick_at(now, env(true, false, false)).is_empty(),
+            "the merge must not read the next paragraph at once"
+        );
+        assert_eq!(
+            b.tick_at(now + 20_000, env(true, false, false)).len(),
+            1,
+            "after the settle pause the finished text is read"
+        );
+    }
+
+    /// Deleting the caret's paragraph puts the caret on the next block. Leaving by the deleted
+    /// paragraph's index must not read that block at once; it reads after the settle.
+    #[test]
+    fn deleting_a_paragraph_does_not_read_the_next_one_at_once() {
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        b.sync_note("Cars.md", &three_paras_edited()).unwrap();
+        let i = b
+            .block_index_of("Cars.md", PARA_B)
+            .expect("B before the delete");
+        let without_b = format!("# Cars\n\n{PARA_A}\n\n{PARA_C_EDITED}\n");
+        b.sync_note("Cars.md", &without_b).unwrap();
+        let now = now_ms();
+        b.leave("Cars.md", Some(i), Some(PARA_B)).unwrap();
+        assert!(
+            b.tick_at(now, env(true, false, false)).is_empty(),
+            "the delete must not read the paragraph the caret landed on at once"
+        );
+        assert_eq!(
+            b.tick_at(now + 20_000, env(true, false, false)).len(),
+            1,
+            "that paragraph reads after the settle pause"
+        );
+    }
+
+    /// Undoing an Enter split merges the halves again. Leaving by the second half's pre-undo
+    /// index must not read the next paragraph at once.
+    #[test]
+    fn undoing_a_split_does_not_read_the_next_one_at_once() {
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let second = "minimum beside the station last winter and the minutes say the mayor promised office rents would fall by spring for shoppers.";
+        let split = format!(
+            "# Cars\n\n{PARA_A}\n\nThe council voted to double every\n\n{second}\n\n{PARA_C_EDITED}\n"
+        );
+        b.sync_note("Cars.md", &split).unwrap();
+        let i = b
+            .block_index_of("Cars.md", second)
+            .expect("the second half before the undo");
+        b.sync_note("Cars.md", &three_paras_edited()).unwrap();
+        let now = now_ms();
+        b.leave("Cars.md", Some(i), Some(second)).unwrap();
+        assert!(
+            b.tick_at(now, env(true, false, false)).is_empty(),
+            "undoing a split must not read the next paragraph at once"
+        );
+        assert_eq!(
+            b.tick_at(now + 20_000, env(true, false, false)).len(),
+            1,
+            "after the settle pause the finished text is read"
+        );
+    }
+
     /// The paragraph with `n` more sentences, as written into the note, and its text.
     fn written(b: &mut Bridge, n: usize) {
         b.sync_note("Cars.md", ESSAY).ok(); // opens the note as it was, so what follows counts as an edit
         let text = format!("{PARA} {}", MORE.repeat(n));
         b.sync_note("Cars.md", &ESSAY.replace(PARA, text.trim()))
             .unwrap();
-        b.cursor_left("Cars.md", text.trim()).unwrap();
+        b.leave("Cars.md", None, Some(text.trim())).unwrap();
     }
 
     #[test]
@@ -1744,6 +1867,40 @@ mod tests {
         assert!(
             matches!(b.check_me("Cars.md"), Err(BridgeError::Reader(_))),
             "one run at a time"
+        );
+    }
+
+    /// Enter inside a paragraph splits it: the part the caret left keeps the paragraph's
+    /// mirror index, so leaving by that index (resolved before the split was synced) settles
+    /// it at once, where matching the old full text after the sync finds no block.
+    #[test]
+    fn splitting_a_paragraph_settles_the_part_the_caret_left() {
+        let mut b = bridge();
+        let now = now_ms();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let full = format!("{PARA} {}", MORE.trim());
+        b.sync_note("Cars.md", &ESSAY.replace(PARA, &full)).unwrap();
+        let i = b
+            .block_index_of("Cars.md", &full)
+            .expect("the paragraph before the split");
+        b.sync_note(
+            "Cars.md",
+            &ESSAY.replace(PARA, &format!("{PARA}\n\n{}", MORE.trim())),
+        )
+        .unwrap();
+        assert!(
+            b.block_index_of("Cars.md", &full).is_none(),
+            "after the split no block holds the old full text"
+        );
+        assert!(
+            b.tick_at(now, env(true, false, false)).is_empty(),
+            "just edited: not settled yet"
+        );
+        b.leave("Cars.md", Some(i), Some(&full)).unwrap();
+        assert_eq!(
+            b.tick_at(now, env(true, false, false)).len(),
+            1,
+            "the caret left the first half: it is read now, not after the settle pause"
         );
     }
 
