@@ -34,7 +34,7 @@ pub struct NotUtf8File {
 }
 
 /// The one sentence every surface uses.
-pub const NOT_UTF8_LABEL: &str = "Not UTF-8 — left untouched";
+pub const NOT_UTF8_LABEL: &str = "Not UTF-8. Left untouched.";
 /// The compact row badge.
 pub const NOT_UTF8_BADGE: &str = "Not UTF-8";
 
@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn the_labels_are_the_ones_the_surfaces_show() {
-        assert_eq!(NOT_UTF8_LABEL, "Not UTF-8 — left untouched");
+        assert_eq!(NOT_UTF8_LABEL, "Not UTF-8. Left untouched.");
         assert_eq!(NOT_UTF8_BADGE, "Not UTF-8");
     }
 

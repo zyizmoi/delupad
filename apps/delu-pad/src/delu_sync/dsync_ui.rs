@@ -468,7 +468,7 @@ impl Workspace {
         } else if p.delu_is_hosted() {
             "Ours, filled in for you. Nothing is sent until you turn Delu Sync on.".to_owned()
         } else {
-            "Your own server receives encrypted blobs with random names, sizes and times \u{2014} never file names or words.".to_owned()
+            "Your own server receives encrypted blobs with random names, sizes and times. It never receives file names or words.".to_owned()
         };
         rows.push(super::ui::row_pub(
             "Delu Sync server",
@@ -737,7 +737,7 @@ impl Workspace {
                 host.clone()
             };
             stack = stack.child(dim(format!(
-                "On {where_note}: encrypted note blobs and a change list (random ids, sizes, times), this library's device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email \u{2014} there is no account."
+                "On {where_note}: encrypted note blobs and a change list (random ids, sizes, times), this library's device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email. There is no account."
             )));
         }
         #[cfg(target_family = "wasm")]
@@ -770,9 +770,9 @@ impl Workspace {
                     width: 480.,
                     alert: false,
                     body: vec![
-                        ink(format!("Delu Sync keeps an encrypted copy of this library on {host}. Your notes are encrypted on this device first. The server gets scrambled blobs with random names \u{2014} never your file names or your words. It can see blob sizes, times, and how many changes you make.")).into_any_element(),
+                        ink(format!("Delu Sync keeps an encrypted copy of this library on {host}. Your notes are encrypted on this device first. The server gets scrambled blobs with random names. It never gets your file names or your words. It can see blob sizes, times, and how many changes you make.")).into_any_element(),
                         if ui.consent_return > 0 {
-                            ink("Your files on this device are unchanged until you accept. Nothing is uploaded from this device until then: accepting turns Delu Sync on and starts the first sync, which merges what is here with the synced copy. The copy on the server can only be opened with a device key or the recovery key \u{2014} the server cannot read it.").into_any_element()
+                            ink("Your files on this device are unchanged until you accept. Nothing is uploaded from this device until then: accepting turns Delu Sync on and starts the first sync, which merges what is here with the synced copy. The copy on the server can only be opened with a device key or the recovery key. The server cannot read it.").into_any_element()
                         } else {
                             ink("Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can't be opened again. Your files on this device are not affected.").into_any_element()
                         },
@@ -789,10 +789,10 @@ impl Workspace {
                 let kept = ui.kept_recovery;
                 let busy = ui.busy;
                 let key_text = ui.recovery_text.clone();
-                let hosted = if p.delu_is_hosted() { " \u{2014} our hosted server" } else { "" };
+                let hosted = if p.delu_is_hosted() { " (our hosted server)" } else { "" };
                 Some(DialogSpec {
                     title: "Keep this recovery key".into(),
-                    description: Some(format!("Delu Sync is on for this library on {host}{hosted}. This key is shown once \u{2014} Delu does not keep a copy.")),
+                    description: Some(format!("Delu Sync is on for this library on {host}{hosted}. This key is shown once. Delu does not keep a copy.")),
                     width: 480.,
                     alert: false,
                     body: vec![
@@ -863,7 +863,7 @@ impl Workspace {
                     width: 448.,
                     alert: true,
                     body: vec![
-                        ink(format!("{name} can no longer sync, starting now. It keeps whatever it already downloaded \u{2014} removing it can't reach into a device you don't have, and it can still read copies it already has. It cannot re-join by recovery: that needs your recovery key, which devices never store. Keep that key like a vault key.")).into_any_element(),
+                        ink(format!("{name} can no longer sync, starting now. It keeps whatever it already downloaded. Removing it cannot reach into a device you do not have, and it can still read copies it already has. It cannot re-join by recovery: that needs your recovery key, which devices never store. Keep that key like a vault key.")).into_any_element(),
                         err_el.unwrap_or_else(|| div().into_any_element()),
                     ],
                     footer: div().flex().items_center().gap(px(8.)).flex_wrap()
@@ -883,7 +883,7 @@ impl Workspace {
                     width: 448.,
                     alert: true,
                     body: vec![
-                        ink(format!("This permanently deletes the encrypted copy on {host}: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered \u{2014} by us either. Files on this device are not deleted.")).into_any_element(),
+                        ink(format!("This permanently deletes the encrypted copy on {host}: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered, by us either. Files on this device are not deleted.")).into_any_element(),
                         dim("Type DELETE to begin").into_any_element(),
                         field("delu-delete-type", &delete_f, 220.).into_any_element(),
                         err_el.unwrap_or_else(|| div().into_any_element()),
@@ -984,7 +984,7 @@ impl Workspace {
         let (_root, from, to, asked_ms) = self.epoch_prompt.clone()?;
         let body = format!(
             "This folder uses format version {from}. Delupad {} writes version {to}, \
-             and this folder syncs to your other devices \u{2014} they will need Delupad {} \
+             and this folder syncs to your other devices. They will need Delupad {} \
              or later to edit Delu's notes. Older versions will open it read-only.",
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION")
@@ -1455,7 +1455,7 @@ impl Workspace {
                     mono_small(self.dsync_expiry_text(cx)).into_any_element(),
                     mono_small(format!("Vault ID {}", p.delu_vault_id)).into_any_element(),
                     mono_small(format!("Pairing ID {}", ui.pairing_id_text)).into_any_element(),
-                    ink("Waiting for a device \u{2014} the new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
+                    ink("Waiting for a device. The new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
                     err_el.unwrap_or_else(|| div().into_any_element()),
                 ],
                 footer: div().flex().items_center().gap(px(8.)).child(cancel).into_any_element(),
@@ -1476,7 +1476,7 @@ impl Workspace {
                     width: 480.,
                     alert: false,
                     body: vec![
-                        dim("Fingerprint on the new device \u{2014} check it matches its screen").into_any_element(),
+                        dim("Fingerprint on the new device. Check it matches its screen").into_any_element(),
                         fp_box(&fp),
                         ink("Approve only if the new device shows the same fingerprint.").into_any_element(),
                         err_el.unwrap_or_else(|| div().into_any_element()),
@@ -1502,7 +1502,7 @@ impl Workspace {
                 width: 480.,
                 alert: false,
                 body: vec![
-                    dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
+                    dim("Delu Sync server, prefilled with ours. Yours can be entered in Advanced").into_any_element(),
                     dsync_server_control(ui, "delu-join-server", 420., false),
                     dim("Vault ID \u{b7} from the other device's screen").into_any_element(),
                     field("delu-join-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
@@ -1532,7 +1532,7 @@ impl Workspace {
                     alert: false,
                     body: vec![
                         ink("The other device hasn't approved this device yet. Keep this screen open.").into_any_element(),
-                        dim("This device's fingerprint \u{2014} the other device will show it to check").into_any_element(),
+                        dim("This device's fingerprint. The other device will show it to check").into_any_element(),
                         fp_box(&fp),
                         err_el.unwrap_or_else(|| div().into_any_element()),
                     ],
@@ -1567,7 +1567,7 @@ impl Workspace {
                 width: 480.,
                 alert: false,
                 body: vec![
-                    dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
+                    dim("Delu Sync server, prefilled with ours. Yours can be entered in Advanced").into_any_element(),
                     dsync_server_control(ui, "delu-rec-server", 420., false),
                     dim("Vault ID").into_any_element(),
                     field("delu-rec-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
@@ -1601,7 +1601,7 @@ impl Workspace {
                 width: 448.,
                 alert: false,
                 body: vec![
-                    ink(format!("This device is in Devices, and syncs with {}. Keep the recovery key where it is \u{2014} it is still the only way back in if every device is lost.", prefs::get().delu_host())).into_any_element(),
+                    ink(format!("This device is in Devices, and syncs with {}. Keep the recovery key where it is. It is still the only way back in if every device is lost.", prefs::get().delu_host())).into_any_element(),
                 ],
                 footer: div().flex().items_center().gap(px(8.))
                     .child(Button::primary("delu-rec-open-lib").sized(ButtonSize::Sm).label("Open library").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))

@@ -895,7 +895,7 @@ impl Workspace {
         let evidence = self
             .gx_why(&r.id, cx)
             .first()
-            .map_or_else(|| "\u{2014}".to_owned(), |q| q.exact.clone());
+            .map_or_else(|| "None".to_owned(), |q| q.exact.clone());
         div()
             .id(SharedString::from(format!("tr-{i}")))
             .h(px(28.))

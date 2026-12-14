@@ -628,6 +628,41 @@ mod tests {
         );
     }
 
+    /// Palette search text in the light look, computed (beta.2 QA 14): typed text
+    /// is Ink and the placeholder the Ink3 placeholder ink, both on the palette's
+    /// Raised surface; both clear AA (Ink4, the disabled ink, measured 2.8:1).
+    #[test]
+    fn palette_search_text_clears_aa_in_light() {
+        fn luminance(hex: u32) -> f64 {
+            let channel = |shift: u32| {
+                let c = f64::from((hex >> shift) & 255) / 255.;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        fn lum(c: Hsla) -> f64 {
+            let Rgba { r, g, b, .. } = Rgba::from(c);
+            let q = |v: f32| (v * 255.).round() as u32;
+            luminance((q(r) << 16) | (q(g) << 8) | q(b))
+        }
+        let ratio = |fg: Token, bg: Token| {
+            let (a, b) = (lum(light(fg)), lum(light(bg)));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        assert!(
+            ratio(Token::Ink, Token::Raised) >= 4.5,
+            "typed search text (Ink) on Raised"
+        );
+        assert!(
+            ratio(Token::Ink3, Token::Raised) >= 4.5,
+            "search placeholder (Ink3) on Raised"
+        );
+    }
+
     #[test]
     fn paper_of_maps_light_tokens_and_keeps_alpha() {
         for t in MAPPED {

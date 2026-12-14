@@ -102,7 +102,7 @@ pub(crate) struct Layout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
     Tree(usize),
-    /// "Not UTF-8 — left untouched", with the count at the end of the list.
+    /// "Not UTF-8. Left untouched.", with the count at the end of the list.
     RefusedLabel,
     Refused(usize),
     /// Blank room under the last row, where the shifted refused rows spill (see [`LABEL_SHIFT`]).

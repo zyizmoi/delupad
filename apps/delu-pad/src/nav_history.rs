@@ -1391,8 +1391,9 @@ impl Workspace {
         } else if self.shortcuts && self.view == crate::app::View::Doc {
             self.shortcuts = false;
         } else if self.gs_shown(cx, cx.entity_id()) {
-            // The getting-started card: one Back closes it (writing seen, like Not now).
-            self.gs_end(window, cx);
+            // The getting-started card: one Back closes it, without writing `seen`
+            // (only an explicit finish, Skip or close does that; `gs_end_back`).
+            self.gs_end_back(cx);
         } else if self.mobile.drawer {
             self.mobile.drawer = false;
         } else if self.close_connections_sheet(window, cx) {
