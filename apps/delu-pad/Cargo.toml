@@ -225,6 +225,8 @@ delu-ai = { workspace = true, features = ["mock"] }
 # A bare repository stands in for the remote in the sync tests.
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 git2 = { version = "0.21", default-features = false }
+# Tests only: signs the fake ID tokens the SIWC fake server hands out.
+ring.workspace = true
 # Flow tests drive the real client ceremonies against the slice-2 in-memory
 # server (no sockets); test builds only, never in the shipped graph.
 delu-sync-server.workspace = true

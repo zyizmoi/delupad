@@ -26,6 +26,7 @@ getrandom.workspace = true
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 notify-debouncer-mini = { version = "0.8", default-features = false }
 thiserror.workspace = true
+ring.workspace = true
 secrecy.workspace = true
 zeroize.workspace = true
 serde.workspace = true
