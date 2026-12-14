@@ -1488,6 +1488,24 @@ pub(crate) fn clear_opencode_unavailable(w: &mut Workspace, cx: &mut Context<Wor
     w.set_pref(|p| p.reader.opencode_not_available = None, cx);
 }
 
+/// The plain line for a ChatGPT sign-in saved before identity validation existed:
+/// its tokens carry no validated subject, so they cannot be used or replaced until
+/// the person signs out and signs in again.
+pub(crate) const CHATGPT_LEGACY_LINE: &str =
+    "This sign-in is from an older version. Sign out and sign in again.";
+
+/// Whether the stored ChatGPT tokens predate identity validation (no subject) and
+/// need that sign-out and fresh sign-in. Native only: the web build cannot sign in.
+pub(crate) fn chatgpt_needs_sign_in_again(secrets: &Secrets) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    return crate::delu_reader::chatgpt::needs_sign_in_again(secrets);
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = secrets;
+        false
+    }
+}
+
 /// Whether the signed-in ChatGPT account is a Free identity-only sign-in (no plan usage
 /// to share). Native only: the web build cannot sign in.
 pub(crate) fn chatgpt_plan_is_free(secrets: &Secrets) -> bool {
@@ -2055,11 +2073,18 @@ fn chatgpt_limit_copy() -> &'static str {
     "ChatGPT plan limit reached."
 }
 
+/// Whether the plan indicator (and its beside-it Manage usage link) shows: ChatGPT
+/// chosen, connected and plan-eligible. A Free identity-only sign-in and every
+/// other provider show neither.
+fn using_chatgpt_plan(provider: Provider, signed_in: bool, free: bool) -> bool {
+    provider == Provider::ChatGpt && signed_in && !free
+}
+
 /// The static model line for ChatGPT (spec §4.1): the plan indicator rides beside the
 /// model exactly while ChatGPT is chosen, connected and plan-eligible. A Free
 /// identity-only sign-in and every other provider show no indicator.
 fn chatgpt_model_line(provider: Provider, signed_in: bool, free: bool, label: &str) -> String {
-    if provider == Provider::ChatGpt && signed_in && !free {
+    if using_chatgpt_plan(provider, signed_in, free) {
         format!("{label} \u{b7} Using ChatGPT plan")
     } else {
         label.to_owned()
@@ -3311,10 +3336,11 @@ impl Workspace {
             };
             let desktop = cfg!(not(target_family = "wasm"));
             let free = account.is_some() && chatgpt_plan_is_free(secrets);
+            let legacy = account.is_some() && chatgpt_needs_sign_in_again(secrets);
             let confirmed = account
                 .as_ref()
                 .is_some_and(|a| prefs.chatgpt_plan_confirmed(a));
-            let show_card = account.is_some() && !free && !confirmed;
+            let show_card = account.is_some() && !free && !confirmed && !legacy;
             let text: &'static str = match (&account, waiting) {
                 (Some(_), _) => "Sign out",
                 (None, true) => "Waiting for the browser\u{2026}",
@@ -3411,6 +3437,15 @@ impl Workspace {
                             .child(glyph("check", 14., ink(Token::Ink)))
                             .child(format!("Signed in as {who}")),
                     )
+                    .when(legacy, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.5))
+                                .line_height(px(18.))
+                                .text_color(ink(Token::Ink3))
+                                .child(CHATGPT_LEGACY_LINE),
+                        )
+                    })
                     .when(free, |d| {
                         d.child(
                             div()
@@ -3883,6 +3918,25 @@ impl Workspace {
         let secrets = cx.global::<ReaderUi>().secrets.clone();
         let signed_in = signin_account(&secrets).is_some();
         let free = signed_in && chatgpt_plan_is_free(&secrets);
+        // Legacy tokens (no validated subject) show no plan indicator: they are
+        // refused until the person signs out and in again (Settings carries the line).
+        let plan_signed_in = signed_in && !chatgpt_needs_sign_in_again(&secrets);
+        // SIWC UI guidelines: the Manage usage link sits beside the model line
+        // exactly while the Using ChatGPT plan indicator does.
+        let manage_usage = using_chatgpt_plan(provider, plan_signed_in, free).then(|| {
+            div()
+                .id("reader-model-manage-usage")
+                .debug_selector(|| "reader-model-manage-usage".into())
+                .flex_none()
+                .whitespace_nowrap()
+                .text_size(px(12.5))
+                .font_weight(FontWeight(650.))
+                .text_color(ink(Token::Ink))
+                .cursor_pointer()
+                .child("Manage usage")
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
+                .into_any_element()
+        });
         let alpha = opencode_builtin_form(provider, builtin::present(provider))
             && !has_key(&secrets, provider);
         // A provider listing one model gets a static line, no menu (spec §2); only
@@ -3894,7 +3948,7 @@ impl Workspace {
         } else if provider.models().len() == 1 {
             let id = provider.models().first().copied().unwrap_or("");
             let label = Provider::model_label(id);
-            Some(chatgpt_model_line(provider, signed_in, free, label))
+            Some(chatgpt_model_line(provider, plan_signed_in, free, label))
         } else {
             None
         };
@@ -3914,7 +3968,8 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(input_face("reader-model").child(line)),
+                        .child(input_face("reader-model").child(line))
+                        .children(manage_usage),
                 )
                 .into_any_element();
         }
@@ -3947,7 +4002,12 @@ impl Workspace {
             } else if current.is_empty() {
                 "No models yet".to_owned()
             } else {
-                chatgpt_model_line(provider, signed_in, free, Provider::model_label(&current))
+                chatgpt_model_line(
+                    provider,
+                    plan_signed_in,
+                    free,
+                    Provider::model_label(&current),
+                )
             };
         let face = input_face("reader-model")
             .relative()
@@ -4053,6 +4113,7 @@ impl Workspace {
                     .items_center()
                     .gap(px(8.))
                     .child(face)
+                    .children(manage_usage)
                     .children(menu),
             )
             .into_any_element()
@@ -5462,6 +5523,22 @@ mod tests {
             chatgpt_model_line(Provider::OpenAi, true, false, "GPT-6.1 Terra"),
             "GPT-6.1 Terra",
             "no other provider shows one"
+        );
+        // The Manage usage link beside the model line follows the same state.
+        assert!(using_chatgpt_plan(Provider::ChatGpt, true, false));
+        assert!(!using_chatgpt_plan(Provider::ChatGpt, true, true));
+        assert!(!using_chatgpt_plan(Provider::ChatGpt, false, false));
+        assert!(!using_chatgpt_plan(Provider::OpenAi, true, false));
+    }
+
+    /// Legacy ChatGPT tokens (saved before identity validation, no subject) carry
+    /// this plain re-sign-in line in Settings; the matching refusal itself is
+    /// covered in `delu_reader::chatgpt` tests.
+    #[test]
+    fn legacy_sign_in_line_is_plain() {
+        assert_eq!(
+            CHATGPT_LEGACY_LINE,
+            "This sign-in is from an older version. Sign out and sign in again."
         );
     }
 

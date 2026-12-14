@@ -116,22 +116,41 @@ pub(crate) fn is_free_plan<S: SecretStore + ?Sized>(store: &S) -> bool {
 
 /// The JWKS document, cached in memory for ten minutes: OpenAI rotates signing keys
 /// rarely, and a sign-in or refresh should not need a fetch every time. A failed
-/// refetch falls back to the stale copy rather than failing the sign-in.
+/// refetch falls back to the stale copy rather than failing the sign-in. A token
+/// naming a key the cached set lacks (a rotation inside the ten minutes) triggers
+/// one forced refetch, rate-limited by [`JWKS_REFETCH_MIN_SECS`] since the last
+/// network fetch, so a stream of bad tokens cannot hammer the JWKS endpoint.
 static JWKS_CACHE: std::sync::LazyLock<std::sync::Mutex<Option<(String, u64)>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
 const JWKS_TTL_SECS: u64 = 600;
+/// When the JWKS endpoint was last fetched over the network (the cache fill after a
+/// sign-in counts): a forced rotation refetch waits at least this long after it.
+static JWKS_LAST_FETCH: std::sync::LazyLock<std::sync::Mutex<Option<u64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+const JWKS_REFETCH_MIN_SECS: u64 = 60;
 
-async fn fetch_jwks<H>(http: &H, url: &str) -> Result<auth::JwkSet, String>
+/// True when a forced JWKS refetch may run: none has run yet, or the last network
+/// fetch is at least [`JWKS_REFETCH_MIN_SECS`] old. A clock step backwards counts
+/// as recent (the saturating subtraction), so it never opens the gate.
+fn refetch_allowed(last_fetch: Option<u64>, now: u64) -> bool {
+    last_fetch.is_none_or(|t| now.saturating_sub(t) >= JWKS_REFETCH_MIN_SECS)
+}
+
+async fn fetch_jwks_inner<H>(http: &H, url: &str, force: bool) -> Result<auth::JwkSet, String>
 where
     H: HttpClient + ?Sized,
 {
     let now = now_unix();
     let cached = JWKS_CACHE.lock().ok().and_then(|c| c.clone());
-    if let Some((json, fetched)) = &cached
+    if !force
+        && let Some((json, fetched)) = &cached
         && now.saturating_sub(*fetched) < JWKS_TTL_SECS
         && let Ok(set) = auth::JwkSet::from_json(json)
     {
         return Ok(set);
+    }
+    if let Ok(mut last) = JWKS_LAST_FETCH.lock() {
+        *last = Some(now);
     }
     match http.send(auth::jwks_request(url)).await {
         Ok(resp) if resp.is_success() => {
@@ -147,6 +166,31 @@ where
             None => Err("Could not fetch ChatGPT's signing keys".to_owned()),
         },
     }
+}
+
+async fn fetch_jwks<H>(http: &H, url: &str) -> Result<auth::JwkSet, String>
+where
+    H: HttpClient + ?Sized,
+{
+    fetch_jwks_inner(http, url, false).await
+}
+
+/// One forced JWKS refetch past the cache, rate-limited: claims the slot before
+/// fetching so concurrent validations cannot stampede the endpoint. `None` when
+/// the rate limit (or the fetch) says no; the caller keeps the first verdict.
+async fn refetch_jwks_once<H>(http: &H, url: &str) -> Option<auth::JwkSet>
+where
+    H: HttpClient + ?Sized,
+{
+    let now = now_unix();
+    {
+        let mut last = JWKS_LAST_FETCH.lock().ok()?;
+        if !refetch_allowed(*last, now) {
+            return None;
+        }
+        *last = Some(now);
+    }
+    fetch_jwks_inner(http, url, true).await.ok()
 }
 
 /// Validates a token set's ID token (signature, issuer, audience = issued client id,
@@ -167,15 +211,28 @@ where
         .expose()
         .to_owned();
     let jwks = fetch_jwks(http, jwks_url).await?;
-    let claims = jwks
-        .verify_id_token(
+    let verify = |set: &auth::JwkSet| {
+        set.verify_id_token(
             &id_token,
             auth::ISSUER,
             &tokens.client_id,
             expected_nonce,
             now_unix(),
         )
-        .map_err(|e| e.to_string())?;
+    };
+    let claims = match verify(&jwks) {
+        Ok(claims) => claims,
+        Err(e) if !jwks.has_key_for(&id_token) => {
+            // The token names a key the cached set lacks: OpenAI may have rotated
+            // keys inside the cache TTL. Refetch once (rate-limited) and retry
+            // once; a still-unknown key keeps the first verdict.
+            let Some(fresh) = refetch_jwks_once(http, jwks_url).await else {
+                return Err(e.to_string());
+            };
+            verify(&fresh).map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     tokens.set_identity(&claims.subject, claims.email);
     Ok(())
 }
@@ -220,11 +277,18 @@ where
     )
     .map_err(|e| e.to_string())?;
     validate_id_token(&mut tokens, http, jwks_url, Some(started.pending.nonce())).await?;
-    if let Some(prev) = &previous
-        && !prev.subject.is_empty()
-        && prev.subject != tokens.subject
-    {
-        return Err(auth::AuthError::IdentityMismatch.to_string());
+    if let Some(prev) = &previous {
+        if prev.subject.is_empty() {
+            // Saved before identity validation existed: there is no validated
+            // subject to match against, so this sign-in cannot replace it.
+            // Settings says to sign out first (see `needs_sign_in_again`).
+            return Err(
+                "This sign-in is from an older version. Sign out, then sign in again.".to_owned(),
+            );
+        }
+        if prev.subject != tokens.subject {
+            return Err(auth::AuthError::IdentityMismatch.to_string());
+        }
     }
     store
         .set(TOKENS_KEY, tokens.to_secret_json())
@@ -256,6 +320,11 @@ pub(crate) struct Bearer<S> {
     token_url: String,
     jwks_url: String,
     lock_path: Option<std::path::PathBuf>,
+    /// How long to wait for another process's refresh lock before giving up with
+    /// `Unavailable` (credentials kept): longer than the holder's bounded network
+    /// steps (the 30 s refresh POST plus a JWKS fetch), so a live holder finishes
+    /// and a hung one cannot hang the caller.
+    lock_wait: std::time::Duration,
     http: crate::delu_egress::HttpArc,
 }
 
@@ -298,6 +367,7 @@ impl<S: SecretStore> Bearer<S> {
             token_url: token_url.to_owned(),
             jwks_url: jwks_url.to_owned(),
             lock_path,
+            lock_wait: std::time::Duration::from_secs(60),
             http: crate::delu_egress::oauth_http(),
         }
     }
@@ -312,12 +382,24 @@ impl<S: SecretStore> Bearer<S> {
             .as_ref()
             .and_then(|p| std::fs::File::create(p).ok());
         let _file_lock = match &lock_file {
-            Some(file) => loop {
-                match file.try_lock() {
-                    Ok(guard) => break Some(guard),
-                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            Some(file) => {
+                let waited = std::time::Instant::now();
+                loop {
+                    match file.try_lock() {
+                        Ok(guard) => break Some(guard),
+                        Err(std::fs::TryLockError::WouldBlock) => {
+                            if waited.elapsed() >= self.lock_wait {
+                                return Err(LlmError::Unavailable { status: 0 });
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        }
+                        // A filesystem that cannot lock must fail plainly, not spin.
+                        Err(std::fs::TryLockError::Error(_)) => {
+                            return Err(LlmError::Unavailable { status: 0 });
+                        }
+                    }
                 }
-            },
+            }
             None => None,
         };
         let stored = self
@@ -328,6 +410,13 @@ impl<S: SecretStore> Bearer<S> {
         let tokens = stored
             .and_then(|s| OAuthTokens::from_secret_json(&s).ok())
             .ok_or(LlmError::Auth)?;
+        if tokens.subject.is_empty() {
+            // Saved before identity validation existed: no validated subject to
+            // match a refresh against, so these credentials are not usable.
+            // Settings carries the plain line (see `needs_sign_in_again`); the
+            // store is kept so sign-out there still clears it.
+            return Err(LlmError::Auth);
+        }
         let now = now_unix();
         if !tokens.needs_refresh(now) {
             return Ok(tokens.access_token().clone());
@@ -375,7 +464,7 @@ impl<S: SecretStore> Bearer<S> {
             validate_id_token(&mut fresh, &*self.http, &self.jwks_url, None)
                 .await
                 .map_err(|_| LlmError::Auth)?;
-            if !tokens.subject.is_empty() && tokens.subject != fresh.subject {
+            if tokens.subject != fresh.subject {
                 return Err(LlmError::Auth);
             }
         }
@@ -403,10 +492,17 @@ pub(crate) fn account<S: SecretStore + ?Sized>(store: &S) -> Option<String> {
         .map(|t| account_of(&t))
 }
 
+/// True when tokens are stored from before ID-token validation existed (no validated
+/// subject): they must not bypass identity matching, so sign-out and a fresh sign-in
+/// are needed before they can be used or replaced. Settings shows the plain line.
+pub(crate) fn needs_sign_in_again<S: SecretStore + ?Sized>(store: &S) -> bool {
+    saved_tokens(store).is_some_and(|t| t.subject.is_empty())
+}
+
 /// Signs out: forgets the tokens locally at once, then revokes the renewable session
 /// at OpenAI (discovery `revocation_endpoint`, refresh-token POST) with bounded retry
-/// on network failure or 5xx. For background threads only; never log the tokens.
-/// Returns whether revocation was confirmed.
+/// on network failure or 5xx, discovery included. For background threads only; never
+/// log the tokens. Returns whether revocation was confirmed.
 pub(crate) fn revoke_and_clear_blocking<S: SecretStore + ?Sized>(
     store: &S,
     discovery_url: &str,
@@ -425,13 +521,26 @@ pub(crate) fn revoke_and_clear_blocking<S: SecretStore + ?Sized>(
     };
     let http = crate::delu_egress::oauth_http();
     let revoke = async {
-        let mut req = auth::discovery_request();
-        req.url = discovery_url.to_owned();
-        let doc = http.send(req).await.ok()?;
-        if !doc.is_success() {
-            return None;
+        // Discovery gets the same bounded retry as the revocation POST itself: a
+        // transient failure there must not strand an otherwise confirmable sign-out.
+        let mut endpoint = None;
+        for attempt in 0..3u32 {
+            let mut req = auth::discovery_request();
+            req.url = discovery_url.to_owned();
+            if let Ok(doc) = http.send(req).await
+                && doc.is_success()
+                && let Ok(found) = auth::parse_revocation_endpoint(&doc.text())
+            {
+                endpoint = Some(found);
+                break;
+            }
+            if attempt < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(200 << attempt)).await;
+            }
         }
-        let endpoint = auth::parse_revocation_endpoint(&doc.text()).ok()?;
+        let Some(endpoint) = endpoint else {
+            return Some(false);
+        };
         for attempt in 0..3u32 {
             let req = auth::revocation_request(&endpoint, &tokens);
             match http.send(req).await {
@@ -796,6 +905,91 @@ mod tests {
         );
     }
 
+    /// A discovery endpoint that fails its first `failures` fetches, then serves
+    /// the revocation endpoint like the fake above.
+    fn discovery_flake_server(
+        failures: usize,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let origin_thread = origin.clone();
+        let discovery_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let revoke_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (d, r) = (Arc::clone(&discovery_hits), Arc::clone(&revoke_hits));
+        let h = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { break };
+                let (head, _) = read_http(&mut s);
+                let resp = if head.contains("/discovery") {
+                    let n = d.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    if n <= failures {
+                        "HTTP/1.1 500 X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            .to_owned()
+                    } else {
+                        let json = format!(
+                            r#"{{"issuer":"{origin_thread}","revocation_endpoint":"{origin_thread}/revoke"}}"#
+                        );
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
+                            json.len()
+                        )
+                    }
+                } else if head.contains("/revoke") {
+                    r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+                } else {
+                    "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        .to_owned()
+                };
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (origin, discovery_hits, revoke_hits, h)
+    }
+
+    #[test]
+    fn revocation_retries_a_flaky_discovery_fetch() {
+        let (origin, discovery_hits, revoke_hits, server) = discovery_flake_server(2);
+        let store = MemorySecretStore::new();
+        super::super::bridge::drive(
+            store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
+        );
+        let confirmed = revoke_and_clear_blocking(&store, &format!("{origin}/discovery"));
+        assert!(confirmed, "discovery succeeded on the third attempt");
+        assert_eq!(
+            discovery_hits.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "discovery retried with the revocation backoff"
+        );
+        assert_eq!(revoke_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(account(&store), None, "tokens forgotten locally");
+        drop(server);
+    }
+
+    #[test]
+    fn revocation_unconfirmed_when_discovery_never_answers() {
+        let (origin, discovery_hits, revoke_hits, server) = discovery_flake_server(usize::MAX);
+        let store = MemorySecretStore::new();
+        super::super::bridge::drive(
+            store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
+        );
+        let confirmed = revoke_and_clear_blocking(&store, &format!("{origin}/discovery"));
+        assert!(!confirmed);
+        assert_eq!(discovery_hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(revoke_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            account(&store),
+            None,
+            "still forgotten locally, told to disconnect in ChatGPT Settings"
+        );
+        drop(server);
+    }
+
     #[test]
     fn a_returning_sign_in_with_another_identity_replaces_nothing() {
         let fake = Fake::start_with("ada@example.test", "user-99", 200);
@@ -809,6 +1003,148 @@ mod tests {
         assert!(e.contains("different account"), "{e}");
         let kept = saved_tokens(&store).unwrap();
         assert_eq!(kept.subject, "user-42");
+        assert_eq!(kept.refresh_token().expose(), "old-refresh");
+    }
+
+    /// Serves a JWKS naming `kid` (the test-vector key material) on every fetch,
+    /// counting the fetches.
+    struct JwksHttp {
+        kid: &'static str,
+        hits: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl delu_ports::HttpClient for JwksHttp {
+        fn send(
+            &self,
+            _request: delu_ports::HttpRequest,
+        ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>>
+        {
+            let hits = Arc::clone(&self.hits);
+            let kid = self.kid;
+            Box::pin(async move {
+                hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let json = format!(
+                    r#"{{"keys":[{{"kty":"RSA","kid":"{kid}","n":"{TEST_N}","e":"AQAB"}}]}}"#
+                );
+                Ok(delu_ports::HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: json.into_bytes(),
+                })
+            })
+        }
+    }
+
+    fn prime_jwks_cache(kid: &str, fetched: u64) {
+        let json =
+            format!(r#"{{"keys":[{{"kty":"RSA","kid":"{kid}","n":"{TEST_N}","e":"AQAB"}}]}}"#);
+        if let Ok(mut cache) = JWKS_CACHE.lock() {
+            *cache = Some((json, fetched));
+        }
+        if let Ok(mut last) = JWKS_LAST_FETCH.lock() {
+            *last = Some(fetched);
+        }
+    }
+
+    fn tokens_with_id_token(id_token: &str) -> OAuthTokens {
+        let body = format!(
+            r#"{{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":"chatgpt.tokens.use.direct","id_token":"{id_token}"}}"#
+        );
+        auth::parse_token_response(
+            &delu_ports::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.into_bytes(),
+            },
+            now_unix(),
+            "cid",
+            "host",
+            None,
+        )
+        .unwrap()
+    }
+
+    fn validate_now(
+        tokens: &mut OAuthTokens,
+        http: &JwksHttp,
+        nonce: Option<&str>,
+    ) -> Result<(), String> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(validate_id_token(tokens, http, "https://jwks.test/", nonce))
+    }
+
+    #[test]
+    fn jwks_refetch_gate_opens_a_minute_after_the_last_fetch() {
+        assert!(refetch_allowed(None, 1_000));
+        assert!(!refetch_allowed(Some(1_000), 1_000));
+        assert!(!refetch_allowed(Some(1_000), 1_059));
+        assert!(refetch_allowed(Some(1_000), 1_060));
+        assert!(
+            !refetch_allowed(Some(2_000), 1_000),
+            "a clock step backwards stays closed"
+        );
+    }
+
+    #[test]
+    fn an_unknown_kid_refetches_the_jwks_once_and_then_verifies() {
+        // The cache holds the pre-rotation set, fetched inside its ten minutes
+        // but over a minute ago: the rate limit lets one refetch through.
+        let id_token = id_token_for("nonce-1", "cid", "user-42", "ada@example.test");
+        prime_jwks_cache("old-1", now_unix().saturating_sub(61));
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let http = JwksHttp {
+            kid: "test-1",
+            hits: Arc::clone(&hits),
+        };
+        let mut t = tokens_with_id_token(&id_token);
+        validate_now(&mut t, &http, Some("nonce-1")).expect("the rotated key verifies");
+        assert_eq!(t.subject, "user-42");
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "exactly one forced refetch"
+        );
+        // A kid the refetched set still lacks keeps the refusal, after one refetch.
+        use base64::Engine as _;
+        let enc = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+        let unknown = id_token.replacen(
+            &enc(r#"{"alg":"RS256","kid":"test-1"}"#),
+            &enc(r#"{"alg":"RS256","kid":"nope"}"#),
+            1,
+        );
+        prime_jwks_cache("old-1", now_unix().saturating_sub(61));
+        let hits2 = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let http2 = JwksHttp {
+            kid: "test-1",
+            hits: Arc::clone(&hits2),
+        };
+        let mut t2 = tokens_with_id_token(&unknown);
+        let e = validate_now(&mut t2, &http2, Some("nonce-1")).unwrap_err();
+        assert!(e.contains("unknown key"), "{e}");
+        assert_eq!(
+            hits2.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "one refetch, no retry loop"
+        );
+    }
+
+    #[test]
+    fn a_sign_in_over_legacy_tokens_without_a_subject_replaces_nothing() {
+        let fake = Fake::start_with("ada@example.test", "user-42", 200);
+        let store = MemorySecretStore::new();
+        // Saved before identity validation: even the same account cannot replace
+        // these tokens, because there is no validated subject to match against.
+        let mut saved = legacy_tokens(&jwt("ada@example.test"), 3600, now_unix());
+        saved.client_id = "oaiapp_fake1".into();
+        super::super::bridge::drive(store.set(TOKENS_KEY, saved.to_secret_json()));
+        assert!(needs_sign_in_again(&store));
+        let e = run_saved(&fake, &store, Some(&saved)).unwrap_err();
+        assert!(e.contains("Sign out"), "{e}");
+        let kept = saved_tokens(&store).unwrap();
+        assert!(kept.subject.is_empty());
         assert_eq!(kept.refresh_token().expose(), "old-refresh");
     }
 
@@ -934,7 +1270,18 @@ mod tests {
             headers: vec![],
             body: body.into_bytes(),
         };
-        auth::parse_token_response(&resp, now, "cid", "host", None).unwrap()
+        let mut t = auth::parse_token_response(&resp, now, "cid", "host", None).unwrap();
+        // A stored set a validated sign-in left behind: subject present.
+        t.set_identity("user-42", Some("ada@example.test".into()));
+        t
+    }
+
+    fn legacy_tokens(access: &str, expires_in: u64, now: u64) -> OAuthTokens {
+        // As saved before identity validation existed: no subject at all.
+        let mut t = tokens(access, expires_in, now);
+        t.subject = String::new();
+        t.email = None;
+        t
     }
 
     fn bearer_now(b: &Bearer<MemorySecretStore>) -> Result<SecretValue, LlmError> {
@@ -1104,6 +1451,84 @@ mod tests {
         assert_eq!(got.unwrap().expose(), "new-access");
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
         server.join().unwrap();
+        let _ = std::fs::remove_file(&lock_path);
+    }
+
+    #[test]
+    fn legacy_tokens_without_a_subject_are_not_usable_and_need_signing_in_again() {
+        let store = MemorySecretStore::new();
+        super::super::bridge::drive(store.set(
+            TOKENS_KEY,
+            legacy_tokens("fresh-access", 3600, now_unix()).to_secret_json(),
+        ));
+        assert!(needs_sign_in_again(&store));
+        let (url, hits, server) = refresh_server_reply(
+            200,
+            r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"#
+                .to_owned(),
+        );
+        let b = Bearer::with_token_url(store.clone(), &url);
+        assert_eq!(
+            bearer_now(&b).unwrap_err(),
+            LlmError::Auth,
+            "even a fresh legacy access token is refused"
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(
+            saved_tokens(&store).is_some(),
+            "kept, so Settings can sign out and sign in again"
+        );
+        drop(server);
+        // A validated set needs no such line.
+        let store2 = MemorySecretStore::new();
+        super::super::bridge::drive(store2.set(
+            TOKENS_KEY,
+            tokens("fresh-access", 3600, now_unix()).to_secret_json(),
+        ));
+        assert!(!needs_sign_in_again(&store2));
+    }
+
+    #[test]
+    fn a_held_refresh_lock_times_out_plainly_and_keeps_the_tokens() {
+        let store = MemorySecretStore::new();
+        super::super::bridge::drive(
+            store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
+        );
+        let body = r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"scope":"chatgpt.tokens.use.direct"}"#.to_owned();
+        let (url, hits, server) = refresh_server_reply(200, body);
+        let lock_path = std::env::temp_dir().join(format!(
+            "delu-chatgpt-refresh-timeout-test-{}.lock",
+            std::process::id()
+        ));
+        let holder = std::fs::File::create(&lock_path).unwrap();
+        // The lock rides on the file itself: it holds until `holder` drops.
+        holder.try_lock().unwrap();
+        let mut bearer = Bearer::with_urls(
+            store.clone(),
+            &url,
+            "http://127.0.0.1:1/jwks",
+            Some(lock_path.clone()),
+        );
+        bearer.lock_wait = std::time::Duration::from_millis(150);
+        let started = std::time::Instant::now();
+        let err = bearer_now(&bearer).unwrap_err();
+        assert_eq!(
+            err,
+            LlmError::Unavailable { status: 0 },
+            "a plain unavailable, no hang and no sign-in prompt"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "the wait is bounded"
+        );
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no refresh ran under the other process's lock"
+        );
+        assert!(saved_tokens(&store).is_some(), "credentials kept");
+        drop(holder);
+        drop(server);
         let _ = std::fs::remove_file(&lock_path);
     }
 
