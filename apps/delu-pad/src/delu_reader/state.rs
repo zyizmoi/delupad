@@ -789,6 +789,7 @@ impl DeluReader {
             "on battery" => Some("paused on battery"),
             "low-power mode" => Some("paused in low-power mode"),
             "daily limit reached" => Some("paused at the daily limit"),
+            "no provider ready" => Some("paused: no provider ready"),
             _ => None,
         }
     }

@@ -1010,11 +1010,10 @@ impl Workspace {
         // Enter inside a paragraph splits it, so its old text matches no mirror block once the
         // split is synced: resolve the old paragraph's mirror index before the sync, and leave
         // by that index after it (the first half keeps the index across the split). No index
-        // (the mirror lagged the typing) falls back to matching the text after the sync.
-        let left_at = self.reader.caret_text.as_deref().and_then(|old| {
-            let path = self.reader.path.as_deref()?;
-            self.reader.bridge.as_ref()?.block_index_of(path, old)
-        });
+        // (the mirror lagged the typing) falls back to matching the text after the sync. A
+        // stale index (the old paragraph merged away, was deleted, or its split was undone)
+        // is rejected by the leave itself, on the synced mirror.
+        let left_at = self.reader_left_index();
         self.reader_sync_due(cx);
         let had = self.reader.caret_block.replace(id);
         let now_text = self.reader_caret_text(cx);
@@ -1033,30 +1032,38 @@ impl Workspace {
         }
     }
 
+    /// The caret paragraph's mirror index as it stands now, before a pending edit is synced
+    /// (see `reader_caret_moved`). Resolving it parses the mirror note, so callers do it only
+    /// when a leave is actually about to happen.
+    fn reader_left_index(&self) -> Option<usize> {
+        let old = self.reader.caret_text.as_deref()?;
+        let path = self.reader.path.as_deref()?;
+        self.reader.bridge.as_ref()?.block_index_of(path, old)
+    }
+
     /// Tells the engine that the paragraph with text `old` was left (caret moved on, or the window lost focus).
     /// `at` is the paragraph's mirror index resolved before a pending edit was synced (see
-    /// `reader_caret_moved`); without it the paragraph is matched by its text.
+    /// `reader_caret_moved`); `Bridge::leave` validates it against the synced mirror (a stale
+    /// index falls back to matching the text, then to no read).
     fn reader_leave_paragraph(&mut self, old: Option<String>, at: Option<usize>) {
         if let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) {
-            if let Some(i) = at {
-                let _ = b.cursor_left_at(&path, i);
-            } else if let Some(old) = old {
-                let _ = b.cursor_left(&path, &old);
-            }
+            let _ = b.leave(&path, at, old.as_deref());
         }
     }
 
     /// Focus, blur, visibility or charging changed (web DOM events, window activation): a blur
     /// finishes the paragraph, then the gates are looked at again.
     pub(crate) fn reader_env_changed(&mut self, cx: &mut Context<Self>) {
-        // As in `reader_caret_moved`: resolve the caret paragraph's index before a pending
-        // edit (a split) is synced, or the text match after the sync finds nothing.
-        let left_at = self.reader.caret_text.as_deref().and_then(|old| {
-            let path = self.reader.path.as_deref()?;
-            self.reader.bridge.as_ref()?.block_index_of(path, old)
-        });
+        // Focus cannot change during the sync below, so read it first and resolve the index
+        // (a whole-note parse) only when leaving: a focus or charging event parses nothing.
+        let focused = self.reader_sense().focused;
+        let left_at = if focused {
+            None
+        } else {
+            self.reader_left_index()
+        };
         self.reader_sync_due(cx);
-        if !self.reader_sense().focused {
+        if !focused {
             self.reader_leave_paragraph(self.reader.caret_text.clone(), left_at);
         }
         self.graph_push_env(cx);
