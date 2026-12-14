@@ -1757,3 +1757,73 @@ fn remove_data_flushes_first_and_nothing_writes_it_back(cx: &mut TestAppContext)
         "nothing writes the .delu folder back"
     );
 }
+
+/// About's Acknowledgements row opens the bundled third-party notices in the page itself:
+/// hidden at first, shown under the row on Show, hidden again on Hide, and inside a phone
+/// window too. The text is the repo's notices file, including the upstream MIT licence.
+#[gpui::test]
+fn about_acknowledgements_shows_the_third_party_notices(cx: &mut TestAppContext) {
+    let notices = crate::settings::THIRD_PARTY_NOTICES;
+    assert!(
+        notices.contains("MIT License"),
+        "the upstream licence is kept"
+    );
+    assert!(notices.contains("s1dashu"), "the upstream author is named");
+    let paragraphs = crate::settings::plain_notices(notices);
+    assert!(
+        paragraphs[0].starts_with("Delupad is a fork of"),
+        "the first paragraph credits the fork: {}",
+        paragraphs[0]
+    );
+    assert!(
+        !paragraphs.iter().any(|p| p.contains("](")),
+        "no markdown link syntax reaches the page"
+    );
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::About, cx);
+        w.settings_scroll.set_offset(point(px(0.), px(4000.)));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 1400.));
+    let b = cx
+        .debug_bounds("about-acknowledgements")
+        .expect("the Acknowledgements row's button");
+    assert!(
+        cx.debug_bounds("about-notices").is_none(),
+        "the notices start hidden"
+    );
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 1400.));
+    assert!(
+        cx.debug_bounds("about-notices").is_some(),
+        "Show opens the notices under the row"
+    );
+    let b = cx
+        .debug_bounds("about-acknowledgements")
+        .expect("the Acknowledgements row's button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 1400.));
+    assert!(
+        cx.debug_bounds("about-notices").is_none(),
+        "Hide closes the notices again"
+    );
+    let b = cx
+        .debug_bounds("about-acknowledgements")
+        .expect("the Acknowledgements row's button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 1400.));
+    assert!(
+        cx.debug_bounds("about-notices").is_some(),
+        "Show opens the notices again"
+    );
+    // A phone draws the same shared page inside its window.
+    draw(cx, &ws, (390., 844.));
+    let shown = cx
+        .debug_bounds("about-notices")
+        .expect("the notices on a phone");
+    assert!(
+        shown.left() >= px(0.) && shown.right() <= px(390.5),
+        "the notices run off the phone: {shown:?}"
+    );
+}

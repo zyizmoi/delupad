@@ -4959,8 +4959,60 @@ impl Workspace {
                     button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
             .child(group("group-repo", None, vec![row(tr("项目主页", "Project page"), Some(REPO.trim_start_matches("https://").into()),
                 button("open-repo", tr("打开", "Open")).on_click(|_, _, cx| { crate::editor::open_link(cx, REPO); })).into_any_element()]))
+            .child(self.acknowledgements_group(cx))
             .child(self.remove_data_group(cx))
             .into_any_element()
+    }
+
+    /// About's Acknowledgements row: shows the bundled third-party notices under the row.
+    /// One code path for desktop, phone and web, so the notices are there on every platform;
+    /// the text is the repo's THIRD_PARTY_NOTICES.md compiled in, links shown as link text.
+    fn acknowledgements_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.about_notices_open;
+        let mut body = div().flex().flex_col().child(row(
+            tr("Acknowledgements", "Acknowledgements"),
+            desc(tr(
+                "Third-party licence notices, including the upstream fork's MIT licence.",
+                "Third-party licence notices, including the upstream fork's MIT licence.",
+            )),
+            button(
+                "about-acknowledgements",
+                if open {
+                    tr("Hide", "Hide")
+                } else {
+                    tr("Show", "Show")
+                },
+            )
+            .debug_name("about-acknowledgements")
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.about_notices_open = !w.about_notices_open;
+                cx.notify();
+            })),
+        ));
+        if open {
+            body = body.child(
+                div()
+                    .debug_selector(|| "about-notices".into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .pt(px(6.))
+                    .text_size(px(theme::ui_font_small()))
+                    .line_height(px(theme::ui_font_small() + 6.))
+                    .text_color(Theme::text_caption())
+                    .children(
+                        plain_notices(THIRD_PARTY_NOTICES)
+                            .into_iter()
+                            .map(|p| ui::ui_para(p).into_any_element()),
+                    ),
+            );
+        }
+        group(
+            "group-acknowledgements",
+            None,
+            vec![body.into_any_element()],
+        )
+        .into_any_element()
     }
 
     /// 关于's last row: removing this app's data. Desktop and phone share this page, so they
@@ -5122,6 +5174,53 @@ impl Workspace {
             false
         }
     }
+}
+
+/// The third-party notices file from the repo root, shown by About's Acknowledgements row
+/// on every platform: the upstream fork's MIT notice, kept verbatim there.
+pub(crate) const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES.md");
+
+/// `THIRD_PARTY_NOTICES` as display paragraphs: wrapped lines joined into one line each and
+/// markdown links shown as their link text, so the notice reads as prose in the app.
+pub(crate) fn plain_notices(md: &str) -> Vec<String> {
+    md.split("\n\n")
+        .filter_map(|para| {
+            let joined = para
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let joined = joined.trim();
+            if joined.is_empty() {
+                None
+            } else {
+                Some(markdown_link_text(joined))
+            }
+        })
+        .collect()
+}
+
+/// `[text](url)` becomes `text`; anything else is kept as it is.
+fn markdown_link_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(mid) = after.find("](") else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let Some(end) = after[mid + 2..].find(')') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        out.push_str(&after[..mid]);
+        rest = &after[mid + 2 + end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 关于 › 项目主页: the source repository, opened in the 打开链接 browser.
