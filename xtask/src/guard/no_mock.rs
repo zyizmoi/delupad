@@ -87,6 +87,34 @@ fn in_test_code(path: &str, line_no: usize, test_mod_at: Option<usize>) -> bool 
     path.contains("render_tests") || test_mod_at.is_some_and(|at| line_no > at)
 }
 
+/// The value a line gives a model: `MODEL = "x"`, `"model": "x"`, `model: 'x'`.
+fn model_value(line: &str) -> Option<&str> {
+    let lower = line.to_ascii_lowercase();
+    let at = lower.find("model")?;
+    let rest = line[at + "model".len()..].trim_start();
+    let rest = rest.trim_start_matches(['"', '\'']).trim_start();
+    let rest = rest
+        .strip_prefix('=')
+        .or_else(|| rest.strip_prefix(':'))?
+        .trim_start();
+    let rest = rest.trim_start_matches(['"', '\'']);
+    Some(
+        rest.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | ':' | '/')))
+            .next()
+            .unwrap_or_default(),
+    )
+}
+
+/// True when a line gives a model the stand-in client's name. The demo seed ships to every
+/// user (the web build and the desktop and Android first launches), so no note, annotation,
+/// reply or relation in it may name `mock`: it would show in the card's meta line.
+fn mock_model_value(line: &str) -> bool {
+    if line.trim_start().starts_with('#') {
+        return false;
+    }
+    model_value(line).is_some_and(|v| v.eq_ignore_ascii_case("mock"))
+}
+
 /// Entry point.
 pub fn run() -> Result<()> {
     let mut report = Report::new("guard no-mock");
@@ -204,12 +232,44 @@ pub fn run() -> Result<()> {
         }
     }
 
+    // 5. The demo seed names no model, and never the stand-in client: it is every fresh
+    // install's first library, so a "mock" model would show in every card's meta line.
+    let mut seeds = util::git_files(
+        true,
+        &["platforms/web/delu-demo", "platforms/web/delu-library"],
+    )?;
+    seeds.extend(
+        [
+            "platforms/web/demo_library.py",
+            "platforms/web/demo_filler.py",
+            "platforms/web/graph_variant.py",
+            "platforms/web/parity_variant.py",
+            "apps/delu-pad/src/welcome.rs",
+        ]
+        .map(String::from),
+    );
+    for f in seeds {
+        let Ok(text) = std::fs::read_to_string(root.join(&f)) else {
+            continue;
+        };
+        if let Some((n, _)) = text
+            .lines()
+            .enumerate()
+            .find(|(_, line)| mock_model_value(line))
+        {
+            report.bad(format!(
+                "{f}:{} gives a model the value mock; the demo ships to every user",
+                n + 1
+            ));
+        }
+    }
+
     report.finish("ok")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{manifest_line_enables_mock, passes_mock};
+    use super::{manifest_line_enables_mock, mock_model_value, passes_mock};
 
     #[test]
     fn finds_the_mock_feature_in_every_passing_form() {
@@ -235,6 +295,28 @@ mod tests {
                 !passes_mock(line) || line.contains("guard no-mock"),
                 "false positive: {line}"
             );
+        }
+    }
+
+    #[test]
+    fn a_seed_that_names_a_mock_model_is_caught() {
+        for line in [
+            "MODEL = \"mock\"",
+            "\"model\": \"mock\"",
+            "model: 'mock',",
+            "{\"model\":\"mock\"}",
+        ] {
+            assert!(mock_model_value(line), "missed: {line}");
+        }
+        for line in [
+            "MODEL = \"\"",
+            "model: \"llama3.1:8b\"",
+            "MODEL = \"mockery\"",
+            "# MODEL = \"mock\"",
+            "the model is arriving",
+            "\"test_double\": true",
+        ] {
+            assert!(!mock_model_value(line), "false positive: {line}");
         }
     }
 
