@@ -721,7 +721,7 @@ impl Workspace {
             };
             rows.push(super::ui::row_pub(
                 "Creation secret",
-                format!("For our server until the hosted beta opens, and for gated servers of your own. {} for {host}; sent only when a vault is created there. Without it on our server, creation shows \u{201c}Sync isn't open yet\u{201d}.", if cfg!(target_family = "wasm") { "Kept wrapped in this browser" } else { "Kept in your keychain" }),
+                format!("For our server until the hosted beta opens, and for gated servers of your own. {} for {host}; sent only when a vault is created there. Without it on our server, creation shows \u{201c}Sync isn't open yet\u{201d}.", if cfg!(target_family = "wasm") { "Kept wrapped in this browser" } else if crate::delu_settings::SESSION_ONLY_DEV { "Kept for this session only" } else { "Kept in your keychain" }),
                 secret_control,
             ));
         }
