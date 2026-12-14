@@ -753,3 +753,183 @@ fn typing_in_a_later_half_after_a_split_stales_then_recovers() {
     let back = reanchor_all(&s2, &typed, &split);
     assert_eq!(back[0].state, State::Open, "the text restored");
 }
+
+#[test]
+fn punctuation_boundary_split_keeps_quote_open_with_hash() {
+    // B1: the split lands before the quote's final period. The fuzzy span
+    // ends before the period, but the quote's content chars are still
+    // contiguous (whitespace aside) overlapping the span: Open, hash refreshed.
+    let quote = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+    let old =
+        format!("# Parking\n\n{quote} Nobody ever rides the bus by choice in this town at all.\n");
+    let mut x = ann("a", &old, quote);
+    x.anchor = x.anchor.clone().with_block_hash(&old);
+    let old_hash = x.anchor.block_hash.clone();
+    let split = old.replacen("today now. Nobody", "today now\n\n. Nobody", 1);
+    let out = reanchor_all(std::slice::from_ref(&x), &old, &split);
+    assert_eq!(out[0].state, State::Open, "pure punctuation-boundary split");
+    assert_eq!(out[0].anchor.exact, quote);
+    assert_ne!(
+        out[0].anchor.block_hash, old_hash,
+        "hash refreshed to the new block"
+    );
+    assert_eq!(
+        out[0].anchor.block_hash,
+        Some(block_hash(&split, out[0].anchor.start))
+    );
+    let back = reanchor_all(&out, &split, &old);
+    assert_eq!(back[0].state, State::Open, "merged back");
+    assert_eq!(back[0].anchor.exact, quote);
+}
+
+#[test]
+fn punctuation_boundary_split_keeps_hashless_quote_open() {
+    let quote = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+    let old =
+        format!("# Parking\n\n{quote} Nobody ever rides the bus by choice in this town at all.\n");
+    let x = ann("a", &old, quote);
+    assert_eq!(x.anchor.block_hash, None);
+    let split = old.replacen("today now. Nobody", "today now\n\n. Nobody", 1);
+    let out = reanchor_all(std::slice::from_ref(&x), &old, &split);
+    assert_eq!(out[0].state, State::Open);
+    assert_eq!(out[0].anchor.exact, quote);
+    assert_eq!(out[0].anchor.block_hash, None);
+    let back = reanchor_all(&out, &split, &old);
+    assert_eq!(back[0].state, State::Open);
+}
+
+#[test]
+fn split_before_punctuation_then_type_inside_quote_stales_then_recovers() {
+    let quote = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+    let old =
+        format!("# Parking\n\n{quote} Nobody ever rides the bus by choice in this town at all.\n");
+    let split = old.replacen("today now. Nobody", "today now\n\n. Nobody", 1);
+    for hashed in [true, false] {
+        let mut x = ann("a", &old, quote);
+        if hashed {
+            x.anchor = x.anchor.clone().with_block_hash(&old);
+        }
+        let s1 = reanchor_all(std::slice::from_ref(&x), &old, &split);
+        assert_eq!(s1[0].state, State::Open, "hashed={hashed}");
+        // Letter edit in the first half.
+        let t1 = split.replacen("rent carries", "rentz carries", 1);
+        let o1 = reanchor_all(&s1, &split, &t1);
+        // With a hash the first block changed: Stale. Hash-less anchors carry
+        // no stale signal for their first block (pre-existing semantics; the
+        // hashless case the spec pins is the later-half one below).
+        assert_eq!(
+            o1[0].state,
+            if hashed { State::Stale } else { State::Open },
+            "first-half typing, hashed={hashed}"
+        );
+        let r1 = reanchor_all(&o1, &t1, &split);
+        assert_eq!(r1[0].state, State::Open, "restored, hashed={hashed}");
+        // Letter edit in the second half: the period block becomes "z. Nobody".
+        let t2 = split.replacen("\n\n. Nobody", "\n\nz. Nobody", 1);
+        let o2 = reanchor_all(&s1, &split, &t2);
+        assert_eq!(
+            o2[0].state,
+            State::Stale,
+            "second-half typing, hashed={hashed}"
+        );
+        let r2 = reanchor_all(&o2, &t2, &split);
+        assert_eq!(r2[0].state, State::Open, "restored, hashed={hashed}");
+    }
+}
+
+#[test]
+fn punctuation_only_edit_inside_quote_stales() {
+    let quote = "Everyone always agrees that the rent carries the bill today now.";
+    let old = format!("{quote} Nobody disagrees with anyone about it here.\n");
+    let mut x = ann("a", &old, quote);
+    x.anchor = x.anchor.clone().with_block_hash(&old);
+    for edited in ["today now,", "today now?"] {
+        let new = old.replacen("today now.", edited, 1);
+        let out = reanchor_all(std::slice::from_ref(&x), &old, &new);
+        assert_eq!(out[0].state, State::Stale, "{edited}");
+        let back = reanchor_all(&out, &new, &old);
+        assert_eq!(back[0].state, State::Open, "restored from {edited}");
+    }
+}
+
+#[test]
+fn case_only_edit_inside_quote_stales() {
+    let quote = "Everyone always agrees that the rent carries the bill today now.";
+    let old = format!("{quote} Nobody disagrees with anyone about it here.\n");
+    let mut x = ann("a", &old, quote);
+    x.anchor = x.anchor.clone().with_block_hash(&old);
+    let new = old.replacen("Everyone", "everyone", 1);
+    let out = reanchor_all(std::slice::from_ref(&x), &old, &new);
+    assert_eq!(
+        out[0].state,
+        State::Stale,
+        "case is content, not whitespace"
+    );
+    let back = reanchor_all(&out, &new, &old);
+    assert_eq!(back[0].state, State::Open);
+}
+
+#[test]
+fn whitespace_only_edit_inside_quote_stays_open() {
+    // Deliberate store rule (structural_rewrap): whitespace inside the quote
+    // is not an edit. Reversible only as a policy change there, not here.
+    let quote = "Everyone always agrees that the rent carries the bill today now.";
+    let old = format!("{quote} Nobody disagrees with anyone about it here.\n");
+    let mut x = ann("a", &old, quote);
+    x.anchor = x.anchor.clone().with_block_hash(&old);
+    for edited in [
+        old.replacen("the rent", "the  rent", 1),
+        old.replacen("the rent", "the\trent", 1),
+    ] {
+        let out = reanchor_all(std::slice::from_ref(&x), &old, &edited);
+        assert_eq!(out[0].state, State::Open, "whitespace-only edit");
+        assert_eq!(
+            out[0].anchor.block_hash,
+            Some(block_hash(&edited, out[0].anchor.start))
+        );
+    }
+    // And after a split (double space inside the first half).
+    let split = old.replacen("today now. Nobody", "today now\n\n. Nobody", 1);
+    let s1 = reanchor_all(std::slice::from_ref(&x), &old, &split);
+    let edited = split.replacen("the rent", "the  rent", 1);
+    let out = reanchor_all(&s1, &split, &edited);
+    assert_eq!(
+        out[0].state,
+        State::Open,
+        "whitespace-only edit after split"
+    );
+}
+
+#[test]
+fn split_at_word_boundary_mid_word_and_leading_punctuation_stays_open() {
+    let cases: [(&str, &str, &str); 3] = [
+        // word boundary: "every |third"
+        (
+            "Put a bench outside every third doorway and the street would look after itself.",
+            "Put a bench outside every third doorway and the street would look after itself.",
+            "Put a bench outside every\n\nthird doorway and the street would look after itself.",
+        ),
+        // mid-word: "man|dates"
+        (
+            "The mandates talk is cheap and always was.",
+            "The mandates talk is cheap and always was.",
+            "The man\ndates talk is cheap and always was.",
+        ),
+        // leading punctuation lands in the next block: quote starts "(the ...".
+        (
+            "He said (the rent carries the bill) and then left for good.",
+            "(the rent carries the bill)",
+            "He said\n\n(the rent carries the bill) and then left for good.",
+        ),
+    ];
+    for (full, quote, split) in cases {
+        let old = format!("{full}\n");
+        let mut x = ann("a", &old, quote);
+        x.anchor = x.anchor.clone().with_block_hash(&old);
+        let out = reanchor_all(std::slice::from_ref(&x), &old, split);
+        assert_eq!(out[0].state, State::Open, "split text: {split:?}");
+        assert_eq!(out[0].anchor.exact, quote);
+        let back = reanchor_all(&out, split, &old);
+        assert_eq!(back[0].state, State::Open, "merged back: {split:?}");
+    }
+}
