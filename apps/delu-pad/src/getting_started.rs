@@ -1,7 +1,8 @@
 //! Getting started: the first-run pop-up flow (docs/spec/specs/getting-started.md).
 //!
-//! Five screens over the open note: what Delupad does, how typing works, how its questions
-//! work, how notes and ideas draw as a Graph, and how the page looks. Every pick writes
+//! Six screens over the open note: what Delupad does, how typing works, how its questions
+//! work, how notes and ideas draw as a Graph (with the on-device similar-notes switch in
+//! place), how to connect AI, and how the page looks. Every pick writes
 //! uses (`set_pref`, `apply_theme`, `set_paragraph_focus`), so skipping keeps whatever was
 //! picked. The flow calls no provider, opens no panel and edits no note: its samples are
 //! drawn here and discarded. State is one small struct per window, read during renders the
@@ -48,7 +49,6 @@ pub(crate) enum ScreenId {
     Typing,
     Asks,
     Graph,
-    Download,
     Ai,
     Looks,
 }
@@ -68,7 +68,7 @@ fn screen_index(id: ScreenId) -> usize {
         .unwrap_or(LAST_SCREEN)
 }
 
-const SCREENS: [Screen; 7] = [
+const SCREENS: [Screen; 6] = [
     Screen {
         id: ScreenId::Welcome,
         title: || tr("开始使用", "Getting started"),
@@ -87,12 +87,6 @@ const SCREENS: [Screen; 7] = [
     Screen {
         id: ScreenId::Graph,
         title: || tr("你的笔记，连成图", "Your notes, connected"),
-        bundled: false,
-    },
-    Screen {
-        // Screen 5: the one-time model download, offered in place (connections-settings §11).
-        id: ScreenId::Download,
-        title: || tr("相同主题的笔记", "Notes about the same thing"),
         bundled: false,
     },
     Screen {
@@ -126,6 +120,8 @@ pub(crate) struct Flow {
     pub open: bool,
     /// 0 welcome, 1 start typing, 2 it asks, 3 the Graph, 4 add AI, 5 how it looks.
     pub step: usize,
+    /// The similar-notes model was found on this device (None: not checked yet).
+    pub meaning_present: Option<bool>,
     /// The card's keyboard scope, kept across screens.
     pub scope: Option<crate::design::focus::Scope>,
     /// Screen 2's sample: the heading and the block menu are showing.
@@ -585,6 +581,9 @@ impl Workspace {
         self.getting_started.start(step, first_run);
         self.getting_started.since = Some(crate::design::motion::now());
         self.gs_stamp_graph();
+        if SCREENS[self.getting_started.step].id == ScreenId::Graph {
+            self.gs_check_meaning(cx);
+        }
         if step == 0 && crate::design::motion::playful() {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
@@ -625,9 +624,8 @@ impl Workspace {
     }
 
     /// Ends the flow, writing the device's seen flag: the one writer, for every way out —
-    /// the close affordance, Esc and system Back from any screen, Skip on the Download
-    /// screen (through `gs_skip`), and Skip or Start writing on the last screen
-    /// (Skip elsewhere advances, through `gs_next`). Already-made
+    /// the close affordance, Esc and system Back from any screen, and Skip or Start
+    /// writing on the last screen (Skip elsewhere advances, through `gs_next`). Already-made
     /// appearance picks stay made. On a beta first run the notes folder is created first,
     /// so closing the flow still leaves a place to write.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -646,19 +644,25 @@ impl Workspace {
     /// paints. A press mid-flight retargets from the painted values (height, opacities,
     /// offsets) with the new press's direction; nothing queues. At Motion Off there is
     /// no flight: the new screen is simply there.
-    fn gs_stepped(&mut self) {
+    fn gs_stepped(&mut self, cx: &mut Context<Self>) {
         let now = crate::design::motion::now();
         let level = crate::design::motion::level();
-        let f = &mut self.getting_started;
-        f.prev_at = Some(now);
-        f.since = Some(now);
-        // The swap frame has not reported the incoming screen yet: drop the outgoing
-        // screen's stale body measure so the morph's target waits for the real one.
-        f.body_bounds.set(None);
-        if SCREENS[f.step].id == ScreenId::Graph && !f.graph_seen {
-            f.graph_seen = true;
-            f.graph_at = Some(now);
+        {
+            let f = &mut self.getting_started;
+            f.prev_at = Some(now);
+            f.since = Some(now);
+            // The swap frame has not reported the incoming screen yet: drop the outgoing
+            // screen's stale body measure so the morph's target waits for the real one.
+            f.body_bounds.set(None);
+            if SCREENS[f.step].id == ScreenId::Graph && !f.graph_seen {
+                f.graph_seen = true;
+                f.graph_at = Some(now);
+            }
         }
+        if SCREENS[self.getting_started.step].id == ScreenId::Graph {
+            self.gs_check_meaning(cx);
+        }
+        let f = &mut self.getting_started;
         let wild = f.dir as f32 * crate::design::motion::SHIFT_M;
         f.flight = match (f.prev_step, f.dir) {
             (Some(from_step), dir) if dir != 0 && level != crate::design::motion::Level::Off => {
@@ -712,15 +716,11 @@ impl Workspace {
         };
     }
 
-    /// Skip, through the one footer handler both layouts share: on the Download
-    /// screen it ends the flow (leaving early is Skip's job there, as on desktop);
-    /// elsewhere it advances, and on the last screen `gs_next` finishes (§5.2).
+    /// Skip, through the one footer handler both layouts share: it advances, and on
+    /// the last screen `gs_next` finishes (§5.2). Off is "not now" on the merged
+    /// Graph screen, so Skip there needs no exit of its own.
     pub(crate) fn gs_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if SCREENS[self.getting_started.step].id == ScreenId::Download {
-            self.gs_end(window, cx);
-        } else {
-            self.gs_next(window, cx);
-        }
+        self.gs_next(window, cx);
     }
     /// Next (or, on screen 5, Start writing, which ends the flow and writes seen).
     /// Continuing past screen 1 on a beta first run creates the notes folder there and
@@ -756,7 +756,7 @@ impl Workspace {
             self.getting_started.next()
         };
         if advanced {
-            self.gs_stepped();
+            self.gs_stepped(cx);
             if SCREENS[self.getting_started.step].bundled {
                 self.gs_ensure_bundled(cx);
             }
@@ -767,9 +767,60 @@ impl Workspace {
     /// Back one screen.
     pub(crate) fn gs_back(&mut self, cx: &mut Context<Self>) {
         if self.getting_started.back() {
-            self.gs_stepped();
+            self.gs_stepped(cx);
             cx.notify();
         }
+    }
+
+    /// The similar-notes switch on the merged Graph screen: the same preference and
+    /// download path as Settings › Connections and graph (`sync_set_meaning_search`).
+    pub(crate) fn gs_toggle_similar(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.sync_set_meaning_search(on, cx);
+    }
+
+    /// Once per window, finds whether the search model is already on this device (a
+    /// reinstall keeps the cache): if it is and the preference is on, arms the same
+    /// download path, which loads it and lands on "On this device". The check is a
+    /// background read of the model files; nothing is fetched here.
+    fn gs_check_meaning(&mut self, cx: &mut Context<Self>) {
+        use crate::delu_sync::EmbedPhase;
+        if self.getting_started.meaning_present.is_some() {
+            return;
+        }
+        if !crate::delu_sync::prefs::get().meaning_search {
+            self.getting_started.meaning_present = Some(false);
+            return;
+        }
+        if !matches!(self.sync.embed, EmbedPhase::Off) || self.sync.embed_armed {
+            self.getting_started.meaning_present = Some(true);
+            return;
+        }
+        self.getting_started.meaning_present = Some(false);
+        #[cfg(not(target_family = "wasm"))]
+        cx.spawn(async move |this, cx| {
+            let present = cx
+                .background_executor()
+                .spawn(async {
+                    crate::delu_sync::embed::present(
+                        &crate::delu_sync::embed::cache_dir(),
+                        &crate::delu_sync::embed::MODEL_FILES,
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                if !present {
+                    return;
+                }
+                w.getting_started.meaning_present = Some(true);
+                if crate::delu_sync::prefs::get().meaning_search {
+                    w.sync_set_meaning_search(true, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
     }
 
     /// Loads the four bundled page themes for screen 5, once per window: the Settings
@@ -1183,8 +1234,8 @@ struct GsNode {
 struct GsLabel {
     /// Which sample words this is (`gs_label_text`): the `tr()` call site.
     key: u8,
+    /// The label's centre, in sample coordinates.
     at: [f32; 2],
-    centre: bool,
     serif: bool,
     bold: bool,
 }
@@ -1193,190 +1244,157 @@ struct GsLabel {
 fn gs_label_text(key: u8) -> &'static str {
     match key {
         1 => tr("停车与账单", "Parking and the bill"),
-        2 => tr("账单每月都来…", "The bill arrives monthly…"),
-        3 => tr("租金才是诚实的比较…", "Rent is the honest…"),
-        4 => tr("卖车省下的钱…", "selling the car frees…"),
-        5 => tr("租金管制，实话实说", "Rent control, honestly"),
-        _ => tr("城市预算笔记", "City budget notes"),
+        2 => tr("账单每月都来…", "The bill arrives…"),
+        3 => tr("租金才是诚实的比较", "Rent is the honest comparison"),
+        4 => tr("卖车省下的钱", "Selling the car frees"),
+        5 => tr("租金管制，实话实说", "Rent control"),
+        _ => tr("城市预算", "City budget"),
     }
 }
 
 /// The desktop sample: "Parking and the bill" opened into its ideas (the
-/// approved idea-nodes mockup's words), linked to two other notes.
+/// approved idea-nodes mockup's words), linked to two other notes. Labels sit
+/// in clear lanes: above or below their disc, never across a line (tested).
 const GS_DESKTOP_NODES: &[GsNode] = &[
     GsNode {
-        p: [185., 140.],
+        p: [200., 131.],
         r: 13.,
         kind: 0,
         delay: 0,
         label: Some(GsLabel {
             key: 1,
-            at: [185., 170.],
-            centre: true,
+            at: [200., 175.],
             serif: false,
             bold: true,
         }),
     },
     GsNode {
-        p: [185., 58.],
+        p: [200., 60.],
         r: 5.,
         kind: 2,
         delay: 1,
         label: Some(GsLabel {
             key: 2,
-            at: [185., 44.],
-            centre: true,
+            at: [200., 40.],
             serif: true,
             bold: true,
         }),
     },
     GsNode {
-        p: [256., 99.],
+        p: [272., 131.],
         r: 4.4,
         kind: 1,
         delay: 2,
-        label: Some(GsLabel {
-            key: 3,
-            at: [264., 95.],
-            centre: false,
-            serif: true,
-            bold: false,
-        }),
+        label: None,
     },
     GsNode {
-        p: [256., 181.],
+        p: [200., 202.],
         r: 4.4,
         kind: 1,
         delay: 3,
-        label: Some(GsLabel {
-            key: 4,
-            at: [264., 177.],
-            centre: false,
-            serif: true,
-            bold: false,
-        }),
+        label: None,
     },
     GsNode {
-        p: [185., 222.],
+        p: [128., 131.],
         r: 4.4,
         kind: 1,
         delay: 4,
         label: None,
     },
     GsNode {
-        p: [114., 181.],
-        r: 4.4,
-        kind: 1,
-        delay: 5,
-        label: None,
-    },
-    GsNode {
-        p: [420., 78.],
+        p: [480., 66.],
         r: 7.,
         kind: 3,
         delay: 2,
         label: Some(GsLabel {
             key: 5,
-            at: [420., 62.],
-            centre: true,
+            at: [480., 46.],
             serif: false,
             bold: false,
         }),
     },
     GsNode {
-        p: [462., 198.],
+        p: [480., 196.],
         r: 7.,
         kind: 3,
         delay: 3,
         label: Some(GsLabel {
             key: 6,
-            at: [462., 224.],
-            centre: true,
+            at: [480., 218.],
             serif: false,
             bold: false,
         }),
     },
 ];
 
-/// The phone sample: the same points on a narrower canvas, secondary idea
+/// The phone sample: the same picture on a narrower canvas, secondary idea
 /// labels dropped (spec §5.3).
 const GS_PHONE_NODES: &[GsNode] = &[
     GsNode {
-        p: [105., 100.],
+        p: [90., 105.],
         r: 11.,
         kind: 0,
         delay: 0,
         label: Some(GsLabel {
             key: 1,
-            at: [105., 126.],
-            centre: true,
+            at: [90., 144.],
             serif: false,
             bold: true,
         }),
     },
     GsNode {
-        p: [105., 46.],
-        r: 5.,
+        p: [90., 50.],
+        r: 4.4,
         kind: 2,
         delay: 1,
         label: Some(GsLabel {
             key: 2,
-            at: [105., 30.],
-            centre: true,
+            at: [90., 32.],
             serif: true,
             bold: true,
         }),
     },
     GsNode {
-        p: [152., 73.],
+        p: [140., 105.],
         r: 4.4,
         kind: 1,
         delay: 2,
         label: None,
     },
     GsNode {
-        p: [152., 142.],
+        p: [40., 170.],
         r: 4.4,
         kind: 1,
         delay: 3,
         label: None,
     },
     GsNode {
-        p: [58., 142.],
+        p: [30., 105.],
         r: 4.4,
         kind: 1,
         delay: 4,
         label: None,
     },
     GsNode {
-        p: [58., 73.],
-        r: 4.4,
-        kind: 1,
-        delay: 5,
-        label: None,
-    },
-    GsNode {
-        p: [255., 55.],
+        p: [268., 40.],
         r: 6.,
         kind: 3,
         delay: 2,
         label: Some(GsLabel {
             key: 5,
-            at: [255., 39.],
-            centre: true,
+            at: [268., 22.],
             serif: false,
             bold: false,
         }),
     },
     GsNode {
-        p: [272., 150.],
+        p: [268., 160.],
         r: 6.,
         kind: 3,
         delay: 3,
         label: Some(GsLabel {
             key: 6,
-            at: [272., 169.],
-            centre: true,
+            at: [268., 182.],
             serif: false,
             bold: false,
         }),
@@ -1386,10 +1404,29 @@ const GS_PHONE_NODES: &[GsNode] = &[
 /// The sample's lines by node index: a solid link from an idea to the note it
 /// cites, a dashed expansion, and the parent note's own link underneath.
 const GS_EDGES: [(usize, usize, crate::delu_graph::ui::scene::EdgeStyle, i64); 3] = [
-    (2, 6, crate::delu_graph::ui::scene::EdgeStyle::LinkFocus, 2),
-    (3, 7, crate::delu_graph::ui::scene::EdgeStyle::Expands, 3),
-    (0, 7, crate::delu_graph::ui::scene::EdgeStyle::Link, 3),
+    (2, 5, crate::delu_graph::ui::scene::EdgeStyle::LinkFocus, 2),
+    (3, 6, crate::delu_graph::ui::scene::EdgeStyle::Expands, 3),
+    (0, 6, crate::delu_graph::ui::scene::EdgeStyle::Link, 3),
 ];
+
+/// The two same-thing lines the switch draws in: a dotted Similar line to one
+/// note and a solid Question line to the other (over the parent's own link).
+const GS_SAME_EDGES: [(usize, usize, crate::delu_graph::ui::scene::EdgeStyle); 2] = [
+    (0, 5, crate::delu_graph::ui::scene::EdgeStyle::Similar),
+    (0, 6, crate::delu_graph::ui::scene::EdgeStyle::Question),
+];
+
+/// The switch's hand on the picture: 0 off, 1 on, the download's percent while it
+/// lands, so the same-thing lines fade in as the model arrives.
+fn similar_hand(on: bool, phase: &crate::delu_sync::EmbedPhase, pct: Option<u8>) -> f32 {
+    use crate::delu_sync::EmbedPhase;
+    match phase {
+        EmbedPhase::Downloading => pct.map_or(0., |p| f32::from(p) / 100.),
+        EmbedPhase::Verifying | EmbedPhase::Loading | EmbedPhase::Ready => 1.,
+        EmbedPhase::Failed(_) => 0.,
+        EmbedPhase::Off => f32::from(u8::from(on)),
+    }
+}
 
 /// One disc's settle progress: at Playful it springs into its ring place over
 /// `NODE_SETTLE` (520 ms) after its stagger step; otherwise it is settled.
@@ -1441,10 +1478,11 @@ fn gs_disc(window: &mut Window, o: Point<Pixels>, p: [f32; 2], r: f32, kind: u8,
     window.paint_quad(q);
 }
 
-/// An idea label in the prose face (the writer's words are serif, DESIGN.md
-/// §1): the Graph label painter's halo recipe (`paint::text`) in that face.
+/// A sample label in the Graph's halo recipe: shape the line, centre it on `p`,
+/// and paint a paper halo under it. Idea labels use the prose face (the writer's
+/// words are serif, DESIGN.md §1), note labels the interface face.
 #[allow(clippy::too_many_arguments)]
-fn gs_serif_label(
+fn gs_label(
     window: &mut Window,
     cx: &mut App,
     o: Point<Pixels>,
@@ -1453,13 +1491,17 @@ fn gs_serif_label(
     font_size: f32,
     weight: f32,
     color: Hsla,
-    centre: bool,
+    serif: bool,
 ) {
-    let mut font = font(crate::theme::PROSE_FONT);
-    font.weight = FontWeight(weight);
+    let mut face = if serif {
+        font(crate::theme::PROSE_FONT)
+    } else {
+        font(crate::theme::ui_family())
+    };
+    face.weight = FontWeight(weight);
     let run = TextRun {
         len: text.len(),
-        font,
+        font: face,
         color,
         background_color: None,
         underline: None,
@@ -1473,7 +1515,7 @@ fn gs_serif_label(
     );
     let w = f32::from(line.width);
     let lh = font_size * 1.25;
-    let x = if centre { p[0] - w / 2. } else { p[0] };
+    let x = p[0] - w / 2.;
     let b = Bounds::new(
         point(o.x + px(x - 2.), o.y + px(p[1] - lh / 2. - 1.)),
         size(px(w + 4.), px(lh + 2.)),
@@ -1504,14 +1546,16 @@ fn gs_settle_pos(n: &GsNode, parent: [f32; 2], t: f32) -> [f32; 2] {
 }
 
 /// Paints the Graph sample into `bounds`: lines underneath (the Graph paint's
-/// own `line_path`/`stroke_of`), then discs, then labels (the Graph label
-/// painter for notes, the prose painter for ideas). Positions follow each
+/// own `line_path`/`stroke_of`), then discs, then labels. `similar` (0 off, 1 on)
+/// is the switch's hand: the dotted Similar and solid Question lines fade in with
+/// it, so the download's progress lands them as it arrives. Positions follow each
 /// disc's settle progress, so the lines ride in with their ends.
 fn paint_gs_graph(
     bounds: Bounds<Pixels>,
     compact: bool,
     age_ms: i64,
     playful: bool,
+    similar: f32,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1531,18 +1575,17 @@ fn paint_gs_graph(
         bounds.origin.y + px((bh - lh * s) / 2.),
     );
     let parent = nodes[0].p;
-    let mut cur = [[0.; 2]; 8];
-    let mut prog = [1.; 8];
+    let mut cur = [[0.; 2]; 7];
+    let mut prog = [1.; 7];
     for (i, n) in nodes.iter().enumerate() {
         let t = gs_node_t(age_ms, n.delay, playful);
         prog[i] = t;
         let settled = gs_settle_pos(n, parent, t);
         cur[i] = [settled[0] * s, settled[1] * s];
     }
-    for &(ia, ib, style, delay) in GS_EDGES.iter() {
-        let t = gs_edge_t(age_ms, delay, playful);
-        if t <= 0. {
-            continue;
+    let draw_edge = |window: &mut Window, ia: usize, ib: usize, style, a: f32| {
+        if a <= 0. {
+            return;
         }
         let edge = DrawEdge {
             a: cur[ia],
@@ -1555,10 +1598,16 @@ fn paint_gs_graph(
             src: None,
             vis: true,
         };
-        let st = paint::stroke_of(style, false, 1).faded(t);
+        let st = paint::stroke_of(style, false, 1).faded(a);
         if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
             window.paint_path(p, st.color());
         }
+    };
+    for &(ia, ib, style, delay) in GS_EDGES.iter() {
+        draw_edge(window, ia, ib, style, gs_edge_t(age_ms, delay, playful));
+    }
+    for &(ia, ib, style) in GS_SAME_EDGES.iter() {
+        draw_edge(window, ia, ib, style, similar.clamp(0., 1.));
     }
     for (i, n) in nodes.iter().enumerate() {
         let t = prog[i];
@@ -1572,95 +1621,30 @@ fn paint_gs_graph(
         }
         let text = gs_label_text(label.key);
         let p = [label.at[0] * s, label.at[1] * s];
-        // Note labels at the Graph paint's 12 px, idea labels at the mockup's 12.5 px.
+        // Note labels at the Graph paint's 12 px, idea labels at the mockup's 12.5 px;
+        // never under 11, the size the phone layout is tested to keep apart.
         let size = if label.serif {
             (12.5 * s).max(11.)
         } else {
             (12. * s).max(11.)
         };
-        if label.serif {
-            let color = (if label.bold {
-                c(Token::Ink)
-            } else {
-                c(Token::Ink2)
-            })
-            .opacity(t);
-            gs_serif_label(
-                window,
-                cx,
-                o,
-                p,
-                text,
-                size,
-                if label.bold { 600. } else { 400. },
-                color,
-                label.centre,
-            );
+        let color = (if label.bold {
+            c(Token::Ink)
         } else {
-            let color = (if label.bold {
-                c(Token::Ink)
-            } else {
-                c(Token::Ink2)
-            })
-            .opacity(t);
-            paint::text(
-                window,
-                cx,
-                o,
-                p,
-                text,
-                size,
-                if label.bold { 650. } else { 500. },
-                false,
-                color,
-                label.centre,
-                true,
-            );
-        }
-    }
-}
-
-/// The Download screen's preview: the Graph sample settled, with the two
-/// same-thing lines added (dotted Similar to one note, solid Question to the
-/// other). Painted settled at every motion level: no frames are requested.
-fn paint_gs_download(bounds: Bounds<Pixels>, compact: bool, window: &mut Window, cx: &mut App) {
-    use crate::delu_graph::ui::paint;
-    use crate::delu_graph::ui::scene::{DrawEdge, EdgeStyle};
-    paint_gs_graph(bounds, compact, i64::MAX / 2, false, window, cx);
-    let nodes = if compact {
-        GS_PHONE_NODES
-    } else {
-        GS_DESKTOP_NODES
-    };
-    let (lw, lh) = if compact { (340., 195.) } else { (640., 262.) };
-    let bw = f32::from(bounds.size.width);
-    let bh = f32::from(bounds.size.height);
-    let s = (bw / lw).min(bh / lh);
-    let o = point(
-        bounds.origin.x + px((bw - lw * s) / 2.),
-        bounds.origin.y + px((bh - lh * s) / 2.),
-    );
-    let pos = |i: usize| [nodes[i].p[0] * s, nodes[i].p[1] * s];
-    for (style, to) in [(EdgeStyle::Similar, 6usize), (EdgeStyle::Question, 7usize)] {
-        let edge = DrawEdge {
-            a: pos(0),
-            b: pos(to),
-            style,
-            proposed: false,
-            arrow: false,
-            tile: None,
-            count: 1,
-            src: None,
-            vis: true,
-        };
-        let st = paint::stroke_of(style, false, 1);
-        if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
-            window.paint_path(p, st.color());
-        }
-    }
-    for i in [0usize, 6, 7] {
-        let n = &nodes[i];
-        gs_disc(window, o, pos(i), n.r * s, n.kind, 1.);
+            c(Token::Ink2)
+        })
+        .opacity(t);
+        gs_label(
+            window,
+            cx,
+            o,
+            p,
+            text,
+            size,
+            if label.bold { 600. } else { 400. },
+            color,
+            label.serif,
+        );
     }
 }
 
@@ -2299,7 +2283,6 @@ impl Workspace {
             ScreenId::Typing => col.child(self.gs_screen2(live, window, cx)),
             ScreenId::Asks => col.child(self.gs_screen3(compact, live, window, cx)),
             ScreenId::Graph => col.child(self.gs_graph(compact, live, window, cx)),
-            ScreenId::Download => col.child(self.gs_download(compact, live, window, cx)),
             ScreenId::Ai => col.child(self.gs_ai_screen(compact, live, window, cx)),
             ScreenId::Looks => col.child(self.gs_screen4(compact, medium, live, window, cx)),
         };
@@ -3121,9 +3104,11 @@ impl Workspace {
         div().flex().flex_col().child(line).child(demo)
     }
 
-    /// The Graph screen (spec screen 4): notes and the ideas inside them, drawn
-    /// as points and lines in the writer's own words. A fixed sample in the
-    /// Graph's own styles: no layout engine runs and the library is not read.
+    /// The merged Graph and similar-notes screen (spec screen 4): notes and the ideas
+    /// inside them, drawn as points and lines in the writer's own words, plus the one
+    /// switch that adds the same-thing lines and offers the on-device model. A fixed
+    /// sample in the Graph's own styles: no layout engine runs and the library is not
+    /// read.
     /// The discs settle once, on the Graph screen's first entry in this opening at
     /// Playful (the §9 Graph settle in miniature), keyed to that entry's stamp — a Back
     /// return paints them settled (spec §12.2); at Off, Gentle and OS reduced motion the
@@ -3134,7 +3119,7 @@ impl Workspace {
         compact: bool,
         live: bool,
         window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Div {
         let line_size = px(if compact { 15. } else { 16. });
         let line1 = div()
@@ -3187,6 +3172,7 @@ impl Workspace {
                     "Open it from the sidebar's Graph row.",
                 ))
         };
+        use crate::delu_sync::EmbedPhase;
         let playful = crate::design::motion::playful();
         let age_ms = self.getting_started.graph_at.map_or(i64::MAX / 2, |at| {
             crate::design::motion::since(at).as_millis() as i64
@@ -3194,190 +3180,154 @@ impl Workspace {
         if live && playful && age_ms < 520 + 5 * 45 {
             window.request_animation_frame();
         }
+        // The switch's state and what the picture shows, from the one download path
+        // Settings uses: off, landing (progress), or on this device.
+        let phase = self.sync.embed.clone();
+        let pref_on = crate::delu_sync::prefs::get().meaning_search;
+        let present = self.getting_started.meaning_present == Some(true);
+        let busy = matches!(
+            phase,
+            EmbedPhase::Verifying | EmbedPhase::Downloading | EmbedPhase::Loading
+        );
+        let ready = phase == EmbedPhase::Ready;
+        let on = ready || busy || (present && pref_on);
+        let pct =
+            crate::delu_sync::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
+        // The switch's hand on the picture: the same-thing lines fade in as the model
+        // lands, and are simply there when it is.
+        let similar_t = similar_hand(on, &phase, pct);
         let graph = canvas(
             |_, _, _| {},
             move |bounds, _state, window, cx| {
-                paint_gs_graph(bounds, compact, age_ms, playful, window, cx);
+                paint_gs_graph(bounds, compact, age_ms, playful, similar_t, window, cx);
             },
         )
         .w_full()
-        .h(px(if compact { 185. } else { 240. }));
+        .h(px(if compact { 185. } else { 230. }));
         let panel = div()
             .when(live, |d| d.debug_selector(|| "gs-graph-canvas".into()))
-            .mt(px(24.))
-            .p(px(if compact { 12. } else { 24. }))
+            .mt(px(if compact { 16. } else { 20. }))
+            .p(px(if compact { 12. } else { 20. }))
             .bg(c(Token::Paper))
             .border_1()
             .border_color(c(Token::Rule))
             .rounded(px(10.))
             .child(graph);
+        // A tiny two-item key, shown only while its lines are: the line style beside
+        // plain words, no "?" code.
+        let legend_item = |dotted: bool, words: &'static str| {
+            let swatch = if dotted {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .children(
+                        (0..3).map(|_| div().size(px(2.5)).rounded_full().bg(c(Token::Rule3))),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .w(px(14.))
+                    .h(px(1.5))
+                    .bg(c(Token::Ink3))
+                    .into_any_element()
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(swatch)
+                .child(words)
+                .into_any_element()
+        };
+        let legend = (similar_t > 0.).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(if compact { 12. } else { 18. }))
+                .mt(px(8.))
+                .text_size(px(12.))
+                .text_color(c(Token::Ink2))
+                .child(legend_item(true, tr("主题相近", "about the same topic")))
+                .child(legend_item(false, tr("问题相同", "asks the same question")))
+        });
+        let fact: String = match &phase {
+            EmbedPhase::Downloading => match pct {
+                Some(p) if self.sync.embed_verifying => {
+                    format!("Checking the model on this device\u{2026} {p}%")
+                }
+                Some(p) => format!("Downloading \u{b7} {p}%"),
+                None => "Downloading\u{2026}".to_owned(),
+            },
+            EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
+            EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
+            EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
+            EmbedPhase::Ready => tr("已在此设备上", "On this device").to_owned(),
+            EmbedPhase::Off if present && pref_on => {
+                tr("已在此设备上", "On this device").to_owned()
+            }
+            EmbedPhase::Off => tr(
+                "30 MB，仅一次。在此设备上运行。",
+                "30 MB, once. Runs on this device.",
+            )
+            .to_owned(),
+        };
+        let retry = matches!(phase, EmbedPhase::Failed(_)).then(|| {
+            gs_button(
+                cx,
+                "gs-similar-retry",
+                tr("重试", "Try again"),
+                1,
+                if compact { 48. } else { 36. },
+                false,
+                false,
+                false,
+                false,
+                live,
+                |w, _, cx| w.gs_toggle_similar(true, cx),
+            )
+        });
+        let row = div()
+            .mt(px(if compact { 14. } else { 18. }))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        crate::settings::switch("gs-similar", on)
+                            .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight(650.))
+                            .text_color(c(Token::Ink))
+                            .child(tr("查找主题相同的笔记", "Find notes about the same thing")),
+                    )
+                    .children(retry),
+            )
+            .child(
+                div()
+                    .pl(px(if compact { 0. } else { 42. }))
+                    .text_size(px(12.5))
+                    .line_height(px(18.))
+                    .text_color(c(Token::Ink3))
+                    .when(live, |d| d.debug_selector(|| "gs-similar-fact".into()))
+                    .child(fact),
+            );
         div()
             .flex()
             .flex_col()
             .child(line1)
             .child(line2)
             .child(panel)
-    }
-
-    /// Screen 5 (connections-settings spec §11): the one-time model download,
-    /// offered after the Graph picture. Download starts the same pinned fetch
-    /// as Settings (progress inline, Continue still works); Not now advances
-    /// like Skip. No preference is written until Download is tapped.
-    fn gs_download(
-        &self,
-        compact: bool,
-        live: bool,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let line_size = px(if compact { 15. } else { 16. });
-        let line = div()
-            .text_size(line_size)
-            .line_height(px(22.))
-            .text_color(c(Token::Ink2))
-            .mt(px(8.))
-            .child(tr(
-                "它在你的设备上查找含义相近的笔记。下载一次，之后可离线使用。",
-                "Finds notes that mean something similar, on this device. Offline after one download.",
-            ));
-        let graph = canvas(
-            |_, _, _| {},
-            move |bounds, _state, window, cx| {
-                paint_gs_download(bounds, compact, window, cx);
-            },
-        )
-        .w_full()
-        .h(px(if compact { 150. } else { 170. }));
-        let panel = div()
-            .when(live, |d| d.debug_selector(|| "gs-download-canvas".into()))
-            .mt(px(16.))
-            .p(px(if compact { 12. } else { 24. }))
-            .bg(c(Token::Paper))
-            .border_1()
-            .border_color(c(Token::Rule))
-            .rounded(px(10.))
-            .child(graph);
-        let legend = div()
-            .text_size(px(12.))
-            .text_color(c(Token::Ink3))
-            .mt(px(6.))
-            .child(tr(
-                "点线 = 相似 · 实线上的 ? = 相同问题",
-                "Dotted: similar topic \u{b7} ? on solid: same question twice",
-            ));
-        let meaning_on = crate::delu_sync::prefs::get().meaning_search;
-        let armed = self.sync.embed_armed;
-        let phase = self.sync.embed.clone();
-        let fact: String = match &phase {
-            crate::delu_sync::EmbedPhase::Ready => {
-                tr("已就绪 · 在此设备上运行", "Ready · runs on this device").to_owned()
-            }
-            crate::delu_sync::EmbedPhase::Downloading => {
-                match crate::delu_sync::embed::percent_of(
-                    self.sync.embed_received,
-                    self.sync.embed_total,
-                ) {
-                    Some(p) if self.sync.embed_verifying => {
-                        format!("Checking the model on this device\u{2026} {p}%")
-                    }
-                    Some(p) => format!("Downloading · {p}%"),
-                    None => "Downloading\u{2026}".to_owned(),
-                }
-            }
-            crate::delu_sync::EmbedPhase::Verifying => {
-                "Checking the model on this device\u{2026}".to_owned()
-            }
-            crate::delu_sync::EmbedPhase::Loading => {
-                "Loading the model on this device\u{2026}".to_owned()
-            }
-            crate::delu_sync::EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
-            crate::delu_sync::EmbedPhase::Off => tr(
-                "30 MB 一次 · 保留在此设备 · 之后离线可用",
-                "30 MB once \u{b7} works offline after that",
-            )
-            .to_owned(),
-        };
-        let busy = matches!(
-            phase,
-            crate::delu_sync::EmbedPhase::Downloading
-                | crate::delu_sync::EmbedPhase::Verifying
-                | crate::delu_sync::EmbedPhase::Loading
-        );
-        let done = phase == crate::delu_sync::EmbedPhase::Ready;
-        let download_label: &'static str = match &phase {
-            crate::delu_sync::EmbedPhase::Failed(_) => tr("重试", "Try again"),
-            _ if busy => tr("正在下载", "Downloading"),
-            _ if done => tr("已下载", "Downloaded"),
-            _ => tr("下载", "Download"),
-        };
-        let btn_h = if compact { 48. } else { 36. };
-        fn start_download(w: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspace>) {
-            w.sync_set_meaning_search(true, cx);
-        }
-        fn not_now(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-            w.gs_next(window, cx);
-        }
-        fn noop(_w: &mut Workspace, _window: &mut Window, _cx: &mut Context<Workspace>) {}
-        let download_btn = gs_button(
-            cx,
-            "gs-download",
-            download_label,
-            0,
-            btn_h,
-            false,
-            false,
-            false,
-            busy || done,
-            live,
-            if busy || done { noop } else { start_download },
-        );
-        let not_now_btn = gs_button(
-            cx,
-            "gs-download-not-now",
-            tr("暂不", "Not now"),
-            1,
-            btn_h,
-            false,
-            false,
-            false,
-            false,
-            live,
-            not_now,
-        );
-        let _ = (meaning_on, armed);
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .mt(px(16.))
-            .child(download_btn)
-            .child(not_now_btn)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.5))
-                    .text_color(c(Token::Ink3))
-                    .child(tr(
-                        "之后可在“设置 › 连接与图谱”中开启。",
-                        "You can turn this on later in Settings › Connections and graph.",
-                    )),
-            );
-        let fact_line = div()
-            .font_family(crate::theme::MONO_FONT)
-            .text_size(px(11.5))
-            .text_color(c(Token::Ink3))
-            .mt(px(12.))
-            .child(fact);
-        div()
-            .flex()
-            .flex_col()
-            .child(line)
-            .child(panel)
-            .child(legend)
-            .child(fact_line)
-            .child(buttons)
+            .children(legend)
+            .child(row)
     }
 
     /// Screen 5 (spec §5.4): Add AI — the same connect rows and connection control as
@@ -3772,7 +3722,28 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 }
 #[cfg(test)]
 mod gs_graph_tests {
-    use super::{GS_DESKTOP_NODES, GS_PHONE_NODES, gs_settle_pos};
+    use super::{
+        GS_DESKTOP_NODES, GS_EDGES, GS_PHONE_NODES, GS_SAME_EDGES, GsNode, gs_label_text,
+        gs_settle_pos, similar_hand,
+    };
+
+    /// The picture's fade follows the one switch and the one download: off is
+    /// links only, a download lands the same-thing lines with its percent, and a
+    /// ready model draws them fully.
+    #[test]
+    fn getting_started_similar_hand_follows_the_switch_and_download() {
+        use crate::delu_sync::EmbedPhase;
+        assert_eq!(similar_hand(false, &EmbedPhase::Off, None), 0.);
+        assert_eq!(similar_hand(true, &EmbedPhase::Off, None), 1.);
+        assert_eq!(similar_hand(true, &EmbedPhase::Downloading, Some(40)), 0.4);
+        assert_eq!(similar_hand(true, &EmbedPhase::Downloading, None), 0.);
+        assert_eq!(similar_hand(true, &EmbedPhase::Ready, None), 1.);
+        assert_eq!(similar_hand(false, &EmbedPhase::Ready, None), 1.);
+        assert_eq!(
+            similar_hand(true, &EmbedPhase::Failed("x".into()), None),
+            0.
+        );
+    }
 
     /// Distances are in sample coordinates (scale 1): the settle's travel
     /// from `t` 0 to its ring place stays within the spec's 8 px.
@@ -3790,37 +3761,117 @@ mod gs_graph_tests {
         }
     }
 
-    /// The phone sample's labels, halo included, clear every disc: each
-    /// label's halo rect (a generous width at 12-12.5 px, half-height 9 px)
-    /// never covers a ring idea or its own disc. The English labelling is
-    /// the widest, so it bounds the other locales.
-    #[test]
-    fn getting_started_phone_label_halo_clears_the_ring_ideas() {
-        let half_w = |key: u8| -> f32 {
-            match key {
-                1 => 66.,
-                2 => 80.,
-                5 => 70.,
-                _ => 56.,
-            }
+    /// One label's painted box at scale `s`, halo included: the same alignment
+    /// and size clamp the painter uses, with a conservative width estimate (the
+    /// English sample is the widest labelling, so it bounds the other locales).
+    fn label_rect(n: &GsNode, s: f32) -> Option<[f32; 4]> {
+        let l = n.label.as_ref()?;
+        let size = if l.serif {
+            (12.5 * s).max(11.)
+        } else {
+            (12. * s).max(11.)
         };
-        let hits =
-            |a: [f32; 4], b: [f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
-        for (i, n) in GS_PHONE_NODES.iter().enumerate() {
-            let Some(label) = &n.label else { continue };
-            let hw = half_w(label.key);
-            let rect = [
-                label.at[0] - hw,
-                label.at[1] - 9.,
-                label.at[0] + hw,
-                label.at[1] + 9.,
-            ];
-            for (j, m) in GS_PHONE_NODES.iter().enumerate() {
-                let disc = [m.p[0] - m.r, m.p[1] - m.r, m.p[0] + m.r, m.p[1] + m.r];
-                assert!(
-                    !hits(rect, disc),
-                    "label of node {i} (halo {rect:?}) covers disc {j} ({disc:?})"
-                );
+        let text = gs_label_text(l.key);
+        let per = if l.serif { 0.62 } else { 0.60 };
+        let w = text.chars().count() as f32 * size * per + 4.;
+        let h = size * 1.25 + 2.;
+        let x0 = l.at[0] * s - w / 2.;
+        Some([x0, l.at[1] * s - h / 2., x0 + w, l.at[1] * s + h / 2.])
+    }
+
+    fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+        a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+    }
+
+    /// Liang–Barsky: does the segment `a`–`b` enter the rect?
+    fn segment_hits(a: [f32; 2], b: [f32; 2], r: [f32; 4]) -> bool {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let (mut t0, mut t1) = (0f32, 1f32);
+        for (p, q) in [
+            (-dx, a[0] - r[0]),
+            (dx, r[2] - a[0]),
+            (-dy, a[1] - r[1]),
+            (dy, r[3] - a[1]),
+        ] {
+            if p == 0. {
+                if q < 0. {
+                    return false;
+                }
+            } else {
+                let t = q / p;
+                if p < 0. {
+                    t0 = t0.max(t);
+                } else {
+                    t1 = t1.min(t);
+                }
+                if t0 > t1 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Every label box clears every line, disc and other label, at the sizes the
+    /// flow actually draws (desktop from a 600 px medium card down, phone from
+    /// 360 px up): the owner's complaint was colliding labels. Discs are tested
+    /// settled and at the settle's start, where they sit 7 px nearer the parent.
+    #[test]
+    fn getting_started_graph_labels_never_touch_a_line_disc_or_label() {
+        for (nodes, lw, lh, scales) in [
+            (GS_DESKTOP_NODES, 640., 262., &[0.72f32, 0.85, 1.0, 1.1][..]),
+            (GS_PHONE_NODES, 340., 195., &[0.85f32, 1.0, 1.1][..]),
+        ] {
+            let parent = nodes[0].p;
+            for &s in scales {
+                let rects: Vec<[f32; 4]> = nodes.iter().filter_map(|n| label_rect(n, s)).collect();
+                for (i, r) in rects.iter().enumerate() {
+                    assert!(
+                        r[0] >= 0. && r[1] >= 0. && r[2] <= lw * s + 0.01 && r[3] <= lh * s + 0.01,
+                        "label {i} leaves the {lw}x{lh} canvas at scale {s}: {r:?}"
+                    );
+                    for (j, o) in rects.iter().enumerate().skip(i + 1) {
+                        assert!(
+                            !overlap(*r, *o),
+                            "labels {i} and {j} touch at scale {s}: {r:?} {o:?}"
+                        );
+                    }
+                    for (j, n) in nodes.iter().enumerate() {
+                        for t in [0f32, 1.] {
+                            let p = gs_settle_pos(n, parent, t);
+                            let disc = [
+                                p[0] * s - n.r * s,
+                                p[1] * s - n.r * s,
+                                p[0] * s + n.r * s,
+                                p[1] * s + n.r * s,
+                            ];
+                            assert!(
+                                !overlap(*r, disc),
+                                "label {i} covers disc {j} at scale {s}, settle {t}: {r:?} {disc:?}"
+                            );
+                        }
+                    }
+                    for (a, b, _, _) in GS_EDGES.iter() {
+                        assert!(
+                            !segment_hits(
+                                [nodes[*a].p[0] * s, nodes[*a].p[1] * s],
+                                [nodes[*b].p[0] * s, nodes[*b].p[1] * s],
+                                *r
+                            ),
+                            "label {i} sits on edge {a}->{b} at scale {s}: {r:?}"
+                        );
+                    }
+                    for (a, b, _) in GS_SAME_EDGES.iter() {
+                        assert!(
+                            !segment_hits(
+                                [nodes[*a].p[0] * s, nodes[*a].p[1] * s],
+                                [nodes[*b].p[0] * s, nodes[*b].p[1] * s],
+                                *r
+                            ),
+                            "label {i} sits on same-thing edge {a}->{b} at scale {s}: {r:?}"
+                        );
+                    }
+                }
             }
         }
     }
