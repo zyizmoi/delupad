@@ -343,6 +343,10 @@ fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Review §7 (harness artifact, settled state): a click at the Dark segment's
+/// painted centre lands and picks Dark at phone (390, 360) and desktop widths
+/// once the layout has parked — the permanent form of the reviewer's probe,
+/// so a future synthetic-click report has a settled-state baseline.
 #[gpui::test]
 fn reopen_preselects_current_prefs_and_keeps_seen(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);

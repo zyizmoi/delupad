@@ -127,6 +127,10 @@ pub async fn list_models(
 pub enum KeyCheckError {
     /// The provider refused the key (401/403).
     Refused,
+    /// The provider answered but listed no models, so the key cannot be
+    /// confirmed: an entitled key always lists at least one, and a workspace
+    /// that cannot use this service lists none rather than refusing.
+    Unconfirmed,
     /// The call never reached the provider: no network, DNS, TLS.
     NoNetwork,
     /// The provider did not answer in time.
@@ -141,6 +145,7 @@ impl std::fmt::Display for KeyCheckError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused => f.write_str("the key was refused"),
+            Self::Unconfirmed => f.write_str("the service listed no models"),
             Self::NoNetwork => f.write_str("no internet connection"),
             Self::TimedOut => f.write_str("the check timed out"),
             Self::Unavailable => f.write_str("the service is unavailable"),
@@ -180,6 +185,11 @@ fn is_timeout(msg: &str) -> bool {
 /// no tokens. On success the model ids come back (the picker reuses them as its
 /// live list).
 ///
+/// An answered-but-empty list is [`KeyCheckError::Unconfirmed`], never a
+/// success: no listed provider returns an empty list for a valid, entitled
+/// key, while a key whose workspace cannot use the service can return one
+/// (200 with no models) instead of a refusal.
+///
 /// # Errors
 /// [`KeyCheckError`] by failure kind.
 pub async fn check_key(
@@ -187,9 +197,13 @@ pub async fn check_key(
     config: &ProviderConfig,
     auth: &Auth,
 ) -> Result<Vec<String>, KeyCheckError> {
-    list_models(http, config, auth)
+    let ids = list_models(http, config, auth)
         .await
-        .map_err(KeyCheckError::from)
+        .map_err(KeyCheckError::from)?;
+    if ids.is_empty() {
+        return Err(KeyCheckError::Unconfirmed);
+    }
+    Ok(ids)
 }
 
 /// The list endpoint for `provider`: its URL under `base` (or the provider's default root),
@@ -640,6 +654,28 @@ mod tests {
         assert_eq!(
             sent.header_value("authorization"),
             Some("Bearer oc_sk_test")
+        );
+    }
+
+    #[test]
+    fn check_key_empty_list_is_unconfirmed_not_works() {
+        // 200 + empty data: not a confirmation, and not a refusal either —
+        // the key is saved but cannot be confirmed (a workspace that cannot
+        // use the service lists no models).
+        let stub = Stub::ok(r#"{"data":[]}"#);
+        assert_eq!(
+            check(&stub, ProviderKind::OpenAi),
+            Err(KeyCheckError::Unconfirmed)
+        );
+        assert_eq!(
+            check(&stub, ProviderKind::OpenCodeGo),
+            Err(KeyCheckError::Unconfirmed)
+        );
+        // Google's shape empties the same way.
+        let google = Stub::ok(r#"{"models":[]}"#);
+        assert_eq!(
+            check(&google, ProviderKind::Google),
+            Err(KeyCheckError::Unconfirmed)
         );
     }
 

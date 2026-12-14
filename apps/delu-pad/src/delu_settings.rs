@@ -1633,20 +1633,38 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
 
 /// The hint a saved key is shown by: its well-known prefix (or first four
 /// characters) and its last four, computed once at save time from the pasted
-/// key. Short values show only dots. The full key is never shown again.
+/// key. A key is shown this way only when more than eight characters stay
+/// hidden between prefix and tail; shorter values show only dots, so a
+/// short key never mostly shows itself. The full key is never shown again.
 #[must_use]
 pub fn key_hint_for(key: &str) -> String {
     const PREFIXES: [&str; 5] = ["sk-ant-", "sk-or-v1-", "oc_sk_", "sk-", "AIza"];
+    /// Minimum hidden span: a hint is shown only when more than this many
+    /// characters stay hidden between the shown prefix and the last four.
+    const MIN_HIDDEN: usize = 8;
     let chars: Vec<char> = key.chars().collect();
-    if chars.len() <= 8 {
-        return "\u{2022}".repeat(chars.len());
+    if chars.is_empty() {
+        return String::new();
     }
     let prefix = PREFIXES.iter().find(|p| key.starts_with(**p)).map_or_else(
-        || chars[..4].iter().collect::<String>(),
+        || chars[..4.min(chars.len())].iter().collect::<String>(),
         |p| (*p).to_owned(),
     );
+    let shown = prefix.chars().count() + 4;
+    if chars.len() <= shown + MIN_HIDDEN {
+        return "\u{2022}".repeat(chars.len());
+    }
     let tail: String = chars[chars.len() - 4..].iter().collect();
     format!("{prefix}\u{2026}{tail}")
+}
+
+/// What the saved-key face shows: the stored hint when a key is present, else
+/// "Saved key" for a legacy key saved before hints — and nothing at all when
+/// no key is present, even if a stale hint survived (a hint alone never
+/// implies a key).
+#[must_use]
+pub(crate) fn shown_key_text(keyed: bool, hint: Option<&str>) -> Option<String> {
+    keyed.then(|| hint.map_or_else(|| "Saved key".to_owned(), str::to_owned))
 }
 
 /// What the automatic key check last said about one provider. The check is the
@@ -1662,6 +1680,9 @@ pub(crate) enum KeyCheck {
     Works(String),
     /// The provider refused the key.
     Refused,
+    /// The provider answered but listed no models: the key is saved, but it
+    /// cannot be confirmed (its workspace may not include this service).
+    Unconfirmed,
     /// The call never reached the provider.
     NoNetwork,
     /// The provider did not answer in time.
@@ -1676,6 +1697,7 @@ impl From<&delu_llm::KeyCheckError> for KeyCheck {
     fn from(err: &delu_llm::KeyCheckError) -> Self {
         match err {
             delu_llm::KeyCheckError::Refused => Self::Refused,
+            delu_llm::KeyCheckError::Unconfirmed => Self::Unconfirmed,
             delu_llm::KeyCheckError::NoNetwork => Self::NoNetwork,
             delu_llm::KeyCheckError::TimedOut => Self::TimedOut,
             delu_llm::KeyCheckError::Unavailable => Self::Unavailable,
@@ -3163,9 +3185,10 @@ impl Workspace {
             if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
                 crate::delu_consent::key_saved(w, cx);
             }
-            // Picking a row re-checks its saved key (or sign-in): the check's
-            // answer is the field's status, shown once there.
-            w.reader_start_key_check(q, cx);
+            // Picking a row makes no call: the field shows the last check
+            // result stored for this provider (in `ReaderUi::key_checks`,
+            // which carries no secret), or that none has run yet. Checks run
+            // on save, sign-in return, Try again and the wrong-service switch.
         });
         if tile_mode {
             // the phone's two-column cards (design: `.provgrid .pt`)
@@ -3450,6 +3473,11 @@ impl Workspace {
                     false,
                     true,
                 ),
+                Some(KeyCheck::Unconfirmed) => (
+                    Some("Saved, but Delupad could not confirm this key. Try again.".into()),
+                    false,
+                    true,
+                ),
                 Some(KeyCheck::NoNetwork) => (
                     Some(
                         "No internet. The key is saved; try again when you are back online.".into(),
@@ -3538,15 +3566,15 @@ impl Workspace {
         // rows, so a refusal may mean the workspace lacks the other plan
         // rather than a bad key. Offered as a possibility, with the switch.
         let wrong_service: Option<(Provider, String)> = match (&check, p) {
-            (Some(KeyCheck::Refused), Provider::OpenCode) => Some((
+            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), Provider::OpenCode) => Some((
                 Provider::OpenCodeGo,
                 "This key may not include OpenCode Zen.".into(),
             )),
-            (Some(KeyCheck::Refused), Provider::OpenCodeGo) => Some((
+            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), Provider::OpenCodeGo) => Some((
                 Provider::OpenCode,
                 "This key may not include OpenCode Go.".into(),
             )),
-            (Some(KeyCheck::Refused), _) => {
+            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), _) => {
                 looks_like.map(|other| (other, format!("This looks like an {} key.", other.name())))
             }
             _ => None,
@@ -3696,12 +3724,10 @@ impl Workspace {
                 })
                 .children(card)
                 .children(free.then(|| {
-                    let shown = prefs
-                        .key_hint(Provider::OpenAi)
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            has_key(secrets, Provider::OpenAi).then(|| "Saved key".to_owned())
-                        });
+                    let shown = shown_key_text(
+                        has_key(secrets, Provider::OpenAi),
+                        prefs.key_hint(Provider::OpenAi),
+                    );
                     div()
                         .flex()
                         .flex_col()
@@ -3958,10 +3984,7 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(div().flex_1().min_w_0().child(field.clone()))
         } else {
-            let shown = prefs
-                .key_hint(p)
-                .map(str::to_owned)
-                .or_else(|| keyed.then(|| "Saved key".to_owned()));
+            let shown = shown_key_text(keyed, prefs.key_hint(p));
             input_face("reader-key")
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -4165,8 +4188,9 @@ impl Workspace {
 
     /// Runs the one shared key check for `provider`: the lightest authenticated
     /// call it offers (its model list; for ChatGPT the validated sign-in result,
-    /// no call at all). Triggered when a key is saved, a sign-in returns, a row
-    /// is picked, or Try again is pressed. Never blocks anything: the answer
+    /// no call at all). Triggered when a key is saved, a sign-in returns, Try
+    /// again is pressed, or the wrong-service switch is used — never by picking
+    /// a row, which only shows the stored result. Never blocks anything: the answer
     /// lands in the key field when it arrives, and a success also fills the
     /// picker's live list. Local servers and dev-proxy entries have no key here
     /// to check and keep their own words.
@@ -4214,8 +4238,10 @@ impl Workspace {
         };
         let mut auth = delu_llm::Auth::default();
         // The check path may look at the key's prefix to name a likely wrong
-        // service on refusal; nothing else about the key leaves this function.
-        let key_text = key.expose().to_owned();
+        // service on refusal; decide it synchronously here, while the key is
+        // still inside its `SecretValue`, so no plain copy of the secret is
+        // held across the await. The secret itself moves into `Auth` only.
+        let suspected = wrong_service_for(provider, key.expose());
         auth.api_key = Some(key);
         let config =
             delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
@@ -4239,8 +4265,8 @@ impl Workspace {
                     Err(e) => {
                         let refused = matches!(e, delu_llm::KeyCheckError::Refused);
                         ui.key_checks.insert(provider, KeyCheck::from(e));
-                        if refused {
-                            match wrong_service_for(provider, &key_text) {
+                        if may_be_other_service {
+                            match suspected {
                                 Some(other) => {
                                     ui.wrong_service.insert(provider, other);
                                 }
@@ -5398,12 +5424,31 @@ mod tests {
             key_hint_for("sk-ant-api03-made-up-for-a-test-3f9a"),
             "sk-ant-\u{2026}3f9a"
         );
-        assert_eq!(key_hint_for("oc_sk_1a2b3c4d5e6f"), "oc_sk_\u{2026}5e6f");
+        assert_eq!(
+            key_hint_for("oc_sk_1a2b3c4d5e6f7a8b9c0d1"),
+            "oc_sk_\u{2026}c0d1"
+        );
+        // Too short to hide a minimum span between prefix and tail: every
+        // character is dotted, never mostly shown (a 9-char key must not
+        // read 1234…6789).
+        assert_eq!(key_hint_for("oc_sk_1a2b3c4d5e6f"), "\u{2022}".repeat(18));
         assert_eq!(key_hint_for("sk-proj-whatever-99ab"), "sk-\u{2026}99ab");
         assert_eq!(key_hint_for("AIzaSyD-whatever-xy12"), "AIza\u{2026}xy12");
-        assert_eq!(key_hint_for("123456789"), "1234\u{2026}6789");
+        assert_eq!(key_hint_for("123456789"), "\u{2022}".repeat(9));
         assert_eq!(key_hint_for("short"), "\u{2022}".repeat(5));
         assert_eq!(key_hint_for(""), "");
+    }
+
+    #[test]
+    fn shown_key_text_never_shows_a_hint_without_a_key() {
+        // F2: presence gates everything — a stale hint alone shows nothing,
+        // a legacy key (no hint) shows "Saved key", a hinted key its hint.
+        assert_eq!(shown_key_text(false, Some("sk-\u{2026}99ab")), None);
+        assert_eq!(shown_key_text(false, None), None);
+        assert_eq!(
+            shown_key_text(true, Some("sk-\u{2026}99ab")),
+            Some("sk-\u{2026}99ab".to_owned())
+        );
     }
 
     /// Task E: the hint is stored at save time and the secret itself never
