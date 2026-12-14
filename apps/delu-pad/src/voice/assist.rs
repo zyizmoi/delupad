@@ -273,7 +273,7 @@ impl Workspace {
             Some(m) => (
                 ModelRef {
                     provider: base.provider.clone(),
-                    model: m.model.to_owned(),
+                    model: m.model.clone(),
                 },
                 m.thinking,
             ),

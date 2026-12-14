@@ -59,6 +59,14 @@ impl PendingRun {
         llm.complete(self.request.clone())
     }
 
+    /// Renames the model this run's annotations will carry. A streaming client that
+    /// fell back to another model announces it ([`delu_ai::StreamEvent::Model`]) before
+    /// its first fragment; the host applies it here so cards shown while the reply
+    /// streams are labelled with the model that is actually answering.
+    pub fn set_request_model(&mut self, model: String) {
+        self.request.model.model = model;
+    }
+
     /// Sends the request to `llm` and reports the reply's progress to `sink` as it arrives
     /// (see [`LlmClient::complete_stream`]). The result is the same as [`PendingRun::call`].
     pub fn call_stream<'a, L: LlmClient + ?Sized>(

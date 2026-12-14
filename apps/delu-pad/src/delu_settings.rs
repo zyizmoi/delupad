@@ -366,7 +366,8 @@ impl Provider {
             Provider::OpenAi | Provider::ChatGpt => &["gpt-6.1-terra"],
             Provider::Google => &["gemini-3.8-flash"],
             Provider::OpenRouter => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
-            // Both answer the light tier; the heavy and decision tiers are fixed (`delu_ai::tiers`).
+            // The picked model answers the light and heavy tiers at their efforts
+            // (`delu_ai::tiers`); only the decision tier is fixed (Jev).
             Provider::OpenCodeGo => &[delu_ai::GO_LIGHT_MODEL, delu_ai::GO_HY4_MODEL],
             Provider::OpenCode => &[
                 delu_ai::OPENCODE_DEFAULT_MODEL,
@@ -454,8 +455,8 @@ impl Provider {
             return None;
         }
         match id {
-            delu_ai::GO_LIGHT_MODEL => Some("Default. Light reads at low effort, Check me at max"),
-            delu_ai::GO_HY4_MODEL => Some("Light reads at high effort. Check me stays on DeepSeek"),
+            delu_ai::GO_LIGHT_MODEL => Some("Default. Light reads at low effort, Check me at high"),
+            delu_ai::GO_HY4_MODEL => Some("Light and Check me at high effort"),
             _ => None,
         }
     }
