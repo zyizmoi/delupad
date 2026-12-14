@@ -176,6 +176,18 @@ this device until you choose.") are unchanged.
 
 State vocabulary is the same four states everywhere: **Not
 connected**, **Connecting**, **Connected**, **Error or limit**.
+
+A saved API key is never fully readable again (14 Dec 2026): at
+save time only a hint — the key's well-known prefix and its last
+four characters — is stored, in the preferences (`key_hints`).
+The key field shows that hint; there is no reveal and no copy.
+Replace (paste a new key) or Remove are the only operations.
+Only the request path and the key check read the secret from the
+keychain; it never goes into a view, a log, an error message or
+Debug output (tests pin Debug and saved JSON clean). A key saved
+before hints existed shows as "Saved key" until it is replaced —
+deriving a hint then would mean reading the secret back into the
+UI, which never happens.
 Status is text plus the existing check-icon rule (ink check, never
 green; `design-notes` §3). Nothing pulses or spins while connecting:
 the state is a text change ("Waiting for the browser…"), per

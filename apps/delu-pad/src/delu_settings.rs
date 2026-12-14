@@ -761,6 +761,14 @@ pub struct ReaderPrefs {
     /// changes. A model id only; no key or note text.
     #[serde(default)]
     pub opencode_not_available: Option<String>,
+    /// Per-provider key hints (secret name → "sk-ant-…3f9a"), stored at save
+    /// time by [`key_hint_for`]. A saved key is never fully readable again
+    /// (task E): the field shows only this hint, and the secret itself is read
+    /// only by the request path and the key check. A key saved before hints
+    /// existed has no entry and shows as "Saved key" — deriving one then would
+    /// mean reading the secret back into the UI, which never happens.
+    #[serde(default)]
+    pub key_hints: Vec<(String, String)>,
     /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
     /// other local preferences; removing a key or “Forget consent” clears it.
@@ -796,6 +804,7 @@ impl Default for ReaderPrefs {
             opencode_terms: false,
             chatgpt_confirmed: Vec::new(),
             opencode_not_available: None,
+            key_hints: Vec::new(),
             consent_once: false,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
@@ -855,6 +864,31 @@ impl ReaderPrefs {
             return &self.model;
         }
         list.first().map_or("", |s| s.as_str())
+    }
+
+    /// The stored hint for `p`'s saved key, if one was saved with it.
+    #[must_use]
+    pub fn key_hint(&self, p: Provider) -> Option<&str> {
+        self.key_hints
+            .iter()
+            .find(|(name, _)| name == p.secret_key())
+            .map(|(_, hint)| hint.as_str())
+    }
+
+    /// Stores (or, with `None`, drops) `p`'s key hint. Called at save time,
+    /// from the pasted key itself; never derived from the secret store later.
+    pub fn set_key_hint(&mut self, p: Provider, hint: Option<String>) {
+        let name = p.secret_key().to_owned();
+        match hint {
+            Some(hint) => {
+                if let Some(slot) = self.key_hints.iter_mut().find(|(n, _)| *n == name) {
+                    slot.1 = hint;
+                } else {
+                    self.key_hints.push((name, hint));
+                }
+            }
+            None => self.key_hints.retain(|(n, _)| *n != name),
+        }
     }
 
     /// Changes provider; the model starts over at that provider's first.
@@ -1061,6 +1095,10 @@ pub(crate) fn use_test_secrets(cx: &mut App) {
 pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
     let store = secrets(cx);
     put_key(&store, p, key).expect("the test store takes the key");
+    // As a real save does: the hint lands in prefs, the secret stays in the store.
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.set_key_hint(p, Some(key_hint_for(key)));
+    crate::settings::set_prefs_for_test(prefs);
 }
 
 /// Seeds one provider's check answer for render tests (the transport is a
@@ -1593,16 +1631,22 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     }
 }
 
-/// A key shown as the field shows it: the first seven characters, dots, the last four.
+/// The hint a saved key is shown by: its well-known prefix (or first four
+/// characters) and its last four, computed once at save time from the pasted
+/// key. Short values show only dots. The full key is never shown again.
 #[must_use]
-pub fn mask(key: &str) -> String {
+pub fn key_hint_for(key: &str) -> String {
+    const PREFIXES: [&str; 5] = ["sk-ant-", "sk-or-v1-", "oc_sk_", "sk-", "AIza"];
     let chars: Vec<char> = key.chars().collect();
-    if chars.len() <= 11 {
+    if chars.len() <= 8 {
         return "\u{2022}".repeat(chars.len());
     }
-    let head: String = chars[..7].iter().collect();
+    let prefix = PREFIXES.iter().find(|p| key.starts_with(**p)).map_or_else(
+        || chars[..4].iter().collect::<String>(),
+        |p| (*p).to_owned(),
+    );
     let tail: String = chars[chars.len() - 4..].iter().collect();
-    format!("{head}{}{tail}", "\u{2022}".repeat(20))
+    format!("{prefix}\u{2026}{tail}")
 }
 
 /// What the automatic key check last said about one provider. The check is the
@@ -1772,11 +1816,6 @@ fn secret_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
         .filter(|v| !v.expose().is_empty())
 }
 
-/// The saved key as text, for the masked field only.
-fn key_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
-    secret_of(secrets, p).map(|v| v.expose().to_owned())
-}
-
 /// Stores or clears the key for `p`. An error (the keychain refused, or did not answer) is
 /// returned, never swallowed: the caller keeps the field open and says so (A06-05).
 fn put_key<S: SecretStore>(secrets: &S, p: Provider, key: &str) -> Result<(), String> {
@@ -1838,6 +1877,12 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             let saved = !text.is_empty();
             if saved {
                 clear_opencode_unavailable(w, cx);
+                // The hint is stored now, from the pasted key itself; the
+                // secret is never read back to show it later (task E).
+                w.set_pref(
+                    |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&text))),
+                    cx,
+                );
                 crate::delu_consent::key_saved(w, cx);
                 w.reader_apply_prefs(cx);
             }
@@ -3651,7 +3696,12 @@ impl Workspace {
                 })
                 .children(card)
                 .children(free.then(|| {
-                    let shown = key_of(secrets, Provider::OpenAi).map(|k| mask(&k));
+                    let shown = prefs
+                        .key_hint(Provider::OpenAi)
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            has_key(secrets, Provider::OpenAi).then(|| "Saved key".to_owned())
+                        });
                     div()
                         .flex()
                         .flex_col()
@@ -3709,6 +3759,17 @@ impl Workspace {
                                                             p.reader.pick_provider(
                                                                 Provider::OpenAi,
                                                             )
+                                                        },
+                                                        cx,
+                                                    );
+                                                    w.set_pref(
+                                                        |prefs| {
+                                                            prefs
+                                                                .reader
+                                                                .set_key_hint(
+                                                                    Provider::OpenAi,
+                                                                    Some(key_hint_for(&t)),
+                                                                )
                                                         },
                                                         cx,
                                                     );
@@ -3852,7 +3913,13 @@ impl Workspace {
                                         cx.notify();
                                         return;
                                     }
-                                    w.set_pref(|prefs| prefs.reader.forget(), cx);
+                                    w.set_pref(
+                                        |prefs| {
+                                            prefs.reader.forget();
+                                            prefs.reader.set_key_hint(p, None);
+                                        },
+                                        cx,
+                                    );
                                     let ui = cx.global_mut::<ReaderUi>();
                                     ui.removing = false;
                                     ui.store_failed = false;
@@ -3891,7 +3958,10 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(div().flex_1().min_w_0().child(field.clone()))
         } else {
-            let shown = key_of(secrets, p).map(|k| mask(&k));
+            let shown = prefs
+                .key_hint(p)
+                .map(str::to_owned)
+                .or_else(|| keyed.then(|| "Saved key".to_owned()));
             input_face("reader-key")
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -3934,6 +4004,10 @@ impl Workspace {
                                 return;
                             }
                             clear_opencode_unavailable(w, cx);
+                            w.set_pref(
+                                |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&t))),
+                                cx,
+                            );
                             crate::delu_consent::key_saved(w, cx);
                             w.reader_apply_prefs(cx);
                             {
@@ -5319,13 +5393,49 @@ mod tests {
     }
 
     #[test]
-    fn a_key_is_masked_to_head_and_tail() {
+    fn a_saved_key_hint_is_prefix_and_last_four() {
         assert_eq!(
-            mask("sk-ant-api03-made-up-for-a-test-3f9a"),
-            format!("sk-ant-{}3f9a", "\u{2022}".repeat(20))
+            key_hint_for("sk-ant-api03-made-up-for-a-test-3f9a"),
+            "sk-ant-\u{2026}3f9a"
         );
-        assert_eq!(mask("short"), "\u{2022}".repeat(5));
-        assert_eq!(mask(""), "");
+        assert_eq!(key_hint_for("oc_sk_1a2b3c4d5e6f"), "oc_sk_\u{2026}5e6f");
+        assert_eq!(key_hint_for("sk-proj-whatever-99ab"), "sk-\u{2026}99ab");
+        assert_eq!(key_hint_for("AIzaSyD-whatever-xy12"), "AIza\u{2026}xy12");
+        assert_eq!(key_hint_for("123456789"), "1234\u{2026}6789");
+        assert_eq!(key_hint_for("short"), "\u{2022}".repeat(5));
+        assert_eq!(key_hint_for(""), "");
+    }
+
+    /// Task E: the hint is stored at save time and the secret itself never
+    /// reaches preferences, their Debug output, or their saved JSON.
+    #[test]
+    fn stored_hint_never_carries_the_secret() {
+        let secret = "sk-ant-api03-made-up-for-a-test-3f9a";
+        let secrets = Secrets::Memory(MemorySecretStore::new());
+        put_key(&secrets, Provider::Anthropic, secret).unwrap();
+        let mut prefs = ReaderPrefs::default();
+        prefs.set_key_hint(Provider::Anthropic, Some(key_hint_for(secret)));
+        assert_eq!(
+            prefs.key_hint(Provider::Anthropic),
+            Some("sk-ant-\u{2026}3f9a")
+        );
+        let dbg = format!("{prefs:?}");
+        assert!(
+            !dbg.contains(secret),
+            "Debug must not carry the secret: {dbg}"
+        );
+        assert!(dbg.contains("sk-ant-"), "the hint itself is shown");
+        let saved = serde_json::to_string(&prefs).expect("prefs serialize");
+        assert!(
+            !saved.contains(secret),
+            "saved prefs must not carry the secret"
+        );
+        // Removing the key drops its hint with it.
+        prefs.set_key_hint(Provider::Anthropic, None);
+        assert_eq!(prefs.key_hint(Provider::Anthropic), None);
+        // A legacy key (saved before hints) has none: the field shows
+        // "Saved key" rather than deriving one from the secret.
+        assert_eq!(ReaderPrefs::default().key_hint(Provider::Anthropic), None);
     }
 
     /// A store that counts reads and can be made to refuse writes.
@@ -5378,7 +5488,10 @@ mod tests {
         }
         assert_eq!(reads(), 1);
         put_key(&s, Provider::OpenAi, "sk-a").unwrap();
-        assert_eq!(key_of(&s, Provider::OpenAi).as_deref(), Some("sk-a"));
+        assert_eq!(
+            secret_of(&s, Provider::OpenAi).map(|v| v.expose().to_owned()),
+            Some("sk-a".to_owned())
+        );
         put_key(&s, Provider::OpenAi, "").unwrap();
         assert!(!has_key(&s, Provider::OpenAi));
         assert_eq!(reads(), 1, "writes and deletes update the cache");
@@ -5401,7 +5514,10 @@ mod tests {
         let s = MemorySecretStore::new();
         assert!(!has_key(&s, Provider::OpenAi));
         put_key(&s, Provider::OpenAi, "sk-test").unwrap();
-        assert_eq!(key_of(&s, Provider::OpenAi).as_deref(), Some("sk-test"));
+        assert_eq!(
+            secret_of(&s, Provider::OpenAi).map(|v| v.expose().to_owned()),
+            Some("sk-test".to_owned())
+        );
         assert!(!has_key(&s, Provider::Anthropic));
         put_key(&s, Provider::OpenAi, "").unwrap();
         assert!(!has_key(&s, Provider::OpenAi));
@@ -5439,7 +5555,6 @@ mod tests {
             .expect("the memory store answers")
             .expect("the set succeeds");
         assert!(!has_key(&s, p));
-        assert_eq!(key_of(&s, p), None);
         assert_eq!(secret_of(&s, p), None);
         assert_eq!(
             resolve_key(&s, p).map(|v| v.expose().to_owned()),
@@ -5687,9 +5802,10 @@ mod tests {
     fn keychain_names_are_frozen_and_unique() {
         let mut seen = std::collections::HashSet::new();
         for p in Provider::ALL {
-            // ChatGpt's display name dropped "subscription" in the Delu AI rename; its
-            // stored name stays frozen so existing sign-ins still read (A06-12).
-            if p != Provider::NotConnected && p != Provider::ChatGpt {
+            // ChatGpt's display name dropped "subscription" in the Delu AI rename, and
+            // OpenCode gained "Zen" in the split; both stored names stay frozen so
+            // existing credentials still read (A06-12).
+            if p != Provider::NotConnected && p != Provider::ChatGpt && p != Provider::OpenCode {
                 let derived = format!("reader.{}", p.name().to_lowercase().replace(' ', "-"));
                 assert_eq!(p.secret_key(), derived, "{p:?}");
             }
