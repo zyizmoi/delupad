@@ -941,6 +941,114 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
     );
 }
 
+/// F3 (addendum E): a saved key is never fully readable again — the rendered
+/// settings page shows only its hint, and the full secret appears in none of
+/// the page's observable text: not the face, not preferences (Debug or saved
+/// JSON), not the accessibility tree.
+#[gpui::test]
+fn the_saved_secret_never_reaches_the_rendered_settings_page(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    const SECRET: &str = "sk-ant-api03-fake-render-secret-7q7q";
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, SECRET);
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.provider = Provider::Anthropic, cx)
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    // The key face is drawn for the saved-key provider.
+    assert!(
+        cx.debug_bounds("reader-key").is_some(),
+        "the saved-key face is drawn"
+    );
+    assert!(
+        cx.debug_bounds(SECRET).is_none(),
+        "the secret is not a rendered selector"
+    );
+    let prefs = crate::settings::prefs();
+    let hint = prefs.reader.key_hint(Provider::Anthropic);
+    assert_eq!(hint, Some("sk-ant-\u{2026}7q7q"), "only the hint is stored");
+    let shown =
+        crate::delu_settings::shown_key_text(true, hint).expect("a keyed provider shows its hint");
+    assert!(
+        !shown.contains(SECRET) && !shown.contains("fake-render-secret"),
+        "the face shows the hint, never the secret: {shown}"
+    );
+    let dbg = format!("{:?}", prefs.reader);
+    assert!(
+        !dbg.contains(SECRET) && !dbg.contains("fake-render-secret"),
+        "preferences Debug carries no secret"
+    );
+    let saved = serde_json::to_string(&prefs).expect("prefs serialize");
+    assert!(
+        !saved.contains(SECRET) && !saved.contains("fake-render-secret"),
+        "saved preferences carry no secret"
+    );
+    if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
+        assert!(
+            !tree.contains(SECRET) && !tree.contains("fake-render-secret"),
+            "the rendered accessibility tree carries no secret"
+        );
+    }
+}
+
+/// B1: an unconfirmed check (the provider answered with an empty model list)
+/// reads as "could not confirm" with Try again — never "Works" — and keeps
+/// the wrong-service possibility on the OpenCode rows.
+#[gpui::test]
+fn an_unconfirmed_check_shows_could_not_confirm_with_the_wrong_service_hint(
+    cx: &mut TestAppContext,
+) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    // Pick OpenCode Zen (picking makes no call), then plant the answer.
+    let row = cx
+        .debug_bounds("OpenCode Zen")
+        .expect("the OpenCode Zen row is drawn");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_key_check(cx, Provider::OpenCode, KeyCheck::Unconfirmed);
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        cx.debug_bounds("reader-check-status").is_some(),
+        "the unconfirmed status shows in the field"
+    );
+    assert!(
+        cx.debug_bounds("reader-check-retry").is_some(),
+        "an unconfirmed key offers Try again"
+    );
+    assert!(
+        cx.debug_bounds("reader-wrong-service").is_some(),
+        "the wrong-service possibility is offered for an unconfirmed key"
+    );
+    assert!(
+        cx.debug_bounds("reader-wrong-service-switch").is_some(),
+        "offered with the switch to the other OpenCode row"
+    );
+}
+
 /// The Delu page's hint grows when the provider starts holding (one line to the held sentence with
 /// Review), moving every control below it down. A click at the painted segment must still reach it.
 #[gpui::test]
