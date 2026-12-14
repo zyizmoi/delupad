@@ -1509,6 +1509,21 @@ fn key_check_http() -> crate::delu_egress::HttpArc {
     crate::delu_egress::models_http()
 }
 
+/// Whether the browser reports a connection, on the web. A web transport
+/// failure while offline reads "No internet"; the same failure while online
+/// is opaque (it may be a refusal the browser would not show), so the check
+/// stays Unchecked. Native has no such ambiguity and always reads online.
+fn browser_online() -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        web_sys::window().is_some_and(|w| w.navigator().on_line())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        true
+    }
+}
+
 /// Test double for [`key_check_http`]: every send fails as an I/O error, which
 /// the check classifies as no-network.
 #[cfg(test)]
@@ -3332,11 +3347,13 @@ impl Workspace {
                                     .child(q.name()),
                             )
                             .child(
+                                // No nowrap: a long subtitle (the dev-proxy
+                                // row's "Real API through scripts/dev-proxy")
+                                // wraps instead of clipping at the tile edge.
                                 div()
                                     .text_size(px(12.))
                                     .line_height(px(16.))
                                     .text_color(ink(Token::Ink3))
-                                    .whitespace_nowrap()
                                     .child(div().child(sub.clone())),
                             ),
                     ),
@@ -3582,7 +3599,12 @@ impl Workspace {
                     false,
                     true,
                 ),
-                Some(KeyCheck::Failed | KeyCheck::Unchecked) => (
+                Some(KeyCheck::Unchecked) => (
+                    Some("Saved. Couldn't check it from the browser.".into()),
+                    false,
+                    true,
+                ),
+                Some(KeyCheck::Failed) => (
                     Some("Could not check this key. Try again.".into()),
                     false,
                     true,
@@ -4401,7 +4423,16 @@ impl Workspace {
                             e,
                             delu_llm::KeyCheckError::Refused | delu_llm::KeyCheckError::Unconfirmed
                         );
-                        ui.key_checks.insert(provider, KeyCheck::from(e));
+                        // On the web a transport failure is opaque: offline it
+                        // is honestly "no internet"; online it stays unchecked
+                        // (it may be a refusal the browser would not show).
+                        let check = KeyCheck::from(e);
+                        let check = if check == KeyCheck::Unchecked && !browser_online() {
+                            KeyCheck::NoNetwork
+                        } else {
+                            check
+                        };
+                        ui.key_checks.insert(provider, check);
                         if may_be_other_service {
                             match suspected {
                                 Some(other) => {

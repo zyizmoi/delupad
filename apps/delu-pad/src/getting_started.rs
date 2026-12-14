@@ -635,6 +635,12 @@ impl Workspace {
     /// the notes folder is created first, so closing the flow still leaves a
     /// place to write. The Back ladder uses `gs_end_back` instead.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Only an open flow can be ended: a late press (a key during the leave
+        // fade, a footer handler after a Back close) must never write `seen`
+        // for a flow that is already closed (beta.2 QA 1).
+        if !self.getting_started.open {
+            return;
+        }
         if self.getting_started.awaiting_create
             && !self.getting_started.materializing
             && !self.gs_materialize(window, cx)
@@ -754,6 +760,12 @@ impl Workspace {
     /// Continuing past screen 1 on a beta first run creates the notes folder there and
     /// then (chosen place or the default), never silently at launch.
     pub(crate) fn gs_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A closed flow never advances or finishes (see `gs_end`): Back keeps
+        // the step where it was, and a late press must not turn that into a
+        // finish that writes `seen`.
+        if !self.getting_started.open {
+            return;
+        }
         if self.getting_started.step >= LAST_SCREEN {
             self.gs_end(window, cx);
             return;
@@ -2265,6 +2277,11 @@ impl Workspace {
                 .id("gs-keys")
                 .key_context("GettingStarted")
                 .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
+                    // While the card fades out (leaving) it is paint only: keys
+                    // belong to the page underneath, never to a closed flow.
+                    if !w.getting_started.open {
+                        return;
+                    }
                     let k = &ev.keystroke;
                     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
                         return;
@@ -3258,7 +3275,9 @@ impl Workspace {
                     crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
                     false,
                 ))
-                .child(div().child(tr("。", ".")))
+                // The full stop hugs the chip in the same text run: pulled
+                // into the chip's right padding so no gap reads before it.
+                .child(div().ml(px(-6.)).child(tr("。", ".")))
         } else {
             div()
                 .text_size(line_size)
@@ -3658,7 +3677,7 @@ impl Workspace {
         let groups = div()
             .flex()
             .flex_col()
-            .gap(px(if compact { 14. } else { 20. }))
+            .gap(px(if compact { 10. } else { 20. }))
             .child(look)
             .child(page_group)
             .child(size_group)
@@ -3697,7 +3716,7 @@ impl Workspace {
         let sample = div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(if compact { 8. } else { 12. }))
             .child(
                 div()
                     .when(live, |d| d.debug_selector(|| "gs-sample".into()))
@@ -3705,10 +3724,10 @@ impl Workspace {
                     .border_1()
                     .border_color(c(Token::Rule2))
                     .rounded(px(10.))
-                    .p(px(if compact { 16. } else { 24. }))
+                    .p(px(if compact { 12. } else { 24. }))
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
+                    .gap(px(if compact { 8. } else { 12. }))
                     .child(
                         div()
                             .font_family(
@@ -3776,7 +3795,7 @@ impl Workspace {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(if compact { 16. } else { 24. }))
+                .gap(px(if compact { 12. } else { 24. }))
                 .child(sample)
                 .child(groups)
         } else {
@@ -3788,11 +3807,11 @@ impl Workspace {
                 .child(div().w(px(330.)).flex_none().child(groups))
                 .child(div().flex_1().min_w_0().child(sample))
         };
-        div()
-            .flex()
-            .flex_col()
-            .child(line)
-            .child(div().mt(px(24.)).child(body_row))
+        div().flex().flex_col().child(line).child(
+            div()
+                .mt(px(if compact { 16. } else { 24. }))
+                .child(body_row),
+        )
     }
 
     /// The sample underline's arrival since this screen arrived (the editor marks'
