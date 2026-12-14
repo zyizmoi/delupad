@@ -204,7 +204,7 @@ impl Workspace {
         if let Some(previous) = self.current.take()
             && self.document_peers(&previous, window, cx).is_empty()
         {
-            self.store.forget_loaded(&previous);
+            self.forget_loaded(&previous, cx);
         }
         if self.folder_current.as_deref() != Some(id) {
             self.reset_folder_scroll();
