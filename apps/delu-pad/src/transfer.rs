@@ -820,6 +820,19 @@ pub fn markdown_document(path: &Path, assets: &Path) -> std::io::Result<(Documen
     ))
 }
 
+/// What a welcome import brings: every welcome note, or the one tutorial note.
+#[derive(Clone, Copy)]
+enum WelcomeNotes {
+    All,
+    Tour,
+}
+
+/// What one welcome import made: the folder the whole set went into, or the tour's note.
+enum WelcomeDone {
+    Folder(String),
+    Tour(String),
+}
+
 impl Workspace {
     fn close_menus(&mut self) {
         self.doc_menu = false;
@@ -1746,13 +1759,26 @@ impl Workspace {
     /// on its own store as `import_folder_then` does, then shown in the sidebar with its first page
     /// open. One step of the folders' history: 撤销 takes the whole folder back.
     pub(crate) fn import_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.import_notes(WelcomeNotes::All, window, cx)
+    }
+
+    /// 设置 › 关于 › 打开教程 and the command panel's Open the tutorial: the tour note
+    /// alone, put into the `Delupad Welcome` folder when the library has none, then
+    /// opened. A library that has it opens it without writing anything.
+    pub(crate) fn open_tutorial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.import_notes(WelcomeNotes::Tour, window, cx)
+    }
+
+    /// The whole welcome set or the tour alone, written off the window's thread on its own
+    /// store as `import_folder_then` does, then taken in and opened.
+    fn import_notes(&mut self, notes: WelcomeNotes, window: &mut Window, cx: &mut Context<Self>) {
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }
-        if self.after_tree_writes(move |w, window, cx| w.import_welcome(window, cx)) {
+        if self.after_tree_writes(move |w, window, cx| w.import_notes(notes, window, cx)) {
             return;
         }
-        if !self.save_before(cx, move |w, window, cx| w.import_welcome(window, cx)) {
+        if !self.save_before(cx, move |w, window, cx| w.import_notes(notes, window, cx)) {
             return;
         }
         let row = self.default_folder();
@@ -1770,13 +1796,27 @@ impl Workspace {
         let name = delu_doc::welcome::FOLDER;
         let task = cx.background_executor().spawn(async move {
             let journal = writer.track_file_changes();
-            let done = writer.import_welcome(delu_doc::welcome::FILES, name);
+            let done = match notes {
+                WelcomeNotes::All => writer
+                    .import_welcome(delu_doc::welcome::FILES, name)
+                    .map(WelcomeDone::Folder),
+                WelcomeNotes::Tour => writer
+                    .import_tutorial(
+                        &delu_doc::welcome::tour_files(),
+                        name,
+                        delu_doc::welcome::TOUR,
+                    )
+                    .map(WelcomeDone::Tour),
+            };
             let changes = journal.take();
             (done, changes, Listed::of(key, writer))
         });
         self.show_toast_kind(
             ToastKind::Info,
-            crate::settings::tr("正在导入…", "Importing…"),
+            match notes {
+                WelcomeNotes::All => crate::settings::tr("正在导入…", "Importing…"),
+                WelcomeNotes::Tour => crate::settings::tr("正在打开教程…", "Opening the tutorial…"),
+            },
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -1785,7 +1825,22 @@ impl Workspace {
             let _ = this.update_in(cx, |w, window, cx| {
                 w.take_import(listed, cx);
                 match done {
-                    Ok(folder) => {
+                    Ok(WelcomeDone::Tour(id)) => {
+                        if !changes.is_empty() {
+                            w.remember_file_changes(
+                                changes,
+                                crate::settings::tr("打开教程", "Open the tutorial"),
+                            );
+                            w.show_toast_kind(
+                                ToastKind::Success,
+                                crate::settings::tr("已添加教程", "Tutorial added"),
+                                cx,
+                            );
+                        }
+                        w.reveal_in_tree(&id);
+                        w.open(&id, window, cx);
+                    }
+                    Ok(WelcomeDone::Folder(folder)) => {
                         w.remember_file_changes(
                             changes,
                             crate::settings::tr("导入开始指南", "Import the welcome notes"),
@@ -1828,10 +1883,16 @@ impl Workspace {
                     Err(e) => w.show_toast_with(
                         crate::design::Toast::new(
                             ToastKind::Error,
-                            crate::settings::tr(
-                                "未能导入开始指南",
-                                "Couldn’t import the welcome notes",
-                            ),
+                            match notes {
+                                WelcomeNotes::All => crate::settings::tr(
+                                    "未能导入开始指南",
+                                    "Couldn’t import the welcome notes",
+                                ),
+                                WelcomeNotes::Tour => crate::settings::tr(
+                                    "未能打开教程",
+                                    "Couldn’t open the tutorial",
+                                ),
+                            },
                         )
                         .description(crate::settings::diagnostic(&e.to_string())),
                         cx,

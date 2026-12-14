@@ -792,6 +792,65 @@ fn close_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext) 
     crate::design::motion::set_test_level(None);
 }
 
+/// A beta first run gets exactly one note, the tutorial, and opens it (owner,
+/// 14 Dec 2026): the demo is alpha-only, so Getting started's folder step is where
+/// the library begins.
+#[gpui::test]
+fn a_beta_first_run_gets_one_note_the_tour_and_opens_it(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    // A test build is a debug build, which ships the demo; the beta gate is forced here.
+    crate::buildinfo::set_ships_demo_for_test(Some(false));
+    let (ws, cx) = open_with_note(cx);
+    let parent = std::env::temp_dir().join(format!("delu-gs-tour-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    std::fs::create_dir_all(&parent).expect("parent");
+    open_flow(&ws, cx, 0);
+    ws.update(cx, |w, cx| {
+        w.getting_started.awaiting_create = true;
+        w.getting_started.pending_parent = Some(parent.clone());
+        w.gs_refresh_folder_line();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-next");
+    cx.run_until_parked();
+    let (pages, open) = ws.read_with(cx, |w, _| {
+        // The new library's own notes: another top-level folder may still be listed.
+        let tour = w
+            .entries
+            .iter()
+            .find(|e| e.title == "A short tour of the editor")
+            .expect("the tutorial was imported");
+        let top = w.store.top_of(&tour.id);
+        let pages: Vec<String> = w
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none() && w.store.top_of(&e.id) == top)
+            .map(|e| e.title.clone())
+            .collect();
+        let open = w.current.clone().and_then(|id| {
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.title.clone())
+        });
+        (pages, open)
+    });
+    assert_eq!(
+        pages,
+        ["A short tour of the editor"],
+        "exactly one note, the tutorial"
+    );
+    assert_eq!(
+        open.as_deref(),
+        Some("A short tour of the editor"),
+        "the tour opens"
+    );
+    crate::buildinfo::set_ships_demo_for_test(None);
+    let _ = std::fs::remove_dir_all(&parent);
+    crate::design::motion::set_test_level(None);
+}
+
 /// Is the primary footer button the focused control? (It carries the GSPrimary
 /// key context; creating handles here, outside layout, would panic.)
 fn primary_focused(cx: &mut VisualTestContext) -> bool {

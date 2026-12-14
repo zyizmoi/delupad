@@ -1367,3 +1367,47 @@ fn a_palette_pick_carries_the_title(cx: &mut TestAppContext) {
     assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
     unfreeze();
 }
+
+/// "Open the tutorial" from the command panel: the tour note is imported into a
+/// `Delupad Welcome` folder and opened, and a second run opens that same note instead
+/// of importing a copy (owner, 14 Dec 2026).
+#[gpui::test]
+fn open_the_tutorial_imports_once_and_opens(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let (ws, cx) = open_with_note(cx);
+    for run in 0..2 {
+        ws.update_in(cx, |w, window, cx| {
+            w.open_search(window, cx);
+            w.search
+                .update(cx, |f, cx| f.set_text("Open the tutorial", cx));
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(
+                    |r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Open the tutorial"),
+                )
+                .unwrap_or_else(|| panic!("run {run}: the command is in the palette"));
+            w.run_palette_row(ix, window, cx);
+        });
+        cx.run_until_parked();
+    }
+    ws.read_with(cx, |w, _| {
+        let tours: Vec<_> = w
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none() && e.title == "A short tour of the editor")
+            .collect();
+        assert_eq!(tours.len(), 1, "one tour, not a copy per run");
+        assert_eq!(
+            w.current.as_deref(),
+            Some(tours[0].id.as_str()),
+            "the tour is open"
+        );
+        let folder = w
+            .entries
+            .iter()
+            .find(|e| Some(&e.id) == tours[0].meta.parent.as_ref())
+            .expect("the tour is in a folder");
+        assert_eq!(folder.title, "Delupad Welcome");
+    });
+}
