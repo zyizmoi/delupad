@@ -985,7 +985,7 @@ impl Workspace {
         let body = format!(
             "This folder uses format version {from}. Delupad {} writes version {to}, \
              and this folder syncs to your other devices \u{2014} they will need Delupad {} \
-             or later to edit its margin notes. Older versions will open it read-only.",
+             or later to edit Delu's notes. Older versions will open it read-only.",
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION")
         );
@@ -1134,7 +1134,7 @@ impl Workspace {
                             (&from_words, true),
                             (". It syncs to your other devices, which will need ", false),
                             (&ver_words, true),
-                            (" to edit its margin notes.", false),
+                            (" to edit Delu's notes.", false),
                         ],
                         14.,
                         21.7,

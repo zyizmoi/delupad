@@ -79,5 +79,5 @@ On an empty line, type `/` and a list appears: headings, lists, to-dos, quotes, 
 
 ## Selecting words
 
-Double-click a word (double-tap on a phone) to select it. Handles appear at both ends; drag them to select more. The bar above offers **Highlight**, **Note** and **Copy** first, because those are what this app is for. **Note** marks the words and opens a small card in the margin for you to write in — your note stays in the margin, never in the text.
+Double-click a word (double-tap on a phone) to select it. Handles appear at both ends; drag them to select more. The bar above offers **Highlight**, **Note** and **Copy** first, because those are what this app is for. **Note** marks the words and opens a small card beside your words for you to write in — your note stays there, never in the text.
 More on the basics in [[Markdown basics]]. Back to [[Welcome to Delupad]].
