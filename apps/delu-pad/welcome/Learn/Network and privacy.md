@@ -24,9 +24,9 @@ It does not send your own notes or your highlights. Your key goes only to the pr
 
 | You pick | Goes to | Then |
 |---|---|---|
-| Anthropic | api.anthropic.com | — |
-| OpenAI | api.openai.com | — |
-| Google | generativelanguage.googleapis.com | — |
+| Anthropic | api.anthropic.com | nothing further |
+| OpenAI | api.openai.com | nothing further |
+| Google | generativelanguage.googleapis.com | nothing further |
 | OpenRouter | openrouter.ai | the maker of the model you pick |
 | Vercel AI Gateway | ai-gateway.vercel.sh | the maker of the model you pick |
 | OpenCode Go | opencode.ai | its model provider |
@@ -63,7 +63,7 @@ Clicking a link opens it in your browser; Delu sends nothing itself. "Web search
 
 ## Updating
 
-This build has no in-app update check. To update, quit Delupad and install the new build — on Mac, run the beta installer again or replace the app in Applications with the new disk image; the tester guide you were sent says exactly how. An opt-in updater is built but switched off until Delupad is signed with an Apple Developer ID. When it ships, its switch will be in Settings › General › Network and privacy, off by default, checking at most once a day and sending no identifier.
+This build has no in-app update check. To update, quit Delupad and install the new build. On a Mac, run the beta installer again or replace the app in Applications with the new disk image. The tester guide you were sent says exactly how. An opt-in updater is built but switched off until Delupad is signed with an Apple Developer ID. When it ships, its switch will be in Settings › General › Network and privacy, off by default, checking at most once a day and sending no identifier.
 
 ## The web build
 

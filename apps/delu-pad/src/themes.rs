@@ -1591,7 +1591,7 @@ fn parse_with_fonts<'a>(
     // write, and it never applies: the dark look is worked out from the light colours. Say so.
     if css.contains("@media") {
         warn.push(format!(
-            "@media … — {}",
+            "@media …: {}",
             crate::settings::tr(
                 "深色效果由浅色配色推算，主题不能单独写深色值",
                 "the dark look is worked out from the light colours; a theme can't set its own"
@@ -1781,7 +1781,7 @@ fn parse_with_fonts<'a>(
         }
         if matches!(def, Def::Unused) {
             warn.push(format!(
-                "{} {{ {} }} — {}",
+                "{} {{ {} }}: {}",
                 p.sel,
                 p.prop,
                 crate::settings::tr("飞书基础样式不使用", "unused by the feishu base")

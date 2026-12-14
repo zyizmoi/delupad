@@ -118,6 +118,11 @@ pub(crate) enum SampleEnd {
 pub(crate) struct Flow {
     /// The card is up (or held under a higher layer such as consent).
     pub open: bool,
+    /// The first-run auto-offer already fired in this window, or the flow was
+    /// closed by Back: `gs_maybe_start` offers once per window, so a Back-close
+    /// that writes no `seen` cannot reopen itself on the next frame. Not reset
+    /// by `start`: a reopen is explicit and never re-arms the auto-offer.
+    pub auto_offered: bool,
     /// 0 welcome, 1 start typing, 2 it asks, 3 the Graph, 4 add AI, 5 how it looks.
     pub step: usize,
     /// The similar-notes model was found on this device (None: not checked yet).
@@ -623,11 +628,12 @@ impl Workspace {
         self.gs_open_at(1, false, cx);
     }
 
-    /// Ends the flow, writing the device's seen flag: the one writer, for every way out —
-    /// the close affordance, Esc and system Back from any screen, and Skip or Start
-    /// writing on the last screen (Skip elsewhere advances, through `gs_next`). Already-made
-    /// appearance picks stay made. On a beta first run the notes folder is created first,
-    /// so closing the flow still leaves a place to write.
+    /// Ends the flow, writing the device's seen flag: the one writer, for every
+    /// explicit way out — the close affordance, Esc, a scrim press, and Skip or
+    /// Start writing on the last screen (Skip elsewhere advances, through
+    /// `gs_next`). Already-made appearance picks stay made. On a beta first run
+    /// the notes folder is created first, so closing the flow still leaves a
+    /// place to write. The Back ladder uses `gs_end_back` instead.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.getting_started.awaiting_create
             && !self.getting_started.materializing
@@ -638,6 +644,28 @@ impl Workspace {
         self.getting_started.end();
         self.set_pref(|p| p.getting_started_seen = true, cx);
         cx.notify();
+    }
+
+    /// Ends the flow from the Back ladder (the app's Back button or ⌘[, Android
+    /// system Back, the browser's popstate off the card's layer entry): closes
+    /// without writing `seen`, and spends this window's auto-offer so the card
+    /// does not reopen itself. Only an explicit finish, Skip or close marks the
+    /// flow seen, so a history step while loading or restoring a route can
+    /// never consume the first run. No notes folder is created here either:
+    /// nothing was answered yet, and the next launch offers the flow again.
+    pub(crate) fn gs_end_back(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.end();
+        self.getting_started.auto_offered = true;
+        cx.notify();
+    }
+
+    /// The auto-offer gate's flag terms: closed, unseen, and not yet offered in
+    /// this window. `gs_maybe_start` adds the surface terms (a note on screen,
+    /// no higher layer) that need the window.
+    pub(crate) fn gs_auto_gate(&self) -> bool {
+        !self.getting_started.open
+            && !self.getting_started.auto_offered
+            && !prefs().getting_started_seen
     }
 
     /// Stamps a step change (spec §12.3): the arrival clocks and the flight the renderer
@@ -1170,7 +1198,7 @@ impl Workspace {
         let _ = cx;
         #[cfg(not(test))]
         {
-            if self.getting_started.open || prefs().getting_started_seen {
+            if !self.gs_auto_gate() {
                 return;
             }
             // A first run without the Demo library has no library yet and creates
@@ -1197,6 +1225,7 @@ impl Workspace {
             {
                 return;
             }
+            self.getting_started.auto_offered = true;
             self.gs_open_at(0, true, cx);
             if pending {
                 self.getting_started.awaiting_create = true;
@@ -2199,6 +2228,7 @@ impl Workspace {
                     .track_scroll(&crate::design::scroll::handle("gs-scroll"))
                     .px(px(pad))
                     .pt(px(pad))
+                    .pb(px(pad))
                     .child(screened),
             )
             .child(
@@ -3216,7 +3246,6 @@ impl Workspace {
                 .flex_row()
                 .flex_wrap()
                 .items_center()
-                .gap(px(4.))
                 .text_size(line_size)
                 .line_height(px(22.))
                 .text_color(c(Token::Ink2))
@@ -3229,7 +3258,7 @@ impl Workspace {
                     crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
                     false,
                 ))
-                .child(div().ml(px(-4.)).child(tr("。", ".")))
+                .child(div().child(tr("。", ".")))
         } else {
             div()
                 .text_size(line_size)

@@ -2285,7 +2285,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
     let mixed = prose(
         tr(
             "笔记存成 Markdown（.md）和 DocxXML 文件，同步交给 iCloud、Git 或 Syncthing。中文与 English 混排时，引号写作“这样”，书名写作《瓦尔登湖》（Walden, 1854），数字 0123456789 也排得整齐。",
-            "Notes are stored as Markdown (.md) and DocxXML files; syncing is left to iCloud, Git or Syncthing. Mixed text keeps its own punctuation — “quotes”, (parentheses), Walden (1854) — and the figures 0123456789 line up.",
+            "Notes are stored as Markdown (.md) and DocxXML files; syncing is left to iCloud, Git or Syncthing. Mixed text keeps its own punctuation: “quotes”, (parentheses) and Walden (1854), and the figures 0123456789 line up.",
         ),
         "",
         tr("Walden, 1854", "Walden"),
@@ -3576,8 +3576,8 @@ impl Workspace {
         if cfg!(target_family = "wasm") {
             feed::set_state(UpdateState::Unavailable(
                 tr(
-                    "网页版会在本站发布新版本时更新——重新加载页面即可。",
-                    "The web build updates when this site serves a new version — reload the page.",
+                    "网页版会在本站发布新版本时更新，重新加载页面即可。",
+                    "The web build updates when this site serves a new version. Reload the page.",
                 )
                 .into(),
             ));
@@ -3732,8 +3732,8 @@ impl Workspace {
             return vec![row(
                 title,
                 desc(tr(
-                    "网页版会在本站发布新版本时更新——重新加载页面即可。",
-                    "The web build updates when this site serves a new version — reload the page.",
+                    "网页版会在本站发布新版本时更新，重新加载页面即可。",
+                    "The web build updates when this site serves a new version. Reload the page.",
                 )),
                 div(),
             )
@@ -3756,7 +3756,7 @@ impl Workspace {
         let about: SharedString = if host.is_empty() {
             tr(
                 "每天一次。只发送一次获取更新源的请求，不发送任何标识或笔记内容。关闭时不检查。",
-                "Once a day. Sends only one request for the update feed — no identifier and no note text. Nothing is checked while off.",
+                "Once a day. It sends only one request for the update feed, with no identifier and no note text. Nothing is checked while off.",
             )
             .into()
         } else {
@@ -3765,7 +3765,7 @@ impl Workspace {
                 tr("每天一次，从", "Once a day, from"),
                 tr(
                     "。只发送一次获取更新源的请求，不发送任何标识或笔记内容。关闭时不检查。",
-                    ". Sends only one request for the update feed — no identifier and no note text. Nothing is checked while off.",
+                    ". It sends only one request for the update feed, with no identifier and no note text. Nothing is checked while off.",
                 )
             )
             .into()
@@ -5116,7 +5116,7 @@ impl Workspace {
                 crate::ui::ToastKind::Info,
                 tr(
                     "正在处理文件，请稍候再试",
-                    "Still working on files — please try again in a moment",
+                    "Still working on files. Please try again in a moment.",
                 ),
                 cx,
             );

@@ -12,6 +12,13 @@
 //! The few deliberate exceptions (locale tables that feed `tr()`, CJK font-name
 //! matching, self-test fixtures, legacy filename detection, a test-only failure
 //! injection) are listed with reasons in `english-allowlist.txt` next to this file.
+//!
+//! The same scan also fails on an em dash (U+2014, spelled `—` or `\u{2014}`) in a
+//! non-test string literal: shipped UI copy uses plain sentences, however the string
+//! reaches the screen (BRIEF item 7). Welcome notes under `apps/delu-pad/welcome/`
+//! are shipped copy too and are scanned line by line. Deliberate exceptions (a dev
+//! HUD placeholder glyph, a markdown prefix matched in user text) are listed with
+//! reasons in `english-emdash-allowlist.txt`.
 
 use crate::util::{Report, root};
 use anyhow::Result;
@@ -30,6 +37,7 @@ const ROOTS: &[&str] = &[
 ];
 
 const ALLOWLIST: &str = include_str!("english-allowlist.txt");
+const EMDASH_ALLOWLIST: &str = include_str!("english-emdash-allowlist.txt");
 
 /// One literal found in the source: its 1-based line, its char offset, its raw contents.
 struct Literal {
@@ -41,9 +49,11 @@ struct Literal {
 /// Entry point.
 pub fn run() -> Result<()> {
     let allow = parse_allowlist(ALLOWLIST);
+    let emdash_allow = parse_allowlist(EMDASH_ALLOWLIST);
     let root = root();
     let mut report = Report::new("guard english");
     let mut hits: Vec<String> = vec![];
+    let mut emdash_hits: Vec<String> = vec![];
     for dir in ROOTS {
         let mut files = vec![];
         collect(&root.join(dir), &mut files);
@@ -62,6 +72,13 @@ pub fn run() -> Result<()> {
             };
             let (lits, trs) = literals(&source);
             for lit in lits {
+                if has_em_dash(&lit.text)
+                    && !emdash_allow.iter().any(|(p, sub, _)| {
+                        *p == rel && (*sub == "*" || lit.text.contains(sub.as_str()))
+                    })
+                {
+                    emdash_hits.push(format!("{rel}:{}: {:?}", lit.line, snippet(&lit.text)));
+                }
                 if !has_cjk(&lit.text) {
                     continue;
                 }
@@ -76,6 +93,37 @@ pub fn run() -> Result<()> {
                 hits.push(format!("{rel}:{}: {:?}", lit.line, snippet(&lit.text)));
             }
         }
+    }
+    // Welcome notes ship as copy in the user's library: no em dashes there either.
+    let mut welcome = vec![];
+    collect_md(&root.join("apps/delu-pad/welcome"), &mut welcome);
+    welcome.sort();
+    for path in welcome {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (n, line) in source.lines().enumerate() {
+            if line.contains('—') {
+                emdash_hits.push(format!("{rel}:{}: {:?}", n + 1, snippet(line)));
+            }
+        }
+    }
+    if !emdash_hits.is_empty() {
+        report.bad("Em dash (U+2014) in shipped UI copy (plain sentences only, BRIEF item 7):");
+        for h in emdash_hits.iter().take(40) {
+            eprintln!("{h}");
+        }
+        if emdash_hits.len() > 40 {
+            eprintln!("… and {} more", emdash_hits.len() - 40);
+        }
+        eprintln!(
+            "rewrite the string in plain English, or allowlist it with a reason in xtask/src/guard/english-emdash-allowlist.txt"
+        );
     }
     if !hits.is_empty() {
         report.bad("CJK in a non-test source string outside tr()/localize()/localized_* (hard-coded Chinese UI text):");
@@ -126,6 +174,20 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn collect_md(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_md(&path, out);
+        } else if path.extension().is_some_and(|e| e == "md") {
+            out.push(path);
+        }
+    }
+}
+
 fn file_skipped(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     name.ends_with("_tests.rs") || rel.contains("/render_tests")
@@ -134,6 +196,23 @@ fn file_skipped(rel: &str) -> bool {
 /// Han ideographs (unified, extension A, compatibility).
 fn is_cjk(c: char) -> bool {
     matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+}
+
+/// An em dash, spelled literally or as a `\u{2014}` escape (the raw text hides the latter).
+fn has_em_dash(lit: &str) -> bool {
+    let mut chars = lit.chars();
+    while let Some(c) = chars.next() {
+        if c == '—' {
+            return true;
+        }
+        if c == '\\' {
+            let rest: String = chars.by_ref().take(12).collect();
+            if rest.starts_with("u{2014}") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn has_cjk(lit: &str) -> bool {

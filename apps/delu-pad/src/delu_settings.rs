@@ -1832,21 +1832,6 @@ fn td() -> bool {
     delu_mobile::touch_targets()
 }
 
-/// The phone's shorter segment labels.
-fn cadence_label(c: Cadence) -> &'static str {
-    if !matches!(
-        delu_mobile::metrics::current(),
-        Layout::Compact | Layout::Overlay
-    ) {
-        return c.label();
-    }
-    match c {
-        Cadence::Paragraph => "Each paragraph",
-        Cadence::FiveMinutes => "Every 5 min",
-        Cadence::OnAsk => "When I ask",
-    }
-}
-
 fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
@@ -2078,7 +2063,7 @@ impl Workspace {
                     if !confirmed {
                         cx.global_mut::<ReaderUi>().signin_error = Some(
                             "You're signed out on this device. ChatGPT did not confirm \
-                             ending the session \u{2014} disconnect Delupad in ChatGPT \
+                             ending the session. Disconnect Delupad in ChatGPT \
                              Settings if you want to end it there too."
                                 .into(),
                         );
@@ -2265,14 +2250,14 @@ fn provider_privacy_full(p: Provider) -> Option<&'static str> {
             "Delupad talks to OpenAI directly from this device; your sign-in tokens stay in your device keychain and are never sent to us. Delupad never asks for your ChatGPT password.",
         ),
         Provider::OpenCode => Some(
-            "OpenCode \u{2014} you bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes.",
+            "OpenCode. You bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes.",
         ),
         Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
         Provider::Anthropic => Some(
-            "Anthropic \u{2014} your own API key, stored in your device keychain and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password.",
+            "Anthropic. Your own API key is stored in your device keychain and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password.",
         ),
         Provider::OpenCodeGo => Some(
-            "OpenCode Go \u{2014} your Go plan key, stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted.",
+            "OpenCode Go. Your Go plan key is stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted.",
         ),
         _ => None,
     }
@@ -3779,7 +3764,7 @@ impl Workspace {
                             .text_size(px(12.5))
                             .line_height(px(18.))
                             .text_color(ink(Token::Ink2))
-                            .child("Delupad sends paragraphs it reads \u{2014} automatically, or when you press Check me \u{2014} only after you confirm where they go. Eligible requests use your ChatGPT plan, and plan limits from ChatGPT apply. You can manage usage in ChatGPT settings."),
+                            .child("Delupad sends paragraphs it reads only after you confirm where they go. It reads automatically, or when you press Check me. Eligible requests use your ChatGPT plan, and plan limits from ChatGPT apply. You can manage usage in ChatGPT settings."),
                     )
                     .child(
                         div()
@@ -3957,7 +3942,7 @@ impl Workspace {
                                 .text_size(px(12.5))
                                 .line_height(px(18.))
                                 .text_color(ink(Token::Ink3))
-                                .child("Use your own OpenAI API key instead \u{2014} billed separately, per token."),
+                                .child("Use your own OpenAI API key instead. It is billed separately, per token."),
                         )
                         .into_any_element()
                 }))
@@ -4766,8 +4751,16 @@ impl Workspace {
                 })
                 .into_any_element()
         };
+        // Phone widths stack the segments full-width: the spec labels ("After each
+        // paragraph" and friends) do not fit three across at 360, and shortening
+        // them per width would make the control say different words on a phone.
+        let stacked = matches!(
+            delu_mobile::metrics::current(),
+            Layout::Compact | Layout::Overlay
+        );
         let seg = div()
             .flex()
+            .when(stacked, |d| d.flex_col())
             .gap(px(if t { 3. } else { 2. }))
             .p(px(if t { 3. } else { 2. }))
             .border_1()
@@ -4788,7 +4781,8 @@ impl Workspace {
                         }
                         .to_owned()
                     })
-                    .flex_1()
+                    .when(stacked, |d| d.w_full())
+                    .when(!stacked, |d| d.flex_1())
                     .h(px(if t { 42. } else { 30. }))
                     .flex()
                     .items_center()
@@ -4817,7 +4811,7 @@ impl Workspace {
                             inset: false,
                         }])
                     })
-                    .child(cadence_label(c))
+                    .child(c.label())
                     .when(held && on, |d| {
                         d.child(
                             div()

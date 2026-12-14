@@ -1,0 +1,5 @@
+# Deliberate em dashes in non-test source strings, each with its reason.
+# Format: path<TAB>literal-substring-or-*<TAB>reason
+apps/delu-pad/src/perf_hud.rs	—	dev-only Perf HUD (feature perf-hud, never in shipped builds); the dash is a numeric placeholder glyph, not copy
+crates/delu-doc/src/editor/core.rs	——	markdown thematic-break prefix matched in the user's own text, not UI copy
+crates/delu-doc/src/editor/core.rs	\u{2014}	smart-punctuation insertion text and open-punctuation classes for the user's own document text, not UI copy
