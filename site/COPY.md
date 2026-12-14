@@ -10,8 +10,8 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Meta description | Delupad is a writing app with a reader built in. It asks hard questions about your draft and never writes a word. Plain Markdown files, no account. | Same. |
 | Nav | Beta | One word to the platform table. |
 | Hero headline | **You write. It asks.** | The page's one promise. |
-| Hero lede | **A writing app with a reader built in. It asks the questions a good editor would, and never writes for you.** | Says what it is and what it does for you; "It" echoes the headline's "It asks." The never-writes promise lives here and nowhere else. The name Delu is introduced by "Meet Delu". |
-| Meet Delu | **Delu is the reader in Delupad.** | The first line under the heading, where the name is introduced. |
+| Hero lede | **A writing app with a reader built in. Your ideas get sharper, your draft keeps moving, and every word is still yours.** | What it is, what it does for your writing, and that the words stay yours, without repeating Meet Delu's "never writes for you". Candidates below. |
+| Meet Delu | **The reader in Delupad. It asks the questions a good editor would, and never writes for you.** | Introduces Delu under its name; the never-writes promise lives here and nowhere else. |
 | Hero buttons | **Where it runs** · **Meet Delu** | Two jumps. "Get the beta" went: nobody can get it yet. |
 | Hero moment | *(removed 14 Dec 2026, owner)* | The hero is the headline, the lede and the two buttons. The draft with its overlapping question now lives only in Meet Delu, where it plays. |
 | Meet Delu, real picture | **In Delupad** | Says the picture is the real app, after the recreations around it. |
@@ -243,3 +243,22 @@ Checked against the same rule:
 ### Subhead, final (owner, 14 Dec 2026)
 
 "called Delu" read clunky, so the naming clause moved to Meet Delu. Read aloud at 390, "A writing app with a reader built in. It asks the questions a good editor would, and never writes for you." keeps "It" pointing at the app, the same "It" as the headline's "It asks.", so it is not ambiguous; "The reader asks..." was the fallback and is not needed. Meet Delu now opens with "Delu is the reader in Delupad."
+
+### Hero subtext, third pass (owner, 14 Dec 2026)
+
+The never-writes promise moved to Meet Delu ("The reader in Delupad. It asks the questions a good editor would, and never writes for you."). The hero now says what Delupad does for your writing, warmly, and that the words stay yours, in other words. Each line was read aloud under "You write. It asks."
+
+| # | Candidate | Verdict |
+| --- | --- | --- |
+| 1 | **A writing app with a reader built in. Your ideas get sharper, your draft keeps moving, and every word is still yours.** | Picked. Says what it is first (the headline alone doesn't), then the three gains in plain words: sharper ideas, momentum, words still yours. Matches the share picture line. |
+| 2 | You bring the words. Delupad brings the questions that make them better. | Second. Neat and warm, but restates "You write. It asks." right under it, and doesn't say it is a writing app. |
+| 3 | Bring a half-formed idea. Leave with a sharper draft, still in your own words. | Third. Whimsical and true, but "leave" sounds like a workshop, not an app. |
+| 4 | Every word is yours. Delupad helps you find the better ones. | Owner direction. Lovely, but "find the better ones" hints at suggested words, which Delupad never gives. |
+| 5 | You do the writing. Delupad helps you think it through. | Owner direction. Clear, but repeats "You write." and is a little flat. |
+| 6 | Your draft, your words, only sharper. Delupad helps you think it through and leaves the writing to you. | Owner direction. Two promises of the same thing; long. |
+| 7 | Write the way you always have, and come away with a stronger draft. | Owner direction. Good, but doesn't say the words stay yours. |
+| 8 | The words are all yours. The good questions come built in. | Charming, but "built in" twice once the share line is added. |
+| 9 | A writing app that keeps you company while you think. The words stay yours; the draft gets better. | Whimsical, but the semicolon and "keeps you company" feel soft. |
+| 10 | Write as you always do. Leave with sharper ideas, a draft that keeps moving, and every word still yours. | Close to the pick, but loses "a writing app", which a first-time reader needs. |
+
+The share picture line stays "A writing app with a reader built in", the first sentence of the pick.
