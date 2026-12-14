@@ -1132,9 +1132,7 @@ impl GraphModel {
         let name = model.to_string();
         if !test_double {
             let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
-            let cost_micro = delu_ai::PriceTable::bundled()
-                .price_for(&model.model)
-                .map_or(0, |p| p.cost(&usage).0);
+            let cost_micro = crate::delu_reader::runtime::logged_cost(&model.model, &usage);
             crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call {
                 at_ms: now,
                 task: "relation_check",
