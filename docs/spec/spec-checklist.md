@@ -160,7 +160,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | RD-02 | Check from cursor to end / select text and ask | BRIEF §5.2, mockup Palette | All | missing | Only whole-note Check me. `manual_request` takes block lists but no UI passes a selection. |
 | RD-03 | Paragraph settled: ≥25 words; cursor left or 20 s idle; ≥15 % changed or ≥20 new words | BRIEF §5.2 | All | done-verified | delu-ai engine.rs constants + unit tests; wired via glue.rs `reader_tick`/caret-left |
 | RD-04 | Sweep every 5 min while writing (default off) | BRIEF §5.2 | All | partial | `Mode::Every5Min` tested in core. No UI switch; app always uses the default mode. |
-| RD-05 | On-save trigger (default off) | BRIEF §5.2 | All | missing | No `OnSave` mode in engine. |
+| RD-05 | On-manual-save trigger (default off) | BRIEF §5.2 | All | missing | No `OnSave` mode in engine. |
 | RD-06 | Gate: window focused | BRIEF §5.2 | All | done-verified | Engine gate tested; the app passes real window focus (GPUI activation, web `document.hasFocus`) and bridge test `automatic_runs_wait_for_focus_and_power_and_check_me_does_not`. |
 | RD-07 | Gate: not on battery (default) and not in low-power mode | BRIEF §5.2, §9 | Desktop | done-verified | Real sensors in `apps/delu-pad/src/delu_reader/env.rs` (starship-battery, `pmset`/`powerprofilesctl`, web Battery API). Unknown reads as allowed and the settings page says so. Same bridge test. |
 | RD-08 | Gate: ≥90 s since last run; ≤12 runs per hour | BRIEF §5.2 | All | done-verified | engine tests `gate_cooldown_is_90_seconds`, `gate_hourly_cap` |
@@ -429,7 +429,7 @@ Touches: new `crates/delu-auth` (Credential, PKCE, token refresh, OpenRouter exc
 ### Batch 3. Reader runtime and Delu AI settings
 
 Covers: RD-02, RD-04 to RD-10, RD-26, RD-31, RD-32, SET-01 to SET-10, SET-12, SET-13 to SET-16, AN-30.
-Touches: `crates/delu-ai/src/engine.rs` (on-save mode, selection runs, daily-cap hook, tier restrictions), `crates/delu-reader/src/session.rs`, `apps/delu-pad/src/delu_reader/bridge.rs`, `vault.rs`, `clock.rs`, new `apps/delu-pad/src/delu_reader/env.rs` (real focus, battery, low-power), new `apps/delu-pad/src/delu_settings.rs`, `apps/delu-pad/src/settings.rs` (Page list and nav only), delete `apps/delu-pad/src/agent_connect.rs`. After Batch 1 for provider/model lists; build against `MockLlm` first.
+Touches: `crates/delu-ai/src/engine.rs` (on-manual-save mode, selection runs, daily-cap hook, tier restrictions), `crates/delu-reader/src/session.rs`, `apps/delu-pad/src/delu_reader/bridge.rs`, `vault.rs`, `clock.rs`, new `apps/delu-pad/src/delu_reader/env.rs` (real focus, battery, low-power), new `apps/delu-pad/src/delu_settings.rs`, `apps/delu-pad/src/settings.rs` (Page list and nav only), delete `apps/delu-pad/src/agent_connect.rs`. After Batch 1 for provider/model lists; build against `MockLlm` first.
 
 ### Batch 4. Margin and annotation UI
 

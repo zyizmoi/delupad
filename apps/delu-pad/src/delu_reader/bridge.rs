@@ -649,7 +649,7 @@ impl Bridge {
         Ok(self.session.filed(&self.ws, &vp, &refs, now_ms(), env)?)
     }
 
-    /// The note was explicitly saved and "Also check when I save" may read it now (F10):
+    /// The note was explicitly saved and "Also check on manual saves" may read it now (F10):
     /// every dirty block, under the automatic gates. `None` when the setting is off, a
     /// gate holds it, or nothing changed enough.
     pub(crate) fn saved(

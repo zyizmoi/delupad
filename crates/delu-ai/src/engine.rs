@@ -583,7 +583,7 @@ impl ReaderEngine {
         Some(self.start(&ids, now_ms, false, kinds))
     }
 
-    /// An explicit save landed (BRIEF §5.2 "On save", default off): read every dirty block
+    /// An explicit save landed (BRIEF §5.2 "On manual save", default off): read every dirty block
     /// now, settled or not. Additive to the mode — it fires in `Manual` mode too, because
     /// the user turned this trigger on itself — under the same automatic gates (focus,
     /// battery, low power, cooldown, hourly cap) and the same dirty threshold as a settled
