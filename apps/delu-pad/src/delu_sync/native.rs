@@ -726,20 +726,32 @@ impl Workspace {
     }
 
     /// Quit: edits that are waiting are committed (not pushed) so they are never left behind.
-    pub(crate) fn sync_on_quit(&mut self) {
-        if !self.sync.native.debounce.pending() {
-            return;
+    /// False when the commit failed. After a data removal this writes nothing:
+    /// the removal committed first, and committing here would recreate the
+    /// sync state in the removed folder.
+    pub(crate) fn sync_on_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return true;
         }
-        if let Some(t) = self.sync_target().or_else(|| {
+        if !self.sync.native.debounce.pending() {
+            return true;
+        }
+        let Some(t) = self.sync_target().or_else(|| {
             let p = prefs::get();
             self.sync_root().map(|root| Target {
                 root,
                 device: p.device_name(),
                 remote: String::new(),
             })
-        }) && let Err(e) = engine::commit_only(&t, i64::try_from(now_secs()).unwrap_or(0))
-        {
-            crate::logging::write(&format!("Could not commit on quit: {e}"));
+        }) else {
+            return true;
+        };
+        match engine::commit_only(&t, i64::try_from(now_secs()).unwrap_or(0)) {
+            Ok(_) => true,
+            Err(e) => {
+                crate::logging::write(&format!("Could not commit on quit: {e}"));
+                false
+            }
         }
     }
 

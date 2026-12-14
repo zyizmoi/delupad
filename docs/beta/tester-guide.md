@@ -1,7 +1,7 @@
 # Delupad closed beta — tester guide
 
-Thank you for testing Delupad. This beta is for **macOS and Linux** only;
-Windows is paused for this round. The builds are unsigned tester builds
+Thank you for testing Delupad. This beta is for **macOS, Linux and
+Windows**. The builds are unsigned tester builds
 (ad-hoc signed on Mac, not notarized), so the first launch needs one extra
 click — that is expected, and it is the only unusual step.
 
@@ -108,7 +108,7 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
   by default; clicking one loads it).
   **Settings → General → Network and privacy → Every network path** lists
   each path in full.
-- Windows, Android and web are not part of this beta package.
+- Android and web are not part of this beta package.
 
 ## Things to try
 
@@ -119,6 +119,52 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
 - Keep notes open while you make a small edit to the same file in another
   editor, then come back to Delupad.
 
+## Uninstalling and removing your data
+
+Deleting the app does not delete the data it made, so there is a button for
+it: **Settings → About → Remove Delupad's data…**. The sheet it opens says
+what goes (your settings and preferences, saved sign-ins and keys, and the
+downloaded search model), lists the note folder paths that stay, and warns
+you if the recovery folder holds unsaved text. It also offers an unchecked
+option to also remove the `.delu` folders beside your notes: checking it
+removes Delu's comments, the Graph data, history, the library index and
+settings, and the Delupad Trash in them, so leave it off to keep all of
+that. Choose **Remove** and Delupad deletes its data, then quits. Your
+notes are never deleted; if a note folder lives inside the app data folder,
+the sheet says so and leaves it in place.
+
+Doing it by hand (for example after the app is already gone):
+
+1. Delete the app: **Delupad** from Applications (Mac), the AppImage file
+   (Linux), or Delupad from **Settings → Apps** on Windows (the installer
+   puts it in `%LOCALAPPDATA%\Programs\Delupad`).
+2. Delete the data folder:
+   - Mac: `~/Library/Containers/app.delu.pad/Data/Library/Application Support/delu-pad`
+     (the current sandboxed build); older builds used
+     `~/Library/Application Support/delu-pad`. The cache is
+     `~/Library/Caches/delu-pad`, and the logs are in
+     `~/Library/Logs/delu-pad` (inside the container's `Data/Library/Logs`
+     for the sandboxed build).
+   - Linux: `~/.local/share/delu-pad` (the logs are in its `logs` folder),
+     and the cache `~/.cache/delu-pad`.
+   - Windows: `%LOCALAPPDATA%\delu-pad` (the logs are in its `logs` folder).
+3. Delete the saved sign-ins and keys from your keychain. Delupad keeps
+   everything under two service names: `pad.delu.reader` (AI provider keys
+   and the ChatGPT sign-in) and `app.delu.pad` (the Delu Sync token, git
+   tokens and SSH keys). On a Mac, open Keychain Access, search for each
+   name, and delete every matching item. On Linux, open your keyring app
+   (for example Seahorse on GNOME), search for the same two names under
+   Passwords, and delete the matching entries. On Windows, open
+   **Credential Manager** (in the Control Panel, under **User Accounts**),
+   choose **Windows Credentials**, and delete every entry whose target ends
+   with `.pad.delu.reader` or `.app.delu.pad` (shown as
+   `<your user name>.pad.delu.reader` and `<your user name>.app.delu.pad`).
+   Do not touch entries of other apps.
+
+Your notes folder and the `.delu` folders beside your notes are yours. If
+you delete them too, Delu's comments, the Graph data and the Trash in them
+go with them.
+
 ## Reporting a bug
 
 Send your report to the person who sent you this build, or file it on the
@@ -126,7 +172,7 @@ Send your report to the person who sent you this build, or file it on the
 Please include:
 
 - the **build stamp** from Settings → About;
-- Mac or Linux, `arm64` or `x86_64`, and the OS version;
+- Mac, Linux or Windows, `arm64` or `x86_64`, and the OS version;
 - the steps you took, what happened, and what you expected instead;
 - a screenshot for anything visual;
 - whether the app quit completely, or only part of it misbehaved.

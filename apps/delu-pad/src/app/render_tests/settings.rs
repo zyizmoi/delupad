@@ -1392,3 +1392,166 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
     // Restore the shared defaults so later tests in this process start clean.
     ws.update(cx, reset);
 }
+
+/// 关于's last row opens the data-removal sheet: it lists the real note folders, offers the
+/// `.delu` option unchecked, fits a phone, and Cancel leaves without removing anything.
+#[gpui::test]
+fn about_remove_data_sheet_lists_the_note_folders(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    // A library keeps its index and annotations in `.delu`: the option to remove it is offered
+    // only when there is one.
+    let note = ws
+        .read_with(cx, |w, _| {
+            w.store.top_folders().first().map(|r| r.2.clone())
+        })
+        .expect("the open note folder");
+    std::fs::create_dir_all(note.join(".delu")).unwrap();
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::About, cx);
+        // The row is the page's last: paint the end of the column.
+        w.settings_scroll.set_offset(point(px(0.), px(4000.)));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 1400.));
+    let b = cx
+        .debug_bounds("remove-data")
+        .expect("the remove data button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 1400.));
+    assert!(cx.debug_bounds("dialog-card").is_some(), "the sheet is up");
+    assert!(
+        cx.debug_bounds("remove-data-note-0").is_some(),
+        "the first note folder is listed"
+    );
+    assert!(
+        cx.debug_bounds("remove-data-sidecars").is_some(),
+        "the .delu option is offered"
+    );
+    let ask = ws
+        .read_with(cx, |w, _| match &w.confirm {
+            Some(crate::app::Confirm::RemoveData(ask)) => Some(ask.clone()),
+            _ => None,
+        })
+        .expect("the confirm is the data removal");
+    assert!(!ask.sidecars, "the .delu option starts unchecked");
+    let tops: Vec<std::path::PathBuf> = ws.read_with(cx, |w, _| {
+        w.store.top_folders().into_iter().map(|r| r.2).collect()
+    });
+    for top in tops {
+        let resolved = delu_doc::top_folders::plain(
+            std::fs::canonicalize(&top).unwrap_or_else(|_| top.clone()),
+        );
+        assert!(
+            ask.plan.note_folders.contains(&resolved),
+            "the sheet lists {top:?}: {:?}",
+            ask.plan.note_folders
+        );
+    }
+    // A phone draws the same shared sheet inside its window.
+    draw(cx, &ws, (390., 844.));
+    let card = cx
+        .debug_bounds("dialog-card")
+        .expect("the sheet on a phone");
+    assert!(
+        card.left() >= px(0.) && card.right() <= px(390.5),
+        "the sheet runs off the phone: {card:?}"
+    );
+    // Cancel is the default: it closes the sheet and nothing is removed.
+    let cancel = cx
+        .debug_bounds("confirm-cancel")
+        .expect("the cancel button");
+    cx.simulate_click(cancel.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.confirm.is_none()),
+        "Cancel closes the sheet"
+    );
+}
+
+/// The removal test's keychain: nothing to delete, and never the real one.
+struct NoCredentials;
+
+impl crate::remove_data::Credentials for NoCredentials {
+    fn delete_service(&self, _service: &str) -> Result<usize, String> {
+        Ok(0)
+    }
+}
+
+/// Removing the data flushes first (the open note beside itself, with the
+/// `.delu` option on), so the quit-time writers afterwards have nothing to
+/// write: the data folder and the `.delu` folder stay gone.
+#[gpui::test]
+fn remove_data_flushes_first_and_nothing_writes_it_back(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let (note_file, note_folder) = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("a note is open");
+        let path = w.store.file_path(&id).expect("the open note's file");
+        (
+            path.clone(),
+            path.parent().expect("the note folder").to_path_buf(),
+        )
+    });
+    // A `.delu` sentinel the sidecars-on removal must take with it.
+    let sidecar_file = note_folder.join(".delu/graph/relations.jsonl");
+    std::fs::create_dir_all(sidecar_file.parent().unwrap()).unwrap();
+    std::fs::write(&sidecar_file, b"{}\n").unwrap();
+    let data_root = delu_doc::app_dirs::data_dir();
+    std::fs::create_dir_all(&data_root).unwrap();
+    std::fs::write(data_root.join("sentinel"), b"x").unwrap();
+    // A dirty open note: its save is what used to recreate the data folder.
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.unsaved), "the edit is pending");
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::About, cx);
+        w.settings_scroll.set_offset(point(px(0.), px(4000.)));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 1400.));
+    let b = cx
+        .debug_bounds("remove-data")
+        .expect("the remove data button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 1400.));
+    let ask = ws
+        .read_with(cx, |w, _| match &w.confirm {
+            Some(crate::app::Confirm::RemoveData(ask)) => {
+                let mut ask = ask.clone();
+                ask.sidecars = true;
+                Some(ask)
+            }
+            _ => None,
+        })
+        .expect("the confirm is the data removal");
+    assert!(
+        ws.update(cx, |w, cx| w.remove_data_now(ask, &NoCredentials, cx)),
+        "the removal runs"
+    );
+    cx.run_until_parked();
+    let saved = std::fs::read_to_string(&note_file).expect("the note still saves beside itself");
+    assert!(saved.contains('x'), "the pending edit landed: {saved}");
+    assert!(!data_root.exists(), "the data folder is removed");
+    assert!(
+        !note_folder.join(".delu").exists(),
+        "the .delu folder is removed with the option on"
+    );
+    // The quit-time writers, run again as the quit hooks would: pending view
+    // state after the removal, tree writes, sync, the note flush, the quit
+    // hook's history writer and the window-close path's Trash writer.
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    ws.update(cx, |w, cx| {
+        w.remember_scroll(cx);
+        assert!(w.flush_view_state(cx), "view state is gated, not failed");
+        w.settle_tree_writes(cx);
+        assert!(w.sync_on_quit(cx), "the sync commit is gated, not failed");
+        assert!(w.flush(cx), "the clean note flushes without writing");
+        w.forget_loaded(&id, cx);
+        w.drop_blank_quick_note(cx);
+    });
+    cx.run_until_parked();
+    assert!(!data_root.exists(), "nothing writes the data folder back");
+    assert!(
+        !note_folder.join(".delu").exists(),
+        "nothing writes the .delu folder back"
+    );
+}

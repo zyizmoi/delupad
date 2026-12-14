@@ -691,6 +691,11 @@ impl Workspace {
     /// lock and made again, which changes nothing: writes go by id, and a
     /// page already named or placed so stays as it is.
     pub(crate) fn settle_tree_writes(&mut self, cx: &mut Context<Self>) {
+        // After a data removal the removal already settled these; writing
+        // again would recreate the removed folder's state.
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return;
+        }
         if !self.tree_writes_pending() {
             return;
         }
