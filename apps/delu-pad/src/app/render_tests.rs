@@ -37,6 +37,8 @@ mod merge_recovery;
 
 mod navigation;
 
+mod overlap_marks;
+
 mod palette;
 
 #[cfg(feature = "perf-hud")]
