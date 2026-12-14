@@ -743,6 +743,11 @@ pub struct Core {
     path_misses: Cell<(u32, u32)>,
     /// A message for the view to toast (e.g. 当前位置不支持粘贴表格).
     pub notice: Option<&'static str>,
+    /// The spaces the last `enter` split trimmed from its seam, with the two
+    /// halves as it left them. Merging those exact halves back restores the
+    /// spaces, so an accidental Enter + Backspace is a no-op; any other merge
+    /// joins verbatim. Replaced by the next split, consumed by its merge.
+    split_seam: Option<SplitSeam>,
     /// Backspace at the start of the body merges the first paragraph into the
     /// title and moves the caret there (设置 › 退格键回到标题).
     pub backspace_to_title: bool,
@@ -999,6 +1004,7 @@ impl Core {
             path_misses: Cell::new((0, 1)),
             notice: None,
             backspace_to_title: false,
+            split_seam: None,
             typed_in_equation: None,
             group: EditGroup(None),
         }
@@ -5471,24 +5477,43 @@ impl Core {
         let p = self.delete_selection_inner();
         if p.block == TITLE {
             // Enter in the title moves into the body, splitting the title text.
-            // The seam spaces stay with neither half (see the block split).
-            let (tail, _) = take_leading_spaces(self.doc.title.split_off(p.offset));
-            trim_trailing_spaces(&mut self.doc.title);
+            // The seam spaces stay with neither half (see the block split);
+            // merging the halves back restores them exactly.
+            let (tail, tail_spaces) = take_leading_spaces(self.doc.title.split_off(p.offset));
+            let head_spaces = trim_trailing_spaces(&mut self.doc.title);
+            let head = self.doc.title.text.clone();
             let first = self.doc.blocks.first().map(|b| b.id);
             let first_empty = self.doc.blocks.first().is_some_and(|b| {
                 matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
             });
-            if tail.is_empty()
+            let second = if tail.is_empty()
                 && first_empty
                 && let Some(first) = first
             {
                 self.sel = Selection::caret(Pos::new(first, 0));
+                first
             } else {
+                let tail_text = tail.text.clone();
                 let b = Block::new(BlockKind::Text, tail);
                 let id = b.id;
                 self.doc.blocks.insert(0, b);
                 self.sel = Selection::caret(Pos::new(id, 0));
-            }
+                self.split_seam = Some(SplitSeam {
+                    first: TITLE,
+                    second: id,
+                    head,
+                    tail: tail_text,
+                    spaces: format!("{head_spaces}{tail_spaces}"),
+                });
+                return;
+            };
+            self.split_seam = Some(SplitSeam {
+                first: TITLE,
+                second,
+                head,
+                tail: String::new(),
+                spaces: format!("{head_spaces}{tail_spaces}"),
+            });
             return;
         }
         let Some(block) = self.block(p.block).cloned() else {
@@ -5593,11 +5618,11 @@ impl Core {
         // The seam spaces stay with neither half: a paragraph never opens or
         // ends with the space the caret split at (beta.2 QA 12; a space kept
         // at the first half's end exports as an entity and breaks anchors).
-        // Merging the halves back puts the one space the seam needs.
-        let (tail, _) = take_leading_spaces(tail);
-        if let Some(t) = self.text_mut(p.block) {
-            trim_trailing_spaces(t);
-        }
+        // They are recorded: merging these exact halves back restores them.
+        let (tail, tail_spaces) = take_leading_spaces(tail);
+        let head_spaces = self
+            .text_mut(p.block)
+            .map_or_else(String::new, trim_trailing_spaces);
         let mut nb = Block::new(
             if tail.is_empty() {
                 new_kind
@@ -5623,6 +5648,17 @@ impl Core {
             self.insert_after(after, nb);
         }
         self.sel = Selection::caret(Pos::new(nid, 0));
+        self.split_seam = Some(SplitSeam {
+            first: p.block,
+            second: nid,
+            head: self
+                .text_of(p.block)
+                .map_or_else(String::new, |t| t.text.clone()),
+            tail: self
+                .text_of(nid)
+                .map_or_else(String::new, |t| t.text.clone()),
+            spaces: format!("{head_spaces}{tail_spaces}"),
+        });
     }
 
     fn parent_is_text_block(&self, id: BlockId) -> bool {
@@ -5885,11 +5921,23 @@ impl Core {
         } else {
             text
         };
-        // The seam spaces stay with neither half (see `enter`): trim both
-        // sides, then put exactly the one space the seam needs. Merging into
-        // the title is verbatim: the title and its first paragraph were
-        // never one line split at a seam.
-        let (text, _) = take_leading_spaces(text);
+        // Verbatim join, except the `enter` seam record: merging the exact
+        // halves a split left restores the spaces it trimmed. Anything else
+        // (an authored paragraph, a code block's indent) joins as written.
+        let seam_spaces = match &self.split_seam {
+            Some(s)
+                if s.first == prev.id
+                    && s.second == id
+                    && self.text_of(prev.id).is_some_and(|t| t.text == s.head)
+                    && self.text_of(id).is_some_and(|t| t.text == s.tail) =>
+            {
+                Some(s.spaces.clone())
+            }
+            _ => None,
+        };
+        if seam_spaces.is_some() {
+            self.split_seam = None;
+        }
         let kids = self
             .block_mut(id)
             .map(|b| std::mem::take(&mut b.children))
@@ -5897,16 +5945,14 @@ impl Core {
         let Some(pt) = self.text_mut(prev.id) else {
             return;
         };
-        let at = if prev.id == TITLE {
-            let at = pt.len();
-            pt.append(&text);
-            at
-        } else {
-            trim_trailing_spaces(pt);
-            let at = pt.len();
-            append_word_text(pt, &text, Seam::InsertOne);
-            at
-        };
+        let at = pt.len();
+        if let Some(spaces) = &seam_spaces
+            && !spaces.is_empty()
+        {
+            let sp = RichText::plain(spaces);
+            pt.append(&sp);
+        }
+        pt.append(&text);
         self.remove_subtree(id);
         match self.block_mut(prev.id) {
             Some(pb) if pb.kind.nests() => pb.children.extend(kids),
@@ -8718,12 +8764,29 @@ fn line_at(text: &str, offset: usize) -> (usize, usize, usize) {
     (line_index(text, start), start, end)
 }
 
-/// Drops trailing spaces: the first half of a split, and the head of a
-/// merge, never end with the space the caret split at.
-fn trim_trailing_spaces(t: &mut RichText) {
+/// What an `enter` split trimmed from its seam, with the two halves exactly
+/// as the split left them. [`Core::merge_into_previous`] restores the spaces
+/// only when both halves still match these snapshots.
+#[derive(Clone)]
+struct SplitSeam {
+    first: BlockId,
+    second: BlockId,
+    head: String,
+    tail: String,
+    spaces: String,
+}
+
+/// Drops trailing spaces and returns them: the first half of a split never
+/// ends with the space the caret split at, and the split records the spaces
+/// so merging the halves back can restore them.
+fn trim_trailing_spaces(t: &mut RichText) -> String {
     let end = t.text.trim_end_matches(' ').len();
     if end < t.len() {
+        let removed = t.text[end..].to_owned();
         t.replace(end..t.len(), &RichText::default());
+        removed
+    } else {
+        String::new()
     }
 }
 
@@ -9745,9 +9808,9 @@ mod tests {
     }
 
     #[test]
-    fn enter_inside_a_word_merges_with_the_seam_space() {
-        // A mid-word split has no seam space to trim; merging puts the one
-        // space the seam needs (the same rule as a move seam).
+    fn enter_inside_a_word_merges_back_verbatim() {
+        // No seam spaces to trim, and the merge restores the word exactly:
+        // an accidental Enter + Backspace is a no-op.
         let mut c = doc("<title>T</title><p>mandates now</p>");
         let b = id(&c, 1);
         c.sel = Selection::caret(Pos::new(b, 3));
@@ -9755,8 +9818,47 @@ mod tests {
         assert_eq!(c.text_of(b).unwrap().text, "man");
         assert_eq!(c.text_of(c.sel.head.block).unwrap().text, "dates now");
         c.backspace();
-        assert_eq!(xml(&c), "<title>T</title>\n<p>man dates now</p>\n");
+        assert_eq!(xml(&c), "<title>T</title>\n<p>mandates now</p>\n");
         assert_eq!(c.sel.head, Pos::new(b, 3));
+    }
+
+    #[test]
+    fn title_split_and_merge_back_round_trips() {
+        // Review r1 finding 2: the paragraph a title split creates merges
+        // back with its seam space, while a genuinely separate first
+        // paragraph still joins verbatim (C07-08, tested in
+        // `text_merged_into_the_title_is_one_plain_line`).
+        let mut c = doc("<title>Hello World</title><p>body text here</p>");
+        c.backspace_to_title = true;
+        c.sel = Selection::caret(Pos::new(TITLE, 5));
+        c.enter();
+        assert_eq!(c.doc.title.text, "Hello");
+        assert_eq!(c.text_of(c.sel.head.block).unwrap().text, "World");
+        c.backspace();
+        assert_eq!(c.doc.title.text, "Hello World");
+        assert_eq!(c.sel.head, Pos::new(TITLE, 5));
+    }
+
+    #[test]
+    fn a_run_of_spaces_at_the_caret_survives_split_and_merge() {
+        let mut c = doc("<title>T</title><p>hello  world</p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 6));
+        c.enter();
+        assert_eq!(c.text_of(b).unwrap().text, "hello");
+        assert_eq!(c.text_of(c.sel.head.block).unwrap().text, "world");
+        c.backspace();
+        assert_eq!(xml(&c), "<title>T</title>\n<p>hello  world</p>\n");
+    }
+
+    #[test]
+    fn merging_a_code_block_up_keeps_its_leading_spaces() {
+        // Review r1 finding 4: the merge joins verbatim, so code indent the
+        // user wrote survives merging up into a text block.
+        let mut c = doc("<title>T</title><p>say</p><pre><code>  indented</code></pre>");
+        let code_id = id(&c, 2);
+        c.merge_into_previous(code_id);
+        assert_eq!(xml(&c), "<title>T</title>\n<p>say  indented</p>\n");
     }
 
     #[test]
