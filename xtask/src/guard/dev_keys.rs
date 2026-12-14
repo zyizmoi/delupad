@@ -20,6 +20,9 @@
 //!    packaged artifacts: dist/delu-web, the APK, the .app binary, the Linux tarball's binaries). With
 //!    no file given (and no `--web`) it fails: a scan of nothing proves nothing. `--debug-api` also
 //!    fails on the web page's `window.__delu` debug API (cicd/release-web.yaml passes it on dist/delu-web).
+//! 6. In every mode, the app's manifest: delu-pad's `dev-keys` feature must not enable
+//!    delu-native's reader, so no app build (a debug one included) can read the dev keychain.
+//!    The reader stays for the dev proxy and the live test crates, on their own side.
 //!
 //! The personal markers have no positive control here: proving them present needs a personal build,
 //! which bakes the owner's key and is never built by a gate.
@@ -27,6 +30,7 @@
 use crate::util::{self, Report, cargo};
 use anyhow::{Context, Result};
 use std::path::Path;
+use toml_edit::DocumentMut;
 
 /// The dev-key reader in delu-native: its service name and the macOS tool it runs.
 const DEV_NEEDLES: &[&str] = &["delu-pad-dev", "find-generic-password"];
@@ -50,6 +54,23 @@ const READER_DBG_NEEDLE: &str = "delu-reader ";
 /// The web build's "via dev proxy" providers: their label, launcher and Jev route. A port is no longer a marker:
 /// `web-ai.sh` builds one page per `PROXY_PORT`, and a release build must carry none of this surface.
 const PROXY_NEEDLES: &[&str] = &["dev proxy", "scripts/dev-proxy", "/opencode-go/systemone"];
+
+/// True when delu-pad's `dev-keys` feature enables delu-native (the dev-key reader). An
+/// unparseable manifest counts as linked, so the guard fails loud instead of passing blind.
+fn app_flag_links_dev_reader(manifest: &str) -> bool {
+    let Ok(doc) = manifest.parse::<DocumentMut>() else {
+        return true;
+    };
+    let Some(features) = doc.get("features").and_then(|f| f.as_table()) else {
+        return false;
+    };
+    let Some(list) = features.get("dev-keys").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    list.iter()
+        .filter_map(|v| v.as_str())
+        .any(|entry| entry.contains("delu-native"))
+}
 
 fn has(file: &Path, needle: &str) -> Result<bool> {
     let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
@@ -77,6 +98,15 @@ pub fn run(args: &[String]) -> Result<()> {
             .as_str()
             .context("no target_directory")?,
     );
+
+    // 6. The app's own flag must link none of the reader, in any build mode.
+    let manifest = util::read("apps/delu-pad/Cargo.toml")?;
+    if app_flag_links_dev_reader(&manifest) {
+        report.bad(
+            "apps/delu-pad/Cargo.toml: the dev-keys feature links delu-native's dev-key reader, \
+             so an app build can read the dev keychain",
+        );
+    }
 
     if !no_build {
         println!("== debug build with dev-keys (the reader must be there)");
@@ -203,7 +233,8 @@ pub fn run(args: &[String]) -> Result<()> {
         }
     }
     report.finish(
-        "release builds carry no dev-key reader, no baked personal key and no dev-proxy entries",
+        "release builds carry no dev-key reader, no baked personal key and no dev-proxy entries, \
+         and the app's dev-keys flag links none of the reader",
     )
 }
 
@@ -229,6 +260,16 @@ mod tests {
         assert!(PROXY_NEEDLES.contains(&"scripts/dev-proxy"));
         assert!(PROXY_NEEDLES.contains(&"/opencode-go/systemone"));
         assert!(!PROXY_NEEDLES.iter().any(|n| n.contains(':')));
+    }
+
+    #[test]
+    fn the_app_flag_must_not_link_the_dev_reader() {
+        assert!(app_flag_links_dev_reader(
+            "[features]\ndev-keys = [\"delu-native/dev-keys\"]\n"
+        ));
+        assert!(!app_flag_links_dev_reader("[features]\ndev-keys = []\n"));
+        assert!(!app_flag_links_dev_reader("[features]\ndefault = []\n"));
+        assert!(app_flag_links_dev_reader("not toml ["));
     }
 
     #[test]

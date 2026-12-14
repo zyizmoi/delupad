@@ -304,9 +304,9 @@ steps:
     run: |
       cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown | python3 -c 'import json, sys; m = json.load(sys.stdin); p = next(p["id"] for p in m["packages"] if p["name"] == "delu-pad"); f = next(n["features"] for n in m["resolve"]["nodes"] if n["id"] == p); sys.exit("delu-pad: dev-proxy is in the default feature set, so the release web build would carry the dev proxy") if "dev-proxy" in f else print("web release feature set: no dev-proxy")'
 
-  # dev-keys is off by default (the default graph is the shipped graph); compile it here so it cannot rot.
+  # dev-keys is inert in the app (it enables nothing; the app never reads the dev keychain); compile it here so the flag cannot rot and a dev-keys build still builds like a shipped one.
   - name: app-build-dev-keys
-    description: app native build with the dev-keys feature (what just dev and scripts/mac-dev.sh build)
+    description: app native build with the inert dev-keys feature (no built-in provider, exactly like the default build)
     depends: app-build
     timeout_sec: 5400
     run: 'cargo build -p delu-pad --locked --features dev-keys'

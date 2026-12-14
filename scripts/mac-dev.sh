@@ -5,7 +5,7 @@
 #   LIB=$TMPDIR/scratch scripts/mac-dev.sh   another scratch library (default target/demo-home/Umbrella Notes)
 #   RESET=1 scripts/mac-dev.sh           copy the demo library again over its target/demo-home copy
 #   DRY_RUN=1 scripts/mac-dev.sh         print DELU_HOME and what seeding would do; no build, no launch
-#   RELEASE=1 scripts/mac-dev.sh         the release profile (with dev-keys), for true release smoothness; slower to build
+#   RELEASE=1 scripts/mac-dev.sh         the release profile, for true release smoothness; slower to build
 # The default build is the dev profile: Cargo.toml optimises every dependency (GPUI, taffy, font shaping) and our own
 # crates at opt-level 1, so scrolling is smooth without a release build. It builds the same `desktop-dev` profile,
 # host target triple and `target/<host>/desktop-dev` tree as `just hot` and dx 0.7.10, so the two recipes share the
@@ -59,7 +59,7 @@ build() {
   # perf-hud: the two personal dev builds (debug and RELEASE=1) carry the Perf HUD; the
   # release, web and CI builds never pass the feature. dock-mic rides along: the phone dock's
   # mic is present in dev builds and hidden in production.
-  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys,perf-hud,dock-mic,updater)
+  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features perf-hud,dock-mic,updater)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.
