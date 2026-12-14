@@ -102,7 +102,9 @@ impl Store {
         // there — an earlier import's copy (the same bytes) stays, so undoing a later import
         // never takes the picture the earlier import's notes show.
         for (n, b) in files.iter().filter(|(n, _)| {
-            !n.starts_with('.')
+            // In the bundle a picture lives under `.assets/` (where the notes name it, so
+            // the link also resolves in the repo); a top-level picture is taken too.
+            (!n.starts_with('.') || n.starts_with(".assets/"))
                 && ["png", "jpg", "jpeg", "gif", "webp"]
                     .iter()
                     .any(|ext| n.to_ascii_lowercase().ends_with(&format!(".{ext}")))
