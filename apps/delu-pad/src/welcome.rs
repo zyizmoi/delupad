@@ -70,6 +70,65 @@ pub(crate) fn initialize(root: &Path) -> anyhow::Result<()> {
     seed(root, DEMO)
 }
 
+/// The tutorial into a new or empty library at `root`: the one note a first run without
+/// the Demo library starts with (owner, 14 Dec 2026), the tour and its picture in a
+/// `Delupad Welcome` folder. A library that has notes is left as it is. The tour's id
+/// when it is there.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn seed_tutorial(root: &Path) -> anyhow::Result<Option<String>> {
+    if seeded_or_new(root)? {
+        // A folder of someone else's files is never adopted for a tutorial; only a
+        // library of ours gets one.
+        if !crate::store::Store::is_library(root) {
+            return Ok(None);
+        }
+    } else {
+        fs::create_dir_all(root)?;
+    }
+    let mut store = crate::store::Store::open_at(root.to_path_buf())?;
+    if store.has_documents() {
+        // A library with notes keeps them: nothing is written.
+        return Ok(None);
+    }
+    let id = store.import_tutorial(
+        &delu_doc::welcome::tour_files(),
+        delu_doc::welcome::FOLDER,
+        delu_doc::welcome::TOUR,
+    )?;
+    Ok(Some(id))
+}
+
+/// `seeded`, with a folder that is not there yet read as not seeded.
+#[cfg(not(target_family = "wasm"))]
+fn seeded_or_new(root: &Path) -> std::io::Result<bool> {
+    match seeded(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        other => other,
+    }
+}
+
+/// Android's first launch at `root`: the Demo when this build ships it (`demo` is the
+/// APK's `demo.qmdb`), else the tutorial into the new library (owner, 14 Dec 2026). A
+/// library already there is never touched.
+#[cfg(all(not(target_family = "wasm"), any(target_os = "android", test)))]
+pub(crate) fn android_first_run(
+    root: &Path,
+    demo: Option<&[u8]>,
+    ships_demo: bool,
+) -> anyhow::Result<()> {
+    if seeded_or_new(root)? {
+        return Ok(());
+    }
+    if ships_demo {
+        let Some(bytes) = demo else {
+            anyhow::bail!("assets/demo.qmdb is missing from the APK");
+        };
+        return seed(root, bytes);
+    }
+    seed_tutorial(root)?;
+    Ok(())
+}
+
 /// `bundle` (a `.qmdb` with the seed's `.web/seed.json` and `.web/times`) into `root` unless
 /// `root` is a library already. Nothing in a library that is there is overwritten or merged
 /// into; copies of the app started together on a new one seed it in turn, and one that stops
@@ -599,6 +658,64 @@ mod tests {
                 .copied()
                 .unwrap_or(0)
         );
+        let _ = delu_doc::vfs::remove_dir_all(&root);
+    }
+
+    /// A beta first run gets exactly one note, the tutorial, and it is the one the window
+    /// opens; no demo note comes with it (owner, 14 Dec 2026). The same seed serves the
+    /// desktop's Getting started and Android.
+    #[test]
+    fn a_beta_first_run_gets_the_tour_and_not_the_demo() {
+        let root = temp("beta");
+        super::android_first_run(&root, Some(super::DEMO), false).unwrap();
+        assert_eq!(docs(&root).len(), 1, "exactly one note");
+        let mut store = crate::store::Store::open_at(root.clone()).unwrap();
+        let list = store.list();
+        let pages: Vec<_> = list.iter().filter(|e| e.meta.folder.is_none()).collect();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].title, delu_doc::welcome::TOUR);
+        assert!(
+            root.join(".assets/harbour-bench.png").fs_is_file(),
+            "the tour's picture came with it"
+        );
+        assert!(!root.join("Start here.md").fs_exists(), "no demo note");
+        let _ = delu_doc::vfs::remove_dir_all(&root);
+    }
+
+    /// An alpha first run still gets the Demo library (owner, 13 Dec 2026).
+    #[test]
+    fn an_alpha_first_run_gets_the_demo() {
+        let root = temp("alpha");
+        super::android_first_run(&root, Some(super::DEMO), true).unwrap();
+        assert_eq!(docs(&root).len(), 152, "the demo");
+        assert!(root.join("Start here.md").fs_is_file());
+        let _ = delu_doc::vfs::remove_dir_all(&root);
+    }
+
+    /// A reinstall with an existing library is left alone by the tutorial seed: no note, no
+    /// folder of ours, no file rewritten.
+    #[test]
+    fn an_existing_library_is_untouched_by_the_tutorial() {
+        let root = temp("existing-tour");
+        delu_doc::vfs::create_dir_all(&root).unwrap();
+        delu_doc::vfs::write(root.join("mine.md"), "my words").unwrap();
+        let before = tree(&root);
+        assert_eq!(super::seed_tutorial(&root).unwrap(), None);
+        assert_eq!(tree(&root), before, "an existing folder was written to");
+        let _ = delu_doc::vfs::remove_dir_all(&root);
+    }
+
+    /// A library of ours with no notes yet (every note deleted) gets the tutorial too.
+    #[test]
+    fn an_empty_library_gets_the_tour() {
+        let root = temp("empty-tour");
+        crate::store::Store::open_at(root.clone()).unwrap();
+        assert!(super::seed_tutorial(&root).unwrap().is_some(), "the tour");
+        assert!(
+            super::seed_tutorial(&root).unwrap().is_none(),
+            "not a second time"
+        );
+        assert_eq!(docs(&root).len(), 1);
         let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 }

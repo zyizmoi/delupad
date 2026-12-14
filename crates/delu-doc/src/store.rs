@@ -2584,6 +2584,13 @@ impl Store {
         self.index.keys()
     }
 
+    /// Whether the library holds any document (a page or an attachment): a first run
+    /// checks it before seeding the tutorial into an empty library. From the index, so
+    /// no note is read.
+    pub fn has_documents(&self) -> bool {
+        self.index.values().any(|m| m.folder.is_none())
+    }
+
     /// New ids for entries whose ids another top-level folder already uses: a folder
     /// copied whole, `.delu/library/` and all, would otherwise share them. Nothing in
     /// a file names an id, so only the index changes.

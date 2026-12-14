@@ -97,6 +97,8 @@ pub(crate) enum Act {
     Forward,
     /// The getting-started flow (getting_started.rs), from screen 2.
     GettingStarted,
+    /// The tutorial note: open it, importing it into `Delupad Welcome` when missing.
+    OpenTutorial,
     /// Review this merge: the open note's first clash pair or legacy callout, in History.
     ReviewMerge,
 }
@@ -147,7 +149,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 44] = [
+pub(crate) const COMMANDS: [Cmd; 45] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -484,6 +486,14 @@ pub(crate) const COMMANDS: [Cmd; 44] = [
         keys: &["\u{2318}", "/"],
         act: Act::Shortcuts,
         action: Some("workspace::ToggleShortcuts"),
+    },
+    Cmd {
+        title: "Open the tutorial",
+        sub: Some("A short tour of the editor"),
+        icon: "doc-md",
+        keys: &[],
+        act: Act::OpenTutorial,
+        action: None,
     },
     Cmd {
         title: "Getting started",
@@ -1283,6 +1293,7 @@ impl Workspace {
                     Act::Back => self.go(crate::nav_history::Dir::Back, window, cx),
                     Act::Forward => self.go(crate::nav_history::Dir::Forward, window, cx),
                     Act::GettingStarted => self.gs_reopen(window, cx),
+                    Act::OpenTutorial => self.open_tutorial(window, cx),
                     Act::ReviewMerge => self.sync_review_merge(window, cx),
                 }
             }
