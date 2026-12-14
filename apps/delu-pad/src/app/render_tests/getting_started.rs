@@ -348,6 +348,30 @@ fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
 /// once the layout has parked — the permanent form of the reviewer's probe,
 /// so a future synthetic-click report has a settled-state baseline.
 #[gpui::test]
+fn dark_segment_clicks_through_in_the_settled_state(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 5);
+    for (w, h) in [(390., 844.), (360., 844.), (1440., 900.)] {
+        ws.update(cx, |w, cx| w.gs_set_look(0, cx));
+        assert_eq!(crate::settings::prefs().appearance, "", "reset at {w}x{h}");
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.debug_bounds("gs-look-2").is_some(),
+            "the Dark segment is drawn at {w}x{h}"
+        );
+        click(cx, "gs-look-2");
+        assert_eq!(
+            crate::settings::prefs().appearance,
+            "dark",
+            "clicking the Dark segment centre picks Dark at {w}x{h} in the settled state"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
 fn reopen_preselects_current_prefs_and_keeps_seen(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| {

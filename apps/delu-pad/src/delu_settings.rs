@@ -4263,7 +4263,12 @@ impl Workspace {
                         );
                     }
                     Err(e) => {
-                        let refused = matches!(e, delu_llm::KeyCheckError::Refused);
+                        // A refusal and an unconfirmed (empty-list) answer both
+                        // leave open that the key belongs elsewhere.
+                        let may_be_other_service = matches!(
+                            e,
+                            delu_llm::KeyCheckError::Refused | delu_llm::KeyCheckError::Unconfirmed
+                        );
                         ui.key_checks.insert(provider, KeyCheck::from(e));
                         if may_be_other_service {
                             match suspected {
@@ -5445,6 +5450,7 @@ mod tests {
         // a legacy key (no hint) shows "Saved key", a hinted key its hint.
         assert_eq!(shown_key_text(false, Some("sk-\u{2026}99ab")), None);
         assert_eq!(shown_key_text(false, None), None);
+        assert_eq!(shown_key_text(true, None), Some("Saved key".to_owned()));
         assert_eq!(
             shown_key_text(true, Some("sk-\u{2026}99ab")),
             Some("sk-\u{2026}99ab".to_owned())
