@@ -737,6 +737,15 @@ impl Workspace {
                         .child(n.to_string())
                 }),
             })
+            .children(
+                (key == "new-note" && crate::shortcuts::show_hints()).then(|| {
+                    crate::design::badge::key_hint_style(div())
+                        .flex_none()
+                        .text_color(c(Token::Ink3))
+                        .child(crate::shortcuts::hint("workspace::NewDoc", "⌘N"))
+                        .debug_selector(|| "sb-new-hint".into())
+                }),
+            )
             .children(more_btn)
             .children(press)
             .when(key == "new-note", |d| {
@@ -1728,12 +1737,29 @@ impl Workspace {
             // the header clears the traffic lights horizontally and drags the window
             .child(vault.title_bar())
             .child(search)
-            // The labelled New note by the search field (§11.3), as the desktop
-            // sidebar has it. The compact phone drawer keeps the library footer's
-            // pill instead, so it never shows the button twice.
-            .children(
-                (!compact).then(|| self.new_note_labelled("sb-new", drawer, width, window, cx)),
-            )
+            // The New note row under the search field (§11.3): the same quick-row
+            // component as Today and Graph, at this drawer's touch height. The
+            // compact phone drawer keeps the library footer's pill instead, so
+            // it never shows the button twice.
+            .children((!compact).then(|| {
+                div()
+                    .px(px(8.))
+                    .child(self.touch_row(
+                        "new-note",
+                        "new-note",
+                        crate::settings::tr("新建笔记", "New note").to_string(),
+                        None,
+                        Some(icon("pen-line", 18., c(Token::Ink)).into_any_element()),
+                        None,
+                        false,
+                        false,
+                        false,
+                        None,
+                        m,
+                        cx,
+                    ))
+                    .into_any_element()
+            }))
             .child(scroll)
             .child(foot)
             .into_any_element()

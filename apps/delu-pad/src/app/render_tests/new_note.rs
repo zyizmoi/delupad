@@ -289,7 +289,15 @@ fn tab_reaches_sidebar_new_note_and_enter_creates(cx: &mut TestAppContext) {
         let root = w.focus.clone();
         window.focus(&root, cx);
     });
-    let mut created = false;
+    let on_row = |cx: &mut gpui::VisualTestContext| {
+        ws.update_in(cx, |_, window, _| {
+            window
+                .context_stack()
+                .iter()
+                .any(|c| c.contains("NewNoteRow"))
+        })
+    };
+    let mut reached = on_row(cx);
     for _ in 0..60 {
         if reached {
             break;

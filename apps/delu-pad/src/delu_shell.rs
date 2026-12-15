@@ -1200,35 +1200,39 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tip = self.new_note_tip();
-        let mut btn = crate::design::Button::outline(id)
-            .debug_name(id)
-            .sized(if touch {
-                crate::design::ButtonSize::Touch
-            } else {
-                crate::design::ButtonSize::Lg
-            })
-            .icon("pen-line")
-            .label(label)
-            .w_full()
+        let row = self
+            .shell_row(
+                "new-note",
+                "new-note",
+                crate::settings::tr("新建笔记", "New note").into(),
+                8.,
+                Some(glyph("pen-line", c(Token::Ink)).into_any_element()),
+                None,
+                false,
+                false,
+                None,
+                cx,
+            )
+            .debug_selector(move || id.into())
+            .text_color(c(Token::Ink))
+            .font_weight(FontWeight(600.))
+            .cursor_pointer()
+            .child(div().children(crate::shortcuts::show_hints().then(|| {
+                crate::design::badge::key_hint_style(div())
+                    .flex_none()
+                    .text_color(c(Token::Ink3))
+                    .child(crate::shortcuts::hint("workspace::NewDoc", "⌘N"))
+                    .debug_selector(|| "sb-new-note-hint".into())
+            })))
             .tip(
                 &tip,
                 Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
-            );
-        if crate::shortcuts::show_hints() {
-            btn = btn.kbd(crate::shortcuts::hint("workspace::NewDoc", "⌘N").to_string());
-        }
-        let btn = btn.on_click(cx.listener(move |w, _, window, cx| {
-            if close_drawer {
-                w.mobile.drawer = false;
-                w.mobile.notify_layer(cx);
-            }
-            w.new_doc(window, cx)
-        }));
-        div()
-            .flex_none()
-            .mx(px(12.))
-            .mb(px(8.))
-            .child(btn)
+            )
+            .on_click(cx.listener(|w, _: &ClickEvent, window, cx| w.new_doc(window, cx)));
+        // both names: `control` sets the single key-context slot to "Button";
+        // ours rides along so the row is identifiable (and tests can find it focused)
+        crate::design::focus::control(row, 6., false, false, false, window, cx)
+            .key_context("Button NewNoteRow")
             .into_any_element()
     }
 
