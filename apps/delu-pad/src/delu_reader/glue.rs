@@ -760,14 +760,55 @@ impl Workspace {
         }
     }
 
+    /// Drops everything the panel derives from the open note, in one step:
+    /// cards, detached, highlights and the selection/editing state that
+    /// points into them. Keyed state (runs, replies, lines by note id) and
+    /// window state (bridge, spend, calm) stay. Called on every open and
+    /// whenever a refresh finds the panel still holding another note's
+    /// state, so no list can outlive the note it belongs to.
+    pub(crate) fn reader_reset_note(&mut self) {
+        self.reader.cards.clear();
+        self.reader.detached.clear();
+        self.reader.highlights.clear();
+        self.reader.read_to = None;
+        self.reader.selected = None;
+        self.reader.hover = None;
+        self.reader.replying = None;
+        self.reader.editing = None;
+        self.reader.fresh = false;
+        self.reader.undo.clear();
+        self.reader.caret_text = None;
+        self.reader.caret_block = None;
+        self.reader.pending_move = None;
+        self.reader.move_history.clear();
+        self.reader.wake_at = None;
+        self.reader.gate_nothing = false;
+    }
+
+    /// True when the panel still holds another note's state (the open note
+    /// is not the reader's `doc`): the state is swapped out and the caller
+    /// must not act for the note on screen. Every action that writes by
+    /// annotation id under `path` starts here, so a late event from the
+    /// note before can never touch the wrong note's sidecar.
+    pub(crate) fn reader_switched(&mut self) -> bool {
+        if self.reader.doc.as_deref() != self.current.as_deref() {
+            self.reader_reset_note();
+            true
+        } else {
+            false
+        }
+    }
+
     /// A document was opened: make sure the bridge covers its library folder, mirror the note,
     /// and start the margin and the timer.
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.sync_due = None;
+        // The previous note's panel state leaves with it, before anything
+        // can paint or refresh the new note from a stale list.
+        self.reader_reset_note();
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
             self.reader.doc = None;
-            self.reader.cards.clear();
             self.reader.margin = None;
             return;
         };
@@ -828,12 +869,6 @@ impl Workspace {
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
-        self.reader.selected = None;
-        self.reader.hover = None;
-        self.reader.replying = None;
-        self.reader.undo.clear();
-        self.reader.caret_text = None;
-        self.reader.caret_block = None;
         self.reader.window_active = window.is_window_active();
         self.voice_count_unfiled();
         self.reader_attach(window, cx);
@@ -2367,7 +2402,9 @@ impl Workspace {
             Some(why) => self.reader_trouble_at(key, why.clone(), cx),
             // A streamed reply whose cards already landed is not "nothing":
             // the finish validates zero new cards because they streamed in.
-            None if empty_validated.is_some() && streamed_cards == 0 => {
+            // The window's "nothing new" seconds belong to the note on
+            // screen: a late finish for another note only clears its line.
+            None if open && empty_validated.is_some() && streamed_cards == 0 => {
                 self.reader
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
                 self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
@@ -2376,17 +2413,24 @@ impl Workspace {
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
         // on its own: a background read failing while someone writes stays on its note's line.
+        // Only while its note is on screen: a late failure waits on that
+        // note's own line, and Try again must never check the note that
+        // replaced it.
         if manual
-            && live
+            && open
             && let Some(why) = trouble.clone()
         {
             let ws = cx.entity().downgrade();
+            let retry_key = key.to_owned();
             let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why)
                 .worried()
                 .action("Try again", move |window, cx| {
+                    let key = retry_key.clone();
                     let _ = ws.update(cx, |w, cx| {
-                        w.dismiss_soft_keyboard(window, cx);
-                        w.reader_check_me(cx)
+                        if w.note_is_open(&key) {
+                            w.dismiss_soft_keyboard(window, cx);
+                            w.reader_check_me(cx);
+                        }
                     });
                 });
             self.show_toast_with(toast, cx);
@@ -2474,6 +2518,9 @@ impl Workspace {
 
     /// Fair point, Dismiss or Pin on a note.
     pub(crate) fn reader_act(&mut self, id: &str, action: Action, cx: &mut Context<Self>) {
+        if self.reader_switched() {
+            return;
+        }
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -2532,6 +2579,9 @@ impl Workspace {
 
     /// Takes a dismissal back within the undo window.
     pub(crate) fn reader_undo(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.reader_switched() {
+            return;
+        }
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -2615,6 +2665,9 @@ impl Workspace {
     /// notes are; false only when it cannot start (no note open, no bridge, no provider can
     /// answer, or the bridge refused the words).
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) -> bool {
+        if self.reader_switched() {
+            return false;
+        }
         let Some(path) = self.reader.path.clone() else {
             return false;
         };
@@ -3020,6 +3073,13 @@ impl Workspace {
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
     pub(crate) fn reader_refresh(&mut self, cx: &mut Context<Self>) {
         self.mobile_check_sync(cx);
+        // The panel belongs to `doc`. A refresh arriving for any other note
+        // (a late result, the editor just swapped out) must not rebuild it
+        // from this editor's text under that note's path: swap the state
+        // out whole and stop. `reader_open` repopulates it for the new note.
+        if self.reader_switched() {
+            return;
+        }
         let now = Instant::now();
         self.reader.undo.retain(|(_, until)| *until > now);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {
@@ -3231,6 +3291,11 @@ impl Workspace {
     }
 
     fn reader_sync_marks(&mut self, cx: &mut Context<Self>) {
+        // Marks are drawn into the open editor from the panel's note: never
+        // write one note's marks into another note's editor.
+        if self.reader_switched() {
+            return;
+        }
         let texts = self.reader_block_texts(cx);
         let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {
@@ -3456,10 +3521,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        if self.reader_switched() {
+            return None;
+        }
+        self.reader_sync_now(cx);
+        // After the sync: it may have followed a rename onto the new path.
         let Some(path) = self.reader.path.clone() else {
             return Some("Open a note first".into());
         };
-        self.reader_sync_now(cx);
         if kind == Kind::Comment
             && let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx)
         {
@@ -3605,6 +3674,9 @@ impl Workspace {
 
     /// Enter in the note field: keep the words (an empty new note is dropped).
     pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) {
+        if self.reader_switched() {
+            return;
+        }
         let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else {
             return;
         };
@@ -3626,6 +3698,9 @@ impl Workspace {
 
     /// Esc in the note field.
     pub(crate) fn reader_note_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.reader_switched() {
+            return;
+        }
         let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else {
             return;
         };
@@ -3639,6 +3714,11 @@ impl Workspace {
 
     /// Delete on a note of yours, a highlight, or a detached one.
     pub(crate) fn reader_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        // A stale card from the note before must never delete from it (or
+        // from this note) while another note is open.
+        if self.reader_switched() {
+            return;
+        }
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -3656,10 +3736,14 @@ impl Workspace {
 
     /// "Re-attach": a detached annotation moves onto the text now selected in the note.
     pub(crate) fn reader_reattach(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.reader_switched() {
+            return;
+        }
+        self.reader_sync_now(cx);
+        // After the sync: it may have followed a rename onto the new path.
         let Some(path) = self.reader.path.clone() else {
             return;
         };
-        self.reader_sync_now(cx);
         let Some((_, r, text)) = self
             .reader_selection(cx)
             .into_iter()
