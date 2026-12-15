@@ -385,7 +385,7 @@ sequenceDiagram
   participant R as Delu
   participant LLM as Your model
   You->>Ed: finish a paragraph, move on
-  Ed->>R: block settled (≥25 words, hash changed)
+  Ed->>R: block settled (new or word-changed, hash changed)
   Note over R: checks: window focused? on battery?<br/>budget left? 90 s since last run?
   R->>LLM: cached prefix (rules + rest of note)<br/>+ changed blocks + related earlier notes
   LLM-->>R: JSON annotations, each with a verbatim quote
@@ -397,12 +397,12 @@ sequenceDiagram
 
 ### 5.2 When it reads
 
-A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found writers ignored 64 % of interventions triggered by a pause in typing, but only 35 % of those triggered by selecting text. So a pause alone never triggers the reader: a paragraph must also be long enough and changed enough.
+A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found writers ignored 64 % of interventions triggered by a pause in typing, but only 35 % of those triggered by selecting text. So a pause alone never triggers the reader: the paragraph must have been finished (cursor left, or 20 s idle) and its words must be new or changed.
 
 | Trigger | Default | Notes |
 |---|---|---|
 | **Check me** (⌘↵), or select text and ask | On | Always allowed, even on battery |
-| **Paragraph settled**: ≥25 words; cursor left the block or 20 s without edits; ≥15 % changed or ≥20 new words | On | The main trigger |
+| **Paragraph settled**: cursor left the block or 20 s without edits; the paragraph is new or its words changed (any length: a letter or a number in it is enough; unchanged, empty and spacing-only changes never read) | On | The main trigger |
 | **Sweep** every 5 min while writing | Off | Also keeps the provider's 5-minute prompt cache warm (repeated prompt starts are billed at a discount) |
 | **On manual save** | Off | Explicit saves only (⌘S or the menu Save); autosaves do not count |
 

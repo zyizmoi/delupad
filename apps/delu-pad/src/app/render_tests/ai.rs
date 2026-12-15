@@ -245,6 +245,140 @@ fn enter_at_the_end_of_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
     assert_eq!(mock.calls(), 1, "the finished paragraph was read once");
 }
 
+/// Owner repro (beta.2 Mac app): four short paragraphs (<25 words each),
+/// Enter after each ("After each paragraph"), let time pass. Each paragraph
+/// must be read: the first at once, the rest coalesced after the 90 s gap.
+/// Goes through the real editor -> caret-left -> sync -> gate -> tick path.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext) {
+    let text = "# Parking\n";
+    let (ws, cx) = open_with_text(cx, text);
+    // The owner's provider: OpenCode Go, so the Jev gate is asked first.
+    draw(cx, &ws, (1360., 900.));
+    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    // The caret rests in the empty paragraph under the title, as after
+    // opening a fresh note and clicking into the body.
+    ws.update(cx, |w, cx| {
+        use delu_doc::editor::core::{Pos, Selection};
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            cx.notify();
+        });
+    });
+    let http_before = http.seen().len();
+    // Pin the reader clock so the 90 s gap can be crossed by holding time
+    // forward instead of waiting in real time.
+    let t0 = crate::delu_reader::clock::now_ms();
+    crate::delu_reader::clock::hold_now_ms(t0);
+    let paras = [
+        "Parking minimums are a land tax dressed as safety.",
+        "The council voted for them in secret last winter.",
+        "Shoppers circle the block three times before buying coffee.",
+        "Nobody checks the numbers before the rent goes up.",
+    ];
+    for p in paras {
+        cx.simulate_input(p);
+        cx.simulate_keystrokes("enter");
+        pump_clock(cx, 20);
+    }
+    // Inside the gap: the rest are waiting, never lost.
+    let waiting = ws.read_with(cx, |w, _| w.reader.status_text());
+    assert!(
+        waiting.contains("waiting to read"),
+        "the bar says the finished paragraphs are waiting out the gap: {waiting}"
+    );
+    // Let the gap end: one coalesced run for the three waiting paragraphs.
+    crate::delu_reader::clock::hold_now_ms(t0 + 95_000);
+    ws.update(cx, |w, cx| w.reader_evaluate(cx));
+    for _ in 0..200 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        if mock.calls() >= 2 {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let calls = mock.calls();
+    let gates = gate_posts(&http, http_before);
+    crate::delu_reader::clock::release_now_ms();
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(
+        calls, 2,
+        "first paragraph at once, the other three coalesced after the gap"
+    );
+    assert!(gates >= 1, "the gate was asked before the reads");
+}
+
+/// A used-up plan stops automatic reads and says so on the bar, with what
+/// to do; Check me can still be tried, and a success clears the stop.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    let (mock, _http) = auto_read_ready(&ws, cx, (1360., 900.));
+    ws.update(cx, |w, _| {
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            label: "plan limit reached".into(),
+            until_ms: None,
+            hint: Some("try the free model in Settings".into()),
+        });
+    });
+    select_words(&ws, cx, "for all of us.");
+    cx.simulate_input("for all of us, every time.");
+    cx.simulate_keystrokes("enter");
+    pump_clock(cx, 30);
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    assert_eq!(mock.calls(), 0, "stopped: no automatic read was sent");
+    assert!(
+        status.contains("stopped") && status.contains("free model"),
+        "the bar says stopped, why, and what to do: {status}"
+    );
+    // Check me can still be tried; a success clears the stop.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..40 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if mock.calls() >= 1 {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    assert!(mock.calls() >= 1, "Check me was sent while stopped");
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(
+        !status.contains("stopped"),
+        "a successful Check me clears the stop: {status}"
+    );
+}
+
 /// Enter inside an untouched paragraph splits it without changing any words:
 /// no gate call and no read, however long the settle wait.
 #[cfg(not(target_family = "wasm"))]
@@ -681,8 +815,9 @@ fn deleting_the_caret_paragraph_reads_nothing_at_once_at(
 
 /// Undoing an Enter split merges the halves again and the caret lands in the surviving
 /// paragraph: nothing is read at once — the pre-undo index points at the next paragraph.
-/// The split is made near the paragraph's start, so the first half is under the word floor
-/// and leaving it at the split reads nothing (no run, no cooldown) before the undo.
+/// The split is made near the paragraph's start; it is a pure split (no
+/// words changed), so leaving the first half at the split reads nothing
+/// (no run, no cooldown) before the undo.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn undoing_a_split_reads_nothing_at_once(cx: &mut TestAppContext) {
@@ -1258,7 +1393,7 @@ fn pasting_twenty_words_reads_once(cx: &mut TestAppContext) {
     assert_eq!(after_paste, calls_before + 1, "the inline paste read once");
     assert_eq!(after_paste_gates, 1);
 
-    // The newline case on a fresh note (a new >=25-word paragraph, no cooldown
+    // The newline case on a fresh note (a new paragraph, no cooldown
     // from the case above): one gate, one read.
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
