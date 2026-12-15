@@ -1194,32 +1194,39 @@ impl Workspace {
                 self.gs_end(window, cx);
                 true
             }
-            "left" | "right" | "up" | "down" if self.getting_started.step == LAST_SCREEN => false,
-            "left" | "right" | "up" | "down" if crate::design::focus::on_button(window) => false,
-            "enter"
-                if crate::design::focus::on_button(window)
-                    && !window
-                        .context_stack()
-                        .iter()
-                        .any(|c| c.contains("GSPrimary")) =>
-            {
-                false
-            }
-            "space" if crate::design::focus::on_button(window) => false,
-            "right" => {
-                self.gs_next(window, cx);
-                true
-            }
-            "left" => {
-                self.gs_back(cx);
-                true
-            }
-            "enter" => {
-                self.gs_next(window, cx);
-                true
-            }
-            "tab" => false,
-            _ => true,
+            _ if crate::design::focus::typing(window) => false,
+            _ => match key {
+                "left" | "right" | "up" | "down" if self.getting_started.step == LAST_SCREEN => {
+                    false
+                }
+                "left" | "right" | "up" | "down" if crate::design::focus::on_button(window) => {
+                    false
+                }
+                "enter"
+                    if crate::design::focus::on_button(window)
+                        && !window
+                            .context_stack()
+                            .iter()
+                            .any(|c| c.contains("GSPrimary")) =>
+                {
+                    false
+                }
+                "space" if crate::design::focus::on_button(window) => false,
+                "right" => {
+                    self.gs_next(window, cx);
+                    true
+                }
+                "left" => {
+                    self.gs_back(cx);
+                    true
+                }
+                "enter" => {
+                    self.gs_next(window, cx);
+                    true
+                }
+                "tab" => false,
+                _ => true,
+            },
         }
     }
 
@@ -3702,8 +3709,8 @@ impl Workspace {
                             on,
                             tr("查找主题相同的笔记", "Find notes about the same thing"),
                         )
-                            .report_bounds()
-                            .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
+                        .report_bounds()
+                        .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
                     )
                     .child(
                         div()
@@ -3948,8 +3955,8 @@ impl Workspace {
                     fog_on,
                     tr("其他段落变淡", "Dim other paragraphs"),
                 )
-                    .report_bounds()
-                    .on_click(cx.listener(|w, _, _, cx| w.gs_toggle_fog(cx))),
+                .report_bounds()
+                .on_click(cx.listener(|w, _, _, cx| w.gs_toggle_fog(cx))),
             );
         let groups = div()
             .flex()
