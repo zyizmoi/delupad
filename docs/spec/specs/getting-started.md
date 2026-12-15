@@ -542,7 +542,18 @@ needs no key, and neither does a model running on this computer.
   sits on "Looking…" without a search running, and the search
   always ends — found, or not found with Try again in the detail
   — within its short timeouts. A server that starts while the
-  screen is open is found by that same Try again.
+  screen is open is found by that same Try again. The state is
+  said once, on the tile: below it stands only what the tile
+  cannot show — the model choice when more than one model
+  answered, or the try-again guidance when nothing usable did;
+  one found model or a search still looking leaves the space
+  below the tile empty, with no heading repeated.
+- **The pinned head ends in a rule only when content slides
+  under it** (§12.2 chrome, like the footer): the title keeps
+  its own bottom room, a hairline shows under the head only
+  while the body is scrolled under it and over the footer only
+  while more body is below the fold, at phone and 900x700
+  widths as at desktop.
 - **Reopen.** Starting at screen 2 (§5.2), the flow passes through
   this screen with the current connection preselected. There is no
   connected-skip: with a provider already connected the screen
@@ -791,6 +802,7 @@ tour; the consent and selection-bar suites must stay green untouched.
     roving machinery as the connect rows, and the flow does not
     advance. (Review round 1, M2.)
 25. `first_run_local_probe_finds_fake_ollama`,
+    `first_run_local_probe_found_many_shows_model_choice`,
     `first_run_local_probe_down_ends_not_found`,
     `first_run_local_probe_slow_server_finds`,
     `first_run_local_probe_too_slow_ends_not_found` and
@@ -799,17 +811,22 @@ tour; the consent and selection-bar suites must stay green untouched.
     from the tour itself; a fake Ollama up, down, slow (inside and
     past the probe timeout) and one that starts while the screen
     is open all end found or not-found-with-Try-again, and
-    Settings then reads the same state.
+    Settings then reads the same state. Below the tile the state
+    is not repeated: one found model leaves it empty, more than
+    one shows only the model choice.
 26. `meet_delu_detail_scrolls_into_view_mouse`,
     `meet_delu_detail_scrolls_into_view_keyboard`,
     `meet_delu_local_detail_open_on_arrival_scrolls_into_view`,
-    `meet_delu_zen_detail_scrolls_into_view` and
-    `meet_delu_resize_to_phone_keeps_title_clear` — a picked
+    `meet_delu_zen_detail_scrolls_into_view`,
+    `meet_delu_resize_to_phone_keeps_title_clear` and
+    `pinned_head_and_footer_edges_follow_scroll` — a picked
     tile's detail scrolls into view with the tile still visible
     and the title and close button pinned, by mouse and by
     keyboard at 1440x900, 900x700 and after a resize to phone
     width; the Zen detail pushes later tiles below it in the
-    scroll, where keyboard focus reaches them the same way.
+    scroll, where keyboard focus reaches them the same way. The
+    head's hairline shows only while content is scrolled under
+    it, the footer's only while more is below the fold.
 
 Scoped checks per slice: `cargo clippy -p delu-pad --all-targets --
 -D warnings`, `cargo test -p delu-pad getting_started`, plus the

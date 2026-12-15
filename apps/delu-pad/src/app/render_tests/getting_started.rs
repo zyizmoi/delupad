@@ -2791,6 +2791,7 @@ struct FakeLocalState {
     gated: bool,
     gate_open: bool,
     delay_ms: u64,
+    models: usize,
     hits: usize,
     waker: Option<std::task::Waker>,
 }
@@ -2827,6 +2828,7 @@ impl FakeLocal {
                 gated,
                 gate_open: false,
                 delay_ms,
+                models: 1,
                 hits: 0,
                 waker: None,
             })),
@@ -2835,6 +2837,11 @@ impl FakeLocal {
 
     fn set_up(&self, up: bool) {
         self.state.lock().expect("fake lock").up = up;
+    }
+
+    fn with_models(self, models: usize) -> Self {
+        self.state.lock().expect("fake lock").models = models;
+        self
     }
 
     /// The slow answer lands: wake the waiting probe send.
@@ -2869,10 +2876,16 @@ impl delu_ports::HttpClient for FakeLocal {
         } else if st.delay_ms > request.timeout_ms.unwrap_or(u64::MAX) {
             (Err(delu_ports::PortError::Io("timed out".into())), false)
         } else {
+            let tags: Vec<String> = (0..st.models)
+                .map(|i| format!(r#"{{"name":"fake-model-{i}:latest","size":{}}}"#, 42 + i))
+                .collect();
+            let data: Vec<String> = (0..st.models)
+                .map(|i| format!(r#"{{"id":"fake-model-{i}:latest"}}"#))
+                .collect();
             let body = if request.url.ends_with("/api/tags") {
-                r#"{"models":[{"name":"fake-model:latest","size":42}]}"#
+                format!(r#"{{"models":[{}]}}"#, tags.join(","))
             } else {
-                r#"{"data":[{"id":"fake-model:latest"}]}"#
+                format!(r#"{{"data":[{}]}}"#, data.join(","))
             };
             (
                 Ok(delu_ports::HttpResponse {
@@ -2937,7 +2950,16 @@ fn first_run_local_probe_finds_fake_ollama(cx: &mut TestAppContext) {
         (LocalProbe::Found, 1),
         "the tour's own pick started the one search and it found Ollama"
     );
-    assert!(cx.debug_bounds("reader-local-status").is_some());
+    // Say it once, on the tile: with the one found model there is nothing
+    // below the tile in the tour (no repeated status, no model choice).
+    assert!(
+        cx.debug_bounds("reader-local-status").is_none(),
+        "no repeated status under the tile for one found model"
+    );
+    assert!(
+        cx.debug_bounds("reader-model").is_none(),
+        "no model choice to make for one model"
+    );
     assert_eq!(fake.hits(), 1, "the tour searched exactly once");
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx);
@@ -3008,8 +3030,8 @@ fn first_run_local_probe_slow_server_finds(cx: &mut TestAppContext) {
         "a slow answer is still looking, not settled"
     );
     assert!(
-        cx.debug_bounds("reader-local-status").is_some(),
-        "the Looking line draws while it waits"
+        cx.debug_bounds("reader-local-status").is_none(),
+        "while looking the tile says it; nothing repeats below it"
     );
     fake.open_gate();
     cx.run_until_parked();
@@ -3073,6 +3095,66 @@ fn local_server_starting_while_open_is_found_on_retry(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.getting_started.open
             && w.getting_started.step == 4),
         "still on Meet Delu"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Found with more than one model: below the tile only the model choice
+/// the tile cannot show (as in Settings), no repeated status line.
+#[gpui::test]
+fn first_run_local_probe_found_many_shows_model_choice(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, false, 0).with_models(4);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 4));
+    assert!(
+        cx.debug_bounds("reader-local-status").is_none(),
+        "no repeated found status under the tile"
+    );
+    assert!(
+        cx.debug_bounds("reader-model").is_some(),
+        "the model choice draws below the tile"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// The pinned head and the footer carry their hairline only while content
+/// is scrolled under the head or still below the fold, at phone height.
+#[gpui::test]
+fn pinned_head_and_footer_edges_follow_scroll(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gs-head-edge").is_none(),
+        "at the top, no rule under the head"
+    );
+    assert!(
+        cx.debug_bounds("gs-foot-edge").is_some(),
+        "more below the fold: a rule over the buttons"
+    );
+    let scroll = crate::design::scroll::handle("gs-scroll");
+    let max = f32::from(scroll.max_offset().y);
+    assert!(max > 0., "the Meet Delu body scrolls at phone height");
+    scroll.set_offset(gpui::point(px(0.), px(-max)));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gs-head-edge").is_some(),
+        "scrolled under the head: its rule shows"
+    );
+    assert!(
+        cx.debug_bounds("gs-foot-edge").is_none(),
+        "at the bottom, no rule over the buttons"
     );
     crate::design::motion::set_test_level(None);
 }

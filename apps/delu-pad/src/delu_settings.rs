@@ -5624,14 +5624,51 @@ impl Workspace {
         };
         let t = td();
         let small = px(if t { 13. } else { 12.5 });
+        // A saved custom address that no longer passes at use is refused in
+        // plain words here; nothing was sent to it (see `kind_in_checked`).
+        let refused_custom = Provider::OnThisComputer.saved_custom_refused(prefs);
+        if bare {
+            // Getting started: say it once, on the tile. Below the tile only
+            // what the tile cannot do — a model choice when more than one
+            // model answered, the try-again guidance when nothing usable
+            // did, and nothing at all while looking or when the one found
+            // model needs no choice. No heading repeats the tile's name.
+            let models = found.as_ref().map_or(0, |f| f.models.len());
+            if found.is_some() && models > 1 {
+                let open = cx.global::<ReaderUi>().model_open;
+                return self.model_field(prefs, open, cx);
+            }
+            if found.is_some() && models == 1 {
+                return div().into_any_element();
+            }
+            if found.is_none() && probe == LocalProbe::Probing {
+                return div().into_any_element();
+            }
+            let (line, _) = local_status_line(found.as_ref(), probe, prefs, refused_custom);
+            let mut col = div().flex().flex_col().gap(px(8.)).child(
+                div()
+                    .id("reader-local-status")
+                    .debug_selector(|| "reader-local-status".into())
+                    .text_size(small)
+                    .line_height(px(if t { 19. } else { 18. }))
+                    .text_color(ink(Token::Ink3))
+                    .child(line),
+            );
+            if probe != LocalProbe::Probing && !refused_custom {
+                col = col.child(
+                    div().flex().gap(px(8.)).child(
+                        button("reader-local-retry", "Try again", 34.)
+                            .on_click(cx.listener(|w, _, _, cx| w.reader_probe_local_now(cx))),
+                    ),
+                );
+            }
+            return col.into_any_element();
+        }
         let mut col = div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(label("On this computer"));
-        // A saved custom address that no longer passes at use is refused in
-        // plain words here; nothing was sent to it (see `kind_in_checked`).
-        let refused_custom = Provider::OnThisComputer.saved_custom_refused(prefs);
         let (line, good) = local_status_line(found.as_ref(), probe, prefs, refused_custom);
         col = col.child(
             div()
@@ -5656,21 +5693,6 @@ impl Workspace {
                 })
                 .child(div().flex_1().min_w_0().child(line)),
         );
-        if bare {
-            // Getting started's bare detail still ends a fruitless search with
-            // Try again: the tour must never sit on looking/not-found with no
-            // way to look again.
-            let settled_found = found.as_ref().is_some_and(|f| !f.models.is_empty());
-            if probe != LocalProbe::Probing && !settled_found && !refused_custom {
-                col = col.child(
-                    div().flex().gap(px(8.)).child(
-                        button("reader-local-retry", "Try again", 34.)
-                            .on_click(cx.listener(|w, _, _, cx| w.reader_probe_local_now(cx))),
-                    ),
-                );
-            }
-            return col.into_any_element();
-        }
         col = col.child(
             div()
                 .text_size(small)
