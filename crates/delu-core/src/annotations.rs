@@ -280,6 +280,58 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         Ok(id)
     }
 
+    /// Moves an annotation to another note, append-only: a `Created` event
+    /// in the target note's log (the annotation as folded, under the target
+    /// note's id — minted first when it has none) and a `Deleted` event in
+    /// the source log. Nothing is rewritten or removed from either log, so
+    /// a crash between the two appends leaves the card in both logs (the
+    /// next repair sees its quote in two homes and leaves it) rather than
+    /// losing it. Returns the target note's id.
+    ///
+    /// # Errors
+    /// [`Error::NoSuchNote`], [`Error::NoSuchAnnotation`] (the source note
+    /// has no id, or the annotation is not in its log), or a port failure.
+    pub async fn move_annotation(
+        &mut self,
+        from: &VaultPath,
+        id: &AnnotationId,
+        to: &VaultPath,
+    ) -> Result<NoteId, Error> {
+        let from_id = self
+            .note(from)
+            .and_then(|n| n.id.clone())
+            .ok_or_else(|| Error::NoSuchAnnotation(id.to_string()))?;
+        let to_id = self.ensure_note_id(to).await?;
+        if to_id == from_id {
+            return Ok(to_id);
+        }
+        let mut moved = delu_annot::fold(&self.load_events(&from_id).await?)
+            .into_iter()
+            .find(|a| &a.id == id)
+            .ok_or_else(|| Error::NoSuchAnnotation(id.to_string()))?;
+        moved.note_id.clone_from(&to_id);
+        let now = self.clock.now_ms();
+        self.append_events(
+            &to_id,
+            &[Event::Created {
+                event_id: self.event_id(),
+                at: now,
+                annotation: moved,
+            }],
+        )
+        .await?;
+        self.append_events(
+            &from_id,
+            &[Event::Deleted {
+                event_id: self.event_id(),
+                at: now,
+                id: id.clone(),
+            }],
+        )
+        .await?;
+        Ok(to_id)
+    }
+
     /// Finds an annotation's note ID, checking that the annotation exists.
     async fn existing(&self, path: &VaultPath, id: &AnnotationId) -> Result<NoteId, Error> {
         let note_id = self
