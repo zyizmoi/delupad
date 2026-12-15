@@ -20,7 +20,7 @@ app=$1 dmg=$2
 [ -d "$app" ] || { echo "make-dmg.sh: $app is not a directory" >&2; exit 1; }
 bg_tiff=${DMG_BG_TIFF:-$dir/dmg-background.tiff}
 [ -f "$bg_tiff" ] || { echo "make-dmg.sh: background $bg_tiff is missing (run platforms/macos/render-dmg-background.sh)" >&2; exit 1; }
-if [ "$bg_tiff" = "$dir/dmg-background.tiff" ]; then
+if [ "$bg_tiff" -ef "$dir/dmg-background.tiff" ]; then
   "$dir/check-dmg-background.sh" >/dev/null || { echo "make-dmg.sh: the background TIFF is out of date with its SVG (run platforms/macos/render-dmg-background.sh)" >&2; exit 1; }
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/delu-pad-dmg.XXXXXX")
@@ -38,7 +38,7 @@ mkdir -p "$stage/.background"
 ditto --norsrc --noextattr --noqtn "$app" "$stage/Delupad.app"
 ln -s /Applications "$stage/Applications"
 cp "$bg_tiff" "$stage/$DMG_BG_PATH"
-if [ -n "${DMG_PLAIN:-}" ]; then
+if [ "${DMG_PLAIN:-}" = "1" ]; then
   echo "make-dmg.sh: DMG_PLAIN=1: building an undecorated window (no .DS_Store layout)" >&2
   # hdiutil now and then fails with "Resource busy" on CI runners; a retry gets through.
   for try in 1 2 3; do

@@ -40,6 +40,8 @@
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# A leaked packaging preview switch must never weaken the layout check below.
+unset DMG_PLAIN DMG_BG_TIFF DMG_EXPECT_BG_TIFF
 
 BUCKET=${DELU_BETA_BUCKET:-delupad-beta}
 GUIDE=docs/beta/tester-guide.md

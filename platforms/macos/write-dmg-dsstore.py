@@ -5,9 +5,13 @@ Usage: write-dmg-dsstore.py <mountpoint> <dmg-layout.env>
 
 The record set follows dmgbuild (see dmgtools/README.md): bwsp/icvp for the
 window and icon view, Iloc per file. The background alias is created for the
-mounted background file and retargeted at /Volumes/<volume name>, the name
-the image carries when a user mounts it, whatever the build mountpoint was.
-No Finder, no Apple Events: the same records on every run.
+mounted background file, then its locating fields are set explicitly to a
+Finder-made record's form (see dmgtools/README.md): volume mountpoint
+/Volumes/<volume name>, the volume-relative target path, and the matching
+carbon path and filename. No build-machine path reaches the image. The
+volume creation date and catalog ids still come from the mounted image
+itself, exactly as Finder captures them for the volume it had open.
+No Finder, no Apple Events, and no builder path in the shipped records.
 """
 
 import os
@@ -32,17 +36,22 @@ def read_layout(path):
 
 
 def background_alias(mountpoint, layout):
-    # Created for the real mounted file (catalog ids, dates), then retargeted
-    # at the volume name the image carries when mounted by the user. Catalog
-    # ids are masked to 32 bits: on APFS builders they exceed the field, and
-    # the volume plus path are what Finder resolves by.
+    # Created for the real mounted file (volume creation date, catalog ids),
+    # then the locating fields are set explicitly, so no build path survives:
+    # volume mountpoint /Volumes/<name> (tag 19), volume-relative target path
+    # (tag 18), carbon path (tag 2) and filename, as in a Finder-made record
+    # (Saffsanity/sill FinderAlias.swift). Catalog ids are masked to 32 bits:
+    # on APFS builders they exceed the field; on the HFS+ image they already fit.
     bg_path = os.path.join(mountpoint, layout["DMG_BG_PATH"])
     alias = Alias.for_file(bg_path)
     volume = layout["DMG_VOLUME_NAME"].encode("utf-8")
-    alias.volume.name = volume
     parts = layout["DMG_BG_PATH"].split("/")
-    alias.target.posix_path = b"/Volumes/" + volume + b"/" + layout["DMG_BG_PATH"].encode("utf-8")
+    alias.volume.name = volume
+    alias.volume.posix_path = b"/Volumes/" + volume
+    alias.target.posix_path = b"/" + layout["DMG_BG_PATH"].encode("utf-8")
     alias.target.carbon_path = volume + b":" + b":\x00".join(p.encode("utf-8") for p in parts)
+    alias.target.filename = parts[-1].encode("utf-8")
+    alias.target.folder_name = parts[-2].encode("utf-8")
     alias.target.cnid &= 0xFFFFFFFF
     alias.target.folder_cnid &= 0xFFFFFFFF
     alias.target.cnid_path = [c & 0xFFFFFFFF for c in alias.target.cnid_path]
