@@ -1293,6 +1293,11 @@ fn gs_button(
     if autofocus && live && !off {
         btn = btn.autofocus();
     }
+    // Controls inside the scroll area report their bounds for keyboard
+    // scroll-into-view; the footer's row is pinned outside it, so it does not.
+    if live && !matches!(id, "gs-next" | "gs-skip" | "gs-back") {
+        btn = btn.report_bounds();
+    }
     let btn = btn.on_click(cx.listener(move |w, _, window, cx| {
         cx.stop_propagation();
         act(w, window, cx);
@@ -1922,6 +1927,49 @@ fn phrase_rects(
 }
 
 impl Workspace {
+    /// Keyboard scroll-into-view for the card body: when Tab (or a programmatic
+    /// focus) lands on a control below the scroll fold (screen 1's folder picker
+    /// at 360×640), move the `gs-scroll` offset the least amount that shows it.
+    /// Bounds come from last frame's reporters; the footer is pinned outside the
+    /// scroll area and never registers, so it is never scrolled for.
+    fn gs_scroll_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.getting_started.open {
+            return;
+        }
+        // Only controls that opted into bounds reporting (`report_bounds`) have a
+        // box here; the pinned footer never reports, so it is never scrolled for.
+        let Some(focused) = window.focused(cx) else {
+            return;
+        };
+        let Some(b) = crate::design::focus::bounds_of(&focused) else {
+            return;
+        };
+        let scroll = crate::design::scroll::handle("gs-scroll");
+        let vp = scroll.bounds();
+        if f32::from(vp.size.height) <= 0. {
+            return;
+        }
+        let off = scroll.offset();
+        let mut y = f32::from(off.y);
+        // A box taller than the fold aligns its top; a control box moves the
+        // least amount that shows it whole.
+        if b.size.height > vp.size.height {
+            y += f32::from(vp.top() - b.top());
+        } else if b.bottom() > vp.bottom() {
+            y -= f32::from(b.bottom() - vp.bottom());
+        } else if b.top() < vp.top() {
+            y += f32::from(vp.top() - b.top());
+        } else {
+            return;
+        }
+        let max = f32::from(scroll.max_offset().y).max(0.);
+        y = y.clamp(-max, 0.);
+        if (y - f32::from(off.y)).abs() > 0.5 {
+            scroll.set_offset(gpui::point(px(0.), px(y)));
+            cx.notify();
+        }
+    }
+
     /// The deferred layer (priority 11: under the consent sheet at 12). The scrim takes the
     /// click; the card is centred on desktop and medium widths and a bottom sheet on a
     /// phone. Leaving keeps the last screen drawn, inert, for its exit fade.
@@ -1931,6 +1979,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.gs_maybe_start(cx);
+        self.gs_scroll_focus(window, cx);
         if self.getting_started.materializing && self.view == View::Doc && self.editor.is_some() {
             self.getting_started.materializing = false;
         }
@@ -3421,6 +3470,7 @@ impl Workspace {
                     .gap(px(10.))
                     .child(
                         crate::settings::switch("gs-similar", on)
+                            .report_bounds()
                             .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
                     )
                     .child(
@@ -3536,7 +3586,7 @@ impl Workspace {
             .flex_col()
             .child(label(tr("外观", "Look")))
             .child(match seg_touch {
-                Some(h) => crate::settings::segmented_touch(
+                Some(h) => crate::settings::segmented_touch_tracked(
                     "gs-look",
                     &[
                         tr("跟随系统", "System"),
@@ -3548,7 +3598,7 @@ impl Workspace {
                     |w, i, cx| w.gs_set_look(i, cx),
                     cx,
                 ),
-                None => crate::settings::segmented(
+                None => crate::settings::segmented_tracked(
                     "gs-look",
                     &[
                         tr("跟随系统", "System"),
@@ -3655,7 +3705,7 @@ impl Workspace {
             .flex_col()
             .child(label(tr("正文字号", "Text size")))
             .child(match seg_touch {
-                Some(h) => crate::settings::segmented_touch(
+                Some(h) => crate::settings::segmented_touch_tracked(
                     "gs-doc-size",
                     &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
                     size_sel,
@@ -3663,7 +3713,7 @@ impl Workspace {
                     |w, i, cx| w.gs_set_doc_size(i, cx),
                     cx,
                 ),
-                None => crate::settings::segmented(
+                None => crate::settings::segmented_tracked(
                     "gs-doc-size",
                     &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
                     size_sel,
@@ -3688,6 +3738,7 @@ impl Workspace {
             )
             .child(
                 crate::settings::switch("gs-fog", fog_on)
+                    .report_bounds()
                     .on_click(cx.listener(|w, _, _, cx| w.gs_toggle_fog(cx))),
             );
         let groups = div()

@@ -135,7 +135,7 @@ impl RenderOnce for Field {
             });
             // a select's trigger is a control: Tab reaches it, ↩ / space open it, the ring round it
             let d = if select && !off {
-                super::focus::control(d, r, true, false, window, cx)
+                super::focus::control(d, r, true, false, false, window, cx)
             } else {
                 d
             };

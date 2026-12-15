@@ -648,6 +648,38 @@ fn screen_6_shows_every_page_label_at_360x640(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Beta.2 recheck: at 360×640 screen 1's folder picker sits below the scroll
+/// fold. Tabbing to it (from the primary: close, then the folder picker) scrolls
+/// the card body so the focused button is inside the card, clear of the footer;
+/// at 360×780 it is inside without needing the scroll.
+#[gpui::test]
+fn tab_to_the_folder_picker_scrolls_it_into_view_at_360x640(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    let scroll = crate::design::scroll::handle("gs-scroll");
+    for h in [640., 780.] {
+        scroll.set_offset(gpui::point(px(0.), px(0.)));
+        draw(cx, &ws, (360., h));
+        draw(cx, &ws, (360., h));
+        focus_primary(cx);
+        tab_n(cx, 2);
+        draw(cx, &ws, (360., h));
+        draw(cx, &ws, (360., h));
+        let card = card(cx);
+        let next = cx.debug_bounds("gs-next").expect("Begin");
+        let pick = cx
+            .debug_bounds("gs-folder-pick")
+            .expect("Use a folder I already have…");
+        assert!(
+            pick.origin.y >= card.origin.y && pick.bottom() <= next.origin.y,
+            "the focused folder picker is in view at 360x{h}: {pick:?} in {card:?}, footer at {next:?}"
+        );
+    }
+    scroll.set_offset(gpui::point(px(0.), px(0.)));
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn keyboard_only_completion(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));

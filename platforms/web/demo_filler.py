@@ -67,10 +67,33 @@ if os.path.exists(essay_path):
     text = open(essay_path).read()
     body = text.split('---\n', 2)[2] if text.startswith('---') else text
     paras = [p for p in body.split('\n\n')]
+    def block_hash(text, pos):
+        # delu_annot::block_hash: FNV-1a 64 of the trimmed run of non-blank lines holding `pos`.
+        lines, at = [], 0
+        for line in text.split('\n'):
+            lines.append((at, at + len(line), not line.strip()))
+            at += len(line) + 1
+        idx = next((i for i, (_s, e, _b) in enumerate(lines) if pos <= e), None)
+        if idx is None or lines[idx][2]:
+            block = ''
+        else:
+            lo = idx
+            while lo > 0 and not lines[lo - 1][2]:
+                lo -= 1
+            hi = idx
+            while hi + 1 < len(lines) and not lines[hi + 1][2]:
+                hi += 1
+            block = text[lines[lo][0]:lines[hi][1]]
+        h = 0xCBF29CE484222325
+        for b in block.strip().encode('utf-8'):
+            h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+        return 'fnv1a:%016x' % h
     def anchor(quote):
         p = next(p for p in paras if quote in p)
         i = p.index(quote)
-        return {'exact': quote, 'prefix': p[max(0, i - 32):i], 'suffix': p[i + len(quote):i + len(quote) + 32], 'start': i, 'end': i + len(quote)}
+        # The hash an AI-made card would carry, so typing in a seeded quote goes Stale.
+        return {'exact': quote, 'prefix': p[max(0, i - 32):i], 'suffix': p[i + len(quote):i + len(quote) + 32], 'start': i, 'end': i + len(quote),
+                'block_hash': block_hash(text, text.index(quote))}
     def ann(n, kind, quote, title, body, state='open', fallacy=None, sources=(), replies=(), mins=2, user=False):
         a = {'id': '01JET5W3CQ8M2K4N6P7R9S0TV' + 'ABCDEFG'[n], 'note_id': ESSAY_ID, 'kind': kind, 'by': 'user' if user else 'ai',
              'anchor': anchor(quote), 'title': title, 'body': body, 'severity': 'medium', 'state': state, 'replies': list(replies),

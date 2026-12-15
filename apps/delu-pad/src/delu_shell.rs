@@ -1255,7 +1255,7 @@ impl Workspace {
             .on_click(crate::design::focus::keyboard_click(cx.listener(
                 |_, _, window, cx| window.dispatch_action(Box::new(crate::app::FocusSearch), cx),
             )));
-        let search = crate::design::focus::control(search, 6., true, false, window, cx);
+        let search = crate::design::focus::control(search, 6., true, false, false, window, cx);
 
         // Today, Inbox and Pinned: fixed rows, as in the mockup's sidebar (sun, tray
         // with its count when it holds notes, pin). Each opens its list page in the

@@ -64,6 +64,17 @@ pub(crate) fn hash() -> String {
         .unwrap_or_default()
 }
 
+/// Whether the entry the page is on is a layer's entry (what a reload on a layer keeps).
+pub(crate) fn state_layer() -> bool {
+    let Some(h) = history() else { return false };
+    let Ok(s) = Reflect::get(&h, &"state".into()) else {
+        return false;
+    };
+    Reflect::get(&s, &"layer".into())
+        .map(|l| l.is_truthy())
+        .unwrap_or(false)
+}
+
 /// The sequence number of the entry the page is on (what a reload keeps).
 pub(crate) fn state_seq() -> Option<u64> {
     let h = history()?;

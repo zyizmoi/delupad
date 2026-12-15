@@ -1505,6 +1505,20 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
     Some(Some(page))
 }
 
+/// Whether the open layer gets a browser history entry of its own: the read-only
+/// guide and the Getting started card at every width (the card is a layer over the
+/// open note however it opened — auto-offered on first run or from Settings — so
+/// the browser's Back closes only it), anything else only at phone width.
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) fn layer_entry_want(
+    layer_open: bool,
+    guide: bool,
+    getting_started: bool,
+    compact: bool,
+) -> bool {
+    layer_open && (guide || getting_started || compact)
+}
+
 #[cfg(target_family = "wasm")]
 impl Workspace {
     /// A move is a new browser history entry; the first place of the window, and a place opened
@@ -1525,10 +1539,17 @@ impl Workspace {
         let hash = hash_for(place, &page);
         let switched = self.nav.take_switched();
         if std::mem::take(&mut self.web_replace) || seq == 1 || switched {
-            // this replaces a layer's entry too, if one was on top; a Graph mode switch
-            // retargeted the entry in place, so its address is replaced, never pushed
-            self.web_layer = false;
-            crate::web::nav::replace(seq, &hash);
+            // This replaces a layer's entry too, if one was on top; a Graph mode switch
+            // retargeted the entry in place, so its address is replaced, never pushed.
+            // But a replace at the address the layer entry already names (the first
+            // place re-visited while its layer is up) would strip the layer flag and
+            // leave Back navigating away instead of closing the layer: skip it.
+            if self.web_layer && crate::web::nav::hash() == hash {
+                // the layer entry on top already addresses this place
+            } else {
+                self.web_layer = false;
+                crate::web::nav::replace(seq, &hash);
+            }
         } else if self.nav.moved() {
             // a move made from a layer (a row of the palette) takes the layer's entry
             if std::mem::take(&mut self.web_layer) {
@@ -1571,6 +1592,7 @@ impl Workspace {
         seq: Option<u64>,
         layer: bool,
         hash: &str,
+        initial: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1581,7 +1603,10 @@ impl Workspace {
             // a layer entry nothing is open for (a reload on it, or forward onto it): nothing to do
             return;
         }
-        if std::mem::take(&mut self.web_layer) {
+        // The install-time application of the loaded address (`initial`) is not a
+        // step off the layer entry adopted there: consuming it here would strip
+        // the entry and push a second one when the card reopens after a reload.
+        if !initial && std::mem::take(&mut self.web_layer) {
             // Back from a layer onto the entry under it: close it
             if seq.is_some() && seq == self.nav.seq() {
                 self.nav_close_layer(window, cx);
@@ -1695,10 +1720,12 @@ impl Workspace {
     /// open note, and the browser's Back off its layer entry closes only the card and
     /// keeps the note route (getting-started spec §5.2; beta.2 QA F6).
     pub(crate) fn web_sync_layer(&mut self) {
-        let want = self.nav_layer_open()
-            && (self.guide.is_some()
-                || self.getting_started.open
-                || crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact);
+        let want = layer_entry_want(
+            self.nav_layer_open(),
+            self.guide.is_some(),
+            self.getting_started.open,
+            crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact,
+        );
         match (want, self.web_layer) {
             (true, false) => {
                 if let Some(seq) = self.nav.seq() {
@@ -1726,6 +1753,17 @@ impl Workspace {
             .and_then(|(seq, text)| NavHistory::from_mirror(&text, seq));
         self.nav = kept.unwrap_or_default();
         self.web_ready = true;
+        // A reload on a layer's entry (the Getting started card up): the entry is
+        // already on top, so adopt it instead of pushing a second one each load.
+        // `web_sync_layer` then unwinds it if the layer does not reopen.
+        if crate::web::nav::state_layer()
+            && self
+                .nav
+                .seq()
+                .is_some_and(|s| crate::web::nav::state_seq() == Some(s))
+        {
+            self.web_layer = true;
+        }
         let me = cx.entity().downgrade();
         let handle = window.window_handle();
         let mut app = cx.to_async();
@@ -1737,7 +1775,7 @@ impl Workspace {
                     if std::mem::take(&mut w.web_unwinding) {
                         return;
                     }
-                    w.web_popstate(seq, layer, &hash, window, cx)
+                    w.web_popstate(seq, layer, &hash, false, window, cx)
                 });
             });
         });
@@ -1749,7 +1787,7 @@ impl Workspace {
             if route_from_hash(&hash, |id| entries.iter().any(|e| e.id == id)) == Route::Missing {
                 self.web_missing(true, window, cx);
             } else {
-                self.web_popstate(None, false, &hash, window, cx);
+                self.web_popstate(None, false, &hash, true, window, cx);
             }
         }
     }
@@ -1948,6 +1986,26 @@ mod tests {
         assert_eq!(step_place(None, Dir::Back, 1), None);
         let p = n("a");
         assert_eq!(step_place(Some(p.clone()), Dir::Back, 0), Some(p));
+    }
+
+    /// Beta.2 recheck: the auto-offered first-run card gets the same browser layer
+    /// entry as the card opened from Settings, at every width, so the browser's
+    /// Back closes only the card. Other desktop-width layers still get none.
+    #[test]
+    fn the_getting_started_card_gets_a_layer_entry_at_every_width() {
+        use super::layer_entry_want;
+        assert!(layer_entry_want(true, false, true, false), "desktop card");
+        assert!(layer_entry_want(true, false, true, true), "phone card");
+        assert!(layer_entry_want(true, true, false, false), "guide");
+        assert!(layer_entry_want(true, false, false, true), "phone layer");
+        assert!(
+            !layer_entry_want(true, false, false, false),
+            "desktop layer"
+        );
+        assert!(
+            !layer_entry_want(false, false, true, false),
+            "no layer open"
+        );
     }
 
     /// QA 49 D1: the browser's Back from an inner Settings page lands on the page before it (or
