@@ -1,4 +1,5 @@
-//! The phone bottom bar (design-notes 11.3): search, the plain notes pill, Check me.
+//! The phone bottom bar (design-notes 11.3): search, the plain notes pill, the
+//! New note pen, Check me.
 //!
 //! 48 px controls, 8 px above and the safe area below. While the reader works the pill says
 //! "reading ¶6"; there is no animation at rest.
@@ -12,6 +13,7 @@ use gpui::{
 };
 
 use crate::delu_theme::{self as delu, Token};
+use crate::ui::TipExt;
 
 /// Control height.
 pub(crate) const CONTROL: f32 = 48.;
@@ -52,6 +54,11 @@ pub(crate) struct BottomBarActions {
     pub(crate) search: Rc<dyn Fn(&mut Window, &mut App)>,
     /// The notes pill: opens the reader sheet.
     pub(crate) notes: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// New note (⌘N): the pen circle's tap, with its click count for the
+    /// double-press guard.
+    pub(crate) new_note: Rc<dyn Fn(&mut Window, &mut App, usize)>,
+    /// The pen's tooltip and aria label: "New note in Essays" (its ⌘N folder).
+    pub(crate) new_note_tip: String,
     /// The mic: Speak a note (voice capture).
     pub(crate) speak: Rc<dyn Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
     /// The mic came up: a hold ends here (push to talk).
@@ -75,8 +82,16 @@ pub(crate) fn phone_bottom_bar(
     check_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
-    let (s, n, c, sp, sp_up, listening) =
-        (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
+    let (s, n, nn, c, sp, sp_up, listening) = (
+        a.search,
+        a.notes,
+        a.new_note,
+        a.check,
+        a.speak,
+        a.speak_up,
+        a.listening,
+    );
+    let nn_tip = a.new_note_tip;
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
     let label = pill_text(count, reading);
@@ -172,6 +187,34 @@ pub(crate) fn phone_bottom_bar(
                         .child(label),
                 ),
         )
+        // The New note pen (§11.3): a plain 48 px circle between the notes pill
+        // and Check me -- one tap from any open note, never the pear accent. The
+        // phone's top bar keeps its folder title whole instead of spending it here.
+        .child(crate::design::focus::focusable(
+            div()
+                .id("phone-new-note")
+                .debug_selector(|| "phone-new-note".into())
+                .aria_label(nn_tip.clone())
+                .relative()
+                .flex_none()
+                .size(px(CONTROL))
+                .rounded_full()
+                .border_1()
+                .border_color(delu::color(Token::Rule2))
+                .bg(delu::color(Token::Raised))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .tip(&nn_tip, None)
+                .on_click(move |ev: &gpui::ClickEvent, w, cx| nn(w, cx, ev.click_count()))
+                .child(crate::design::icon(
+                    "pen-line",
+                    20.,
+                    delu::color(Token::Ink),
+                )),
+            24.,
+        ))
         .when(DOCK_MIC, |d| {
             d.child(
                 div()

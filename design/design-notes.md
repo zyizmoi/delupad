@@ -199,8 +199,8 @@ above the phone. The tables above remain the per-device design; see
 | --- | --- | --- | --- |
 | Columns | handle 32, text 326, glyphs 32 | pad 50, handle 48, text 620, gap 8, glyphs 44, pad 50 | pad 56, handle 48, text 620, gap 44, margin 340, pad 72 |
 | Fluid rule | text = width − 64 | text = clamp(440, width − 132, 620), centred | text 540 to 620, gap 32 to 52, margin 280 to 340 |
-| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, Check me, more | Same, with the folder crumb and "read to ¶5" |
-| Bottom | Dock: 48 controls, 8 above, safe area below | Status strip 28 plus safe area | Status strip 28 plus safe area |
+| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, Check me, new note pen (drawer shut), more | Same, with the folder crumb and "read to ¶5"; the pen goes when the sidebar is pinned |
+| Bottom | Dock: 48 controls (search, notes pill, new note pen, Check me), 8 above, safe area below | Status strip 28 plus safe area | Status strip 28 plus safe area |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |
 | UI text | 15 to 15.5 | 14.5 | 14.5 |
@@ -213,10 +213,11 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 
 | Desktop | Compact | Medium | Expanded |
 | --- | --- | --- | --- |
-| Sidebar: vault, Today, Inbox, Pinned, folders | Library screen, 48 px rows, note rows show "edited" and note counts | Drawer, 44 px rows | Pinned, 44 px rows |
+| Sidebar: vault, New note, Today, Inbox, Pinned, Graph, folders | Library screen, 48 px rows, note rows show "edited" and note counts | Drawer, 44 px rows | Pinned, 28 px rows |
 | Sidebar search field | Field at the top of the library; search button in the dock | In the drawer | In the sidebar |
 | "Linked here" | A section at the end of the note | End of the note, and in the drawer | In the sidebar when pinned, otherwise at the end of the note |
-| Settings gear, new note | Library header and dock | Drawer foot | Sidebar foot |
+| Settings gear | Library header | Drawer foot | Sidebar foot |
+| New note | Labelled pill in the library foot; pen in the open note's dock | First quick row in the drawer (44 px rows); pen and words (ghost) in the top bar when the drawer is shut, folding to the pen | First quick row under the search field (28 px rows); pen and words (ghost) in the top bar when the sidebar is shut, folding to the pen |
 | Breadcrumb | Back chevron and folder name | Note title | Folder and title |
 | Reader status text | Reader sheet; the dock pill shows the count and, while it works, "reading ¶6" | Top bar, short form, and status strip | Top bar and status strip |
 | Reader schedule | Settings › Delu AI and the palette commands; the consent sheet asks once | Same | Same |
@@ -233,6 +234,10 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 | Settings | Pushed screens, one column, providers as a 2 × 3 grid | Full page with back, two columns (292 + rest) | Section list 216 plus two columns |
 | Status bar | Removed; path and word count live in the note's "more" menu | Kept, hidden while the keyboard is up | Kept |
 | Focus mode | Bars, dock and underlines hide; a "Focus ×" chip is the exit | Same, with the pinned count | Same; chip shows Cmd+. when a keyboard is attached |
+
+**New note, always in sight (§11.3 row).** One form per layout state, never two. With a sidebar beside the page it is the first quick row under the search field, above Today: the same row component and grid as Today, Inbox and Graph (28 high, radius 6, the same icon column, label left, its ⌘N hint at the right in the same mono style as Graph's), so the sidebar has one box, not two competing ones. It is an action, not a page: no border and no fill at rest, set apart by ink text at 600 with an ink pen, and it never takes the selected fill. In the tablet drawer it is the same row at that drawer's touch height (44). With no sidebar beside it, the top bar carries the pen with its words as the design's ghost button (28 high, 12.5/600) while there is room and folds to the 28 square pen alone before Check me, Links or search give way; there the pen stands down on an empty folder, whose centred block owns the page (focused primary, empty-states). On the phone the library footer's labelled pill and the open note's dock pen are the one-tap paths (the dock, not the top bar, so the folder title keeps its whole width at 360). Never the pear accent: Check me stays the one filled button. Every form runs the ⌘N action itself (`new_doc`), so it creates where ⌘N does (the open folder page, or beside the open note), opens the note and puts the caret in its title. The target folder is never in the label -- a long name would not fit, and the row must not move -- the tooltip names it ("New note in Essays") whenever ⌘N would not create at the top level. The sidebar row is always there, empty folder included, so no row ever moves. Every form is Tab reachable through the shared focus path, ring and all.
+
+Hallmark (component scope; DESIGN.md tokens win over the skill's defaults): slop test -- one box, one grid, shared with the row's neighbours (no second bordered box competing with the search field); the label is plain "New note" (no sentence, the folder in the tooltip); one icon set and stroke (the neighbours' 16 px glyphs); tokens only, no new colours; clickable text never wraps (the row's label truncates on its one line); the focus ring appears instantly under keyboard modality (shared focus path, no fade). Interaction states -- default: ink 600 on the sidebar paper, no fill; hover: the rows' paper-3 fill at 60%; focus-visible: the shared 2 px ring outside the row corners; active: the shared row path (no separate pressed paint, as with Today and Graph; the press lands and the note opens at once); disabled, loading, error, success: not applicable -- creation is synchronous and local with no interim state, and its result (the new note, caret in its title) is visible immediately, so no spinner and no toast. Contrast: ink on the sidebar paper and the ring colour against it are the locked tokens' own pairs, unchanged.
 
 ### 11.4 Where the margin goes
 
