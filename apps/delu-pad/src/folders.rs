@@ -200,13 +200,15 @@ impl Workspace {
             self.nav_capture(cx);
         }
         self.editor = None;
-        // No note is open on a folder page: the reader's panel state leaves
-        // with the note, as `reader_open` does on a switch.
+        // No note is open on a folder page: keep a half-typed note of your
+        // own in its note first, then the reader's panel state leaves with
+        // the note, as `reader_open` does on a switch.
+        self.reader_submit_editing(cx);
         self.reader.sync_due = None;
         self.reader.path = None;
         self.reader.doc = None;
         self.reader.margin = None;
-        self.reader_reset_note();
+        self.reader_reset_note(cx);
         // Left as when another page opens: what was written last stays a version (#488).
         if let Some(previous) = self.current.take()
             && self.document_peers(&previous, window, cx).is_empty()
