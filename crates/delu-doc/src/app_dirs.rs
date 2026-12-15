@@ -33,18 +33,27 @@ mod test_state {
 
     /// A test thread's root, removed when the thread ends (each libtest test runs on its own
     /// thread) or a fresh root replaces it, so test runs leave nothing behind (A16-04).
-    struct Root(PathBuf);
+    /// An adopted root (`adopt`) is borrowed, never owned: its owner's thread
+    /// removes it, so a worker thread sharing another thread's root cannot
+    /// delete it from under the owner when the worker ends.
+    struct Root {
+        path: PathBuf,
+        owned: bool,
+    }
 
     impl Drop for Root {
         fn drop(&mut self) {
+            if !self.owned {
+                return;
+            }
             // Only a root this module named, under the temp dir.
-            let ours = self.0.starts_with(std::env::temp_dir())
+            let ours = self.path.starts_with(std::env::temp_dir())
                 && self
-                    .0
+                    .path
                     .file_name()
                     .is_some_and(|n| n.to_string_lossy().starts_with("delu-pad-test-"));
             if ours {
-                let _ = std::fs::remove_dir_all(&self.0);
+                let _ = std::fs::remove_dir_all(&self.path);
             }
         }
     }
@@ -72,18 +81,39 @@ mod test_state {
         root
     }
 
-    /// Use this root on this test thread.
+    /// Use this root on this test thread, owning it (removed when this
+    /// thread's root is replaced or the thread ends).
     pub fn set(root: PathBuf) {
         check(&root);
         let _ = std::fs::create_dir_all(&root);
         // The one it replaces is dropped (removed) after the borrow ends.
-        let old = ROOT.with(|r| r.borrow_mut().replace(Root(root)));
+        let old = ROOT.with(|r| {
+            r.borrow_mut().replace(Root {
+                path: root,
+                owned: true,
+            })
+        });
+        drop(old);
+    }
+
+    /// Borrow another thread's root on this thread, without owning it: the
+    /// owner's guard still removes it; this thread's exit leaves it be.
+    /// For a worker thread a test spawns beside the owning thread.
+    pub fn adopt(root: PathBuf) {
+        check(&root);
+        let _ = std::fs::create_dir_all(&root);
+        let old = ROOT.with(|r| {
+            r.borrow_mut().replace(Root {
+                path: root,
+                owned: false,
+            })
+        });
         drop(old);
     }
 
     /// The test thread's root, or a fresh one for a thread that never asked for one.
     pub fn root() -> PathBuf {
-        ROOT.with(|r| r.borrow().as_ref().map(|r| r.0.clone()))
+        ROOT.with(|r| r.borrow().as_ref().map(|r| r.path.clone()))
             .unwrap_or_else(|| reset("thread"))
     }
 
@@ -110,7 +140,9 @@ mod test_state {
 }
 
 #[cfg(feature = "test-state-root")]
-pub use test_state::{check, reset as reset_test_root, set as set_test_root};
+pub use test_state::{
+    adopt as adopt_test_root, check, reset as reset_test_root, set as set_test_root,
+};
 
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 

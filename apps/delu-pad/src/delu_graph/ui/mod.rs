@@ -66,14 +66,14 @@ impl Mode {
     }
 }
 
-/// What the Connections panel's filter chips keep on screen (slice B): one list, group
-/// headings, and only the matching group under a chip other than All. `Live` is slice
-/// D's Similar while you write group; until it lands the chip shows its (empty) slot.
+/// What the Connections panel's filter chips keep on screen: one list, group
+/// headings, and only the matching group under a chip other than All. The
+/// while-you-write passages ("Near this paragraph") are Related items, not a
+/// chip of their own (gallery redesign, 15 Dec 2026).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PanelFilter {
     #[default]
     All,
-    Live,
     Tensions,
     Related,
     Links,
@@ -84,10 +84,58 @@ impl PanelFilter {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::Live => "Similar while you write",
             Self::Tensions => "Tensions",
             Self::Related => "Related",
             Self::Links => "Links",
+        }
+    }
+}
+
+/// The chip a relation type belongs to, proposed or confirmed alike: a proposed
+/// pulls-against is a tension, a proposed backs-up/expands-on/same-question is
+/// related, and anything link-shaped is a link. Similar passages are related
+/// (they are how the note relates; the Live chip is the while-you-write query
+/// over the current paragraph, a different item with its own provenance).
+pub(crate) fn panel_chip_of(ty: delu_graph::EdgeType) -> PanelFilter {
+    use delu_graph::EdgeType as Ty;
+    match ty {
+        Ty::PullsAgainst => PanelFilter::Tensions,
+        Ty::LinksTo | Ty::Embeds | Ty::RelatesTo => PanelFilter::Links,
+        Ty::Supports
+        | Ty::ExpandsOn
+        | Ty::SameQuestion
+        | Ty::SimilarTo
+        | Ty::Cites
+        | Ty::Tagged => PanelFilter::Related,
+        _ => PanelFilter::Related,
+    }
+}
+
+/// How many panel items each chip holds for one note. An item is one row or card
+/// the panel lists: a confirmed relation hop, a proposal card, a shared-tag chip,
+/// a linked-here line, a near-this-paragraph hit, or an elsewhere similar passage
+/// (one per note across the two similar lists). `all` is the sum of the chips
+/// (All is exactly their union, with no item in two chips), and the header, the
+/// chips, the top bar's Links button and the Graph's side panel all read these
+/// figures, so they cannot disagree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PanelCounts {
+    pub all: usize,
+    pub tensions: usize,
+    pub related: usize,
+    pub links: usize,
+    /// Proposals among the above (the top bar chip's third figure).
+    pub proposed: usize,
+}
+
+impl PanelCounts {
+    /// This chip's figure.
+    pub(crate) fn of(self, filter: PanelFilter) -> usize {
+        match filter {
+            PanelFilter::All => self.all,
+            PanelFilter::Tensions => self.tensions,
+            PanelFilter::Related => self.related,
+            PanelFilter::Links => self.links,
         }
     }
 }
@@ -237,6 +285,10 @@ pub(crate) struct Memo {
     neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
     /// A note's proposals.
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
+    /// A note's shared tags (tag, sharing notes), for the panel's Related group.
+    tags: Option<(String, Rc<Vec<(String, usize)>>)>,
+    /// A note's shared citation sources, for the panel's Related group.
+    cites: Option<(String, Rc<Vec<super::core::SharedCite>>)>,
     /// The panel's Linked here for one note, keyed by its linkers' modified stamps:
     /// @mentions plus [[wiki]] lines, the linking notes parsed once
     /// (panel.rs `gx_linked_lines`).
@@ -1114,20 +1166,199 @@ impl Workspace {
         v
     }
 
-    /// Counts for the top bar's chip: connections, tensions, proposals of the open note.
+    /// A note's shared tags (tag, how many notes share it), asked once per model change.
+    pub(crate) fn gx_shared_tags(&self, me: &str, cx: &gpui::App) -> Rc<Vec<(String, usize)>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().tags
+            && k == me
+        {
+            return v.clone();
+        }
+        let g = self.graph.read(cx);
+        let mut seen: Vec<(String, usize)> = Vec::new();
+        if let (Some(e), Ok(k)) = (g.engine(), delu_graph::NoteKey::new(me)) {
+            for (_, hubs) in e
+                .shared(&k, delu_graph::EdgeType::Tagged)
+                .unwrap_or_default()
+            {
+                for hub in hubs {
+                    if let delu_graph::Endpoint::Tag { name } = hub {
+                        match seen.iter_mut().find(|(n, _)| *n == name) {
+                            Some(s) => s.1 += 1,
+                            None => seen.push((name, 2)),
+                        }
+                    }
+                }
+            }
+        }
+        let v = Rc::new(seen);
+        self.gx.memo.borrow_mut().tags = Some((me.to_owned(), v.clone()));
+        v
+    }
+
+    /// Sources this note and another both cite, one row per source (review High).
+    pub(crate) fn gx_cites(&self, me: &str, cx: &gpui::App) -> Rc<Vec<super::core::SharedCite>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().cites
+            && k == me
+        {
+            return v.clone();
+        }
+        let v = Rc::new(self.graph.read(cx).shared_cites(me));
+        self.gx.memo.borrow_mut().cites = Some((me.to_owned(), v.clone()));
+        v
+    }
+
+    /// The notes that already have an entry in Related's relation groups for `me`:
+    /// a proposed or confirmed supports/expands_on/same_question hop, or a related
+    /// proposal. One entry per note in the group (owner, 15 Dec 2026): the
+    /// suggestion wins and carries its passage, so the similar lists never name
+    /// the same note again.
+    pub(crate) fn gx_related_entry_notes(
+        &self,
+        me: &str,
+        cx: &gpui::App,
+    ) -> Vec<delu_graph::NoteKey> {
+        let mut out: Vec<delu_graph::NoteKey> = Vec::new();
+        for p in self.gx_proposals_of(me, cx).iter() {
+            if panel_chip_of(p.ty) != PanelFilter::Related {
+                continue;
+            }
+            let other = if p.left.as_str() == me {
+                &p.right
+            } else {
+                &p.left
+            };
+            out.push(other.clone());
+        }
+        for (ty, hops) in self.gx_connections(me, cx).iter() {
+            // A shared citation never suppresses a near passage from the same
+            // note (review High): cites are not related entries.
+            if *ty == delu_graph::EdgeType::SimilarTo
+                || *ty == delu_graph::EdgeType::Cites
+                || panel_chip_of(*ty) != PanelFilter::Related
+            {
+                continue;
+            }
+            for h in hops {
+                if h.edge.status == delu_graph::Status::Proposed {
+                    continue;
+                }
+                if let Some(k) = h.other.note() {
+                    out.push(k.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The near-this-paragraph hits for `me`, one per note (the best hit the
+    /// query returned for it): the similar list shows no note twice, and a note
+    /// with a related suggestion or relation never appears here too — the
+    /// suggestion wins and carries the passage (owner, 15 Dec 2026).
+    pub(crate) fn gx_near_hits(&self, me: &str, cx: &gpui::App) -> Vec<LiveHit> {
+        if !self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
+            return Vec::new();
+        }
+        let taken = self.gx_related_entry_notes(me, cx);
+        let mut out: Vec<LiveHit> = Vec::new();
+        for hit in &self.gx.live_hits {
+            if taken.iter().any(|k| k == &hit.key) {
+                continue;
+            }
+            if !out.iter().any(|h| h.key == hit.key) {
+                out.push(hit.clone());
+            }
+        }
+        out
+    }
+
+    /// The similar passages elsewhere in the library: the confirmed Similar
+    /// hops of `me`, one per other note (its first, best-ranked hop), leaving
+    /// out every note the near-this-paragraph list already shows, so the one
+    /// similar list (near first, then elsewhere) never names a note twice.
+    pub(crate) fn gx_elsewhere(&self, me: &str, cx: &gpui::App) -> Vec<delu_graph::Hop> {
+        // Only the near list's notes are left out (the one similar list never
+        // repeats a note). A related suggestion for the same note as an
+        // elsewhere passage is two groups, not one entry twice — the owner's
+        // case (near passage + backs-up) is handled in `gx_near_hits`.
+        let near_keys: Vec<delu_graph::NoteKey> = self
+            .gx_near_hits(me, cx)
+            .iter()
+            .map(|h| h.key.clone())
+            .collect();
+        let mut out: Vec<delu_graph::Hop> = Vec::new();
+        for (ty, hops) in self.gx_connections(me, cx).iter() {
+            if *ty != delu_graph::EdgeType::SimilarTo {
+                continue;
+            }
+            for h in hops {
+                if h.edge.status == delu_graph::Status::Proposed {
+                    continue;
+                }
+                let Some(key) = h.other.note() else {
+                    continue;
+                };
+                if near_keys.iter().any(|k| k == key) {
+                    continue;
+                }
+                if out.iter().any(|o| o.other.note().is_some_and(|k| k == key)) {
+                    continue;
+                }
+                out.push(h.clone());
+            }
+        }
+        out
+    }
+
+    /// How many panel items each chip holds for `me` (see [`PanelCounts`]): the one
+    /// function the header, the chips, the top bar's Links button and the Graph's
+    /// side panel read, so every count on screen is the same count.
+    pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
+        // Every count mirrors the rows `gx_groups` renders (owner, 15 Dec 2026:
+        // a count must always equal the rows under it): confirmed hops only
+        // (proposals count once, as their cards), similar passages as the one
+        // near + elsewhere list, tags as their pills, links as the merged
+        // per-note entries. Types no group renders (cites, tagged-to-a-tag)
+        // count nowhere.
+        let mut c = PanelCounts::default();
+        let conns = self.gx_connections(me, cx);
+        let hop_count = |tys: &[delu_graph::EdgeType]| -> usize {
+            conns
+                .iter()
+                .filter(|(t, _)| tys.contains(t))
+                .flat_map(|(_, hs)| hs.iter())
+                .filter(|h| h.edge.status != delu_graph::Status::Proposed)
+                .count()
+        };
+        use delu_graph::EdgeType as Ty;
+        c.tensions = hop_count(&[Ty::PullsAgainst]);
+        c.related = hop_count(&[Ty::SameQuestion, Ty::Supports, Ty::ExpandsOn])
+            + self.gx_near_hits(me, cx).len()
+            + self.gx_elsewhere(me, cx).len()
+            + self.gx_shared_tags(me, cx).len()
+            + self.gx_cites(me, cx).len();
+        c.links = self.gx_link_entries(me, cx).len();
+        let props = self.gx_proposals_of(me, cx);
+        c.proposed = props.len();
+        let add = |chip: PanelFilter, n: usize, c: &mut PanelCounts| match chip {
+            PanelFilter::Tensions => c.tensions += n,
+            PanelFilter::Related => c.related += n,
+            PanelFilter::Links => c.links += n,
+            _ => {}
+        };
+        for p in props.iter() {
+            add(panel_chip_of(p.ty), 1, &mut c);
+        }
+        c.all = c.tensions + c.related + c.links;
+        c
+    }
+
+    /// Counts for the top bar's chip: panel items, tensions among them, proposals among them.
     pub(crate) fn gx_chip(&self, cx: &gpui::App) -> Option<(usize, usize, usize)> {
         // the reader keeps the last note's path when the open note is deleted; the chip is the open note's
         self.current.as_ref()?;
         let path = self.reader.path.as_deref()?;
-        let g = self.graph.read(cx);
-        let groups = self.gx_connections(path, cx);
-        let all: usize = groups.iter().map(|(_, h)| h.len()).sum();
-        let tens = groups
-            .iter()
-            .find(|(t, _)| *t == delu_graph::EdgeType::PullsAgainst)
-            .map_or(0, |(_, h)| h.len());
-        let prop = g.proposals(Some(path)).len();
-        Some((all, tens, prop))
+        let c = self.gx_panel_counts(path, cx);
+        Some((c.all, c.tensions, c.proposed))
     }
 
     /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path, A and D on the
@@ -1399,6 +1630,10 @@ impl Workspace {
             self.gx.note_connections = !self.gx.note_connections;
             if self.gx.note_connections {
                 self.dismiss_soft_keyboard(window, cx);
+                // Opening the panel asks for the index its live group reads, as opening the
+                // Graph does: a build deferred on battery starts now (or the group honestly
+                // waits) instead of the panel claiming indexing nobody is doing.
+                self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
                 self.gx_live_arm(cx);
             }
             cx.notify();
@@ -1523,7 +1758,12 @@ mod live_panel_tests {
                      verifying: bool,
                      ready: bool,
                      hits: usize| {
-            live_state(cap, pref, consent, phase, pct, verifying, ready, hits)
+            live_state(
+                cap, pref, consent, phase, pct, verifying, ready, hits, false,
+            )
+        };
+        let building = |cap: MeaningSearch, phase: &EmbedPhase, ready: bool, hits: usize| {
+            live_state(cap, true, false, phase, None, false, ready, hits, true)
         };
         assert_eq!(
             state(
@@ -1655,7 +1895,27 @@ mod live_panel_tests {
                 false,
                 0
             ),
-            LiveState::Indexing
+            LiveState::Waiting,
+            "no index and no build running: waiting, never a working claim"
+        );
+        assert_eq!(
+            building(MeaningSearch::Ready, &EmbedPhase::Ready, false, 0),
+            LiveState::Indexing,
+            "a build actually running is indexing"
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &off,
+                None,
+                false,
+                false,
+                0
+            ),
+            LiveState::NeedsDownload,
+            "on, but the model was never downloaded and nothing is fetching it (the phone evidence: this read as Indexing for 30 minutes)"
         );
         assert_eq!(
             state(

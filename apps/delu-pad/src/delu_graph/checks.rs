@@ -22,7 +22,7 @@ use super::prefs::GraphPrefs;
 use crate::delu_reader::runtime::Sensed;
 
 /// Bumped when the rules, the schema or the layout change (it is part of the result cache key).
-pub(crate) const PROMPT_VERSION: u32 = 1;
+pub(crate) const PROMPT_VERSION: u32 = 2;
 /// Pairs one call checks.
 pub(crate) const MAX_PAIRS: usize = 5;
 /// Longest passage sent, in characters.
@@ -41,7 +41,7 @@ Hard rules:
 - For supports and expands_on set \"from\" to the passage that backs up or expands on the other (\"a\" or \"b\"). For the other relations set \"from\" to \"a\".
 - Prefer none to a weak relation. Related words are not a relation. Two notes on the same topic are not a relation unless one passage does something to the other.
 - quote_a and quote_b are copied word for word from passage a and passage b, at most 200 characters each. Do not paraphrase them, do not join separate sentences, do not add quotation marks.
-- reason is one line of at most 140 characters, in the voice of a margin note: a question or an observation about how the two passages relate. Never advice on wording, never a sentence the author could paste into a note, no Markdown, no wikilinks, no quotes copied from the passages.
+- reason is one line of at most 140 characters, in the voice of a margin note: a question or an observation about how the two passages relate. Never advice on wording, never a sentence the author could paste into a note, no Markdown, no wikilinks, no quotes copied from the passages. In the reason, call the first note \"this note\" and the second note by its title exactly as labelled in the pair; never call the passages a or b in the reason (only the from field uses a or b).
 - confidence is low, medium or high. Use low when unsure; low answers are dropped.
 - Answer with JSON only, matching the schema: one entry per pair, in order, with pair set to the pair's number.
 - No thinking out loud, no explanation outside the JSON.";
@@ -109,10 +109,15 @@ pub(crate) fn build_request(
 ) -> CompletionRequest {
     let mut tail = String::from("<pairs>\n");
     for (i, p) in pairs.iter().enumerate() {
+        // Labelled as the person sees them (owner, 15 Dec 2026): "this note" and the
+        // other note's title, never the internal a/b — those names reached the
+        // person verbatim in a reason line.
+        let other = escape(p.b.title_hint()).replace('"', "&quot;");
         tail.push_str(&format!(
-            "<pair n=\"{}\">\n<passage note=\"a\">{}</passage>\n<passage note=\"b\">{}</passage>\n</pair>\n",
+            "<pair n=\"{}\">\n<passage note=\"this note\">{}</passage>\n<passage note=\"{}\">{}</passage>\n</pair>\n",
             i + 1,
             escape(&p.passage_a),
+            other,
             escape(&p.passage_b)
         ));
     }
@@ -198,6 +203,14 @@ impl Checked {
 
     pub(crate) fn has(&self, key: &str) -> bool {
         self.seen.contains(key)
+    }
+
+    /// Any pair already checked under the current prompt version: false after
+    /// a prompt bump (every stored key is an older version's) and before the
+    /// first check — the footer then cannot claim "Up to date" (review Medium).
+    pub(crate) fn has_current_version(&self) -> bool {
+        let suffix = format!(":{PROMPT_VERSION}");
+        self.seen.iter().any(|k| k.ends_with(&suffix))
     }
 
     /// Remembers a result, forgetting the oldest beyond [`CHECKED_KEEP`].
@@ -669,19 +682,25 @@ mod tests {
     }
 
     fn passages_of(tail: &str) -> Vec<(String, String)> {
+        // Labels are the person's words now ("this note", the other note's
+        // title), so parse the attribute generically.
         let mut out = Vec::new();
         let mut rest = tail;
-        while let Some(i) = rest.find("<passage note=\"a\">") {
-            let after = &rest[i + "<passage note=\"a\">".len()..];
-            let Some(end_a) = after.find("</passage>") else {
+        while let Some(i) = rest.find("<passage note=\"") {
+            let after = &rest[i + "<passage note=\"".len()..];
+            let Some(q) = after.find("\">") else { break };
+            let a_txt = &after[q + 2..];
+            let Some(end_a) = a_txt.find("</passage>") else {
                 break;
             };
-            let a = unescape(&after[..end_a]);
-            let after_a = &after[end_a..];
-            let Some(j) = after_a.find("<passage note=\"b\">") else {
+            let a = unescape(&a_txt[..end_a]);
+            let after_a = &a_txt[end_a..];
+            let Some(j) = after_a.find("<passage note=\"") else {
                 break;
             };
-            let b_start = &after_a[j + "<passage note=\"b\">".len()..];
+            let b_attr = &after_a[j + "<passage note=\"".len()..];
+            let Some(q2) = b_attr.find("\">") else { break };
+            let b_start = &b_attr[q2 + 2..];
             let Some(end_b) = b_start.find("</passage>") else {
                 break;
             };
@@ -971,6 +990,77 @@ mod tests {
         assert!(core.proposals(None).is_empty());
         assert!(apply_reply(&mut core, &plan, "not json", "m", 1).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_internal_name_in_the_reason_drops_the_line_not_the_card() {
+        // The owner's exact sentence (15 Dec 2026): the internal passage names
+        // reached the person. The line goes; the grounded proposal stands.
+        let run = |reason: &str| {
+            let (dir, mut core) = library();
+            let a = NoteKey::new("Essay.md").unwrap();
+            let b = NoteKey::new("Lots.md").unwrap();
+            let pair = Pair {
+                a: a.clone(),
+                b: b.clone(),
+                passage_a: "x".into(),
+                passage_b: "y".into(),
+                hash_a: 0,
+                hash_b: 0,
+            };
+            let plan = Plan {
+                request: build_request(model(), None, std::slice::from_ref(&pair)),
+                pairs: vec![pair],
+                model: "m".into(),
+            };
+            let reply = serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"Parking mandates are a hidden tax","quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string();
+            let o = apply_reply(&mut core, &plan, &reply, "m", 1).unwrap();
+            build(&mut core, None);
+            let cards = core.proposals(None);
+            let _ = std::fs::remove_dir_all(dir);
+            (o.proposed, cards)
+        };
+        let (proposed, cards) =
+            run("Does a listing everyday gains make b's walk-home claim more convincing?");
+        assert_eq!(proposed, 1, "the card stands");
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].reason.trim().is_empty(), "the line is dropped");
+        let (proposed, cards) = run("Does the second note rest on the first?");
+        assert_eq!(proposed, 1);
+        assert_eq!(cards[0].reason, "Does the second note rest on the first?");
+        let (proposed, cards) = run("Does a bus depot make the walk viable?");
+        assert_eq!(proposed, 1);
+        assert_eq!(cards[0].reason, "Does a bus depot make the walk viable?");
+        // Review Low possessives: the person's own English keeps its line.
+        let (proposed, cards) = run("Does vitamin a's evidence settle plan b's second step?");
+        assert_eq!(proposed, 1);
+        assert_eq!(
+            cards[0].reason,
+            "Does vitamin a's evidence settle plan b's second step?"
+        );
+        let (proposed, cards) = run("Does a support b here?");
+        assert_eq!(proposed, 1);
+        assert!(
+            cards[0].reason.trim().is_empty(),
+            "internal a/b lose the line"
+        );
+        let (proposed, cards) = run("Either a or b, the claim stands.");
+        assert_eq!(proposed, 1);
+        assert!(
+            cards[0].reason.trim().is_empty(),
+            "\"a or b\" loses the line"
+        );
+    }
+
+    #[test]
+    fn checked_current_version_tracks_the_prompt_bump() {
+        let mut c = Checked::parse("abc123:model:1\n");
+        assert!(
+            !c.has_current_version(),
+            "v1 keys are all stale after the bump"
+        );
+        c.add(Checked::key(7, 9, "model"));
+        assert!(c.has_current_version(), "a current-version key landed");
     }
 
     /// A reply that omits the pair (`none` skipped by the model, or no entry at
