@@ -2194,9 +2194,17 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
             .expect("the linked-to note")
     });
     ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
-    // whichever linker heads the drawn Linked here list is the one line 0-0 names
+    // whichever linker heads the drawn Links list is the one line 0-0 names:
+    // entry 0 of the merged per-note entries (either source may head it)
     let first_linker = ws
-        .update(cx, |w, _| w.gx_linked_lines().first().map(|b| b.id.clone()))
+        .update(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            let rel = w.gx_link_entries(&me, cx)[0].rel.clone();
+            w.entries
+                .iter()
+                .find(|e| e.meta.rel == rel)
+                .map(|e| e.id.clone())
+        })
         .expect("a linking note heads the list");
     ws.update(cx, |w, cx| {
         w.gx.note_connections = true;
@@ -2204,13 +2212,8 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     let parking_place = ws.read_with(cx, note_place);
-    // Slice B moved Linked here into the Links group, down the list: bring its first
-    // line into the pane before clicking it (debug bounds are window coordinates).
-    ws.update(cx, |w, cx| {
-        w.gx.scroll.set_offset(point(px(0.), px(-1200.)));
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
+    // The first Linked-here line stands near the top of the list (the duplicate
+    // hop rows that once pushed it down the pane are gone), already inside it.
     let line = cx
         .debug_bounds("gx-linked-line-0-0")
         .expect("the linking note's quoted line");
@@ -2223,11 +2226,12 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
     );
     // The panel scrolls a little further before Open: Back must bring that scroll
     // back, not the scroll the line was clicked at. The preview stands below the
-    // line (slice B put Linked here down in the Links group), so both scrolls keep
-    // it inside the pane. Draw after scrolling so the Open button's bounds are the
+    // line (Linked here sits down in the Links group), so this scroll keeps it
+    // inside the pane. Draw after scrolling so the Open button's bounds are the
     // scrolled ones.
+    let open_scroll = -50.;
     ws.update(cx, |w, cx| {
-        w.gx.scroll.set_offset(point(px(0.), px(-1250.)));
+        w.gx.scroll.set_offset(point(px(0.), px(open_scroll)));
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -2259,7 +2263,7 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
         );
         assert_eq!(
             f32::from(w.gx.scroll.offset().y),
-            -1250.,
+            open_scroll,
             "Back restored the panel scroll"
         );
         assert_eq!(note_place(w, cx), parking_place, "the caret came back too");

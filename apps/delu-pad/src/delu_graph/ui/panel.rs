@@ -330,6 +330,24 @@ mod plain_evidence_tests {
     }
 }
 
+/// One line under a link entry: its plain text and the row a tap picks.
+pub(crate) struct LinkLine {
+    pub text: String,
+    pub pick: ExpandedRow,
+}
+
+/// One Links entry: a single other note, whichever direction the links run.
+/// The same note used to list twice — once as a graph hop row, once as a
+/// Linked-here line — and count twice (owner, 15 Dec 2026). Lines from both
+/// sources merge here, deduplicated by text.
+pub(crate) struct LinkEntry {
+    pub rel: String,
+    pub title: String,
+    pub incoming: bool,
+    pub outgoing: bool,
+    pub lines: Vec<LinkLine>,
+}
+
 pub(crate) fn title_of(h: &Hop) -> String {
     match &h.other {
         Endpoint::Note { title, .. } => title.clone(),
@@ -1759,117 +1777,41 @@ impl Workspace {
                 );
             }
         }
-        let links = hops(&[EdgeType::LinksTo, EdgeType::Embeds, EdgeType::RelatesTo]);
-        let linked: std::rc::Rc<Vec<crate::editor::links::Backlink>> =
-            if self.view == crate::app::View::Graph {
-                std::rc::Rc::new(Vec::new())
-            } else {
-                self.gx_linked_lines()
-            };
-        let linked_count = linked
-            .iter()
-            .flat_map(|b| b.lines.iter())
-            .filter(|l| {
-                !l.line
-                    .iter()
-                    .map(|(seg, _)| seg.as_str())
-                    .collect::<String>()
-                    .trim()
-                    .is_empty()
-            })
-            .count();
-        if show(PanelFilter::Links)
-            && (!links.is_empty() || !linked.is_empty() || !links_prop.is_empty())
-        {
+        // One entry per other note (see `gx_link_entries`): the arrow, the title,
+        // the direction in plain words, and the linking lines under it.
+        let entries = self.gx_link_entries(me, cx);
+        if show(PanelFilter::Links) && (!entries.is_empty() || !links_prop.is_empty()) {
             out.push(
-                self.gx_group_head(
-                    "links",
-                    "Links",
-                    links.len() + linked_count + links_prop.len(),
-                )
-                .into_any_element(),
+                self.gx_group_head("links", "Links", entries.len() + links_prop.len())
+                    .into_any_element(),
             );
             for p in &links_prop {
                 let id = format!("pc-{prop_id}");
                 prop_id += 1;
                 out.push(self.gx_proposal_card(p, Some(me), false, &id, cx));
             }
-            for (i, h) in links.iter().enumerate() {
-                let rel = h
-                    .other
-                    .note()
-                    .map(|k| k.as_str().to_owned())
-                    .unwrap_or_default();
-                let mine = from_me(h, me);
-                let arrow = if mine { "\u{2192}" } else { "\u{2190}" };
-                let evidence = self
-                    .gx_link_line(me, &rel)
-                    .map(|(_, text)| text)
-                    .unwrap_or_else(|| quotes_of(h, me).1);
-                let row_ref = ExpandedRow::Edge {
-                    edge: h.edge.id.clone(),
-                    other: rel.clone(),
-                };
-                out.push(self.gx_row(
-                    window,
-                    &format!("ln-{i}"),
-                    arrow,
-                    &title_of(h),
-                    if mine {
-                        "You link to it here"
-                    } else {
-                        "Linked here"
-                    },
-                    &evidence,
-                    &row_ref,
-                    cx,
-                ));
-                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                    out.push(preview);
-                }
-            }
-            if !linked.is_empty() {
+            if !entries.is_empty() {
                 let mut rows: Vec<AnyElement> = Vec::new();
-                for (bi, b) in linked.iter().enumerate() {
-                    let title = self
-                        .entries
-                        .iter()
-                        .find(|e| e.id == b.id)
-                        .map_or_else(String::new, |e| e.title.clone());
-                    rows.push(
-                        div()
-                            .debug_selector(move || format!("gx-linked-title-{bi}"))
-                            .min_h(px(28.))
-                            .flex()
-                            .items_center()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight(600.))
-                            .child(div().flex_1().min_w_0().child(title))
-                            .into_any_element(),
-                    );
-                    for (li, d) in b.lines.iter().enumerate() {
-                        let text: String = d.line.iter().map(|(seg, _)| seg.as_str()).collect();
-                        let text = text.trim().to_owned();
-                        if text.is_empty() {
-                            continue;
-                        }
-                        let row_ref = ExpandedRow::Linked {
-                            from: b.id.clone(),
-                            block: u32::try_from(d.block).unwrap_or(u32::MAX),
-                        };
-                        let pick = row_ref.clone();
-                        rows.push(
+                for (ei, e) in entries.iter().enumerate() {
+                    let (arrow, meta) = match (e.incoming, e.outgoing) {
+                        (true, true) => ("\u{2190}\u{2192}", "You link to each other"),
+                        (true, false) => ("\u{2190}", "Linked here"),
+                        _ => ("\u{2192}", "You link to it here"),
+                    };
+                    let mut entry = div()
+                        .debug_selector(move || format!("gx-link-entry-{ei}"))
+                        .flex()
+                        .flex_col()
+                        .child(
                             div()
-                                .id(SharedString::from(format!("lh-{bi}-{li}")))
-                                .debug_selector(move || format!("gx-linked-line-{bi}-{li}"))
+                                .debug_selector(move || format!("gx-linked-title-{ei}"))
+                                .min_h(px(28.))
                                 .flex()
+                                .items_center()
                                 .gap(px(8.))
                                 .mx(px(-8.))
                                 .px(px(8.))
-                                .py(px(3.))
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(c(Token::Paper3)))
+                                .text_size(px(13.))
                                 .child(
                                     div()
                                         .w(px(14.))
@@ -1878,26 +1820,33 @@ impl Workspace {
                                         .font_family(mono())
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(c(Token::Ink3))
-                                        .child("\u{2190}"),
+                                        .child(arrow),
                                 )
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(13.))
-                                        .line_height(px(18.))
-                                        .text_color(c(Token::Ink2))
-                                        .child(text),
+                                        .font_weight(FontWeight(600.))
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(e.title.clone()),
                                 )
-                                .on_click(cx.listener(move |w, _, window, cx| {
-                                    w.gx_pick_or_open(pick.clone(), window, cx)
-                                }))
-                                .into_any_element(),
+                                .child(
+                                    div()
+                                        .ml_auto()
+                                        .flex_none()
+                                        .font_family(mono())
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_size(px(11.))
+                                        .text_color(c(Token::Ink3))
+                                        .child(meta),
+                                ),
                         );
                         if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
                             rows.push(preview);
                         }
                     }
+                    rows.push(entry.into_any_element());
                 }
                 out.push(
                     div()
@@ -2335,6 +2284,118 @@ impl Workspace {
         }
         let out = Rc::new(out);
         self.gx.memo.borrow_mut().linked = Some((id, key, out.clone()));
+        out
+    }
+
+    /// The Links group as shown: one entry per other note (see [`LinkEntry`]),
+    /// merging the graph hops (either direction) with the panel's Linked-here
+    /// lines (incoming only, and not in the Graph view, as before). The group
+    /// heading, the Links chip and the header count all read this one list, so
+    /// a count is always the rows under it.
+    pub(crate) fn gx_link_entries(&self, me: &str, cx: &gpui::App) -> Vec<LinkEntry> {
+        let mut out: Vec<LinkEntry> = Vec::new();
+        let slot = |out: &mut Vec<LinkEntry>, rel: &str, title: String| -> usize {
+            if let Some(i) = out.iter().position(|e| e.rel == rel) {
+                return i;
+            }
+            out.push(LinkEntry {
+                rel: rel.to_owned(),
+                title,
+                incoming: false,
+                outgoing: false,
+                lines: Vec::new(),
+            });
+            out.len() - 1
+        };
+        let join = |line: &[(String, Option<String>)]| -> String {
+            line.iter()
+                .map(|(seg, _)| seg.as_str())
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        let linked = if self.view == crate::app::View::Graph {
+            Rc::new(Vec::new())
+        } else {
+            self.gx_linked_lines()
+        };
+        for (ty, hops) in self.gx_connections(me, cx).iter() {
+            if !matches!(
+                *ty,
+                EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo
+            ) {
+                continue;
+            }
+            for h in hops {
+                if h.edge.status == Status::Proposed {
+                    continue;
+                }
+                let Some(key) = h.other.note() else {
+                    continue;
+                };
+                let rel = key.as_str().to_owned();
+                let i = slot(&mut out, &rel, title_of(h));
+                let mine = from_me(h, me);
+                if mine {
+                    out[i].outgoing = true;
+                } else {
+                    out[i].incoming = true;
+                }
+                let other_id = entry_by_rel(&self.entries, &rel).map(|e| e.id.clone());
+                let text = if mine {
+                    other_id
+                        .as_deref()
+                        .and_then(|oid| {
+                            self.entries
+                                .iter()
+                                .find(|e| e.meta.rel == me)
+                                .and_then(|e| e.links.iter().find(|l| l.target == oid))
+                                .map(|l| join(&l.line))
+                                .filter(|t| !t.is_empty())
+                        })
+                        .unwrap_or_else(|| quotes_of(h, me).0)
+                } else {
+                    linked
+                        .iter()
+                        .find(|b| Some(b.id.as_str()) == other_id.as_deref())
+                        .and_then(|b| b.lines.first())
+                        .map(|l| join(&l.line))
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| quotes_of(h, me).1)
+                };
+                let text = text.trim().to_owned();
+                if !text.is_empty() && !out[i].lines.iter().any(|l| l.text == text) {
+                    out[i].lines.push(LinkLine {
+                        text,
+                        pick: ExpandedRow::Edge {
+                            edge: h.edge.id.clone(),
+                            other: rel.clone(),
+                        },
+                    });
+                }
+            }
+        }
+        for b in linked.iter() {
+            let Some(entry) = self.entries.iter().find(|e| e.id == b.id) else {
+                continue;
+            };
+            let rel = entry.meta.rel.clone();
+            let i = slot(&mut out, &rel, entry.title.clone());
+            out[i].incoming = true;
+            for l in &b.lines {
+                let text = join(&l.line);
+                if text.is_empty() || out[i].lines.iter().any(|x| x.text == text) {
+                    continue;
+                }
+                out[i].lines.push(LinkLine {
+                    text,
+                    pick: ExpandedRow::Linked {
+                        from: b.id.clone(),
+                        block: u32::try_from(l.block).unwrap_or(u32::MAX),
+                    },
+                });
+            }
+        }
         out
     }
 
