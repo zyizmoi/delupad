@@ -318,6 +318,9 @@ pub struct Settings {
     /// Dragged sidebar width; `None` is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
+    /// Dragged Connections panel width; `None` is the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connections_width: Option<f32>,
     /// Folder pages: list instead of grid, and the sort order ("visited" …); `home_*` on disk.
     #[serde(
         default,
