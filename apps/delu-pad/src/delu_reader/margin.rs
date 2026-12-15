@@ -127,9 +127,10 @@ impl Render for MarginView {
             r.reply_field.clone(),
             r.heights.clone(),
         );
-        let (detached, detached_open, editing, note_field) = (
+        let (detached, detached_open, detached_sheet, editing, note_field) = (
             r.detached.clone(),
             r.detached_open,
+            r.detached_sheet,
             r.editing.clone(),
             r.note_field.clone(),
         );
@@ -243,6 +244,8 @@ impl Render for MarginView {
                 (calm, replying.is_some()),
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
+                (detached.clone(), detached_open, detached_sheet),
+                focus.clone(),
                 window,
                 cx,
             );
@@ -275,8 +278,13 @@ impl Render for MarginView {
         } else {
             HashMap::new()
         };
-        // the detached box follows the last card in the margin's flow, never over one
-        let foot = detached_top(&tops, &wants);
+        // the detached box follows the last card in the margin's flow, never over one;
+        // past the pane's bottom edge it would be clipped out of sight entirely, leaving
+        // a lost note of the author's with no way back on screen, so its resting place
+        // stops at the pane's bottom instead (the cards down there are off-screen anyway).
+        let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
+        let foot = detached_top(&tops, &wants)
+            .min((pane_h - detached_box_h(detached_open, detached.len())).max(14.));
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
@@ -323,20 +331,36 @@ impl Render for MarginView {
                 }
                 let Some(ws) = this.ws.upgrade() else { return };
                 let id = ws.read(cx).reader.selected.clone();
-                let Some(id) = id else { return };
                 // typing in a note or reply field is not a command
                 if ws.read(cx).reader.editing.is_some() || ws.read(cx).reader.replying.is_some() {
                     return;
                 }
                 let key = ev.keystroke.key.as_str();
+                let Some(id) = id else {
+                    // No card open: the Detached-only sheet (the pill put the
+                    // keys here) still hears its Esc.
+                    if key == "escape" && ws.read(cx).reader.detached_sheet {
+                        ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
+                        cx.stop_propagation();
+                    }
+                    return;
+                };
                 // a detached note of the author's: R re-attaches it to the
                 // selection, D deletes it — the same letters a card answers
                 // to in the margin, no new chord (R cannot begin a reply
                 // here: the words it answered are gone).
                 if ws.read(cx).reader.detached.iter().any(|d| d.id == id) {
+                    let ids = ws
+                        .read(cx)
+                        .reader
+                        .detached
+                        .iter()
+                        .find(|d| d.id == id)
+                        .map(|d| d.all_ids())
+                        .unwrap_or_default();
                     ws.update(cx, |w, cx| match key {
-                        "r" => w.reader_reattach(&id, cx),
-                        "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
+                        "r" => w.reader_reattach_all(&ids, window, cx),
+                        "d" | "backspace" | "delete" => w.reader_delete_all(&ids, cx),
                         "escape" => w.reader_select(None, window, cx),
                         _ => (),
                     });
@@ -702,6 +726,8 @@ impl MarginView {
             std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>,
             i64,
         ),
+        (detached, detached_open, detached_sheet): (Vec<super::state::Detached>, bool, bool),
+        focus: gpui::FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -794,24 +820,33 @@ impl MarginView {
         let layer = if (consent_up || drawer_up) && compact {
             None
         } else {
-            open.filter(|_| !calm).or(ghost.as_ref()).map(|c| {
-                self.touch_open(
-                    c,
-                    &live,
-                    bounds,
-                    oy,
-                    (ml, content, width + gap),
-                    replying,
-                    field,
-                    editing_note.as_deref() == Some(c.id.as_str()),
-                    note_field.clone(),
-                    heights,
-                    now,
-                    leaving,
-                    window,
-                    cx,
-                )
-            })
+            open.filter(|_| !calm)
+                .or(ghost.as_ref())
+                .map(|c| {
+                    self.touch_open(
+                        c,
+                        &live,
+                        bounds,
+                        oy,
+                        (ml, content, width + gap),
+                        replying,
+                        field,
+                        editing_note.as_deref() == Some(c.id.as_str()),
+                        note_field.clone(),
+                        (&detached, detached_open),
+                        heights,
+                        now,
+                        leaving,
+                        window,
+                        cx,
+                    )
+                })
+                .or_else(|| {
+                    // No living card to open the sheet on: the pill asked for the
+                    // Detached list alone, as the sheet's own (only) group.
+                    (detached_sheet && !detached.is_empty() && !calm)
+                        .then(|| self.detached_sheet(&detached, detached_open, window, cx))
+                })
         };
         let inflow = layer.as_ref().and_then(|l| l.inflow);
         if crate::delu_mobile::metrics::inflow() != inflow {
@@ -825,6 +860,9 @@ impl MarginView {
             .absolute()
             .inset_0()
             .overflow_hidden()
+            // the margin's keys (Esc above all) hang off this focus on the
+            // phone shapes too, as they do on the desktop column
+            .track_focus(&focus)
             .child(
                 div()
                     .absolute()
@@ -1568,6 +1606,13 @@ fn own_card(
     }
 }
 
+/// The detached box's height, close enough to keep its buttons inside the
+/// pane when it rests at the bottom: the head row alone when closed, and
+/// per item its label, quote, words and buttons when open.
+fn detached_box_h(open: bool, n: usize) -> f32 {
+    if open { 60. + 92. * n as f32 } else { 44. }
+}
+
 /// Where the detached box starts: one gap under the lowest card (14 px from the top when there are none).
 fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
     tops.iter()
@@ -1586,6 +1631,25 @@ fn detached_section(
     open: bool,
     selected: Option<String>,
     (base, top): (f32, f32),
+    cx: &mut Context<MarginView>,
+) -> AnyElement {
+    div()
+        .absolute()
+        .top(px(top))
+        .left(px(base))
+        .w(px(margin_w()))
+        // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(detached_group(items, open, selected, cx))
+        .into_any_element()
+}
+
+/// The Detached list itself, in flow: the margin's foot box above, and the
+/// phone comments sheet's last group (`touch_card`), drawings of one list.
+pub(super) fn detached_group(
+    items: &[super::state::Detached],
+    open: bool,
+    selected: Option<String>,
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
     let head = div()
@@ -1616,23 +1680,20 @@ fn detached_section(
         );
     let mut sec = div()
         .id("detached")
-        .absolute()
-        .top(px(top))
-        .left(px(base))
-        .w(px(margin_w()))
+        // tests: the Detached list is drawn (at the margin foot, in the phone sheet)
+        .when(cfg!(test), |d| d.debug_selector(|| "detached-list".into()))
         .p(px(10.))
         .rounded(px(10.))
         .bg(ink(Token::Well))
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(head)
-        // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        .child(head);
     if open {
         sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Their text is gone. Select new words in the note to re-attach, or delete them."));
         for d in items {
-            let (r, x, s) = (d.id.clone(), d.id.clone(), d.id.clone());
+            let (r, x) = (d.all_ids(), d.all_ids());
+            let s = d.id.clone();
             let picked = selected.as_deref() == Some(d.id.as_str());
             let mut item = div()
                 .id(SharedString::from(format!("detached-{}", d.id)))
@@ -1703,24 +1764,41 @@ fn detached_section(
                         .pt(px(3.))
                         .child(
                             Button::outline(SharedString::from(format!("reattach-{}", d.id)))
-                                .sized(ButtonSize::Xs)
+                                .sized(if crate::delu_mobile::touch_density() {
+                                    ButtonSize::Touch
+                                } else {
+                                    ButtonSize::Xs
+                                })
+                                .when(cfg!(test), |b| {
+                                    b.debug_selector(|| "detached-reattach".into())
+                                })
                                 .label("Re-attach to selection")
                                 .kbd("R")
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    let id = r.clone();
-                                    let _ = this.ws.update(cx, |w, cx| w.reader_reattach(&id, cx));
+                                    let ids = r.clone();
+                                    let _ = this.ws.update(cx, |w, cx| {
+                                        w.reader_reattach_all(&ids, window, cx)
+                                    });
                                 })),
                         )
                         .child(
                             Button::outline(SharedString::from(format!("drop-{}", d.id)))
-                                .sized(ButtonSize::Xs)
+                                .sized(if crate::delu_mobile::touch_density() {
+                                    ButtonSize::Touch
+                                } else {
+                                    ButtonSize::Xs
+                                })
+                                .when(cfg!(test), |b| {
+                                    b.debug_selector(|| "detached-delete".into())
+                                })
                                 .label("Delete")
                                 .kbd("D")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    let id = x.clone();
-                                    let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
+                                    let ids = x.clone();
+                                    let _ =
+                                        this.ws.update(cx, |w, cx| w.reader_delete_all(&ids, cx));
                                 })),
                         ),
                 ),
