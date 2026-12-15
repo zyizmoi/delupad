@@ -93,7 +93,46 @@ pub fn run() -> Result<()> {
             ));
         }
     }
-    report.finish("debug builds never open the system keychain")
+    // The forced-memory switch: defined once, applied at every keychain path a scripted
+    // run can reach, and set by the runners themselves (never inherited).
+    required(
+        &mut report,
+        "apps/delu-pad/src/delu_settings.rs",
+        "fn secrets_forced_memory",
+        "no forced-memory switch; a scripted release-profile run would open the real keychain",
+    );
+    required(
+        &mut report,
+        "apps/delu-pad/src/delu_sync/native.rs",
+        "session_only()",
+        "the sync store open is not behind the session-only gate",
+    );
+    match util::read("apps/delu-pad/src/remove_data.rs") {
+        Ok(source)
+            if before(
+                &source,
+                "secrets_forced_memory",
+                "KeyringSecretStore::platform",
+            ) => {}
+        _ => report.bad(
+            "apps/delu-pad/src/remove_data.rs: the keychain delete is not behind \
+             secrets_forced_memory; a scripted run could delete real entries"
+                .to_string(),
+        ),
+    }
+    required(
+        &mut report,
+        "tools/harness/run.py",
+        "'DELU_IN_MEMORY_SECRETS': '1'",
+        "the harness runner does not set the forced-memory switch itself",
+    );
+    required(
+        &mut report,
+        "tools/perf/idle_probe.py",
+        "DELU_IN_MEMORY_SECRETS='1'",
+        "the idle probe does not set the forced-memory switch itself",
+    );
+    report.finish("debug and scripted runs never open the system keychain")
 }
 
 #[cfg(test)]
@@ -117,5 +156,17 @@ mod tests {
     #[test]
     fn an_open_before_the_gate_fails() {
         assert!(!gated("NativeSecretStore::open(s)\nSESSION_ONLY_DEV"));
+    }
+
+    #[test]
+    fn an_open_behind_session_only_passes() {
+        assert!(gated("if !session_only() {\n NativeSecretStore::open(s) }"));
+    }
+
+    #[test]
+    fn before_needs_both_in_order() {
+        assert!(before("gate\nopen", "gate", "open"));
+        assert!(!before("open\ngate", "gate", "open"));
+        assert!(!before("gate only", "gate", "open"));
     }
 }
