@@ -197,7 +197,11 @@ fn reader_line(w: &Workspace) -> String {
     format!(
         "path={:?} pill={:?} bar={:?} read_to={:?}",
         w.reader.path,
-        crate::delu_mobile::bottom_bar::pill_text(w.reader.live().count(), word),
+        crate::delu_mobile::bottom_bar::pill_text(
+            w.reader.live().count(),
+            word,
+            w.reader.detached.len()
+        ),
         w.reader.status_text(),
         w.reader.read_to
     )

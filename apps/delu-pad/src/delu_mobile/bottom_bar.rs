@@ -343,16 +343,29 @@ mod tests {
 
     #[test]
     fn pill_text_counts_and_reads() {
-        assert_eq!(pill_text(4, ""), "4 comments");
-        assert_eq!(pill_text(1, ""), "1 comment");
-        assert_eq!(pill_text(9, "waiting"), "9 comments \u{b7} waiting");
-        assert_eq!(pill_text(9, "reading"), "9 comments \u{b7} reading");
-        assert_eq!(pill_text(9, "stopped"), "9 comments \u{b7} stopped");
-        assert_eq!(pill_text(9, "nothing new"), "9 comments \u{b7} nothing new");
-        assert_eq!(pill_text(0, ""), "0 comments");
-        assert_eq!(pill_text(0, "nothing new"), "nothing new");
-        assert_eq!(pill_text(2, ""), "2 comments");
-        assert_eq!(pill_text(5, ""), "5 comments");
+        assert_eq!(pill_text(4, "", 0), "4 comments");
+        assert_eq!(pill_text(1, "", 0), "1 comment");
+        assert_eq!(pill_text(9, "waiting", 0), "9 comments \u{b7} waiting");
+        assert_eq!(pill_text(9, "reading", 0), "9 comments \u{b7} reading");
+        assert_eq!(pill_text(9, "stopped", 0), "9 comments \u{b7} stopped");
+        assert_eq!(
+            pill_text(9, "nothing new", 0),
+            "9 comments \u{b7} nothing new"
+        );
+        assert_eq!(pill_text(0, "", 0), "0 comments");
+        assert_eq!(pill_text(0, "nothing new", 0), "nothing new");
+        assert_eq!(pill_text(2, "", 0), "2 comments");
+        assert_eq!(pill_text(5, "", 0), "5 comments");
+        assert_eq!(pill_text(4, "", 1), "4 comments \u{b7} 1 detached");
+        assert_eq!(pill_text(4, "", 3), "4 comments \u{b7} 3 detached");
+        assert_eq!(
+            pill_text(4, "waiting", 2),
+            "4 comments \u{b7} 2 detached \u{b7} waiting"
+        );
+        assert_eq!(
+            pill_text(0, "nothing new", 1),
+            "0 comments \u{b7} 1 detached \u{b7} nothing new"
+        );
     }
 
     /// The hold is the banner's news; the dock and its pill keep stating the count.

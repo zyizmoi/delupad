@@ -3181,11 +3181,40 @@ impl Workspace {
             a.state != State::Dismissed
                 && (a.state == State::Detached || !anchors.contains_key(a.id.as_str()))
         };
-        self.reader.detached = anns
-            .iter()
-            .filter(|a| lost(a) && self.reader.editing.as_deref() != Some(a.id.as_str()))
-            .map(Detached::from_annotation)
-            .collect();
+        // One entry per lost piece of text: the author's highlight on their
+        // comment's words is the same entry (the comment under the quote),
+        // its Re-attach and Delete acting on both notes.
+        self.reader.detached = {
+            let mut items: Vec<Detached> = Vec::new();
+            let mut keys: Vec<(String, usize, usize)> = Vec::new();
+            for a in anns
+                .iter()
+                .filter(|a| lost(a) && self.reader.editing.as_deref() != Some(a.id.as_str()))
+            {
+                let key = (a.anchor.exact.clone(), a.anchor.start, a.anchor.end);
+                let at = if a.kind == Kind::Highlight || a.kind == Kind::Comment {
+                    keys.iter().position(|k| *k == key)
+                } else {
+                    None
+                };
+                match at {
+                    Some(i) if items[i].kind == Kind::Comment && a.kind == Kind::Highlight => {
+                        items[i].also.push(a.id.to_string());
+                    }
+                    Some(i) if items[i].kind == Kind::Highlight && a.kind == Kind::Comment => {
+                        let mut item = Detached::from_annotation(a);
+                        item.also.push(items[i].id.clone());
+                        item.also.append(&mut items[i].also);
+                        items[i] = item;
+                    }
+                    _ => {
+                        keys.push(key);
+                        items.push(Detached::from_annotation(a));
+                    }
+                }
+            }
+            items
+        };
         self.reader.highlights = anns
             .iter()
             .filter(|a| a.kind == Kind::Highlight && !lost(a))
@@ -3806,7 +3835,19 @@ impl Workspace {
         let Some(path) = self.reader.path.clone() else {
             return false;
         };
-        let Some(id) = self.reader.editing.take() else {
+        let body = self.reader.note_field.read(cx).text.trim().to_owned();
+        let fresh = self.reader.fresh;
+        if body.is_empty() && !fresh {
+            // An existing note cleared to empty keeps its stored words:
+            // nothing is written, so nothing can fail.
+            self.reader.editing = None;
+            return true;
+        }
+        let Some(b) = self.reader.bridge.as_mut() else {
+            self.reader_trouble(
+                crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned(),
+                cx,
+            );
             return false;
         };
         let ann = AnnotationId::new(id.as_str());
