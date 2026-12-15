@@ -746,6 +746,158 @@ fn palette_search_icon_is_tab_reachable(cx: &mut TestAppContext) {
     );
 }
 
+/// Every control the bars assert on, fully inside the window at `w` and
+/// pairwise non-overlapping (x-ranges disjoint). Panics naming the width.
+fn assert_bar_controls_fit(
+    cx: &mut gpui::VisualTestContext,
+    w: f32,
+    sels: &[&'static str],
+    what: &str,
+) {
+    let mut boxes: Vec<(&'static str, f32, f32)> = Vec::new();
+    for s in sels {
+        if let Some(b) = cx.debug_bounds(s) {
+            let x = f32::from(b.origin.x);
+            boxes.push((s, x, x + f32::from(b.size.width)));
+        }
+    }
+    for (name, x0, x1) in &boxes {
+        assert!(
+            *x0 >= 0. && *x1 <= w,
+            "{what}: {name} fully inside {w}: {x0}..{x1}"
+        );
+    }
+    for i in 0..boxes.len() {
+        for j in i + 1..boxes.len() {
+            let (a, b) = (&boxes[i], &boxes[j]);
+            assert!(
+                a.2 <= b.1 || b.2 <= a.1,
+                "{what}: {} and {} overlap at {w}: {a:?} vs {b:?}",
+                a.0,
+                b.0
+            );
+        }
+    }
+}
+
+/// F7 (Graph): at every width 600..1600, sidebar open and closed, the close
+/// button and (with no sidebar beside the page) the pen are fully inside the
+/// window -- the wide form's switch point counts the pen, so no width band
+/// pushes the close button out (1060-1081 before the fix).
+#[gpui::test]
+fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+        cx.notify();
+    });
+    for open in [false, true] {
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = open;
+            cx.notify();
+        });
+        for w in 600..=1600 {
+            let w = w as f32;
+            draw(cx, &ws, (w, 800.));
+            assert!(
+                cx.debug_bounds("graph-close").is_some(),
+                "the close button drawn at {w} (sidebar open: {open})"
+            );
+            if open && w >= 1000. {
+                assert!(
+                    cx.debug_bounds("tb-new-note").is_none(),
+                    "no pen beside the sidebar at {w}"
+                );
+            } else {
+                assert!(
+                    cx.debug_bounds("tb-new-note").is_some(),
+                    "the pen drawn at {w} (sidebar open: {open})"
+                );
+            }
+            assert_bar_controls_fit(cx, w, &["graph-close", "tb-new-note"], "graph bar");
+        }
+    }
+}
+
+/// F7 (Trash): at every width 600..1600, empty and with notes, sidebar open
+/// and closed, close, search, the pen, the auto-delete button and the empty
+/// button are fully inside the window and never overlap -- the label folds
+/// first, then the auto-delete label, before anything would crowd out.
+#[gpui::test]
+fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let entry = crate::store::TrashEntry {
+        id: "trashed-for-the-sweep".into(),
+        title: "Old page".into(),
+        icon: None,
+        deleted: 0,
+        parent: None,
+        meta: crate::store::Meta::default(),
+    };
+    for with_notes in [false, true] {
+        ws.update_in(cx, |w, window, cx| {
+            w.sidebar_open = false;
+            w.sidebar_auto_hidden = false;
+            w.show_view(View::Trash, cx);
+            let _ = window;
+            // after show_view: opening Trash reloads its entries from the store
+            w.trash = if with_notes {
+                vec![entry.clone()]
+            } else {
+                Vec::new()
+            };
+            cx.notify();
+        });
+        for open in [false, true] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = open;
+                cx.notify();
+            });
+            for w in 600..=1600 {
+                let w = w as f32;
+                draw(cx, &ws, (w, 800.));
+                for s in ["trash-close", "trash-search-box", "trash-auto"] {
+                    assert!(
+                        cx.debug_bounds(s).is_some(),
+                        "{s} drawn at {w} (sidebar open: {open}, notes: {with_notes})"
+                    );
+                }
+                if with_notes {
+                    assert!(
+                        cx.debug_bounds("trash-empty").is_some(),
+                        "the empty button drawn at {w} (sidebar open: {open})"
+                    );
+                }
+                if open && w >= 1000. {
+                    assert!(
+                        cx.debug_bounds("tb-new-note").is_none(),
+                        "no pen beside the sidebar at {w}"
+                    );
+                } else {
+                    assert!(
+                        cx.debug_bounds("tb-new-note").is_some(),
+                        "the pen drawn at {w} (sidebar open: {open}, notes: {with_notes})"
+                    );
+                }
+                assert_bar_controls_fit(
+                    cx,
+                    w,
+                    &[
+                        "trash-close",
+                        "trash-search-box",
+                        "trash-auto",
+                        "trash-empty",
+                        "tb-new-note",
+                    ],
+                    "trash bar",
+                );
+            }
+        }
+    }
+}
+
 /// F6: right-clicking the New note row (a row with no entry and no menu, like
 /// the quick rows) sets no dangling menu state and does not steal the keys.
 #[gpui::test]
