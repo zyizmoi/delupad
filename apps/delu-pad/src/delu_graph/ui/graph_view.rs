@@ -2786,7 +2786,13 @@ impl Workspace {
             }
             _ => div().flex_1().into_any_element(),
         };
-        let strip = self.gx_cached_strip(cx);
+        // Item 3 (round 3): on a phone in Table mode the table's own footer line
+        // is the one status line; the strip would sit under it as a second.
+        let strip = if self.gx_touch_phone() && mode == Mode::Table {
+            div().into_any_element()
+        } else {
+            self.gx_cached_strip(cx)
+        };
         let toast = self.gx_toast(cx);
         let slide = crate::delu_mobile::metrics::slide();
         div()

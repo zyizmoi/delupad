@@ -386,6 +386,38 @@ fn the_graph_fits_a_phone_and_a_tap_picks_a_note(cx: &mut TestAppContext) {
     });
 }
 
+/// Item 3 (round 3): on a phone the Table keeps one status line: its own
+/// footer. The graph strip under it is gone.
+#[gpui::test]
+fn the_phone_table_has_one_status_line(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Table, cx));
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-table-foot").is_some(),
+        "the table's own footer line is drawn"
+    );
+    assert!(
+        cx.debug_bounds("gx-strip").is_none(),
+        "no second status line under the phone table"
+    );
+}
+
 /// A tap on a Graph area (a folded disc, not a note) centres the area. Regression: the canvas
 /// reported the tap from inside its own update and the Workspace answered by moving the camera
 /// on the canvas entity, which GPUI refuses while that entity is already being updated, so
