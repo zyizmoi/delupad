@@ -2030,7 +2030,8 @@ fn the_phone_drawer_rows_show_their_meta(cx: &mut TestAppContext) {
     );
 }
 
-/// The tablet drawer keeps its own pencil + sliders footer and one-line rows.
+/// The tablet drawer keeps its own footer (sliders; the labelled New note stands
+/// by its search field, §11.3) and one-line rows.
 #[gpui::test]
 fn the_tablet_drawer_keeps_its_own_footer_and_rows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);

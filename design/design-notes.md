@@ -199,8 +199,8 @@ above the phone. The tables above remain the per-device design; see
 | --- | --- | --- | --- |
 | Columns | handle 32, text 326, glyphs 32 | pad 50, handle 48, text 620, gap 8, glyphs 44, pad 50 | pad 56, handle 48, text 620, gap 44, margin 340, pad 72 |
 | Fluid rule | text = width − 64 | text = clamp(440, width − 132, 620), centred | text 540 to 620, gap 32 to 52, margin 280 to 340 |
-| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, Check me, more | Same, with the folder crumb and "read to ¶5" |
-| Bottom | Dock: 48 controls, 8 above, safe area below | Status strip 28 plus safe area | Status strip 28 plus safe area |
+| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, Check me, new note pen (drawer shut), more | Same, with the folder crumb and "read to ¶5"; the pen goes when the sidebar is pinned |
+| Bottom | Dock: 48 controls (search, notes pill, new note pen, Check me), 8 above, safe area below | Status strip 28 plus safe area | Status strip 28 plus safe area |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |
 | UI text | 15 to 15.5 | 14.5 | 14.5 |
@@ -216,7 +216,8 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 | Sidebar: vault, Today, Inbox, Pinned, folders | Library screen, 48 px rows, note rows show "edited" and note counts | Drawer, 44 px rows | Pinned, 44 px rows |
 | Sidebar search field | Field at the top of the library; search button in the dock | In the drawer | In the sidebar |
 | "Linked here" | A section at the end of the note | End of the note, and in the drawer | In the sidebar when pinned, otherwise at the end of the note |
-| Settings gear, new note | Library header and dock | Drawer foot | Sidebar foot |
+| Settings gear | Library header | Drawer foot | Sidebar foot |
+| New note | Labelled pill in the library foot; pen in the open note's dock | Labelled button by the search field in the drawer; pen in the top bar when the drawer is shut | Labelled button by the search field in the sidebar; pen in the top bar when the sidebar is shut |
 | Breadcrumb | Back chevron and folder name | Note title | Folder and title |
 | Reader status text | Reader sheet; the dock pill shows the count and, while it works, "reading ¶6" | Top bar, short form, and status strip | Top bar and status strip |
 | Reader schedule | Settings › Delu AI and the palette commands; the consent sheet asks once | Same | Same |
@@ -233,6 +234,8 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 | Settings | Pushed screens, one column, providers as a 2 × 3 grid | Full page with back, two columns (292 + rest) | Section list 216 plus two columns |
 | Status bar | Removed; path and word count live in the note's "more" menu | Kept, hidden while the keyboard is up | Kept |
 | Focus mode | Bars, dock and underlines hide; a "Focus ×" chip is the exit | Same, with the pinned count | Same; chip shows Cmd+. when a keyboard is attached |
+
+**New note, always in sight (§11.3 row).** One form per layout state, never two: with a sidebar beside the page it is the labelled button at the sidebar's top, by the search field; with no sidebar beside it, a compact pen button in the top bar, its tooltip naming the folder ⌘N would create in. On the phone the library footer's labelled pill and the open note's dock pen are the one-tap paths (the dock, not the top bar, so the folder title keeps its whole width at 360). It is a normal button -- outline in the sidebar, a plain glyph button in a bar -- never the pear accent: Check me stays the one accent button. Every form runs the ⌘N action itself (`new_doc`), so it creates where ⌘N does (the open folder page, or beside the open note), opens the note and puts the caret in its title; when that folder is not the top level the sidebar button names it in its own label ("New note · in Essays", one line, so no sidebar row ever moves) and the pen's tooltip says "New note in Essays". An empty folder is the one exception: its centred block owns the action (focused primary, §11.3/empty-states), so the persistent buttons stand down there and the page never shows two competing New note buttons. Touch forms are 48 dp (the 48 px Touch size in a sidebar, 48 px dock, top-bar and footer targets on the phone); every form is Tab reachable through the shared button focus path, ring and all.
 
 ### 11.4 Where the margin goes
 

@@ -1142,6 +1142,145 @@ impl Workspace {
         self.set_pref(write, cx);
     }
 
+    /// Whether an empty folder's centred block (folders.rs `folder_empty_block`) is
+    /// showing: that block owns "New note" then, so the persistent buttons stand down
+    /// and the page never shows two competing New note buttons.
+    pub(crate) fn empty_folder_showing(&self) -> bool {
+        self.view == View::Folder
+            && self
+                .level_entries(self.folder_current.as_deref())
+                .is_empty()
+    }
+
+    /// The folder ⌘N (`new_doc`/`creation_parent`) would create in, by its title:
+    /// None when it creates at the top level. The buttons name it, so a note made
+    /// from a note in a folder is never a surprise folder.
+    pub(crate) fn new_note_folder(&self) -> Option<String> {
+        let parent = self.creation_parent()?;
+        self.entries
+            .iter()
+            .find(|e| e.id == parent)
+            .map(|e| crate::settings::display_title(&e.title))
+    }
+
+    /// "New note", with its folder when ⌘N would not create at the top level.
+    pub(crate) fn new_note_tip(&self) -> String {
+        match self.new_note_folder() {
+            Some(f) => crate::localized_format!("新建笔记，位于{}", "New note in {}", f),
+            None => crate::settings::tr("新建笔记", "New note").to_string(),
+        }
+    }
+
+    /// The labelled New note button (design-notes §11.3): a normal outline button --
+    /// never the pear accent, which stays Check me's alone -- with its ⌘N key cap.
+    /// When ⌘N would create inside a folder the label names it ("New note · in
+    /// Essays", and the tooltip says the same in full): on the button's own line,
+    /// so the button never changes height and no sidebar row moves when the target
+    /// folder changes. It runs `new_doc`, the ⌘N action itself, so it creates where
+    /// ⌘N does, opens the note and puts the caret in its title. `Button`'s shared
+    /// focus path keeps it Tab reachable with a visible ring, and expands its hit
+    /// area to 48 dp on touch.
+    pub(crate) fn new_note_labelled(
+        &self,
+        id: &'static str,
+        close_drawer: bool,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.empty_folder_showing() {
+            return div().into_any_element();
+        }
+        let touch = crate::delu_mobile::touch_targets();
+        // The label names the target folder, ellipsised to the button's own width
+        // (measured, as the top bar measures): an unbroken long folder name must
+        // never paint past the button. The tooltip keeps the full name.
+        let label = match self.new_note_folder() {
+            Some(f) => {
+                let size = if touch { 15. } else { 13. };
+                let room = width
+                    - 24.
+                    - 30.
+                    - if crate::shortcuts::show_hints() {
+                        44.
+                    } else {
+                        6.
+                    }
+                    - 8.;
+                let mut chars: Vec<char> = f.chars().collect();
+                loop {
+                    let shown: String = chars.iter().collect();
+                    let shown = if chars.len() < f.chars().count() {
+                        format!("{shown}…")
+                    } else {
+                        shown
+                    };
+                    let cand =
+                        crate::localized_format!("新建笔记 · 在{}中", "New note · in {}", shown);
+                    if chars.is_empty() || bar_text_w(window, &cand, size, FontWeight(650.)) <= room
+                    {
+                        break cand;
+                    }
+                    chars.pop();
+                }
+            }
+            None => crate::settings::tr("新建笔记", "New note").to_string(),
+        };
+        let tip = self.new_note_tip();
+        let mut btn = crate::design::Button::outline(id)
+            .debug_name(id)
+            .sized(if touch {
+                crate::design::ButtonSize::Touch
+            } else {
+                crate::design::ButtonSize::Lg
+            })
+            .icon("pen-line")
+            .label(label)
+            .w_full()
+            .tip(
+                &tip,
+                Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
+            );
+        if crate::shortcuts::show_hints() {
+            btn = btn.kbd(crate::shortcuts::hint("workspace::NewDoc", "⌘N").to_string());
+        }
+        let btn = btn.on_click(cx.listener(move |w, _, window, cx| {
+            if close_drawer {
+                w.mobile.drawer = false;
+                w.mobile.notify_layer(cx);
+            }
+            w.new_doc(window, cx)
+        }));
+        div()
+            .flex_none()
+            .mx(px(12.))
+            .mb(px(8.))
+            .child(btn)
+            .into_any_element()
+    }
+
+    /// The compact New note button for a top bar with no sidebar beside it: the
+    /// pen glyph alone, its tooltip (with the folder ⌘N would use) and its shortcut.
+    /// Same `new_doc` action and shared focus path as [`Self::new_note_labelled`].
+    pub(crate) fn new_note_compact(
+        &self,
+        id: &'static str,
+        size_px: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tip = self.new_note_tip();
+        crate::ui::header_icon(id, "pen-line")
+            .debug_name(id)
+            .size(px(size_px))
+            .aria_label(tip.clone())
+            .tip(
+                &tip,
+                Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
+            )
+            .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx)))
+            .into_any_element()
+    }
+
     /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, footer.
     pub(crate) fn render_delu_sidebar(
         &mut self,
@@ -1570,6 +1709,7 @@ impl Workspace {
             }))
             .child(header)
             .child(vault)
+            .child(self.new_note_labelled("sb-new-note", false, width, window, cx))
             .child(search)
             .child(quick_rows)
             .child(Self::shell_label("Notes"))
@@ -2134,8 +2274,15 @@ impl Workspace {
         } else {
             28.
         };
+        // The compact New note button stands in for the sidebar's labelled one
+        // whenever no sidebar is beside the page (§11.3); like Check me it never
+        // leaves, so its width is part of the fixed right side the plan spends from.
+        let show_new =
+            !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open);
+        let new_note_w = if show_new { bh + gap } else { 0. };
         // Check me, the counter and More never leave; phones keep the mic too
         let right_base = if touch { 10. + 44. } else { 14. + 28. }
+            + new_note_w
             + if reader {
                 check_w + COUNTER_W + COUNTER_TEXT + if compact { mic_icon + gap } else { 2. * gap }
             } else {
@@ -2499,6 +2646,7 @@ impl Workspace {
                         ),
                 )
             })
+            .children(show_new.then(|| self.new_note_compact("tb-new-note", bh, cx)))
             .when(self.current.is_some(), |d| {
                 d.child(
                     crate::ui::header_icon("doc-more", "dots")
