@@ -1314,7 +1314,7 @@ fn gs_button(
         .sized(if small {
             ButtonSize::Sm
         } else if h >= 44. {
-            ButtonSize::Lg
+            ButtonSize::Touch
         } else {
             ButtonSize::Default
         });
@@ -3262,7 +3262,7 @@ impl Workspace {
                                 if compact { 48. } else { 32. },
                                 false,
                                 false,
-                                true,
+                                !compact,
                                 false,
                                 true,
                                 |w, _, cx| w.gs_sample_fair(cx),
@@ -3275,7 +3275,7 @@ impl Workspace {
                                 if compact { 48. } else { 32. },
                                 false,
                                 false,
-                                true,
+                                !compact,
                                 false,
                                 true,
                                 |w, _, cx| w.gs_sample_dismiss(cx),
