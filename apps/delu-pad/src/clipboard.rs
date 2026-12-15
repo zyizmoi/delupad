@@ -55,18 +55,44 @@ pub fn clipboard_html(item: Option<&gpui::ClipboardItem>) -> Option<String> {
 }
 
 /// Item 43: Android's clipboard binder refuses parcels over about 1 MB, and
-/// GPUI's write then fails silently (the old clipboard stays). Our copy carries
-/// the text plus its HTML and DocxXML together, so Android copies are refused
-/// past this much text, with a message instead of a silent no-op.
+/// GPUI's write then fails silently (the old clipboard stays). The limit counts
+/// what is really sent: on Android a copy carries text + HTML + DocxXML in one
+/// parcel, so past this total the copy drops to plain text only (still refused,
+/// with a message, when the plain text alone is too long).
 pub(crate) const COPY_LIMIT: Option<usize> = if cfg!(target_os = "android") {
-    Some(512_000)
+    Some(950_000)
 } else {
     None
 };
 
-/// True when a copy of `len` bytes of text is over the platform limit above.
-pub(crate) fn copy_too_long(len: usize, limit: Option<usize>) -> bool {
-    limit.is_some_and(|max| len > max)
+/// What a copy of `text_len` bytes (total parcel `total_len`) may send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyMode {
+    /// Text, HTML and DocxXML together, as copied() has always sent.
+    Full,
+    /// Plain text only: the rich parcel is over the limit, the text fits alone.
+    PlainOnly,
+    /// The plain text alone is over the limit: refuse and say so.
+    Refuse,
+}
+
+/// Decide by the real parcel size (`total_len`), plain text as the fallback.
+pub(crate) fn copy_mode(text_len: usize, total_len: usize, limit: Option<usize>) -> CopyMode {
+    let Some(limit) = limit else {
+        return CopyMode::Full;
+    };
+    if total_len <= limit {
+        CopyMode::Full
+    } else if text_len <= limit * 9 / 10 {
+        CopyMode::PlainOnly
+    } else {
+        CopyMode::Refuse
+    }
+}
+
+/// True when the plain text alone (the smallest copy) is over the limit.
+pub(crate) fn plain_too_long(text_len: usize, limit: Option<usize>) -> bool {
+    matches!(copy_mode(text_len, usize::MAX, limit), CopyMode::Refuse)
 }
 
 /// Our copy for the clipboard: the text, the blocks as DocxXML for pasting
@@ -79,8 +105,10 @@ pub(crate) fn copy_too_long(len: usize, limit: Option<usize>) -> bool {
 pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> gpui::ClipboardItem {
     use delu_doc::clip_html::{blocks_to_html, cf_html, html_page};
     let dir = crate::store::Store::active_dir();
-    let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
+    let text_len = text.len();
+    let xml_len = xml.len();
     if let Some((bytes, mime)) = delu_doc::clip_html::picture_only(blocks, &dir) {
+        let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
         let format = match mime {
             "image/png" => gpui::ImageFormat::Png,
             "image/jpeg" => gpui::ImageFormat::Jpeg,
@@ -100,21 +128,44 @@ pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> g
     } else {
         html_page(&html)
     };
+    // Item 43 (follow-up): count the real parcel (text + XML + HTML). Over the
+    // Android limit, send plain text only rather than refusing a copy whose
+    // text fits alone; the editor refuses (with a toast) only past `plain_too_long`.
+    let total = text_len + xml_len + html.len();
+    if matches!(
+        copy_mode(text_len, total, COPY_LIMIT),
+        CopyMode::PlainOnly | CopyMode::Refuse
+    ) {
+        return gpui::ClipboardItem::new_string(text);
+    }
+    let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
     let entries = vec![gpui::ClipboardEntry::String(s.with_html(html))];
     gpui::ClipboardItem { entries }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::copy_too_long;
+    use super::{CopyMode, copy_mode, plain_too_long};
 
-    /// Item 43: over the limit refuses, at or under it copies, and platforms
-    /// without the binder limit never refuse by size.
+    /// Item 43: the limit counts the whole parcel; rich over the limit drops
+    /// to plain text, and only a plain text over the limit is refused.
     #[test]
-    fn oversized_copies_are_refused_only_past_the_limit() {
-        assert!(copy_too_long(512_001, Some(512_000)));
-        assert!(!copy_too_long(512_000, Some(512_000)));
-        assert!(!copy_too_long(0, Some(512_000)));
-        assert!(!copy_too_long(100_000_000, None));
+    fn oversized_copies_drop_to_plain_then_refuse() {
+        let limit = Some(950_000);
+        assert_eq!(copy_mode(100, 200, limit), CopyMode::Full);
+        assert_eq!(
+            copy_mode(400_000, 1_400_000, limit),
+            CopyMode::PlainOnly,
+            "400 KB of text with rich flavours over the parcel limit still copies (plain)"
+        );
+        assert_eq!(
+            copy_mode(900_000, 2_000_000, limit),
+            CopyMode::Refuse,
+            "plain text alone over the limit refuses"
+        );
+        assert_eq!(copy_mode(100_000_000, 200_000_000, None), CopyMode::Full);
+        assert!(!plain_too_long(855_000, limit));
+        assert!(plain_too_long(855_001, limit));
+        assert!(!plain_too_long(100_000_000, None));
     }
 }
