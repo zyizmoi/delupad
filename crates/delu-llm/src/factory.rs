@@ -189,18 +189,15 @@ pub fn client_with_bearer(
     }))
 }
 
-/// The settings checks of delu-ai plus the endpoint rules (https, or plain http only on this
-/// machine or the local network).
+/// The settings checks of delu-ai plus the endpoint rules, re-checked at every
+/// client build: the local kinds must name loopback by construction (see
+/// [`crate::endpoint::check_provider_endpoint`]), every other kind keeps
+/// https-or-local-plain for an override.
 fn validate(config: &ProviderConfig, web: bool) -> Result<(), ConfigError> {
     config.validate(web)?;
-    let url = match (&config.provider, &config.base_url) {
-        (_, Some(over)) => Some(over.as_str()),
-        (ProviderKind::OpenAiCompatible { base_url }, None) => Some(base_url.as_str()),
-        _ => None,
-    };
-    match url.map(crate::endpoint::check_endpoint) {
-        Some(Err(_)) => Err(ConfigError::BadEndpoint),
-        _ => Ok(()),
+    match crate::endpoint::check_provider_endpoint(&config.provider, config.base_url.as_deref()) {
+        Err(_) => Err(ConfigError::BadEndpoint),
+        Ok(_) => Ok(()),
     }
 }
 
@@ -417,8 +414,44 @@ mod tests {
             client_for(&bad, secrets.clone(), "ua/1").err(),
             Some(ConfigError::BadEndpoint)
         );
+        // A local kind never names another machine, plain or encrypted: the
+        // saved address is re-checked here, at use, not trusted from save time.
         bad.base_url = Some("http://192.168.1.9:11434/v1".into());
-        assert!(client_for(&bad, secrets, "ua/1").is_ok());
+        assert_eq!(
+            client_for(&bad, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        bad.base_url = Some("https://192.168.1.9:11434/v1".into());
+        assert_eq!(
+            client_for(&bad, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        bad.base_url = Some("http://127.0.0.1:11434/v1".into());
+        assert!(client_for(&bad, secrets.clone(), "ua/1").is_ok());
+        let mut studio = ProviderConfig::new(ProviderKind::LmStudio, "m");
+        studio.base_url = Some("http://192.168.1.9:1234/v1".into());
+        assert_eq!(
+            client_for(&studio, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        studio.base_url = Some("http://127.0.0.1:1234/v1".into());
+        assert!(client_for(&studio, secrets.clone(), "ua/1").is_ok());
+        // A custom compatible endpoint: plain http must be loopback; a remote
+        // https endpoint (the dev/eval shape) still stands.
+        let mut custom = ProviderConfig::new(
+            ProviderKind::OpenAiCompatible {
+                base_url: "http://192.168.1.9:8080/v1".into(),
+            },
+            "m",
+        );
+        assert_eq!(
+            client_for(&custom, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        custom.provider = ProviderKind::OpenAiCompatible {
+            base_url: "https://compat.example/v1".into(),
+        };
+        assert!(client_for(&custom, secrets, "ua/1").is_ok());
     }
 
     #[test]

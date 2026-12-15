@@ -47,8 +47,8 @@ use rig_core as rig;
 
 pub use auth::Auth;
 pub use endpoint::{
-    EndpointError, EndpointTrust, check_endpoint, check_loopback_endpoint, is_loopback_candidate,
-    loopback_resolution,
+    EndpointError, EndpointTrust, check_endpoint, check_loopback_endpoint, check_provider_endpoint,
+    is_loopback_candidate, loopback_literal, loopback_resolution,
 };
 pub use factory::{
     BearerSource, BoxedClient, DEV_PROVIDER_IDS, SharedBearer, SharedSecrets, client_for,

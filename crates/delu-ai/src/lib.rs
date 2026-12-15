@@ -89,7 +89,7 @@ pub use prompt::{
 };
 pub use provider::{
     AuthMethod, Capabilities, ConfigError, GO_WARNING, ProviderConfig, RetryClass, WebSupport,
-    backoff_ms, classify_error,
+    backoff_ms, classify_error, host_is_loopback,
 };
 pub use schema::{
     AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,

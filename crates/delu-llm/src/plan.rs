@@ -27,7 +27,7 @@ use crate::wire::{Layout, Marks, Rewrite};
 
 /// A custom OpenAI-compatible endpoint (Ollama, LM Studio, Gemini compat, a user's own server):
 /// Chat Completions with an optional bearer key.
-const COMPAT: Dialect = Dialect::gateway("openai-compatible", "http://localhost:11434/v1", "");
+const COMPAT: Dialect = Dialect::gateway("openai-compatible", "http://127.0.0.1:11434/v1", "");
 
 /// The Vercel AI Gateway: an OpenAI-compatible base URL. rig has no dialect of its own for it
 /// (and refuses `reasoning` options for a gateway it does not know), so it borrows OpenRouter's
@@ -151,7 +151,7 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
         return Err(LlmError::Auth);
     }
     let key = key.unwrap_or_default();
-    let planned = request(req, plan)?;
+    let mut planned = request(req, plan)?;
     #[cfg_attr(not(target_family = "wasm"), allow(unused_mut))]
     let mut extra = auth.extra_headers.clone();
     // The browser needs this opt-in header for direct Anthropic calls.
@@ -183,6 +183,13 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
         .map(str::trim)
         .filter(|b| !b.is_empty())
         .map(str::to_owned);
+    // Cache marks are cleared only for a loopback endpoint (rig's Ollama
+    // builder rejects the `cache` option outright, and a local server bills
+    // no cache reads); a remote endpoint keeps its marks and its bytes.
+    if call_is_loopback(provider, base.as_deref()) {
+        planned.request.cache_points.clear();
+        planned.breakpoints.clear();
+    }
     // A call whose effective endpoint is loopback rides the no-proxy transport: the
     // proxy from the environment or the system must never take a local server's
     // request (words and any key included) off this machine.
@@ -231,7 +238,7 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
         other => {
             let default = match other {
                 ProviderKind::Google => "https://generativelanguage.googleapis.com/v1beta/openai",
-                ProviderKind::LmStudio => "http://localhost:1234/v1",
+                ProviderKind::LmStudio => "http://127.0.0.1:1234/v1",
                 ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
                 _ => return Err(LlmError::Unsupported(other.to_string())),
             };
@@ -265,9 +272,9 @@ fn ollama_model(
     model_id: String,
 ) -> DynModel<Completion> {
     let mut cfg = OllamaConfig::new();
-    if let Some(b) = base {
-        cfg = cfg.with_base_url(native_root(b));
-    }
+    // Always the literal, never rig's name default: a name could resolve away
+    // from this machine after the probe found the server (see `check_provider_endpoint`).
+    cfg = cfg.with_base_url(native_root(base.unwrap_or("http://127.0.0.1:11434")));
     if !key.is_empty() {
         cfg = cfg.with_api_key(key);
     }
@@ -291,8 +298,8 @@ pub(crate) fn call_is_loopback(provider: &ProviderKind, base: Option<&str>) -> b
     let url: &str = match base {
         Some(b) => b,
         None => match provider {
-            ProviderKind::Ollama => "http://localhost:11434",
-            ProviderKind::LmStudio => "http://localhost:1234/v1",
+            ProviderKind::Ollama => "http://127.0.0.1:11434",
+            ProviderKind::LmStudio => "http://127.0.0.1:1234/v1",
             ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
             _ => return false,
         },
@@ -304,13 +311,9 @@ pub(crate) fn call_is_loopback(provider: &ProviderKind, base: Option<&str>) -> b
 /// be called is the override, else a custom provider's own URL; every other default is a fixed
 /// https address (or a local server's loopback address).
 fn check_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(), LlmError> {
-    let url = base.or(match provider {
-        ProviderKind::OpenAiCompatible { base_url } => Some(base_url.as_str()),
-        _ => None,
-    });
-    match url.map(crate::endpoint::check_endpoint) {
-        Some(Err(e)) => Err(LlmError::Unsupported(e.to_string())),
-        _ => Ok(()),
+    match crate::endpoint::check_provider_endpoint(provider, base) {
+        Err(e) => Err(LlmError::Unsupported(e.to_string())),
+        Ok(_) => Ok(()),
     }
 }
 
@@ -428,14 +431,12 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
     // A server on this computer is the same: rig's Ollama builder rejects the `cache` option
     // outright ("Ollama has no prompt cache retention"), which failed every app read before
     // any HTTP call, and local servers bill no cache reads to mark. Ollama's warmth is
-    // keep_alive, written by the body rewrite below.
+    // keep_alive, written by the body rewrite below. The loopback clear itself
+    // happens in `build`, where the effective endpoint (override included) is
+    // known; a remote compatible endpoint keeps its marks and its bytes.
     if matches!(
         req.model.provider,
-        ProviderKind::OpenCodeGo
-            | ProviderKind::OpenCode
-            | ProviderKind::Ollama
-            | ProviderKind::LmStudio
-            | ProviderKind::OpenAiCompatible { .. }
+        ProviderKind::OpenCodeGo | ProviderKind::OpenCode
     ) {
         points.clear();
         breakpoints.clear();
@@ -553,6 +554,8 @@ mod tests {
             (ProviderKind::OpenRouter, "http://10.0.0.1.nip.io"),
             (ProviderKind::Ollama, "http://my-server.example:11434/v1"),
             (ProviderKind::LmStudio, "ftp://localhost:1234"),
+            (ProviderKind::LmStudio, " http://192.168.1.5:1234/v1 "),
+            (ProviderKind::Ollama, "https://192.168.1.9:11434/v1"),
             (
                 ProviderKind::OpenAiCompatible {
                     base_url: "https://x.example/v1".into(),
@@ -571,22 +574,16 @@ mod tests {
         };
         assert!(matches!(
             build(&req(custom), &Auth::api_key("k")),
-            Err(LlmError::Unsupported(m)) if m.contains("https://")
+            Err(LlmError::Unsupported(m))
+                if m == "That address is on another computer. Delupad only connects to AI on this one."
         ));
         for (p, url) in [
             (ProviderKind::Ollama, "http://localhost:11434/v1"),
-            (ProviderKind::LmStudio, " http://192.168.1.5:1234/v1 "),
             (
                 ProviderKind::OpenAiCompatible {
                     base_url: "https://x.example/v1".into(),
                 },
                 "http://[::1]:8080/v1",
-            ),
-            (
-                ProviderKind::OpenAiCompatible {
-                    base_url: "https://x.example/v1".into(),
-                },
-                "http://studio.local/v1",
             ),
             (ProviderKind::Anthropic, "https://proxy.example/v1"),
         ] {
@@ -706,7 +703,8 @@ mod tests {
             assert_eq!(!planned.rewrite.is_noop(), expect, "{p}");
         }
         // A local server gets no cache marks and no cache option: rig's Ollama
-        // builder rejects `cache` before any HTTP call.
+        // builder rejects `cache` before any HTTP call. Checked through `build`,
+        // where the effective endpoint (the loopback clear's condition) is known.
         for p in [
             ProviderKind::Ollama,
             ProviderKind::LmStudio,
@@ -714,12 +712,22 @@ mod tests {
                 base_url: "http://127.0.0.1:8080/v1".into(),
             },
         ] {
-            let planned = request(&req(p.clone()), false).unwrap();
+            let built = build(&req(p.clone()), &Auth::api_key("k")).unwrap();
             assert!(
-                planned.request.cache_points.is_empty(),
+                built.request.cache_points.is_empty(),
                 "no cache marks for {p}"
             );
         }
+        // A remote compatible endpoint keeps its cache marks: only a loopback
+        // endpoint clears them, so a cloud-shaped request is byte-unchanged.
+        let remote = ProviderKind::OpenAiCompatible {
+            base_url: "https://compat.example/v1".into(),
+        };
+        let built = build(&req(remote), &Auth::api_key("k")).unwrap();
+        assert!(
+            !built.request.cache_points.is_empty(),
+            "a remote compatible endpoint keeps its cache marks"
+        );
     }
 
     #[test]
