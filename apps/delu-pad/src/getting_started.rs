@@ -1860,7 +1860,7 @@ fn sample_para(
 
 /// The per-line rects of `phrase` inside `text` wrapped to `bounds` width, shaped
 /// with the same text system the paragraph itself is painted with.
-fn phrase_rects(
+pub(crate) fn phrase_rects(
     text: &str,
     phrase: std::ops::Range<usize>,
     bounds: Bounds<Pixels>,
@@ -1890,10 +1890,18 @@ fn phrase_rects(
     let mut rects = Vec::new();
     let mut row = 0usize;
     for line in &lines {
+        // Glyph x positions are cumulative across the wrapped lines of one
+        // shaping (line 2 starts where line 1 ended), so each visual row is
+        // measured from its own first glyph.
         let glyphs: Vec<usize> = line
             .runs()
             .iter()
             .flat_map(|r| r.glyphs.iter().map(|g| g.index))
+            .collect();
+        let glyph_xs: Vec<f32> = line
+            .runs()
+            .iter()
+            .flat_map(|r| r.glyphs.iter().map(|g| f32::from(g.position.x)))
             .collect();
         let mut starts: Vec<usize> = vec![0];
         for b in line.wrap_boundaries() {
@@ -1911,12 +1919,14 @@ fn phrase_rects(
                     // of the prefix alone (a trailing space measures short
                     // apart, pulling the mark onto the punctuation before
                     // the phrase).
+                    let base = glyph_xs.get(gs).copied().unwrap_or(0.);
                     let x_of = |byte: usize, fallback: f32| -> f32 {
                         line.runs()
                             .iter()
                             .flat_map(|r| r.glyphs.iter())
                             .find(|g| g.index >= byte)
                             .map_or(fallback, |g| f32::from(g.position.x))
+                            - base
                     };
                     let x0 = x_of(s, 0.);
                     let x1 = x_of(e, f32::from(line.width()));
@@ -3631,14 +3641,22 @@ impl Workspace {
                     .bg(c(Token::Ink3))
                     .into_any_element()
             } else {
-                let (dot, gap) = if kind == 1 { (2., 3.) } else { (2.5, 2.) };
+                // Each dotted sample mirrors the Graph's own stroke dash
+                // (paint.rs stroke_of): Tag is [1, 4] (sparse fine dots),
+                // Similar is [2, 3] (short dashes), both Rule3 at 1.5px here
+                // so the two read apart at legend size.
+                let (seg_w, gap) = if kind == 1 { (1.5, 4.) } else { (3., 3.) };
                 div()
                     .flex()
                     .items_center()
                     .gap(px(gap))
-                    .children(
-                        (0..3).map(|_| div().size(px(dot)).rounded_full().bg(c(Token::Rule3))),
-                    )
+                    .children((0..3).map(|_| {
+                        div()
+                            .w(px(seg_w))
+                            .h(px(1.5))
+                            .rounded_full()
+                            .bg(c(Token::Rule3))
+                    }))
                     .into_any_element()
             };
             div()
