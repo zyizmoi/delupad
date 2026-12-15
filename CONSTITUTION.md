@@ -164,7 +164,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 - Do: place exactly two cache breakpoints, with their own TTL, as the transport's body hook writes them (`crates/delu-llm/PATCHES.md`). Prefer the 1-hour TTL for this cadence.
 - Do: keep the JSON schema byte-stable. Never put enabled kinds or user settings into it. Changing the output format invalidates the cache.
 - Do: key the cache session by a stable hash of vault and note, never by note text.
-- Do: gate before you call. Skip clean paragraphs, unchanged hashes and blocks under 25 words with local checks. Local embeddings, flat cosine and dedupe cost no tokens.
+- Do: gate before you call. Skip clean paragraphs and unchanged hashes with local checks. There is no word minimum: a new paragraph, or one whose words changed, with a letter or number in it may read; empty, symbol-only and spacing-only changes never do. The gap, hourly cap and daily cap bound the cost. Local embeddings, flat cosine and dedupe cost no tokens.
 - Do: send the whole note once, in the cached prefix: rules, settings, the note in document order, then the volatile tail. The tail carries the ids of the blocks under review and a word diff for edited ones, never the note again.
 - Do: keep the note the only variable cost, and size the read for it. A note past the provider's context window fails the call; that needs a design change (an outline mode), never a silent trim of the prompt.
 - Do: use the lowest thinking effort that passes the evals for each task (none for Decision). Cap `max_tokens` at the visible budget plus the effort's allowance. Drop a run that stops at the cap instead of parsing broken JSON. A tier or effort change needs an eval run.

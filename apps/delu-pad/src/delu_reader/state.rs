@@ -104,6 +104,21 @@ impl Progress {
     }
 }
 
+/// A used-up plan (or a provider that asked Delu to slow down): automatic
+/// reads stop until a manual try works again or the provider's reset time
+/// passes. `until_ms` is the reset the provider gave, when it gave one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stopped {
+    /// Short plain reason ("plan limit reached").
+    pub(crate) label: String,
+    /// When to try again, ms on the app clock; `None` when the provider
+    /// gave no reset time (a successful Check me clears it instead).
+    pub(crate) until_ms: Option<u64>,
+    /// What to do instead, when there is an answer ("try the free model
+    /// in Settings" on a paid pick whose provider has a free model).
+    pub(crate) hint: Option<String>,
+}
+
 /// Argue back answers on their way for one note, as the note sees them.
 #[derive(Debug, Default)]
 pub(crate) struct Replying {
@@ -259,6 +274,18 @@ pub(crate) fn count_open_points(cards: &[Card]) -> usize {
         .iter()
         .filter(|c| matches!(c.state, State::Accepted | State::Pinned) && !c.is_own())
         .count()
+}
+
+/// "in 45 s", "in 3 min", "in 2 h", "in 3 d": roughly when, for the waiting
+/// and stopped words. Rounds to the unit shown, never a bare guess.
+pub(crate) fn in_about(now_ms: u64, at_ms: u64) -> String {
+    let s = at_ms.saturating_sub(now_ms) / 1_000;
+    match s {
+        0..=59 => "in under a minute".into(),
+        60..=3599 => format!("in {} min", (s + 30) / 60),
+        3600..=86_399 => format!("in {} h", (s + 1_800) / 3_600),
+        _ => format!("in {} d", (s + 43_200) / 86_400),
+    }
 }
 
 /// "just now", "2 min ago", "3 h ago", "5 d ago". "just now" lasts a minute, as on every other
@@ -482,6 +509,14 @@ pub(crate) struct DeluReader {
     pub(crate) llm: Option<(crate::delu_egress::SharedClient, delu_ai::ModelRef)>,
     /// Why automatic runs are held right now ("" when none).
     pub(crate) held: &'static str,
+    /// A used-up plan: automatic calls stop, Check me can still be tried.
+    pub(crate) stopped: Option<Stopped>,
+    /// When the next automatic run could start (cached by `reader_evaluate`
+    /// from the engine's `next_wake`), for the waiting words of the bar.
+    pub(crate) wake_at: Option<u64>,
+    /// The gate looked at the waiting paragraph and asked for nothing:
+    /// the bar says so instead of idle.
+    pub(crate) gate_nothing: bool,
     /// A remote provider is ready but this device has not confirmed where its text goes.
     pub(crate) consent_held: bool,
     /// The gate inside the provider client, shared with the graph and the voice surfaces.
@@ -561,6 +596,9 @@ impl DeluReader {
             test_double: false,
             llm: None,
             held: "",
+            stopped: None,
+            wake_at: None,
+            gate_nothing: false,
             consent_held: false,
             hold: None,
             window_active: true,
@@ -660,6 +698,28 @@ impl DeluReader {
         }
     }
 
+    /// Clears the note's line only when it is not saying a failure: a failed
+    /// read stays visible through later edits until a new attempt starts or
+    /// lands. Hints ("stopped", "read · nothing to ask") do clear.
+    pub(crate) fn clear_hint_at(&mut self, key: &str) {
+        let is_failure = self
+            .errors
+            .get(key)
+            .is_some_and(|e| self.failures.get(key).is_some_and(|f| f == e));
+        if !is_failure {
+            self.errors.remove(key);
+        }
+    }
+
+    /// True when automatic calls are stopped by a used-up plan at `now_ms`
+    /// (no reset time given, or it has not passed yet).
+    pub(crate) fn stopped_active(&self, now_ms: u64) -> bool {
+        match &self.stopped {
+            Some(s) => s.until_ms.is_none_or(|t| t > now_ms),
+            None => false,
+        }
+    }
+
     /// A failed attempt leaves its words and the worried mark on its own note's line.
     pub(crate) fn set_trouble_at(&mut self, key: &str, why: String) {
         self.failures.insert(key.to_owned(), why.clone());
@@ -730,6 +790,9 @@ impl DeluReader {
     }
 
     /// The status line after "Delu": "read to ¶5 · 4 notes · 1 open point".
+    /// It always says what Delu is doing: waiting to read (and roughly
+    /// when), reading, read with nothing to ask, stopped with the reason,
+    /// or a failure that stays until a new attempt lands.
     pub(crate) fn status_text(&self) -> String {
         if self.read_only {
             return delu_annot::UPDATE_NOTICE.into();
@@ -746,14 +809,45 @@ impl DeluReader {
         if self.replying_here() {
             return "reading\u{2026}".into();
         }
+        let now = super::clock::now_ms();
+        if self.stopped_active(now) {
+            let s = self.stopped.as_ref().expect("stopped is active");
+            let mut out = format!("stopped \u{b7} {}", s.label);
+            if let Some(until) = s.until_ms {
+                out.push_str(&format!(" \u{b7} try again {}", in_about(now, until)));
+            }
+            if let Some(hint) = &s.hint {
+                out.push_str(&format!(" \u{b7} {hint}"));
+            }
+            out.push_str(" \u{b7} Check me to try");
+            return out;
+        }
         if let Some(e) = self.error() {
             return e.to_owned();
         }
+        // Waiting: a finished paragraph is owed a read at `wake_at` (the
+        // settle pause, the 90 s gap, or the hourly cap reopening; after
+        // which the gate may still ask for nothing, said when it happens).
+        let waiting = self.wake_at.map(|t| {
+            if t > now {
+                format!("waiting to read \u{b7} {}", in_about(now, t))
+            } else {
+                "waiting to read\u{2026}".into()
+            }
+        });
+        // Nothing to ask: the last read landed no notes, or the gate
+        // looked at the paragraph and passed it by. Shown only while
+        // nothing else is owed, so it never covers a wait.
+        let nothing = self.gate_nothing && self.wake_at.is_none();
         let n = self.live().count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         if n == 0 {
-            let mut s = "idle".to_owned();
+            let mut s = match (&waiting, nothing) {
+                (Some(w), _) => w.clone(),
+                (None, true) => "read \u{b7} nothing to ask".into(),
+                (None, false) => "idle".into(),
+            };
             if let Some(suffix) = self.cadence_suffix() {
                 s.push_str(" \u{b7} ");
                 s.push_str(suffix);
@@ -771,6 +865,11 @@ impl DeluReader {
         parts.push(plural(n, "note"));
         if pts > 0 {
             parts.push(plural(pts, "open point"));
+        }
+        if let Some(w) = &waiting {
+            parts.push(w.clone());
+        } else if nothing {
+            parts.push("read \u{b7} nothing to ask".into());
         }
         if let Some(suffix) = self.cadence_suffix() {
             parts.push(suffix.to_owned());

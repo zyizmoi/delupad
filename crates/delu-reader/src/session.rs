@@ -873,6 +873,72 @@ impl<L: LlmClient> ReaderSession<L> {
             .min()
     }
 
+    /// What `path` still owes an automatic read (content hashes of its dirty
+    /// blocks) and its recent run starts: the host persists both so a
+    /// paragraph finished inside the gap is read after a restart, at the
+    /// gap's end, together with any others waiting.
+    pub fn pending_reads(&self, path: &VaultPath, now: u64) -> (Vec<u64>, Vec<u64>) {
+        match self.notes.get(path) {
+            Some(st) => (st.engine.pending_hashes(), st.engine.recent_run_starts(now)),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
+
+    /// Restores a pending read persisted by an earlier session (see
+    /// [`ReaderSession::pending_reads`]): each block whose text still hashes
+    /// to a persisted hash is pending and left, so it reads at the restored
+    /// gap's end. Blocks whose text moved on simply do not match. The host
+    /// calls this once, when the reopened session first syncs the note.
+    ///
+    /// # Errors
+    /// As [`ReaderSession::note_changed`].
+    pub fn restore_pending<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        hashes: &[u64],
+        run_starts: &[u64],
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        if hashes.is_empty() && run_starts.is_empty() {
+            return Ok(());
+        }
+        self.note_changed(ws, path, now)?;
+        let Some(st) = self.notes.get_mut(path) else {
+            return Ok(());
+        };
+        st.engine.restore_run_starts(run_starts.to_vec());
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        let wanted: std::collections::BTreeSet<u64> = hashes.iter().copied().collect();
+        let blocks: Vec<(delu_ai::BlockId, String)> = st
+            .tracker
+            .ids_in_order()
+            .into_iter()
+            .filter_map(|id| {
+                let text = st.tracker.text_of(&id)?;
+                wanted
+                    .contains(&delu_ai::content_hash(text))
+                    .then(|| (id, text.to_owned()))
+            })
+            .collect();
+        for (id, text) in &blocks {
+            st.engine.on_block_edited(id, text, now);
+            st.engine.on_cursor_left_block(id, now);
+        }
+        Ok(())
+    }
+
+    /// Why the gate is currently skipping blocks of `path` (for the status
+    /// line: read, with nothing to ask). Empty when nothing is skipped.
+    pub fn gate_skips(&self, path: &VaultPath) -> Vec<delu_ai::GateReason> {
+        match self.notes.get(path) {
+            Some(st) => st.engine.gate_skips().map(|(_, r)| r).collect(),
+            None => Vec::new(),
+        }
+    }
+
     /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
     /// the best related blocks from other notes.
     fn prepare<V: Vault, C: Clock, I: IdGen>(

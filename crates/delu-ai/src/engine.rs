@@ -14,12 +14,9 @@ use crate::gate::{
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::BlockText;
 use crate::schema::{Confidence, Kind, Severity};
-use crate::text::{char_change_ratio, new_word_count, word_count};
+use crate::text::{has_alphanumeric, words_changed};
 
-const MIN_WORDS: usize = 25;
 const SETTLE_MS: u64 = 20_000;
-const MIN_CHANGE_RATIO: f64 = 0.15;
-const MIN_NEW_WORDS: usize = 20;
 const SWEEP_MS: u64 = 5 * 60 * 1000;
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const MAX_BLOCKS_PER_RUN: usize = 8;
@@ -62,7 +59,7 @@ pub struct ReaderSettings {
     pub min_confidence_auto: Confidence,
     /// Also read on an explicit save (the host calls
     /// [`ReaderEngine::on_save_request`] after a save lands). Additive to `mode`: it fires
-    /// in every mode, under the same automatic gates and dirty threshold as a settled run.
+    /// in every mode, under the same automatic gates and eligibility rule as a settled run.
     /// Default off (BRIEF §5.2).
     pub on_save: bool,
 }
@@ -265,10 +262,6 @@ impl fmt::Debug for ReaderEngine {
             .field("gate_skipped", &self.gate_skipped.len())
             .finish_non_exhaustive()
     }
-}
-
-fn changed_enough(prev: &str, cur: &str) -> bool {
-    char_change_ratio(prev, cur) >= MIN_CHANGE_RATIO || new_word_count(prev, cur) >= MIN_NEW_WORDS
 }
 
 fn char_slice(text: &str, start: usize, end: usize) -> String {
@@ -751,13 +744,53 @@ impl ReaderEngine {
         if self.gate_skipped.get(id).is_some_and(|(h, _)| *h == hash) {
             return false;
         }
-        if word_count(&st.text) < MIN_WORDS || !st.pending {
+        // No word minimum: any paragraph with a letter or number that is new
+        // or whose words changed is eligible. Unchanged, empty, symbol-only
+        // and spacing-only changes never are (the reviewed hash and the
+        // word comparison below cover the last two).
+        if !st.pending || !has_alphanumeric(&st.text) {
             return false;
         }
         match &st.baseline {
             None => true,
-            Some(prev) => changed_enough(prev, &st.text),
+            Some(prev) => words_changed(prev, &st.text),
         }
+    }
+
+    /// Content hashes of the blocks an automatic run still owes, sorted:
+    /// what the host persists so a paragraph finished inside the gap is
+    /// read after the app reopens instead of being forgotten.
+    pub fn pending_hashes(&self) -> Vec<u64> {
+        let mut v: Vec<u64> = self
+            .blocks
+            .iter()
+            .filter(|(id, st)| self.is_dirty(id, st))
+            .map(|(_, st)| content_hash(&st.text))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Automatic run starts inside the last hour before `now_ms`, oldest
+    /// first: the host persists these with [`ReaderEngine::pending_hashes`]
+    /// so the gap and the hourly cap survive a restart.
+    pub fn recent_run_starts(&self, now_ms: u64) -> Vec<u64> {
+        let mut v: Vec<u64> = self
+            .run_starts
+            .iter()
+            .copied()
+            .filter(|&t| now_ms.saturating_sub(t) < HOUR_MS)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Restores run starts persisted by an earlier session (see
+    /// [`ReaderEngine::recent_run_starts`]). Replaces, never merges: the
+    /// caller restores once, when the reopened session first syncs the note.
+    pub fn restore_run_starts(&mut self, starts: Vec<u64>) {
+        self.run_starts = starts;
     }
 
     fn settled(&self, now_ms: u64) -> Vec<BlockId> {
@@ -983,7 +1016,9 @@ impl ReaderEngine {
                 .blocks
                 .get(b)
                 .ok_or_else(|| EngineError::UnknownBlock(b.clone()))?;
-            if !st.text.trim().is_empty() && !ids.contains(b) {
+            // Check me follows the same rule as every other path: no word
+            // minimum, but a letter or number must be there to read.
+            if has_alphanumeric(&st.text) && !ids.contains(b) {
                 ids.push(b.clone());
             }
         }
@@ -1047,7 +1082,7 @@ impl ReaderEngine {
             .filter(|b| {
                 self.blocks
                     .get(*b)
-                    .is_some_and(|st| !st.text.trim().is_empty())
+                    .is_some_and(|st| has_alphanumeric(&st.text))
             })
             .cloned()
             .collect();
@@ -1355,18 +1390,105 @@ mod tests {
     }
 
     #[test]
-    fn short_blocks_never_trigger() {
+    fn short_blocks_trigger_and_symbol_blocks_do_not() {
+        // No word minimum: even a one-word block with a letter reads; a
+        // symbol-only block never does.
         let mut e = engine();
-        e.on_block_edited(&b("a"), &words(24, "w"), 0);
+        e.on_block_edited(&b("a"), &words(1, "w"), 0);
+        e.on_cursor_left_block(&b("a"), 1);
+        assert!(e.tick(100_000, ENV).is_some());
+        let mut e = engine();
+        e.on_block_edited(&b("a"), "!!! ??? ...", 0);
         e.on_cursor_left_block(&b("a"), 1);
         assert!(e.tick(100_000, ENV).is_none());
-        e.on_block_edited(&b("a"), &words(25, "w"), 100_000);
-        e.on_cursor_left_block(&b("a"), 100_001);
-        assert!(e.tick(100_002, ENV).is_some());
     }
 
     #[test]
-    fn small_edits_after_review_do_not_retrigger() {
+    fn a_six_word_paragraph_reads_when_the_caret_leaves() {
+        // Owner repro (beta.2): four paragraphs under 25 words, Enter between them.
+        let (mut e, calls) = counting_engine();
+        let six = "Parking minimums are a land tax dressed as safety.";
+        e.on_block_edited(&b("a"), six, 0);
+        e.on_cursor_left_block(&b("a"), 1);
+        let plan = e.tick(1_000, ENV).expect("six words is a paragraph");
+        assert_eq!(plan.blocks.len(), 1);
+        assert_eq!(gate_calls(&calls), 1, "the gate was asked once");
+    }
+
+    #[test]
+    fn one_word_changed_in_a_read_paragraph_reads_again() {
+        // No changed-share minimum: a single changed word makes it eligible.
+        let mut e = engine();
+        let base = words(30, "w");
+        read_manual(&mut e, "a", &base);
+        e.on_block_edited(&b("a"), &format!("{base} extra"), 200_000);
+        e.on_cursor_left_block(&b("a"), 200_000);
+        assert!(
+            e.tick(300_000, ENV).is_some(),
+            "one new word in a read paragraph reads"
+        );
+    }
+
+    #[test]
+    fn spacing_only_and_symbol_only_changes_never_read() {
+        let (mut e, calls) = counting_engine();
+        let base = "Everyone always agrees that this plan must work for every single street.";
+        read_manual(&mut e, "a", base);
+        let spaced = base.replace(' ', "  ");
+        e.on_block_edited(&b("a"), &spaced, 200_000);
+        e.on_cursor_left_block(&b("a"), 200_000);
+        assert!(e.tick(300_000, ENV).is_none(), "spacing only");
+        assert_eq!(gate_calls(&calls), 0, "spacing only asks no gate");
+        e.on_block_edited(&b("p"), "!!! ??? ...", 400_000);
+        e.on_cursor_left_block(&b("p"), 400_000);
+        assert!(e.tick(500_000, ENV).is_none(), "no letter or number");
+        assert_eq!(gate_calls(&calls), 0);
+    }
+
+    #[test]
+    fn check_me_reads_six_words_but_never_an_empty_or_symbol_block() {
+        // Check me follows the same rule: no word minimum, but a letter or
+        // number must be there to read.
+        let mut e = engine();
+        e.track_block(&b("a"), "Parking minimums are a land tax.", 0);
+        assert!(e.manual_request(&[b("a")], 0).is_ok());
+        e.run_failed(e.in_flight().expect("in flight").run_id);
+        e.track_block(&b("p"), "!!! ???", 0);
+        assert_eq!(
+            e.manual_request(&[b("p")], 0),
+            Err(EngineError::NothingToReview)
+        );
+        e.track_block(&b("n"), "42", 0);
+        assert!(e.manual_request(&[b("n")], 0).is_ok(), "a number counts");
+    }
+
+    #[test]
+    fn paragraphs_finishing_inside_the_gap_coalesce_into_one_run() {
+        let mut e = engine();
+        e.on_block_edited(
+            &b("a"),
+            "Everyone hates parking minimums and nobody shows otherwise.",
+            0,
+        );
+        e.on_cursor_left_block(&b("a"), 0);
+        let p = e.tick(0, ENV).expect("the first paragraph reads");
+        assert!(e.run_completed(p.run_id));
+        // Two more short paragraphs finish inside the 90 s gap: they wait.
+        e.on_block_edited(&b("b"), "The council voted last winter in secret.", 10_000);
+        e.on_cursor_left_block(&b("b"), 10_000);
+        e.on_block_edited(&b("c"), "Shoppers circle the block before coffee.", 20_000);
+        e.on_cursor_left_block(&b("c"), 20_000);
+        assert!(e.tick(89_999, ENV).is_none(), "inside the gap");
+        assert_eq!(e.next_wake(20_000), Some(90_000), "wake when the gap ends");
+        let plan = e
+            .tick(90_000, ENV)
+            .expect("the waiting paragraphs read together");
+        assert_eq!(plan.blocks.len(), 2, "one call for both, not one each");
+    }
+
+    #[test]
+    fn a_few_changed_words_after_review_retrigger() {
+        // No changed-share minimum: one added word is a word change.
         let mut e = engine();
         let base = words(40, "w");
         e.on_block_edited(&b("a"), &base, 0);
@@ -1375,8 +1497,8 @@ mod tests {
         assert!(e.run_completed(plan.run_id));
         e.on_block_edited(&b("a"), &format!("{base} extra"), 200_000);
         e.on_cursor_left_block(&b("a"), 200_000);
-        assert!(e.tick(300_000, ENV).is_none(), "tiny change");
-        // many new words (>= 20) retrigger even when the ratio is small
+        assert!(e.tick(300_000, ENV).is_some(), "one new word");
+        // Many new words retrigger too, even when the share is small.
         let long = format!("{} {}", words(400, "w"), "x");
         let mut e2 = engine();
         e2.on_block_edited(&b("a"), &words(400, "w"), 0);
@@ -1534,20 +1656,15 @@ mod tests {
         assert_eq!(plan.blocks[0].block_id, b("b"));
         assert_eq!(gate_calls(&calls), 1);
 
-        // (c) Below threshold nothing reads; accumulating past it does.
+        // (c) Two typed words in the untouched half read at once: there is
+        // no minimum of new words or changed share.
         let (mut e, calls) = counting_engine();
         read_manual(&mut e, "a", &text);
         e.apply_sync(&split_updates(&first, &second, &text), &[], 200_000);
         e.on_block_edited(&b("a"), &format!("{first} two"), 300_000);
         e.on_cursor_left_block(&b("a"), 300_000);
-        assert!(
-            e.tick(400_000, ENV).is_none(),
-            "two words is below threshold"
-        );
-        assert_eq!(gate_calls(&calls), 0);
-        e.on_block_edited(&b("a"), &format!("{first} two {}", words(21, "n")), 500_000);
-        e.on_cursor_left_block(&b("a"), 500_000);
-        let plan = e.tick(600_000, ENV).expect("accumulated words read");
+        let plan = e.tick(400_000, ENV).expect("two typed words read");
+        assert_eq!(plan.blocks.len(), 1);
         assert_eq!(plan.blocks[0].block_id, b("a"));
         assert_eq!(gate_calls(&calls), 1);
     }
@@ -1882,7 +1999,7 @@ mod tests {
     }
 
     #[test]
-    fn fifteen_percent_change_retriggers() {
+    fn changed_words_retrigger() {
         let mut e = engine();
         let base = words(40, "w");
         e.on_block_edited(&b("a"), &base, 0);
@@ -1962,13 +2079,26 @@ mod tests {
             low_power: false,
         };
         assert!(e.on_save_request(1_000, batt).is_none(), "on battery");
-        // The dirty threshold applies: a short block is not read on save either.
+        // The eligibility rule applies on save too: a short prose block
+        // reads, a symbol-only block does not.
         let mut e = engine();
         let mut s = e.settings().clone();
         s.on_save = true;
         e.set_settings(s);
         e.on_block_edited(&b("a"), &words(10, "w"), 0);
-        assert!(e.on_save_request(1_000, ENV).is_none(), "under 25 words");
+        assert!(
+            e.on_save_request(1_000, ENV).is_some(),
+            "ten words read on save"
+        );
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.on_save = true;
+        e.set_settings(s);
+        e.on_block_edited(&b("a"), "!!! ???", 0);
+        assert!(
+            e.on_save_request(1_000, ENV).is_none(),
+            "symbol-only never reads"
+        );
         // And the 90 s spacing: a save right after a run waits.
         let mut e = engine();
         let mut s = e.settings().clone();
@@ -2170,7 +2300,7 @@ mod tests {
         let code = format!("```\n{}\n```", words(30, "c"));
         e.on_block_edited(&b("code"), &code, 0);
         e.on_cursor_left_block(&b("code"), 0);
-        e.on_block_edited(&b("a"), "short", 0);
+        e.remove_block(&b("a"));
         assert!(e.tick(200_000, ENV).is_none(), "gate skips the code block");
         assert_eq!(e.gate_skips().count(), 1);
         let manual = e.manual_request(&[b("code")], 200_000).unwrap();

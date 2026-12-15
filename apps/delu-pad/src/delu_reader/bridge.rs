@@ -145,6 +145,12 @@ pub(crate) struct Bridge {
     /// The notes whose stored quotes were checked for front matter this session (see
     /// `repair_front_quotes`).
     repaired: HashSet<String>,
+    /// Notes whose persisted pending read was restored this session (once each:
+    /// restoring again after the read lands would spend a second call).
+    pending_restored: HashSet<String>,
+    /// The pending-read file content last written per note, so an unchanged
+    /// pending set is not rewritten on every sync.
+    pending_saved: HashMap<String, String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -286,6 +292,8 @@ impl Bridge {
             history: HashMap::new(),
             history_tick: 0,
             repaired: HashSet::new(),
+            pending_restored: HashSet::new(),
+            pending_saved: HashMap::new(),
         })
     }
 
@@ -309,6 +317,7 @@ impl Bridge {
         };
         if self.ws.text(&vp) == Some(wanted.as_str()) {
             self.session.open_note(&self.ws, &vp)?;
+            self.restore_pending(path);
             if self.repaired.insert(path.to_owned()) {
                 self.repair_front_quotes(path, &vp);
             }
@@ -336,7 +345,82 @@ impl Bridge {
         if self.repaired.insert(path.to_owned()) {
             self.repair_front_quotes(path, &vp);
         }
+        self.restore_pending(path);
+        self.persist_pending(path);
         Ok(true)
+    }
+
+    /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, two
+    /// comma-separated lines (owed block hashes, recent run starts). Hashes
+    /// only, never note text.
+    fn pending_file(&self, path: &str) -> Option<(VaultPath, VaultPath)> {
+        let vp = Self::path(path).ok()?;
+        let id = delu_md::frontmatter_get(self.ws.text(&vp)?, "id")?;
+        let file = VaultPath::new(format!(".delu/pending/{id}.txt")).ok()?;
+        Some((vp, file))
+    }
+
+    /// Restores the note's persisted pending read once (see
+    /// `ReaderSession::restore_pending`): a paragraph finished inside the
+    /// gap still reads when the gap ends, even across a restart.
+    fn restore_pending(&mut self, path: &str) {
+        if !self.pending_restored.insert(path.to_owned()) {
+            return;
+        }
+        let Some((vp, file)) = self.pending_file(path) else {
+            return;
+        };
+        let Some(Ok(bytes)) = drive(delu_ports::Vault::read(&self.vault, &file)) else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines();
+        let parse = |s: Option<&str>| -> Vec<u64> {
+            s.map_or_else(Vec::new, |l| {
+                l.split(',')
+                    .filter_map(|p| p.trim().parse::<u64>().ok())
+                    .collect()
+            })
+        };
+        let hashes = parse(lines.next());
+        let runs = parse(lines.next());
+        let _ = self
+            .session
+            .restore_pending(&self.ws, &vp, &hashes, &runs, now_ms());
+    }
+
+    /// Writes the note's owed reads and run starts to its sidecar when they
+    /// changed, so leaving the note or closing the app loses nothing.
+    /// Best-effort: a read-only vault simply keeps the session-local state.
+    fn persist_pending(&mut self, path: &str) {
+        let Some((vp, file)) = self.pending_file(path) else {
+            return;
+        };
+        let (hashes, runs) = self.session.pending_reads(&vp, now_ms());
+        let num = |v: &[u64]| v.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        let content = format!("{}\n{}", num(&hashes), num(&runs));
+        if self.pending_saved.get(path).is_some_and(|c| c == &content) {
+            return;
+        }
+        // Nothing owed and nothing ever written this session: absence reads
+        // as empty on restore, so leave no file behind.
+        if hashes.is_empty() && runs.is_empty() && !self.pending_saved.contains_key(path) {
+            return;
+        }
+        self.pending_saved.insert(path.to_owned(), content.clone());
+        let _ = drive(delu_ports::Vault::write(
+            &self.vault,
+            &file,
+            content.as_bytes(),
+        ));
+    }
+
+    /// Why the gate is skipping this note's blocks right now (status line).
+    pub(crate) fn gate_skips(&self, path: &str) -> Vec<delu_ai::GateReason> {
+        match Self::path(path) {
+            Ok(vp) => self.session.gate_skips(&vp),
+            Err(_) => Vec::new(),
+        }
     }
 
     /// A move writes the notes the frame mapped, not a diff of the note text.
@@ -579,6 +663,7 @@ impl Bridge {
             if !now.is_empty() && old.starts_with(now) {
                 self.session
                     .cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+                self.persist_pending(path);
                 return Ok(());
             }
         }
@@ -590,6 +675,7 @@ impl Bridge {
         };
         self.session
             .cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+        self.persist_pending(path);
         Ok(())
     }
 
@@ -664,12 +750,21 @@ impl Bridge {
         env: EnvState,
     ) -> Result<Option<PendingRun>, BridgeError> {
         let vp = Self::path(path)?;
-        Ok(self.session.on_save(&self.ws, &vp, now_ms(), env)?)
+        let run = self.session.on_save(&self.ws, &vp, now_ms(), env)?;
+        if run.is_some() {
+            self.persist_pending(path);
+        }
+        Ok(run)
     }
 
     /// Runs that should start at `now`: settled paragraphs, when every gate is open.
     pub(crate) fn tick_at(&mut self, now: u64, env: EnvState) -> Vec<PendingRun> {
-        self.session.tick(&self.ws, now, env)
+        let runs = self.session.tick(&self.ws, now, env);
+        for run in &runs {
+            let path = run.path().as_str().to_owned();
+            self.persist_pending(&path);
+        }
+        runs
     }
 
     /// When an automatic run could next start (see `ReaderEngine::next_wake`).
@@ -701,8 +796,11 @@ impl Bridge {
         result: Result<CompletionResponse, LlmError>,
     ) -> Result<RunOutcome, BridgeError> {
         let now = now_ms();
-        Ok(drive(self.session.finish(&mut self.ws, run, result, now))
-            .ok_or(BridgeError::NotReady)??)
+        let path = run.path().as_str().to_owned();
+        let out = drive(self.session.finish(&mut self.ws, run, result, now))
+            .ok_or(BridgeError::NotReady)??;
+        self.persist_pending(&path);
+        Ok(out)
     }
 
     /// Shows one card of a reply that is still arriving. Returns how many notes it made (0 when
@@ -2100,6 +2198,67 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_read_survives_reopening_the_library() {
+        // A paragraph finished inside the gap must not be lost when the app
+        // (here: the bridge) is closed and reopened over the same library.
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n\n{PARA_C_EDITED}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let t0: u64;
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &by_name(ESSAY),
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            // The first paragraph is finished and read now (the proven `written` shape).
+            written(&mut b, 1);
+            t0 = now_ms();
+            let run = b
+                .tick_at(t0, env(true, false, false))
+                .into_iter()
+                .next()
+                .expect("the finished paragraph reads in this session");
+            let result = drive(run.call(&*b.client())).unwrap();
+            b.finish(run, result).unwrap();
+            // A new paragraph is finished inside the 90 s gap: it waits.
+            b.sync_note("Cars.md", &edited).unwrap();
+            b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+            assert_eq!(
+                b.next_wake(t0 + 1_000),
+                Some(t0 + 90_000),
+                "in this session the waiting paragraph wakes at the gap's end"
+            );
+        }
+        // Reopen over the same on-disk library with the edited text in place:
+        // the waiting paragraph is still owed, at the gap's end.
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(&edited),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &edited).unwrap();
+        assert_eq!(
+            b.next_wake(t0 + 1_000),
+            Some(t0 + 90_000),
+            "the reopened session wakes when the gap ends"
+        );
+        assert!(
+            b.tick_at(t0 + 89_999, env(true, false, false)).is_empty(),
+            "still inside the gap after reopening"
+        );
+        let runs = b.tick_at(t0 + 90_000, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the waiting paragraph reads after reopening");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_hourly_cap_blocks_until_an_hour_has_passed() {
         let mut b = bridge();
         b.apply_settings(ReaderSettings {
@@ -2123,6 +2282,139 @@ mod tests {
         );
         assert_eq!(b.next_wake(now + 1_000), Some(now + 3_600_000));
         assert_eq!(b.tick_at(now + 3_600_000, env(true, false, false)).len(), 1);
+    }
+
+    /// The 10-minute typing session (owner shape): fifteen paragraphs, one
+    /// every 40 s, short and long mixed, each finished with Enter (leave).
+    /// Counts reader calls and mock tokens over the session. Before the
+    /// no-minimum change this session made 3 calls and 4421 tokens (only
+    /// the >=25-word paragraphs read); after it, 6 calls and 9183 tokens
+    /// (the 90 s gap coalesces the rest, the hourly cap still binds).
+    #[test]
+    fn ten_minute_typing_session_call_and_token_measurement() {
+        const PARAS: [&str; 15] = [
+            "Parking minimums are a land tax.", // 6
+            "The council voted for the minimums in secret last winter without telling shoppers anything at all.", // 16
+            "Everyone hates parking and nobody has ever shown otherwise in any town so the matter is settled for good and the argument is over now for every street.", // 28
+            "Shoppers circle the corner garage daily.", // 6
+            "The mayor promised office rents would fall by springtime for shoppers near the new station.", // 16
+            "Nobody checks those numbers.", // 4
+            "The minutes say the fee was copied from a survey of suburban malls beside the highway interchange last winter near the station and nobody checked the numbers at all.", // 29
+            "Cafes open anyway.",                             // 3
+            "Developers build exactly what tenants pay for.", // 7
+            "Meanwhile the evidence keeps piling up against that view in every district court filing.", // 14
+            "Rents carry the bill.", // 4
+            "A second paragraph also has enough words for any reader to consider it settled and finished now for good in every town before the rent goes up.", // 27
+            "The corner lot stayed empty.", // 5
+            "Every new cafe opens with more spaces than seats and the rent carries the bill.", // 16
+            "Cities keep copying the same parking quota and nobody checks the numbers, so every garage opens full.", // 18
+        ];
+        for (i, p) in PARAS.iter().enumerate() {
+            let n = p.split_whitespace().count();
+            assert!((3..=30).contains(&n), "para {i} has {n} words");
+        }
+        assert!(
+            PARAS[2].split_whitespace().count() >= 25,
+            "one long paragraph"
+        );
+        assert!(
+            PARAS[6].split_whitespace().count() >= 25,
+            "one long paragraph"
+        );
+        assert!(
+            PARAS[11].split_whitespace().count() >= 25,
+            "one long paragraph"
+        );
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let mut calls = 0_usize;
+        let mut tokens = 0_u64;
+        let run_all = |b: &mut Bridge, now: u64, calls: &mut usize, tokens: &mut u64| {
+            for run in b.tick_at(now, env(true, false, false)) {
+                *calls += 1;
+                let result = drive(run.call(&*b.client())).unwrap();
+                if let Ok(r) = &result {
+                    *tokens += u64::from(r.usage.input) + u64::from(r.usage.output);
+                }
+                b.finish(run, result).unwrap();
+            }
+        };
+        for (i, p) in PARAS.iter().enumerate() {
+            let now = u64::try_from(i).unwrap() * 40_000;
+            let text = format!("# Cars\n\n{}\n", PARAS[..=i].join("\n\n"));
+            b.sync_note("Cars.md", &text).unwrap();
+            b.leave("Cars.md", None, Some(p)).unwrap();
+            run_all(&mut b, now, &mut calls, &mut tokens);
+        }
+        // Let the last gap end inside the 10 minutes.
+        run_all(&mut b, 600_000, &mut calls, &mut tokens);
+        eprintln!("MEASURE 10min session: calls={calls} tokens={tokens}");
+        assert_eq!(calls, 6, "one call per gap window, paragraphs coalesced");
+        assert_eq!(
+            tokens, 9_183,
+            "pinned after-numbers (before: 3 calls, 4421 tokens, measured on the old rule)"
+        );
+    }
+
+    #[test]
+    fn enter_in_the_middle_reads_the_edited_halves() {
+        // Enter inside a newly typed paragraph: the paragraph was typed
+        // (and synced) whole, then Enter splits it. Both halves carry the
+        // typed words as pending and read, however short; a split of an
+        // untouched paragraph would read nothing (structural only).
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let first = "Parking minimums are a land tax";
+        let second = "dressed as safety rules for everyone.";
+        let whole = format!("# Cars\n\n{first} {second}\n");
+        b.sync_note("Cars.md", &whole).unwrap();
+        let text = format!("# Cars\n\n{first}\n\n{second}\n");
+        b.sync_note("Cars.md", &text).unwrap();
+        let now = now_ms();
+        b.leave("Cars.md", None, Some(first)).unwrap();
+        let runs = b.tick_at(now, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the first half reads when left");
+        assert_eq!(runs[0].plan().blocks.len(), 1);
+        assert_eq!(runs[0].plan().blocks[0].text, first);
+        let run = runs.into_iter().next().unwrap();
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        // The second half reads when the caret leaves it, after the gap.
+        b.leave("Cars.md", None, Some(second)).unwrap();
+        assert!(b.tick_at(now + 89_999, env(true, false, false)).is_empty());
+        let runs = b.tick_at(now + 90_000, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the second half reads after the gap");
+        assert_eq!(runs[0].plan().blocks[0].text, second);
+    }
+
+    #[test]
+    fn a_list_item_and_a_save_read_short_text() {
+        // A list item is a reviewable block like a paragraph; an explicit
+        // save (on_save on) reads a short paragraph still being edited.
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let item = "- Parking minimums are a land tax dressed as safety.";
+        let text = format!("# Cars\n\n{item}\n");
+        b.sync_note("Cars.md", &text).unwrap();
+        let now = now_ms();
+        b.leave("Cars.md", None, Some(item.trim_start_matches("- ")))
+            .unwrap();
+        let runs = b.tick_at(now, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the list item reads when left");
+        let run = runs.into_iter().next().unwrap();
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        // Save by hand: a short new paragraph, never left, reads on save.
+        b.apply_settings(ReaderSettings {
+            on_save: true,
+            cooldown_ms: 0,
+            ..ReaderSettings::default()
+        });
+        let para = "Nobody checks the numbers before the rent goes up.";
+        let text = format!("# Cars\n\n{item}\n\n{para}\n");
+        b.sync_note("Cars.md", &text).unwrap();
+        let saved = b.saved("Cars.md", env(true, false, false)).unwrap();
+        assert!(saved.is_some(), "the saved short paragraph reads");
     }
 
     #[test]

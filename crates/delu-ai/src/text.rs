@@ -1,10 +1,17 @@
 //! Small text helpers shared by the modules.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
-pub(crate) fn word_count(s: &str) -> usize {
-    s.split_whitespace().count()
+/// True when the text holds at least one letter or number: the only content
+/// floor for a read. Empty and symbol-only blocks are never sent.
+pub(crate) fn has_alphanumeric(s: &str) -> bool {
+    s.chars().any(char::is_alphanumeric)
+}
+
+/// True when the words changed: whitespace runs and letter case ignored
+/// (so spacing-only edits never count), every word token compared in order.
+pub(crate) fn words_changed(prev: &str, cur: &str) -> bool {
+    normalise_key(prev) != normalise_key(cur)
 }
 
 fn fold(c: char) -> char {
@@ -122,24 +129,6 @@ pub(crate) fn char_change_ratio(a: &str, b: &str) -> f64 {
     prev[b.len()] as f64 / max as f64
 }
 
-/// Words of `cur` that have no counterpart in `prev` (multiset difference).
-pub(crate) fn new_word_count(prev: &str, cur: &str) -> usize {
-    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
-    for w in prev.split_whitespace() {
-        *counts.entry(w.to_lowercase()).or_default() += 1;
-    }
-    let mut new = 0;
-    for w in cur.split_whitespace() {
-        let c = counts.entry(w.to_lowercase()).or_default();
-        if *c > 0 {
-            *c -= 1;
-        } else {
-            new += 1;
-        }
-    }
-    new
-}
-
 #[cfg(feature = "mock")]
 /// Trimmed sentence byte ranges. Splits after `. ! ?` followed by whitespace or end, and on newlines.
 pub(crate) fn sentences(s: &str) -> Vec<(usize, usize)> {
@@ -247,12 +236,6 @@ mod tests {
         assert_eq!(char_change_ratio("", "abc"), 1.0);
         let r = char_change_ratio("the cat sat", "the dog sat");
         assert!((r - 3.0 / 11.0).abs() < 1e-9, "{r}");
-    }
-
-    #[test]
-    fn new_words() {
-        assert_eq!(new_word_count("a b c", "a b c d e"), 2);
-        assert_eq!(new_word_count("a a", "a a a"), 1);
     }
 
     #[test]
