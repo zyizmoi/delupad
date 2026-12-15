@@ -5,8 +5,9 @@ Round 3: a crossed edit is never dropped for staleness alone. The person's diff 
 Round 4: window dispatch serializes inputs. A slowed-device loss (trailing character of a paragraph, settle readback editor_len=0) traced to queued key/text events flushing reentrantly from editor handler calls inside dispatch_text_event: an Enter split switched the focused block between the machine's editor read and its apply. Key, motion and text inputs now queue (FIFO) while a text dispatch runs and drain when the outermost dispatch exits. Debug-only letter counters (lengths only, --cfg delu_ime_counters, absent from release/beta/default builds) log incoming vs applied per delivery.
 
 Round 7: inferred_replacement places a pure insertion by the IME caret when the diff misplaces it. Typing a letter that repeats the next character (an "e" before an old "e" in the text being edited) diffs after that character, while Gboard's caret sits after the typed letter; inference rejected the caret mismatch, the letter went out plain inside the composing mark, and the next letter's composed word duplicated the plain letter in the editor (phone: "timbee46" -> "timbeeree", "Juniindigo" -> "Juniiperiindigo"). The caret candidate (caret minus inserted length, text at the caret equal to the inserted text) now infers the word-so-far; off-caret and non-word insertions still stay plain.
+
 diff --git a/crates/gpui_platform_android/src/android/ime_edit.rs b/crates/gpui_platform_android/src/android/ime_edit.rs
-index 8c2fa15c0541ce3634ec0c6a548578dc69201009..4a7131b41e693e6bb470d804368b54125f194274 100644
+index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc2850127f6a 100644
 --- a/crates/gpui_platform_android/src/android/ime_edit.rs
 +++ b/crates/gpui_platform_android/src/android/ime_edit.rs
 @@ -64,15 +64,38 @@ pub(crate) fn inferred_replacement(
@@ -2028,7 +2029,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..4a7131b41e693e6bb470d804368b5412
  #[cfg(test)]
  mod compose_replacement_tests {
      use super::compose_replacement;
-@@ -203,6 +2182,24 @@ mod compose_replacement_tests {
+@@ -203,6 +2182,151 @@ mod compose_replacement_tests {
          assert_eq!(got, Some((0..3, "don't".to_owned(), 5..5)));
      }
  
@@ -2050,9 +2051,423 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..4a7131b41e693e6bb470d804368b5412
 +        assert_eq!(got, Some((1..4, "Juni".to_owned(), 4..4)));
 +    }
 +
++    #[test]
++    fn repeated_letters_place_by_the_caret_before_inside_and_after() {
++        // Round-7 review cases (host): a typed letter that repeats a neighbour
++        // diffs after that neighbour (greedy prefix) while the caret sits right
++        // after the typed letter. The caret placement must reproduce the
++        // keyboard text from the previous text for "aa" before, inside and
++        // after the same letter, "haha" and "the the" shapes.
++        // "aa": typed before the existing "a" (prev "a", caret 1 of 2).
++        assert_eq!(
++            inferred_replacement("aa", &(1..1), "a", 2, 1, 1),
++            Some((0..0, "a".to_owned(), 1..1))
++        );
++        // "aa": typed after the existing "a" (the common branch).
++        assert_eq!(
++            inferred_replacement("aa", &(1..1), "a", 2, 2, 2),
++            Some((0..1, "aa".to_owned(), 2..2))
++        );
++        // "aaa" -> "aaaa": typed inside, between the first and second "a".
++        assert_eq!(
++            inferred_replacement("aaaa", &(3..3), "a", 4, 2, 2),
++            Some((0..1, "aa".to_owned(), 2..2))
++        );
++        // "haha": "h" typed before the existing "ha" word.
++        assert_eq!(
++            inferred_replacement("hha", &(1..1), "h", 2, 1, 1),
++            Some((0..0, "h".to_owned(), 1..1))
++        );
++        // "haha": "h" typed inside, before the last "a".
++        assert_eq!(
++            inferred_replacement("hahha", &(3..3), "h", 4, 4, 4),
++            Some((0..3, "hahh".to_owned(), 4..4))
++        );
++        // "the the": "t" typed at the second word's start, before its "t".
++        assert_eq!(
++            inferred_replacement("the tthe", &(5..5), "t", 6, 5, 5),
++            Some((4..4, "t".to_owned(), 1..1))
++        );
++        // "the the": "h" typed after that "t", before the word's own "h".
++        assert_eq!(
++            inferred_replacement("the thhe", &(6..6), "h", 7, 6, 6),
++            Some((4..5, "th".to_owned(), 2..2))
++        );
++        // A two-letter commit before the same two letters ("in" + "indigo").
++        assert_eq!(
++            inferred_replacement("inindigo", &(2..2), "in", 4, 2, 2),
++            Some((0..0, "in".to_owned(), 2..2))
++        );
++    }
++
++    #[test]
++    fn deletion_plus_insertion_and_non_word_insertions_stay_plain() {
++        use super::{utf16_diff, utf16_len};
++        // Deletion plus insertion in one snapshot is not a pure insertion:
++        // the range is non-empty, so no inference (the plain diff applies).
++        assert_eq!(inferred_replacement("adc", &(1..2), "d", 2, 2, 2), None);
++        // Coalesced autocorrect shape: "tommorow" -> "tomorrow " diffs to
++        // replacing "morow" with "orrow ", also not a pure insertion.
++        let (range, inserted) = utf16_diff("tommorow", "tomorrow ");
++        assert_eq!(
++            inferred_replacement(
++                "tomorrow ",
++                &range,
++                &inserted,
++                range.start + utf16_len(&inserted),
++                9,
++                9,
++            ),
++            None
++        );
++        // Emoji (with or without a skin-tone modifier, in a ZWJ sequence) and
++        // combining marks are not word chars here: they stay plain, so the
++        // editor splices them at the diff range instead of marking a word.
++        for (prev, snap) in [
++            ("a\u{1F600}", "a\u{1F600}\u{1F601}"),
++            ("a\u{1F44D}", "a\u{1F44D}\u{1F3FD}"),
++            ("a", "a\u{1F468}\u{200D}\u{1F469}"),
++            ("e", "e\u{301}"),
++        ] {
++            let (range, inserted) = utf16_diff(prev, snap);
++            let end = range.start + utf16_len(&inserted);
++            assert_eq!(
++                inferred_replacement(snap, &range, &inserted, end, end, end),
++                None,
++                "prev={prev:?} snap={snap:?}"
++            );
++        }
++    }
++
++    #[test]
++    fn cjk_commits_infer_over_the_word_run() {
++        use super::utf16_len;
++        // Kana are alphanumeric here: a plain kana commit infers the kana run
++        // ending at the caret (BMP chars are one UTF-16 unit each).
++        assert_eq!(
++            inferred_replacement("あいう", &(2..2), "う", 3, 3, 3),
++            Some((0..2, "あいう".to_owned(), 3..3))
++        );
++        // A kana typed before the same kana places by the caret.
++        assert_eq!(
++            inferred_replacement("あああ", &(2..2), "あ", 3, 1, 1),
++            Some((0..0, "あ".to_owned(), 1..1))
++        );
++        // A kanji commit likewise infers the run so far.
++        assert_eq!(
++            inferred_replacement("你好吗", &(2..2), "吗", 3, 3, 3),
++            Some((0..2, "你好吗".to_owned(), 3..3))
++        );
++        assert_eq!(utf16_len("あいう"), 3);
++    }
++
++    #[test]
++    fn caret_far_from_the_change_stays_plain() {
++        // Caret past the inserted text's end plus the next char: the caret
++        // candidate start (2) is after the diff start (1), so no placement.
++        assert_eq!(inferred_replacement("aab", &(1..1), "a", 2, 3, 3), None);
++        // Text ending at the caret is not the inserted text.
++        assert_eq!(inferred_replacement("abayx", &(2..2), "ay", 4, 3, 3), None);
++        // Caret inside a surrogate pair (mid-emoji) cannot place anything.
++        assert_eq!(
++            inferred_replacement("a\u{1F600}b", &(3..3), "b", 4, 2, 2),
++            None
++        );
++        // Caret past the text, and a non-collapsed selection, stay plain.
++        assert_eq!(inferred_replacement("ab", &(1..1), "b", 2, 5, 5), None);
++        assert_eq!(inferred_replacement("aa", &(1..1), "a", 2, 1, 2), None);
++    }
++
      #[test]
      fn non_word_or_off_caret_insertions_stay_plain() {
          // Space ends the word: no inference (the editor ends the mark instead).
+@@ -219,6 +2343,286 @@ mod compose_replacement_tests {
+     }
+ }
+ 
++#[cfg(test)]
++mod caret_placement_roundtrip_tests {
++    //! Round-7 review: letter-by-letter plain commits through the real
++    //! dispatch machine and a faithful editor model (the live-mark
++    //! preference of `replace_and_mark_text_in_range` and the mark rules of
++    //! `replace_text_in_range`, in UTF-16 units). The editor must equal the
++    //! keyboard's text after every delivery. No backspaces or caret moves
++    //! mid-word here: insertions only, which is the recorded Gboard flow
++    //! (each letter its own commit, caret right after it).
++    use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, utf16_len};
++    use std::ops::Range;
++
++    fn splice16(text: &str, range: Range<usize>, ins: &str) -> String {
++        let mut units: Vec<u16> = text.encode_utf16().collect();
++        let end = range.end.min(units.len());
++        let start = range.start.min(end);
++        units.splice(start..end, ins.encode_utf16());
++        String::from_utf16(&units).unwrap_or_default()
++    }
++
++    fn insert16(text: &str, at: usize, ins: &str) -> String {
++        splice16(text, at..at, ins)
++    }
++
++    #[derive(Default)]
++    struct MarkEditor {
++        text: String,
++        mark: Option<Range<usize>>,
++        caret: usize,
++    }
++
++    impl MarkEditor {
++        fn apply_mark(&mut self, range: Range<usize>, composed: &str, sel_start: usize) {
++            // Editor preference (`(Some(r), _) => r`): a live mark wins over
++            // the machine range, whatever the machine range was.
++            let mut r = self.mark.clone().unwrap_or(range);
++            let len = utf16_len(&self.text);
++            r.end = r.end.min(len);
++            r.start = r.start.min(r.end);
++            self.text = splice16(&self.text, r.clone(), composed);
++            self.mark = (!composed.is_empty()).then(|| r.start..r.start + utf16_len(composed));
++            self.caret = r.start + sel_start;
++        }
++
++        fn apply_plain(&mut self, range: Range<usize>, ins: &str) {
++            if let Some(m) = self.mark.clone() {
++                let len = utf16_len(&self.text);
++                if range.start == m.end && range.end == m.end {
++                    // Pure insertion at the mark end commits the word.
++                    self.mark = None;
++                } else if ins.is_empty()
++                    && range.end == m.end
++                    && range.start >= m.start
++                    && range.start < m.end
++                {
++                    // Backspace into the mark shrinks it.
++                    let cut = range.start.min(len);
++                    self.text = splice16(&self.text, range, ins);
++                    self.mark = (cut > m.start).then_some(m.start..cut);
++                    self.caret = cut;
++                    return;
++                } else if range == m {
++                    self.mark = None;
++                } else if range.end <= m.start {
++                    let delta = utf16_len(ins) as isize - (range.end - range.start) as isize;
++                    self.text = splice16(&self.text, range.clone(), ins);
++                    self.mark = Some(
++                        ((m.start as isize + delta) as usize)..((m.end as isize + delta) as usize),
++                    );
++                    self.caret = range.start + utf16_len(ins);
++                    return;
++                } else if range.start >= m.end {
++                    // Disjoint after the mark: the mark stays.
++                    self.text = splice16(&self.text, range.clone(), ins);
++                    self.caret = range.start + utf16_len(ins);
++                    return;
++                } else {
++                    // Inside or covering the mark: the mark is gone.
++                    self.mark = None;
++                }
++            }
++            self.text = splice16(&self.text, range.clone(), ins);
++            self.caret = range.start + utf16_len(ins);
++        }
++    }
++
++    struct RoundTrip {
++        machine: ImeDispatch,
++        editor: MarkEditor,
++        keyboard: String,
++        kcaret: usize,
++        generation: u64,
++    }
++
++    impl RoundTrip {
++        fn new(initial: &str, caret16: usize) -> Self {
++            let mut rt = RoundTrip {
++                machine: ImeDispatch::default(),
++                editor: MarkEditor {
++                    text: initial.to_owned(),
++                    mark: None,
++                    caret: caret16,
++                },
++                keyboard: initial.to_owned(),
++                kcaret: caret16,
++                generation: 0,
++            };
++            rt.deliver();
++            rt
++        }
++
++        /// One snapshot of the keyboard buffer as it now stands (plain
++        /// commit per letter: no compose span, caret after the insertion).
++        fn deliver(&mut self) {
++            let snap = ImeSnapshot {
++                text: self.keyboard.clone(),
++                selection: self.kcaret..self.kcaret,
++                compose: None,
++                generation: self.generation,
++            };
++            let action =
++                self.machine
++                    .on_snapshot(snap.clone(), &self.editor.text, true, false, true);
++            match &action {
++                ImeAction::ApplyMark {
++                    range,
++                    composed,
++                    selection,
++                } => {
++                    self.editor
++                        .apply_mark(range.clone(), composed, selection.start);
++                }
++                ImeAction::ApplyPlain { range, inserted }
++                | ImeAction::ApplyCrossed { range, inserted } => {
++                    self.editor.apply_plain(range.clone(), inserted);
++                }
++                ImeAction::UnmarkOnly => self.editor.mark = None,
++                ImeAction::Drop | ImeAction::SetBaseline => {}
++                ImeAction::PushEditorDrop(r) => panic!("push-editor drop {r:?} snap={snap:?}"),
++            }
++            let editor_snap = ImeSnapshot {
++                text: self.editor.text.clone(),
++                selection: self.editor.caret..self.editor.caret,
++                compose: None,
++                generation: 0,
++            };
++            if self.machine.finish_edit(&editor_snap) == AfterEdit::PushEditor {
++                // The window pushes the editor state; the keyboard buffer
++                // is overwritten with it (divergence made permanent).
++                self.generation = self.machine.note_push(editor_snap);
++                self.keyboard = self.editor.text.clone();
++                self.kcaret = self.editor.caret;
++            } else {
++                self.keyboard = snap.text.clone();
++                self.kcaret = snap.selection.start;
++            }
++        }
++
++        fn type_batch(&mut self, batch: &str) {
++            for ch in batch.chars() {
++                self.keyboard = insert16(&self.keyboard, self.kcaret, &ch.to_string());
++                self.kcaret += ch.len_utf16();
++            }
++            self.deliver();
++        }
++    }
++
++    fn run_word(initial: &str, caret16: usize, word: &str, expected: &str) {
++        let mut rt = RoundTrip::new(initial, caret16);
++        let mut intent = initial.to_owned();
++        let mut icaret = caret16;
++        for ch in word.chars() {
++            intent = insert16(&intent, icaret, &ch.to_string());
++            icaret += ch.len_utf16();
++            rt.type_batch(&ch.to_string());
++            assert_eq!(
++                rt.editor.text, rt.keyboard,
++                "editor diverged from keyboard typing {word:?} into {initial:?} at {caret16}"
++            );
++        }
++        assert_eq!(rt.editor.text, expected, "word {word:?} into {initial:?}");
++        assert_eq!(intent, expected);
++    }
++
++    #[test]
++    fn phone_shapes_letter_by_letter() {
++        // Round 7, swnote4: "timbe" typed before the existing "e46".
++        run_word("pwnot timbe46", 10, "er", "pwnot timbere46");
++        // Round 7, swhome9: "Juniper" typed before "indigo".
++        run_word("indigo", 0, "Juniper", "Juniperindigo");
++        // Repeated letters and words at assorted carets.
++        run_word("a", 0, "aa", "aaa");
++        run_word("aaa", 1, "a", "aaaa");
++        run_word("haha", 3, "h", "hahha");
++        run_word("the the", 4, "the", "the thethe");
++        run_word("mississippi", 4, "miss", "missmississippi");
++    }
++
++    struct Lcg(u64);
++
++    impl Lcg {
++        fn below(&mut self, n: usize) -> usize {
++            self.0 = self
++                .0
++                .wrapping_mul(6364136223846793005)
++                .wrapping_add(1442695040888963407);
++            ((self.0 >> 32) as usize) % n
++        }
++    }
++
++    fn char_boundary16(text: &str, char_ix: usize) -> usize {
++        text.char_indices()
++            .nth(char_ix)
++            .map_or_else(|| utf16_len(text), |(b, _)| utf16_len(&text[..b]))
++    }
++
++    #[test]
++    fn random_letter_by_letter_plain_commits_match_keyboard() {
++        let fragments = [
++            "aa",
++            "haha",
++            "the",
++            "timber",
++            "indigo",
++            "juniper",
++            "a",
++            "abab",
++            "the the",
++            "mississippi",
++            "bookkeeper",
++            "zzz",
++            "e",
++            "あい",
++            "你好",
++            "x\u{1F600}y",
++            "don't",
++        ];
++        let letters: Vec<char> = "aaaeehhttinopsbmkjrzdgcfvwlxyu '".chars().collect();
++        let extras = ["\u{1F600}", "あ", "う", "漢", "字", "e\u{301}"];
++        for seed in 0..240u64 {
++            let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1));
++            let mut initial = String::new();
++            for _ in 0..=rng.below(2) {
++                if !initial.is_empty() && rng.below(2) == 0 {
++                    initial.push(' ');
++                }
++                initial.push_str(fragments[rng.below(fragments.len())]);
++            }
++            let nchars = initial.chars().count();
++            let caret16 = char_boundary16(&initial, rng.below(nchars + 1));
++            let mut rt = RoundTrip::new(&initial, caret16);
++            let mut intent = initial.clone();
++            let mut icaret = caret16;
++            let steps = 1 + rng.below(36);
++            for _ in 0..steps {
++                // One letter (or one emoji/CJK char) per snapshot: the
++                // commit-per-letter flow. The caret always ends right after
++                // it, as a plain commit leaves it.
++                let mut batch = String::new();
++                if rng.below(12) == 0 {
++                    batch.push_str(extras[rng.below(extras.len())]);
++                } else {
++                    batch.push(letters[rng.below(letters.len())]);
++                }
++                for ch in batch.chars() {
++                    intent = insert16(&intent, icaret, &ch.to_string());
++                    icaret += ch.len_utf16();
++                }
++                rt.type_batch(&batch);
++                assert_eq!(
++                    rt.editor.text, intent,
++                    "seed={seed} initial={initial:?} caret={caret16} batch={batch:?} keyboard={:?}",
++                    rt.keyboard
++                );
++            }
++            assert_eq!(rt.editor.text, intent, "seed={seed} initial={initial:?}");
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod utf16_diff_tests {
+     use super::{utf16_diff, utf16_len};
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
 index aeaa3266833b13c52ab47a4d65af9a3ac00d95f8..af535bc73bf0a05046de4d50cc70d0dc750a1ba2 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
