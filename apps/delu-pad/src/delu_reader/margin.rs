@@ -329,6 +329,20 @@ impl Render for MarginView {
                     return;
                 }
                 let key = ev.keystroke.key.as_str();
+                // a detached note of the author's: R re-attaches it to the
+                // selection, D deletes it — the same letters a card answers
+                // to in the margin, no new chord (R cannot begin a reply
+                // here: the words it answered are gone).
+                if ws.read(cx).reader.detached.iter().any(|d| d.id == id) {
+                    ws.update(cx, |w, cx| match key {
+                        "r" => w.reader_reattach(&id, cx),
+                        "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
+                        "escape" => w.reader_select(None, window, cx),
+                        _ => (),
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
                 // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
                 if ws
                     .read(cx)
@@ -659,8 +673,9 @@ impl Render for MarginView {
             .left_0()
             .size_full()
         };
-        let detached_el = (!detached.is_empty())
-            .then(|| detached_section(&detached, detached_open, (base, foot), cx));
+        let detached_el = (!detached.is_empty()).then(|| {
+            detached_section(&detached, detached_open, selected.clone(), (base, foot), cx)
+        });
         col.child(watch)
             .children(prompt)
             .children(cards_el)
@@ -1564,9 +1579,12 @@ fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
 
 /// The small "Detached" section at the foot of the margin: annotations whose text could not be
 /// found again after an edit. Each can be deleted or re-attached to the text now selected.
+/// Picking one selects it as a card is picked (the margin takes the keys,
+/// R re-attaches and D deletes from the keyboard, as on the other cards).
 fn detached_section(
     items: &[super::state::Detached],
     open: bool,
+    selected: Option<String>,
     (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
@@ -1614,12 +1632,38 @@ fn detached_section(
     if open {
         sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Their text is gone. Select new words in the note to re-attach, or delete them."));
         for d in items {
-            let (r, x) = (d.id.clone(), d.id.clone());
+            let (r, x, s) = (d.id.clone(), d.id.clone(), d.id.clone());
+            let picked = selected.as_deref() == Some(d.id.as_str());
             let mut item = div()
+                .id(SharedString::from(format!("detached-{}", d.id)))
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
                 .pt(px(4.))
+                .cursor_pointer()
+                .when(picked, |i| {
+                    i.rounded(px(6.))
+                        .border_1()
+                        .border_color(ink(Token::Rule2))
+                        .bg(ink(Token::Raised))
+                        .shadow(crate::design::shadow::note())
+                        .px(px(6.))
+                        .when(crate::design::focus::visible(), |i| {
+                            i.child(crate::design::focus::ring(6.))
+                        })
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let id = s.clone();
+                    let _ = this.ws.update(cx, |w, cx| {
+                        let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
+                            None
+                        } else {
+                            Some(id)
+                        };
+                        w.reader_select(next, window, cx)
+                    });
+                }))
                 .child(
                     div()
                         .flex()
@@ -1661,7 +1705,9 @@ fn detached_section(
                             Button::outline(SharedString::from(format!("reattach-{}", d.id)))
                                 .sized(ButtonSize::Xs)
                                 .label("Re-attach to selection")
+                                .kbd("R")
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     let id = r.clone();
                                     let _ = this.ws.update(cx, |w, cx| w.reader_reattach(&id, cx));
                                 })),
@@ -1670,7 +1716,9 @@ fn detached_section(
                             Button::outline(SharedString::from(format!("drop-{}", d.id)))
                                 .sized(ButtonSize::Xs)
                                 .label("Delete")
+                                .kbd("D")
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     let id = x.clone();
                                     let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
                                 })),

@@ -515,6 +515,11 @@ pub struct Editor {
     pub block_bounds: BoundsMap,
     /// Delu's underlines (src/delu_reader/).
     pub margin: crate::delu_reader::marks::EditorMargin,
+    /// A press inside a commented phrase, remembered until the release:
+    /// only a click or tap without movement opens its card (`end_drag`
+    /// emits the selection then), so a drag starting there never opens
+    /// the sheet under the pointer.
+    pub(super) margin_press: Option<(String, Point<Pixels>)>,
     /// The page's rows and scroll offset: one row per visible top-level block (plus the
     /// title header and the click area below), so only what is on screen is laid out and
     /// painted (`super::page::NotePageElement`).
@@ -1456,6 +1461,7 @@ impl Editor {
             cache: Default::default(),
             block_bounds: Default::default(),
             margin: Default::default(),
+            margin_press: None,
             page: super::page::PageState::new(),
             items: vec![],
             item_keys: vec![],
@@ -4125,6 +4131,24 @@ impl Editor {
         self.changed(window, cx);
     }
 
+    /// ⌘Z / ⌘⇧Z routed here by the workspace while the margin holds the
+    /// keys (the editor is not on the focused path, so its own action
+    /// listener never sees the chord): take the keys back, then undo or
+    /// redo, exactly as the Moved toast's Undo does.
+    pub(crate) fn undo_redo_key(
+        &mut self,
+        redo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        if redo {
+            self.on_redo(&k::Redo, window, cx);
+        } else {
+            self.on_undo(&k::Undo, window, cx);
+        }
+    }
+
     /// "Moved · Undo" after a drag-move commits (design-notes 11.6: "Dropping shows
     /// Moved · Undo"): shown for a text-drag move as for a block drop, with the same toast
     /// tokens as every other undo toast. Its Undo needs no keyboard — a touch drag leaves
@@ -4882,9 +4906,10 @@ impl Editor {
         window.request_virtual_keyboard();
         #[cfg(test)]
         KBD_REQUESTS.with(|n| n.set(n.get() + 1));
-        if let Some(h) = self.margin.hit(ev.position) {
-            cx.emit(EditorEvent::MarginSelect(Some(h)));
-        }
+        // A press inside a commented phrase opens its card only on a
+        // release without movement (see `margin_press`): remembered here,
+        // emitted in `end_drag`.
+        self.margin_press = self.margin.hit(ev.position).map(|h| (h, ev.position));
         self.reminder_blur(window, cx);
         self.menu = None;
         self.menu_hovered = false;
@@ -5366,6 +5391,14 @@ impl Editor {
     /// arrive before the frame that registers the window-level drag listeners,
     /// so the element-level handlers call this too.
     pub fn end_drag(&mut self, p: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        // A click or tap without movement inside a commented phrase opens
+        // its card now; a drag that lifted text cleared `margin_press`.
+        if let Some((h, press)) = self.margin_press.take()
+            && let Some(p) = p
+            && (p - press).magnitude() <= super::text_drag::home_slop()
+        {
+            cx.emit(EditorEvent::MarginSelect(Some(h)));
+        }
         if self.dragging {
             if let Some(p) = p {
                 self.drag_to(p, cx);
