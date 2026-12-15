@@ -5,10 +5,11 @@ face above the arrow (both eyes and the mouth) is out, and concept A's three
 rising z's take its place. Everything else from B stays: the ruled lines on
 `--paper-2`, the leader arrow with its pear dot, the caption, and the colours.
 
-The z's rise from the Delupad icon (left) towards the arrow (centre), in B's
-ink (`#443F39`). Each z sits in a band between two ruled lines, so no rule
-crosses one; the cascade stays clear of both icons, their Finder captions
-(y 262-282, kept on plain paper) and the arrow at y 190.
+The z's climb in even steps from the Delupad icon (left) towards the arrow
+(centre), in B's ink (`#443F39`). The ruled lines stop short of the cascade
+and no line touches a z, so no halo is needed behind them; the cascade also
+stays clear of both icons, their Finder captions (y 262-282, kept on plain
+paper) and the arrow at y 190.
 
 Concepts A ("Asleep, with a trail", previously wired) and C ("Pear swoosh")
 were not picked; their files are removed. Their previews and test images
