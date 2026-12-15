@@ -2369,12 +2369,15 @@ fn alpha_go_migration(
 /// provider changed, so the caller saves the file back (once: afterwards the
 /// saved provider is Go and the rule no longer fires).
 pub(crate) fn migrate_alpha_opencode(prefs: &mut ReaderPrefs) -> bool {
+    // Check before reading anything: without a built-in Go key (every shipped build)
+    // the rule cannot fire, and on any other saved provider it cannot either. Reading
+    // first would open a throwaway store at every prefs load and could ask the legacy
+    // keychain service again for a name the shared store already asked about.
+    if prefs.provider != Provider::OpenCode || !builtin::present(Provider::OpenCodeGo) {
+        return false;
+    }
     let user_key = has_key(&Secrets::open(), Provider::OpenCode);
-    match alpha_go_migration(
-        prefs.provider,
-        user_key,
-        builtin::present(Provider::OpenCodeGo),
-    ) {
+    match alpha_go_migration(prefs.provider, user_key, true) {
         Some(go) => {
             prefs.pick_provider(go);
             true
