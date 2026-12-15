@@ -23,43 +23,56 @@ The beta section is a table: each platform with its icon and status. The rows an
 betaUrl: "",
 ```
 
-- **Empty (today):** no button. The nav's "Beta" and the hero's "Where it runs" scroll to the table.
-- **Set to a URL:** a "Download the beta" button appears under the table.
+- **Empty (today):** no button. The nav's "Beta" and the footer link scroll to the table.
+- **Set to a URL:** a "Download the beta" button appears under the platform table.
 
 `url` is the site's public address; set it to get a canonical link and a share picture.
+
+## The local AI switch
+
+One value in `src/config.ts` controls every local-AI line on the page:
+
+```ts
+localAi: true,
+```
+
+- **True (today, for the preview):** "or a local model on your computer" in *Does it write for me?*, and the "No LLM required. Runs on your device after one small download." lines by the question chips in the small app.
+- **False:** those lines are removed cleanly (the provider line shortens, the chip block goes). Nothing else changes.
+
+It must match what the app ships. Set it to match the build the site points at, and change it in the same commit as a build that adds or drops the local model.
 
 ## Where things are
 
 | Path | What it holds |
 | --- | --- |
-| `src/pages/index.astro` | The page: seven sections, in order |
+| `src/pages/index.astro` | The page: hero, Meet Delu, Does it write for me?, Graph, the small app, Will it keep up?, Where do my notes live?, Where does it run? |
+| `src/components/Graph.astro` | The big Graph, drawn as SVG (wide and phone drawings, same tensions) |
+| `src/components/SpeedSlot.astro` | The empty picture slot in *Will it keep up?*, reserved at the picked picture's size (version 2: pad rising from the bottom edge) while that picture is refined apart |
+| `src/components/Logo.astro` | The pad mark, face drawn in two paths (eyes, mouth) so it can peek |
+| `src/components/Glyph.astro` | The small mark each kind of question carries in the app |
 | `src/components/OsIcon.astro` | The platform marks in the beta table (Apple, Android and Linux from Simple Icons, CC0) |
 | `src/layouts/Base.astro` | Head, nav, footer, and the small inline script that gates motion |
-| `src/components/Shot.astro` | One app capture as a responsive picture (AVIF and WebP, several widths, a phone version where there is one) |
+| `src/bench-data.ts` | The small app's eight notes, links, tags, map positions and questions; the page and `bench.ts` both render from it |
+| `src/scripts/asks.ts` | The Meet Delu question player (one question at a time, argue-back threads) |
+| `src/scripts/bench.ts` | The small app: find, open, tick, write, link, tag, drag on its map, ask a found question |
+| `src/scripts/motion.ts` | GSAP and ScrollTrigger scenes. The page is complete without it |
+| `src/scripts/clicks.ts` | Anonymous click counts (under 1 KB) |
+| `src/config.ts` | Site values: url, betaUrl, localAi, clicks hosts, platform rows |
 | `src/styles/tokens.css` | Every colour, face, size, space and easing. Nothing else defines one |
 | `src/styles/global.css` | The rest of the CSS |
-| `src/scripts/motion.ts` | GSAP and ScrollTrigger. The page is complete without it |
-| `src/assets/shots/` | The app captures the page uses |
-| `captures/` | The raw 2x captures they were cut from |
-| `scripts/prepare-captures.mjs` | Cuts `captures/raw-*.png` into `src/assets/shots/` |
 | `worker/` | The Cloudflare Worker: `index.ts` (routes `/e`), `clicks.ts` (the click handler and its allowlist), `clicks.test.ts`, `cloudflare.config.ts` (the one deploy config), `wrangler.config.ts` (build setting: the assets directory) |
-| `DESIGN.md` | The design direction and the slop-test result |
-| `COPY.md` | Every line of copy: the candidates and the pick |
+| `DESIGN.md` | The design direction, motion scenes and the slop-test result |
+| `COPY.md` | Every line of copy on the page, and why it stays |
+
+The page uses no app captures. The draft and questions, the Graph and the small app are rebuilt in HTML and SVG from the app's own parts (tokens, card shapes, colours), so nothing is a picture of the app that could go stale. The file view under *Where do my notes live?* is that same small app's open note as Markdown, kept in step by `bench.ts`.
 
 ## Rules the page keeps
 
 - **Copy.** Short, concrete, plain English. The product is "Delupad". Delu is introduced before it is used as a name. Three words are banned from the copy; `bun run check:copy` knows them.
 - **Platforms.** The platform rows and sentence are constants in `src/config.ts`. Change them there only. The sentence is the table's caption for screen readers.
-- **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. Pinned scenes run only in a window at least 60 rem wide and 35 rem tall.
+- **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. The one pinned scene (the Graph) runs only in a window at least 60 rem wide and 52 rem tall.
 - **Tokens.** Colours are OKLCH custom properties. Type and space use a fluid (Utopia) scale from a 360 px phone to a 1440 px desktop.
-
-## Captures
-
-All captures come from the quick (FAST=1) web build of main 54108318e with its demo library, read from the canvas at 2x (desktop) or 3x (phone). The release web build ships the demo without Delu's sample reads or relations, so it shows no questions and no tensions; the quick build adds only those sample reads, which name no model. Same app code, same notes. To retake them, save new `captures/raw-*.png` files and run `bun run captures`. Things to know:
-
-- Retake captures on a clean origin: `localhost` on a new port, with its storage cleared first (IndexedDB, OPFS, localStorage) and the light colour scheme set before the app loads. An origin keeps a copy of the library, and a browser can carry that copy across ports on `127.0.0.1`, so a new port alone is not enough.
-- Nothing in a capture is painted over. All four were retaken on 14 Dec 2026.
-- Captures are shown as plain figures: rounded corners and one soft shadow. No window or phone frame is drawn around them.
+- **"Will it keep up?" is text only.** Its picture slot (`src/components/SpeedSlot.astro`) is empty but reserved at the picked picture's size (text left, pad rising from the bottom edge; below the text on a phone) until the refined picture lands in it.
 
 ## Deploy (Cloudflare Workers with static assets, `cf` CLI)
 
@@ -114,7 +127,7 @@ What is collected, per click on one of the elements below: the event name, a lab
 
 How it works:
 
-- `src/scripts/clicks.ts` (under 1 KB, loaded with the page's deferred module) listens for clicks on elements with `data-ev`. It does nothing unless the page runs on one of `clicks.hosts`, and nothing when the browser sends Do Not Track or Global Privacy Control. In-page clicks are batched (up to 10, sent after 2 s or when the page is hidden); a link that leaves the page sends at once. It uses `navigator.sendBeacon`, so it never blocks navigation, and a missing `/e` (a plain static preview) costs nothing: no request is made there.
+- `src/scripts/clicks.ts` (under 1 KB, loaded with the page's deferred modules) listens for clicks on elements with `data-ev`. It does nothing unless the page runs on one of `clicks.hosts`, and nothing when the browser sends Do Not Track or Global Privacy Control. In-page clicks are batched (up to 10, sent after 2 s or when the page is hidden); a link that leaves the page sends at once. It uses `navigator.sendBeacon`, so it never blocks navigation, and a missing `/e` (a plain static preview) costs nothing: no request is made there.
 - `worker/clicks.ts` accepts `POST /e` from the same origin only, honours `Sec-GPC` and `DNT` again, refuses bodies over 2 KB or with more than 10 events, keeps only events, labels and sections from fixed lists, and writes one data point per click: `index1` and `blob1` the event, `blob2` the label, `blob3` the section, `blob4` the viewport, `blob5` the referrer host, `double1` = 1.
 
 | Event | Element | Label |
@@ -122,21 +135,22 @@ How it works:
 | `skip_link` | "Skip to the page" (keyboard users) | |
 | `nav_home` | Header logo | |
 | `nav_beta` | Header "Beta" button | |
-| `hero_where_it_runs` | Hero "Where it runs" | |
-| `foot_where_it_runs` | Footer "Where it runs", under the closing line | |
-| `hero_meet_delu` | Hero "Meet Delu ↓" | |
-| `graph_mode` | Phone Graph switch | `all` or `tensions` (the mode chosen) |
+| `hero_meet_delu` | Hero "Meet Delu" | |
+| `hero_try` | Hero "Try it without AI" | |
 | `underline_to_card` | An underline in the Meet Delu draft (shows its question) | `assume`, `contra`, `steel` or `fallacy` |
 | `question_tab` | A progress segment above the Meet Delu question (picks that kind) | `assume`, `contra`, `steel` or `fallacy` |
 | `questions_play` | The play/pause button beside the segments | `pause` or `play` (what the click did) |
 | `next_click` | The Next question button beside play/pause | |
-| `zed_link` | "Zed" in the Speed footnote (zed.dev) | |
+| `graph_mode` | Graph switch | `all` or `tensions` (the mode chosen) |
+| `bench_ask` | A question chip in the small app (puts it in the open note) | `work`, `torch` or `rent` |
+| `zed_link` | "Zed" in the Will it keep up? lines (zed.dev) | |
 | `beta_download` | "Download the beta" (shown once `site.betaUrl` is set) | |
+| `foot_where_it_runs` | Footer "Where it runs", under the closing line | |
 | `foot_home` | Footer logo | |
 | `foot_top` | Footer "Back to top" | |
 | `credit_link` | Footer "Delupad contributors" (example.com) | |
 
-The page says so in its footer: "This site counts anonymous clicks. The app sends nothing."
+The page says so in its footer: "This site counts anonymous clicks."
 
 ### Querying
 
@@ -154,17 +168,17 @@ Per CTA, phone against desktop (the header Beta button and the two hero buttons)
 ```sql
 SELECT blob1 AS event, blob4 AS viewport, SUM(_sample_interval) AS clicks
 FROM delupad_clicks
-WHERE blob1 IN ('nav_beta', 'hero_where_it_runs', 'hero_meet_delu') AND timestamp > NOW() - INTERVAL '30' DAY
+WHERE blob1 IN ('nav_beta', 'hero_meet_delu', 'hero_try') AND timestamp > NOW() - INTERVAL '30' DAY
 GROUP BY event, viewport ORDER BY event, viewport
 ```
 
-Which Graph mode people pick on phones:
+Which Graph mode people pick, and which found-question chips they put in a note:
 
 ```sql
-SELECT blob2 AS mode, SUM(_sample_interval) AS taps
+SELECT blob1 AS event, blob2 AS choice, SUM(_sample_interval) AS clicks
 FROM delupad_clicks
-WHERE blob1 = 'graph_mode' AND timestamp > NOW() - INTERVAL '30' DAY
-GROUP BY mode
+WHERE blob1 IN ('graph_mode', 'bench_ask') AND timestamp > NOW() - INTERVAL '30' DAY
+GROUP BY event, choice ORDER BY event, choice
 ```
 
 Outbound links per day (Zed, the credit, the beta download):
