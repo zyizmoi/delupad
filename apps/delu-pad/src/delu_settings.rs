@@ -358,8 +358,11 @@ impl Provider {
     /// Whether the saved choice picks a custom address that no longer passes
     /// at use: the detail refuses it in plain words and nothing is sent.
     pub fn saved_custom_refused(&self, prefs: &ReaderPrefs) -> bool {
+        // An empty address is nothing saved at all (the fresh default), never a
+        // refusal: discovery owns the first-open state until a person types one.
         *self == Provider::OnThisComputer
             && prefs.local_kind == LocalKind::Custom
+            && !prefs.local_address.trim().is_empty()
             && self.kind_in_checked(prefs).is_none()
     }
 
@@ -5400,7 +5403,8 @@ impl Workspace {
         // Another app on this computer; most people never need it: behind a small
         // control, closed by default, open while a custom address is in use (or
         // while the person left it open). The key field lives only inside it.
-        let custom_in_use = prefs.local_kind == LocalKind::Custom;
+        let custom_in_use =
+            prefs.local_kind == LocalKind::Custom && !prefs.local_address.trim().is_empty();
         let custom_shown = custom_open.unwrap_or(custom_in_use);
         // Same disclosure shape as "More": chevron shows the state at a glance.
         col = col.child(
@@ -8153,6 +8157,22 @@ mod tests {
             effective_from(Provider::ProxyOpenCodeGo, true, true),
             Provider::ProxyOpenCodeGo
         );
+    }
+
+    /// Fresh prefs (the default kind is Custom with no address typed) are not
+    /// a refusal: the automatic search owns first open, and only a saved
+    /// address that fails the check is refused.
+    #[test]
+    fn an_empty_saved_address_is_not_a_refusal() {
+        let mut prefs = ReaderPrefs::default();
+        prefs.provider = Provider::OnThisComputer;
+        assert_eq!(prefs.local_kind, LocalKind::Custom);
+        assert!(prefs.local_address.trim().is_empty());
+        assert!(!Provider::OnThisComputer.saved_custom_refused(&prefs));
+        prefs.local_address = "  ".into();
+        assert!(!Provider::OnThisComputer.saved_custom_refused(&prefs));
+        prefs.local_address = "http://192.168.1.20:1234/v1".into();
+        assert!(Provider::OnThisComputer.saved_custom_refused(&prefs));
     }
 
     /// A saved custom address is re-checked at use: a LAN address in synced

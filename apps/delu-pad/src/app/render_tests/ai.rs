@@ -4074,3 +4074,79 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
     );
     crate::theme::set_dark(was_dark);
 }
+
+/// First open with nothing saved: the default kind is Custom with an empty
+/// address, which must read as discovery's states (looking, not found, found),
+/// never as a refused saved address. The custom field stays closed until an
+/// address is actually saved.
+#[gpui::test]
+fn first_open_local_states(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    // Fresh saved choice per state: On this computer chosen, default kind, no address typed.
+    let found = |kind: delu_llm::LocalServerKind| delu_llm::DiscoveredLocalServer {
+        kind,
+        root: match kind {
+            delu_llm::LocalServerKind::Ollama => delu_llm::OLLAMA_ROOT.into(),
+            _ => delu_llm::LMSTUDIO_ROOT.into(),
+        },
+        models: vec![delu_llm::LocalModelInfo {
+            id: "some-model".into(),
+            size_bytes: None,
+            context_length: None,
+        }],
+    };
+    for (name, seed) in [
+        ("nothing running", None),
+        (
+            "Ollama running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+        (
+            "LM Studio running",
+            Some(found(delu_llm::LocalServerKind::LmStudio)),
+        ),
+        // Both running: discovery answers Ollama first (its order is pinned in
+        // delu-llm); the page shows that one found state.
+        (
+            "both running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+    ] {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.provider = Provider::OnThisComputer;
+                    p.reader.local_kind = LocalKind::Custom;
+                    p.reader.local_address = String::new();
+                    p.reader.model = String::new();
+                },
+                cx,
+            );
+        });
+        cx.update(|_, app| crate::delu_settings::seed_local_probe(app, seed.clone()));
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("reader-local-status").is_some(),
+            "{name}: the status line draws (never a refusal for a fresh save)"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-custom-toggle").is_some(),
+            "{name}: the toggle draws"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-use").is_none(),
+            "{name}: no saved address, so the custom field stays closed"
+        );
+        assert_eq!(
+            cx.debug_bounds("reader-model").is_some(),
+            seed.is_some(),
+            "{name}: the model field draws only once something is found"
+        );
+    }
+}
