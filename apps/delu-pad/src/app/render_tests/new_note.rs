@@ -1,0 +1,971 @@
+//! The persistent New note button (design-notes §11.3): the first quick row in
+//! the sidebar (or the tablet drawer), pen-plus-words in the top bar with no
+//! sidebar beside the page, one tap on the phone library and on an open note --
+//! every form running `new_doc`, the ⌘N action, so each creates where ⌘N does
+//! with the caret in the title.
+
+use super::{draw, editor_focused, open_in_subfolder, open_with_note};
+use crate::app::View;
+use gpui::TestAppContext;
+
+/// Make an empty top-level folder through the app's own create path, cancel its
+/// rename, and land on its page (as in empty_states.rs).
+fn open_empty_folder(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<crate::app::Workspace>,
+    &mut gpui::VisualTestContext,
+) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.new_folder(None, window, cx);
+        w.rename = None;
+        let id = w.folder_current.clone().expect("the new folder is open");
+        w.open_folder(&id, window, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (ws, cx)
+}
+
+/// The top bar from 600 to 1600 wide with the longest status the bar can carry
+/// ("idle · paused: no provider ready"): with the sidebar closed the search
+/// trigger (field or its icon), the New note pen and Check me are always there
+/// (owner, 2026-12-15 -- they never disappear); with the sidebar beside the
+/// page its search field and New note row are. No two right-hand controls
+/// overlap at any width, and everything stays inside the window. The status
+/// words fold first, then the New note label, then the search field to its
+/// icon (the plan's own pins are in delu_shell.rs's unit tests).
+#[gpui::test]
+fn top_bar_keeps_search_new_note_and_check_me_from_600_to_1600(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| w.reader.held = "no provider ready");
+    let check = |cx: &mut gpui::VisualTestContext, w: f32, open: bool| {
+        let mut right: Vec<(String, f32, f32)> = Vec::new();
+        for s in [
+            "reader-status",
+            "reader-check",
+            "tb-new-note",
+            "palette-trigger",
+            "palette-trigger-icon",
+            "doc-more",
+        ] {
+            if let Some(b) = cx.debug_bounds(s) {
+                let x = f32::from(b.origin.x);
+                right.push((s.to_string(), x, x + f32::from(b.size.width)));
+            }
+        }
+        assert!(
+            cx.debug_bounds("reader-check").is_some(),
+            "Check me at {w} (sidebar open: {open})"
+        );
+        for (name, x0, x1) in &right {
+            assert!(
+                *x0 >= 0. && *x1 <= w,
+                "{name} inside the window at {w} (sidebar open: {open}): {x0}..{x1}"
+            );
+        }
+        for i in 0..right.len() {
+            for j in i + 1..right.len() {
+                let (a, b) = (&right[i], &right[j]);
+                assert!(
+                    a.2 <= b.1 || b.2 <= a.1,
+                    "{} and {} overlap at {w} (sidebar open: {open}): {:?} vs {:?}",
+                    a.0,
+                    b.0,
+                    a,
+                    b
+                );
+            }
+        }
+    };
+    for w in (600..=1600).step_by(50) {
+        let w = w as f32;
+        // Sidebar closed: the pen, a way into search and Check me never leave.
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = false;
+            v.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        draw(cx, &ws, (w, 800.));
+        draw(cx, &ws, (w, 800.));
+        assert!(
+            cx.debug_bounds("tb-new-note").is_some(),
+            "the New note pen with the sidebar closed at {w}"
+        );
+        assert!(
+            cx.debug_bounds("palette-trigger").is_some()
+                || cx.debug_bounds("palette-trigger-icon").is_some(),
+            "a way into search with the sidebar closed at {w}"
+        );
+        check(cx, w, false);
+        // Sidebar beside the page (the expanded widths): its field and row.
+        if w >= 1000. {
+            ws.update(cx, |v, cx| {
+                v.sidebar_open = true;
+                v.sidebar_auto_hidden = false;
+                cx.notify();
+            });
+            draw(cx, &ws, (w, 800.));
+            draw(cx, &ws, (w, 800.));
+            assert!(
+                cx.debug_bounds("sb-new-note").is_some(),
+                "the sidebar New note row at {w}"
+            );
+            assert!(
+                cx.debug_bounds("dl-search").is_some() || cx.debug_bounds("sb-search").is_some(),
+                "the sidebar search field at {w}"
+            );
+            assert!(
+                cx.debug_bounds("tb-new-note").is_none(),
+                "no top-bar pen beside the sidebar at {w}"
+            );
+            check(cx, w, true);
+        }
+    }
+}
+
+/// Every width, sidebar open and closed: exactly one labelled form with the sidebar
+/// (`sb-new-note` on the desktop, the touch row in the tablet drawer), exactly the
+/// compact form in the top bar without it (pen and words while the bar has room).
+#[gpui::test]
+fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppContext) {
+    for (w, h) in [(1024., 800.), (1440., 900.)] {
+        let (ws, cx) = open_with_note(cx);
+        for open in [true, false] {
+            ws.update(cx, |v, cx| {
+                v.sidebar_open = open;
+                v.sidebar_auto_hidden = false;
+                cx.notify();
+            });
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            if open {
+                let btn = cx
+                    .debug_bounds("sb-new-note")
+                    .expect("the labelled sidebar New note with the sidebar open");
+                assert!(
+                    f32::from(btn.size.height) == 28. && f32::from(btn.size.width) > 120.,
+                    "the 28 px quick row beside Today at {w}: {btn:?}"
+                );
+                assert!(
+                    cx.debug_bounds("tb-new-note").is_none(),
+                    "no second New note in the top bar beside the sidebar at {w}"
+                );
+            } else {
+                assert!(
+                    cx.debug_bounds("tb-new-note").is_some(),
+                    "the compact top-bar New note with the sidebar closed at {w}"
+                );
+                if w >= 1440. {
+                    assert!(
+                        cx.debug_bounds("tb-new-note-label").is_some(),
+                        "its words show while the wide bar has room at {w}"
+                    );
+                }
+                assert!(
+                    cx.debug_bounds("sb-new-note").is_none(),
+                    "no sidebar button without a sidebar at {w}"
+                );
+            }
+        }
+    }
+    // Tablet (768, touch): the drawer is the open sidebar, the top bar the closed one.
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (768., 1024.));
+    draw(cx, &ws, (768., 1024.));
+    assert!(
+        cx.debug_bounds("tb-new-note").is_some(),
+        "the compact top-bar New note on the tablet with the drawer shut"
+    );
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (768., 1024.));
+    draw(cx, &ws, (768., 1024.));
+    let btn = cx
+        .debug_bounds("tr-new-note-new-note")
+        .expect("the labelled drawer New note row with the drawer open");
+    assert!(
+        f32::from(btn.size.height) >= 44. && f32::from(btn.size.width) > 48.,
+        "the New note row at the tablet drawer's touch height, not an icon: {btn:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The phone: one tap from the library screen (the footer's labelled pill) and one
+/// tap from an open note (the dock pen's 48 dp button). Each creates and opens a
+/// note with the caret in its empty title.
+#[gpui::test]
+fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (360., 844.));
+    draw(cx, &ws, (360., 844.));
+    let btn = cx
+        .debug_bounds("phone-new-note")
+        .expect("the open note's New note button");
+    assert!(
+        f32::from(btn.size.height) >= 48. && f32::from(btn.size.width) >= 48.,
+        "a 48 dp target in the phone dock: {btn:?}"
+    );
+    let (before, old) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (360., 844.));
+    let (after, opened) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    assert_eq!(after, before + 1, "the dock pen created one note");
+    assert_ne!(opened, old, "and opened it");
+    assert!(editor_focused(&ws, cx), "the new note takes the keys");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the new note is open").read(cx);
+        assert_eq!(
+            e.core.sel.head.block,
+            delu_doc::editor::core::TITLE,
+            "the caret starts in the title"
+        );
+        assert_eq!(e.core.doc.title.text, "", "the title starts empty");
+    });
+    // The library screen: the footer's pill, one tap, the same result. (The
+    // guard's window is aged first: two deliberate taps in one test would
+    // otherwise read as one double tap -- that case has its own test below.)
+    ws.update(cx, |w, _| {
+        w.last_new_note_press = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+    });
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    draw(cx, &ws, (360., 844.));
+    draw(cx, &ws, (360., 844.));
+    let pill = cx
+        .debug_bounds("lib-new")
+        .expect("the library New note pill");
+    assert!(
+        f32::from(pill.size.height) >= 48. && f32::from(pill.size.width) > 48.,
+        "the labelled 48 dp pill: {pill:?}"
+    );
+    cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (360., 844.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        after + 1,
+        "the library pill created one note"
+    );
+    assert!(editor_focused(&ws, cx), "and it opens focused");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// From a note inside a folder the button's tooltip names that folder ("New note
+/// in Essays"; the label itself stays plain "New note"), and it creates there --
+/// beside the open note, in its folder -- exactly as ⌘N itself then does.
+#[gpui::test]
+fn sidebar_new_note_creates_where_cmd_n_does_in_the_open_folder(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.new_note_folder()),
+        Some("Essays".to_string()),
+        "the target folder its tooltip names is the open note's folder"
+    );
+    let (essays, before) = ws.update(cx, |w, _| {
+        (
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_some() && e.title == "Essays")
+                .expect("the Essays folder")
+                .id
+                .clone(),
+            w.store.list().len(),
+        )
+    });
+    let parent_of_open = |ws: &gpui::Entity<crate::app::Workspace>,
+                          cx: &mut gpui::VisualTestContext| {
+        ws.update(cx, |w, _| {
+            let id = w.current.clone().expect("a note is open");
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .and_then(|e| e.meta.parent.clone())
+        })
+    };
+    let btn = cx
+        .debug_bounds("sb-new-note")
+        .expect("the sidebar New note");
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 1,
+        "the button created one note"
+    );
+    assert_eq!(
+        parent_of_open(&ws, cx).as_deref(),
+        Some(essays.as_str()),
+        "in the open note's folder, where ⌘N creates"
+    );
+    assert!(editor_focused(&ws, cx), "the new note is focused");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the new note is open").read(cx);
+        assert_eq!(
+            e.core.sel.head.block,
+            delu_doc::editor::core::TITLE,
+            "the caret starts in the title"
+        );
+    });
+    // ⌘N itself lands in the same folder: one path, two doors.
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 2,
+        "⌘N created one more"
+    );
+    assert_eq!(
+        parent_of_open(&ws, cx).as_deref(),
+        Some(essays.as_str()),
+        "⌘N and the button create in the same folder"
+    );
+}
+
+/// An empty folder: the sidebar button stays -- a button the owner relies on
+/// must not move or vanish -- while the top-bar pen stands down and the centred
+/// block's primary owns the page's action.
+#[gpui::test]
+fn sidebar_new_note_stays_on_an_empty_folder(cx: &mut TestAppContext) {
+    let (ws, cx) = open_empty_folder(cx);
+    for open in [true, false] {
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = open;
+            w.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        draw(cx, &ws, (1280., 800.));
+        draw(cx, &ws, (1280., 800.));
+        assert!(
+            cx.debug_bounds("folder-new-note").is_some(),
+            "the empty block's primary (sidebar open: {open})"
+        );
+        if open {
+            assert!(
+                cx.debug_bounds("sb-new-note").is_some(),
+                "the sidebar New note stays on an empty folder (sidebar open: {open})"
+            );
+        }
+        assert!(
+            cx.debug_bounds("tb-new-note").is_none(),
+            "no top-bar New note on an empty folder (sidebar open: {open})"
+        );
+    }
+}
+
+/// Keyboard reachable: Tab-walking from the window's root handle (the editor's Tab
+/// indents, so the keys start there) must reach the row -- identified by its
+/// `NewNoteRow` key context in the focused element's context stack, as
+/// getting_started.rs identifies its primary -- and Enter on it must create
+/// the note, the shared `focus::control` path every Button takes. The walk
+/// only observes focus, so stops before it (the search field among them) are
+/// passed over without being answered (answering the search field would open
+/// the palette and trap the walk inside it).
+#[gpui::test]
+fn tab_reaches_sidebar_new_note_and_enter_creates(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.update(cx, |w, _| w.store.list().len());
+    ws.update_in(cx, |w, window, cx| {
+        let root = w.focus.clone();
+        window.focus(&root, cx);
+    });
+    let on_row = |cx: &mut gpui::VisualTestContext| {
+        ws.update_in(cx, |_, window, _| {
+            window
+                .context_stack()
+                .iter()
+                .any(|c| c.contains("NewNoteRow"))
+        })
+    };
+    let mut reached = on_row(cx);
+    for _ in 0..60 {
+        if reached {
+            break;
+        }
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        reached = on_row(cx);
+    }
+    assert!(reached, "Tab reached the sidebar New note row");
+    cx.simulate_keystrokes("enter");
+    // GPUI clicks a focused control on the key release, which the test
+    // platform's keystroke dispatch does not send (as in getting_started.rs).
+    let keystroke = gpui::Keystroke::parse("enter").expect("enter parses");
+    cx.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        ws.update(cx, |w, _| w.store.list().len()) > before,
+        "Enter on the row created a note"
+    );
+    assert!(editor_focused(&ws, cx), "the created note takes the keys");
+}
+
+/// Tab-walk until the focused control is the one painted at `selector`'s bounds,
+/// identified by its reported bounds (the shared focus path's `report_bounds`),
+/// never by answering stops on the way (the palette trap). Starts from the
+/// workspace root handle, whose Tab indents in the editor.
+fn tab_to_selector(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) -> bool {
+    tab_walk(ws, cx, selector, false)
+}
+
+/// `tab_to_selector` backwards (⇧Tab): from the root the walk wraps to the last
+/// stop -- the way to a layered drawer's row, whose stops sit past the editor's
+/// (where a forward Tab indents instead of moving on).
+fn tab_to_selector_backwards(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) -> bool {
+    tab_walk(ws, cx, selector, true)
+}
+
+fn tab_walk(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+    backwards: bool,
+) -> bool {
+    let target = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    let (_tx, ty, tw, th) = (
+        f32::from(target.origin.x),
+        f32::from(target.origin.y),
+        f32::from(target.size.width),
+        f32::from(target.size.height),
+    );
+    let on_it = |cx: &mut gpui::VisualTestContext| {
+        ws.update_in(cx, |_, window, cx| {
+            let Some(focused) = window.focused(cx) else {
+                return false;
+            };
+            match crate::design::focus::bounds_of(&focused) {
+                // x excluded: a sliding drawer's painted bounds carry its slide
+                // offset, its reported (layout) bounds do not; y and size are the
+                // row's own either way.
+                Some(b) => {
+                    (f32::from(b.origin.y) - ty).abs() < 1.
+                        && (f32::from(b.size.width) - tw).abs() < 1.
+                        && (f32::from(b.size.height) - th).abs() < 1.
+                }
+                None => false,
+            }
+        })
+    };
+    let mut reached = on_it(cx);
+    for _ in 0..80 {
+        if reached {
+            break;
+        }
+        cx.simulate_keystrokes(if backwards { "shift-tab" } else { "tab" });
+        cx.run_until_parked();
+        reached = on_it(cx);
+    }
+    reached
+}
+
+/// Enter on the focused control: the keystroke, plus the key release GPUI
+/// clicks on, which the test platform's dispatch does not send.
+fn enter_on_focused(cx: &mut gpui::VisualTestContext) {
+    cx.simulate_keystrokes("enter");
+    let keystroke = gpui::Keystroke::parse("enter").expect("enter parses");
+    cx.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// F1: a fast double click on a New note button makes one note, not two -- the
+/// second press of the double click is ignored (count or the tap window) --
+/// while two deliberate ⌘N presses still make two.
+#[gpui::test]
+fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.update(cx, |w, _| w.store.list().len());
+    let btn = cx
+        .debug_bounds("sb-new-note")
+        .expect("the sidebar New note");
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 1,
+        "the double press made exactly one note"
+    );
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 3,
+        "two deliberate ⌘N presses made two notes"
+    );
+}
+
+/// F2: with the sidebar closed, Today, Inbox, Pinned and Trash carry the same
+/// ghost button at the right of their top bar (pen, or pen plus words); with
+/// the sidebar beside them the row is the entry and no top-bar form draws.
+#[gpui::test]
+fn list_pages_carry_new_note_with_the_sidebar_closed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let views = [
+        View::Quick(crate::delu_shell::Quick::Today),
+        View::Quick(crate::delu_shell::Quick::Inbox),
+        View::Quick(crate::delu_shell::Quick::Pinned),
+        View::Trash,
+    ];
+    for view in views {
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = false;
+            w.sidebar_auto_hidden = false;
+            w.show_view(view, cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("tb-new-note").is_some(),
+            "the ghost New note on {view:?} with the sidebar closed"
+        );
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = true;
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("tb-new-note").is_none(),
+            "no top-bar New note beside the sidebar on {view:?}"
+        );
+        assert!(
+            cx.debug_bounds("sb-new-note").is_some(),
+            "the sidebar row covers {view:?} with the sidebar open"
+        );
+    }
+    // And it works: the ghost on Today creates at the top level, where ⌘N does.
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.show_view(View::Quick(crate::delu_shell::Quick::Today), cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.update(cx, |w, _| w.store.list().len());
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.new_note_folder()),
+        None,
+        "from Today ⌘N creates at the top level, and the tooltip says so"
+    );
+    let btn = cx
+        .debug_bounds("tb-new-note")
+        .expect("Today's ghost button");
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 1,
+        "the ghost on Today created one note"
+    );
+}
+
+/// F2 (Graph): the crowded graph bar carries the pen alone at its right with
+/// the sidebar closed, and none with it open.
+#[gpui::test]
+fn graph_carries_the_pen_with_the_sidebar_closed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let btn = cx
+        .debug_bounds("tb-new-note")
+        .expect("the pen on the graph bar with the sidebar closed");
+    assert!(
+        f32::from(btn.size.height) == 28.,
+        "the pen alone, at bar height: {btn:?}"
+    );
+    let before = ws.update(cx, |w, _| w.store.list().len());
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 1,
+        "the graph pen created one note"
+    );
+    // Reopen the graph (creation opened the note) with the sidebar beside it.
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("tb-new-note").is_none(),
+        "no pen on the graph bar beside the sidebar"
+    );
+}
+
+/// F4: the tablet drawer's New note row is Tab reachable through the shared
+/// focus path, and Enter on it creates in the open note's folder.
+#[gpui::test]
+fn touch_drawer_new_note_row_is_tab_reachable(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (768., 1024.));
+    draw(cx, &ws, (768., 1024.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    // Let the drawer's slide finish: its row is painted off-screen until it lands.
+    for _ in 0..6 {
+        draw(cx, &ws, (768., 1024.));
+        cx.run_until_parked();
+    }
+    let essays = ws.update(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title == "Essays")
+            .expect("the Essays folder")
+            .id
+            .clone()
+    });
+    let before = ws.update(cx, |w, _| w.store.list().len());
+    ws.update_in(cx, |w, window, cx| {
+        let root = w.focus.clone();
+        window.focus(&root, cx);
+    });
+    assert!(
+        tab_to_selector_backwards(&ws, cx, "tr-new-note-new-note"),
+        "Tab reached the drawer New note row"
+    );
+    enter_on_focused(cx);
+    draw(cx, &ws, (768., 1024.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 1,
+        "Enter on the row created one note"
+    );
+    let parent = ws.update(cx, |w, _| {
+        let id = w.current.clone().expect("a note is open");
+        w.entries
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.meta.parent.clone())
+    });
+    assert_eq!(parent.as_deref(), Some(essays.as_str()), "in Essays");
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer closed over the new note"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// F5: the search glyph (the palette trigger's icon form, drawn whenever the
+/// sidebar is closed and the field does not fit) is Tab reachable, and Enter
+/// on it opens the palette.
+#[gpui::test]
+fn palette_search_icon_is_tab_reachable(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.reader.held = "no provider ready";
+        cx.notify();
+    });
+    draw(cx, &ws, (640., 800.));
+    draw(cx, &ws, (640., 800.));
+    assert!(
+        cx.debug_bounds("palette-trigger").is_none(),
+        "the icon form at 640 (the field folds to it)"
+    );
+    assert!(
+        cx.debug_bounds("palette-trigger-icon").is_some(),
+        "the search glyph is drawn"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        let root = w.focus.clone();
+        window.focus(&root, cx);
+    });
+    assert!(
+        tab_to_selector(&ws, cx, "palette-trigger-icon"),
+        "Tab reached the search icon"
+    );
+    enter_on_focused(cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.search_open),
+        "Enter opened the palette"
+    );
+}
+
+/// Every control the bars assert on, fully inside the window at `w` and
+/// pairwise non-overlapping (x-ranges disjoint). Panics naming the width.
+fn assert_bar_controls_fit(
+    cx: &mut gpui::VisualTestContext,
+    w: f32,
+    sels: &[&'static str],
+    what: &str,
+) {
+    let mut boxes: Vec<(&'static str, f32, f32)> = Vec::new();
+    for s in sels {
+        if let Some(b) = cx.debug_bounds(s) {
+            let x = f32::from(b.origin.x);
+            boxes.push((s, x, x + f32::from(b.size.width)));
+        }
+    }
+    for (name, x0, x1) in &boxes {
+        assert!(
+            *x0 >= 0. && *x1 <= w,
+            "{what}: {name} fully inside {w}: {x0}..{x1}"
+        );
+    }
+    for i in 0..boxes.len() {
+        for j in i + 1..boxes.len() {
+            let (a, b) = (&boxes[i], &boxes[j]);
+            assert!(
+                a.2 <= b.1 || b.2 <= a.1,
+                "{what}: {} and {} overlap at {w}: {a:?} vs {b:?}",
+                a.0,
+                b.0
+            );
+        }
+    }
+}
+
+/// F7 (Graph): at every width 600..1600, sidebar open and closed, the close
+/// button and (with no sidebar beside the page) the pen are fully inside the
+/// window -- the wide form's switch point is the measured sum of the parts
+/// actually drawn (F8), so no width band pushes the close button out. Every
+/// mix of the variable parts: Proposed absent / 1 / 99, Tensions 0 / 99, and
+/// the scope All notes / its longest label (Edited in the last 30 days).
+#[gpui::test]
+fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+        cx.notify();
+    });
+    let scopes = [
+        crate::delu_graph::ui::scope::Scope::All,
+        crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 },
+    ];
+    for scope in scopes {
+        for (props, tens) in [(0, 0), (0, 99), (1, 0), (1, 99), (99, 0), (99, 99)] {
+            ws.update(cx, |w, cx| {
+                w.gx.scope.scope = scope.clone();
+                w.gx_force_counts((props, tens));
+                cx.notify();
+            });
+            for open in [false, true] {
+                ws.update(cx, |w, cx| {
+                    w.sidebar_open = open;
+                    cx.notify();
+                });
+                for w in 600..=1600 {
+                    let w = w as f32;
+                    draw(cx, &ws, (w, 800.));
+                    let ctx = format!("props {props}, tens {tens}, sidebar open: {open}");
+                    assert!(
+                        cx.debug_bounds("graph-close").is_some(),
+                        "the close button drawn at {w} ({ctx})"
+                    );
+                    assert!(
+                        cx.debug_bounds("gx-scope").is_some(),
+                        "the scope drawn at {w} ({ctx})"
+                    );
+                    if props > 0 {
+                        assert!(
+                            cx.debug_bounds("gx-pill-tb-props").is_some(),
+                            "the Proposed chip drawn at {w} ({ctx})"
+                        );
+                    }
+                    if open && w >= 1000. {
+                        assert!(
+                            cx.debug_bounds("tb-new-note").is_none(),
+                            "no pen beside the sidebar at {w} ({ctx})"
+                        );
+                    } else {
+                        assert!(
+                            cx.debug_bounds("tb-new-note").is_some(),
+                            "the pen drawn at {w} ({ctx})"
+                        );
+                    }
+                    assert_bar_controls_fit(
+                        cx,
+                        w,
+                        &[
+                            "graph-close",
+                            "tb-new-note",
+                            "gx-scope",
+                            "gx-pill-tb-props",
+                            "gx-pill-tb-tens",
+                        ],
+                        "graph bar",
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// F7 (Trash): at every width 600..1600, empty and with notes, sidebar open
+/// and closed, close, search, the pen, the auto-delete button and the empty
+/// button are fully inside the window and never overlap -- the label folds
+/// first, then the auto-delete label, before anything would crowd out.
+#[gpui::test]
+fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let entry = crate::store::TrashEntry {
+        id: "trashed-for-the-sweep".into(),
+        title: "Old page".into(),
+        icon: None,
+        deleted: 0,
+        parent: None,
+        meta: crate::store::Meta::default(),
+    };
+    for with_notes in [false, true] {
+        ws.update_in(cx, |w, window, cx| {
+            w.sidebar_open = false;
+            w.sidebar_auto_hidden = false;
+            w.show_view(View::Trash, cx);
+            let _ = window;
+            // after show_view: opening Trash reloads its entries from the store
+            w.trash = if with_notes {
+                vec![entry.clone()]
+            } else {
+                Vec::new()
+            };
+            cx.notify();
+        });
+        for open in [false, true] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = open;
+                cx.notify();
+            });
+            for w in 600..=1600 {
+                let w = w as f32;
+                draw(cx, &ws, (w, 800.));
+                for s in ["trash-close", "trash-search-box", "trash-auto"] {
+                    assert!(
+                        cx.debug_bounds(s).is_some(),
+                        "{s} drawn at {w} (sidebar open: {open}, notes: {with_notes})"
+                    );
+                }
+                if with_notes {
+                    assert!(
+                        cx.debug_bounds("trash-empty").is_some(),
+                        "the empty button drawn at {w} (sidebar open: {open})"
+                    );
+                }
+                if open && w >= 1000. {
+                    assert!(
+                        cx.debug_bounds("tb-new-note").is_none(),
+                        "no pen beside the sidebar at {w}"
+                    );
+                } else {
+                    assert!(
+                        cx.debug_bounds("tb-new-note").is_some(),
+                        "the pen drawn at {w} (sidebar open: {open}, notes: {with_notes})"
+                    );
+                }
+                assert_bar_controls_fit(
+                    cx,
+                    w,
+                    &[
+                        "trash-close",
+                        "trash-search-box",
+                        "trash-auto",
+                        "trash-empty",
+                        "tb-new-note",
+                    ],
+                    "trash bar",
+                );
+            }
+        }
+    }
+}
+
+/// F6: right-clicking the New note row (a row with no entry and no menu, like
+/// the quick rows) sets no dangling menu state and does not steal the keys.
+#[gpui::test]
+fn right_click_on_new_note_row_steals_no_focus(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(editor_focused(&ws, cx), "the editor holds the keys");
+    let root = ws.read_with(cx, |w, _| w.focus.clone());
+    let btn = cx
+        .debug_bounds("sb-new-note")
+        .expect("the sidebar New note");
+    cx.simulate_mouse_down(
+        btn.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.row_menu.is_none()),
+        "no dangling row menu state"
+    );
+    let focused = ws.update_in(cx, |_, window, cx| window.focused(cx));
+    assert_ne!(
+        focused,
+        Some(root),
+        "the handler did not move the keys to the workspace root"
+    );
+}
