@@ -1300,15 +1300,35 @@ impl Workspace {
     }
 
     /// The phone library's footer, shared by the home screen and the drawer over a note.
+    /// Item 4 (follow-up): the library name shows only when it fits whole beside
+    /// the count; when it would ellipsise, the count stands alone ("408 files")
+    /// — the name is already at the top of the drawer.
     fn phone_library_footer(
         &self,
         lib_name: &str,
         files: usize,
         safe_bottom: f32,
         show_name: bool,
+        footer_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
+        let count_text = crate::plural::counted(files, "file");
+        let name_label = if lib_name.is_empty() {
+            "notes".to_string()
+        } else {
+            lib_name.to_owned()
+        };
+        // The footer text is mono at 11.5px: a mono advance is ~0.6em a character
+        // (0.62 with margin), exact enough for a fit decision and the same on
+        // every platform (the font ships with the app).
+        let mono_w = |s: &str| s.chars().count() as f32 * 11.5 * 0.62;
+        let count_w = mono_w(&format!("\u{b7} {count_text}"));
+        let new_w =
+            crate::delu_shell::bar_text_w(window, "New note", 14., gpui::FontWeight::NORMAL) + 42.;
+        let avail_name = footer_w - 20. - 48. - 6. - new_w - 6. - count_w;
+        let name_shown = show_name && mono_w(&name_label) <= avail_name;
         div()
             .flex_none()
             .debug_selector(|| "lib-footer".into())
@@ -1333,7 +1353,7 @@ impl Workspace {
                     .font_family(crate::theme::MONO_FONT)
                     .text_size(px(11.5))
                     .text_color(ink3)
-                    .when(show_name, |d| {
+                    .when(name_shown, |d| {
                         d.child(
                             div()
                                 .flex_1()
@@ -1341,14 +1361,11 @@ impl Workspace {
                                 .overflow_hidden()
                                 .debug_selector(|| "lib-foot-name".into())
                                 // Item 10: one line, shortened with an ellipsis,
-                                // never wrapped mid-word.
+                                // never wrapped mid-word (and item 4: only shown
+                                // when it fits whole at all).
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(if lib_name.is_empty() {
-                                    "notes".to_string()
-                                } else {
-                                    lib_name.to_owned()
-                                }),
+                                .child(name_label.clone()),
                         )
                     })
                     .child(
@@ -1356,7 +1373,11 @@ impl Workspace {
                             .flex_none()
                             .whitespace_nowrap()
                             .debug_selector(|| "lib-foot-count".into())
-                            .child(format!("\u{b7} {}", crate::plural::counted(files, "file"))),
+                            .child(if name_shown {
+                                format!("\u{b7} {count_text}")
+                            } else {
+                                count_text.clone()
+                            }),
                     ),
             )
             .children((!self.refused.is_empty()).then(|| {
@@ -1517,6 +1538,8 @@ impl Workspace {
             files,
             safe.bottom,
             super::env(cx).size.0 >= 380.,
+            super::env(cx).size.0,
+            window,
             cx,
         );
         let _ = window;
@@ -1688,7 +1711,15 @@ impl Workspace {
             // At a 390px phone's 320px drawer the name still gets a readable share beside
             // the count (the test above); below that width it folds away and the count
             // stays whole instead of clipping (QA 47 at 360).
-            self.phone_library_footer(&lib_name, files, env.safe.bottom, width >= 315., cx)
+            self.phone_library_footer(
+                &lib_name,
+                files,
+                env.safe.bottom,
+                width >= 315.,
+                width,
+                window,
+                cx,
+            )
         } else {
             div()
                 .flex_none()
