@@ -76,23 +76,36 @@ fn locate_validated<V: Vault, C: Clock, I: IdGen>(
     tracker: Option<&BlockTracker>,
     path: &VaultPath,
     validated: &[delu_ai::ValidatedAnnotation],
-) -> Vec<Option<(usize, usize)>> {
+    allowed: &std::collections::BTreeSet<delu_ai::BlockId>,
+) -> Vec<Option<(delu_ai::BlockId, (usize, usize))>> {
     let text = ws.text(path).unwrap_or_default();
     let doc = delu_md::parse(text);
-    let blocks: Vec<std::ops::Range<usize>> =
-        doc.blocks().iter().map(|b| b.range.clone()).collect();
+    let ids = tracker.map(BlockTracker::ids_in_order);
+    // Only paragraphs this check was asked about (or where one of those has
+    // moved to, same id) may receive a card: never text that was not sent
+    // for review, never a heading, code block or table (not in `allowed`).
+    let blocks: Vec<(delu_ai::BlockId, std::ops::Range<usize>)> = doc
+        .blocks()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            let id = ids.as_ref()?.get(i)?;
+            allowed.contains(id).then(|| (id.clone(), b.range.clone()))
+        })
+        .collect();
     validated
         .iter()
         .map(|va| {
-            if let Some(idx) = tracker.and_then(|t| t.index_of(&va.block_id))
+            if allowed.contains(&va.block_id)
+                && let Some(idx) = tracker.and_then(|t| t.index_of(&va.block_id))
                 && let Some(block) = doc.block(idx)
                 && let Some(found) = locate_quote(text, block.range.clone(), &va.quote)
             {
-                return Some(found);
+                return Some((va.block_id.clone(), found));
             }
-            let mut hits = blocks
-                .iter()
-                .filter_map(|r| locate_quote(text, r.clone(), &va.quote));
+            let mut hits = blocks.iter().filter_map(|(id, r)| {
+                locate_quote(text, r.clone(), &va.quote).map(|f| (id.clone(), f))
+            });
             let first = hits.next()?;
             if hits.next().is_some() {
                 return None;
@@ -1402,8 +1415,13 @@ impl<L: LlmClient> ReaderSession<L> {
         let raw_cards = result
             .as_ref()
             .ok()
-            .and_then(|r| serde_json::from_str::<delu_ai::CritiqueResponse>(&r.text).ok())
-            .map_or(0, |c| c.annotations.len());
+            .and_then(|r| delu_ai::extract_json(&r.text).ok())
+            .and_then(|v| {
+                v.get("annotations")
+                    .and_then(serde_json::Value::as_array)
+                    .map(Vec::len)
+            })
+            .unwrap_or(0);
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
             try_process_response(
                 &run.plan,
@@ -1444,9 +1462,15 @@ impl<L: LlmClient> ReaderSession<L> {
         // things but Delu cannot place any of them. That is unreadable,
         // never read-and-empty: same retry-once settle as a broken reply.
         if !validated.is_empty()
-            && locate_validated(ws, Some(&st.tracker), &path, &validated)
-                .iter()
-                .all(Option::is_none)
+            && locate_validated(
+                ws,
+                Some(&st.tracker),
+                &path,
+                &validated,
+                &run.plan.blocks.iter().map(|b| b.block_id.clone()).collect(),
+            )
+            .iter()
+            .all(Option::is_none)
         {
             let unlocated = validated.len();
             settle_weak_local(st, &run, run_id);
@@ -1594,6 +1618,10 @@ impl<L: LlmClient> ReaderSession<L> {
         clippy::too_many_arguments,
         reason = "the store's inputs are the run's own facts; a counts struct would hide them"
     )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "locate, dedupe, budget and write in one pass, in wire order"
+    )]
     async fn store<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &mut Workspace<V, C, I>,
@@ -1604,7 +1632,27 @@ impl<L: LlmClient> ReaderSession<L> {
         mut per_block: BTreeMap<delu_ai::BlockId, usize>,
         raw_dropped: usize,
     ) -> Result<RunOutcome, ReaderError> {
-        let located = self.locate_all(ws, path, validated);
+        let allowed: std::collections::BTreeSet<delu_ai::BlockId> =
+            run.plan.blocks.iter().map(|b| b.block_id.clone()).collect();
+        let located = self.locate_all(ws, path, validated, &allowed);
+        // A card that landed on another checked paragraph carries that
+        // paragraph's id from here on (feedback, caps, fingerprint alike).
+        let validated: Vec<delu_ai::ValidatedAnnotation> = validated
+            .iter()
+            .zip(&located)
+            .map(|(va, loc)| {
+                let mut va = va.clone();
+                if let Some((id, _)) = loc
+                    && va.block_id != *id
+                {
+                    va.block_id = id.clone();
+                    va.refingerprint();
+                }
+                va
+            })
+            .collect();
+        let located: Vec<Option<(usize, usize)>> =
+            located.into_iter().map(|l| l.map(|(_, r)| r)).collect();
         if located.iter().all(Option::is_none) {
             return Ok(RunOutcome::Empty {
                 validated: validated.len(),
@@ -1617,11 +1665,15 @@ impl<L: LlmClient> ReaderSession<L> {
         ws.ensure_note_id(path).await?;
         // The note has its id now: its feedback moves from the path to the id.
         self.sync_key(ws, path)?;
-        let located = self.locate_all(ws, path, validated);
+        let located: Vec<Option<(usize, usize)>> = self
+            .locate_all(ws, path, &validated, &allowed)
+            .into_iter()
+            .map(|l| l.map(|(_, r)| r))
+            .collect();
         let mut made: Vec<AnnotationId> = Vec::new();
         // No two notes on the same quote: a second read of the same text adds nothing.
         let mut all = ws.annotations(path).await?;
-        self.retire_stale_mock(ws, path, run, validated, &located, &mut all)
+        self.retire_stale_mock(ws, path, run, &validated, &located, &mut all)
             .await?;
         let existing: Vec<String> = all
             .iter()
@@ -1774,9 +1826,10 @@ impl<L: LlmClient> ReaderSession<L> {
         ws: &Workspace<V, C, I>,
         path: &VaultPath,
         validated: &[delu_ai::ValidatedAnnotation],
-    ) -> Vec<Option<(usize, usize)>> {
+        allowed: &std::collections::BTreeSet<delu_ai::BlockId>,
+    ) -> Vec<Option<(delu_ai::BlockId, (usize, usize))>> {
         let tracker = self.notes.get(path).map(|st| &st.tracker);
-        locate_validated(ws, tracker, path, validated)
+        locate_validated(ws, tracker, path, validated, allowed)
     }
 
     /// Finds an AI annotation of the note and the key its feedback is filed under.
@@ -2396,6 +2449,101 @@ mod tests {
                 other => panic!("expected counted Empty: {other:?}"),
             }
         });
+    }
+
+    /// The real phi3 reply on the real copied-in note: the app ids differ
+    /// from the probe's, the heading card drops by design (headings are not
+    /// reviewable), and the other three land on their paragraphs.
+    #[test]
+    fn phi3_copied_in_note_three_cards_land() {
+        let note = include_str!("../tests/fixtures/phi3-note.md");
+        let reply = include_str!("../tests/fixtures/phi3-reply.json");
+        let (mut ws, mut session, path, _llm) =
+            setup_with(MockLlm::with_responses([reply]), ProviderKind::Ollama, note);
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(
+                    &ws,
+                    &path,
+                    &[BlockRef::Index(1), BlockRef::Index(2), BlockRef::Index(3)],
+                    0,
+                )
+                .unwrap();
+            match session.run(&mut ws, run, 1_000).await.unwrap() {
+                RunOutcome::Created(cards) => {
+                    assert_eq!(cards.len(), 3, "three cards land: {cards:?}");
+                    let text = ws.text(&path).unwrap();
+                    for card in &cards {
+                        assert!(
+                            text.contains(card.anchor.exact.as_str()),
+                            "quote landed in the note: {}",
+                            card.anchor.exact
+                        );
+                    }
+                }
+                other => panic!("expected 3 created cards: {other:?}"),
+            }
+        });
+    }
+
+    /// The whole-note fallback only places a card in paragraphs this check
+    /// was asked about: a unique quote in an unreviewed paragraph or in the
+    /// heading does not land.
+    #[test]
+    fn locate_fallback_stays_inside_the_checked_paragraphs() {
+        let (ws, session, path, _llm) = setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let ids: Vec<delu_ai::BlockId> = session
+            .notes
+            .get(&path)
+            .unwrap()
+            .tracker
+            .ids_in_order()
+            .clone();
+        let va = |block_id: delu_ai::BlockId, quote: &str| delu_ai::ValidatedAnnotation {
+            run_id: 1,
+            block_id,
+            quote: quote.into(),
+            range: delu_ai::ByteRange::new(0, quote.len()).unwrap(),
+            kind: delu_ai::Kind::Question,
+            fallacy_name: None,
+            severity: delu_ai::Severity::Minor,
+            confidence: delu_ai::Confidence::High,
+            title: "t".into(),
+            body: "b".into(),
+            question_for_author: String::new(),
+            sources: Vec::new(),
+            fingerprint: String::new(),
+            created_at_ms: 0,
+        };
+        let tracker = &session.notes.get(&path).unwrap().tracker;
+        // Allowed set: only the first paragraph (ids[1] after the title ids[0]).
+        let allowed: std::collections::BTreeSet<delu_ai::BlockId> =
+            [ids[1].clone()].into_iter().collect();
+        let para2_quote = "Nobody ever rides the bus by choice";
+        let got = locate_validated(
+            &ws,
+            Some(tracker),
+            &path,
+            &[va(ids[1].clone(), para2_quote)],
+            &allowed,
+        );
+        assert_eq!(got, vec![None], "unreviewed paragraph never receives it");
+        let heading = locate_validated(
+            &ws,
+            Some(tracker),
+            &path,
+            &[va(ids[1].clone(), "T")],
+            &allowed,
+        );
+        assert_eq!(heading, vec![None], "the heading never receives it");
+        let own = locate_validated(
+            &ws,
+            Some(tracker),
+            &path,
+            &[va(ids[1].clone(), "Everyone always agrees")],
+            &allowed,
+        );
+        assert!(own[0].is_some(), "the checked paragraph itself lands");
     }
 
     const TWO_PARAS: &str = "# T\n\nEveryone always agrees that minimum parking mandates are \

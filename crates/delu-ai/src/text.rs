@@ -104,14 +104,27 @@ fn quote_stream(s: &str) -> Vec<(char, usize, usize)> {
     out
 }
 
+/// A quote too short to tell its occurrences apart: under about twelve
+/// characters or three words. Repeated short quotes never mark a place.
+pub(crate) fn short_quote(needle: &str) -> bool {
+    needle.trim().chars().count() < 12 || needle.split_whitespace().count() < 3
+}
+
 /// Finds `needle` in `hay`: exact first, then whitespace, quote and dash
 /// normalised with markup skipped. Returns the byte range of the match in `hay`.
+/// A short quote standing more than once does not match at all (it would
+/// mark the wrong copy, starting with a lone "the"); a long repeated quote
+/// takes its first place.
 pub(crate) fn find_quote(hay: &str, needle: &str) -> Option<(usize, usize)> {
     let needle = needle.trim();
     if needle.is_empty() {
         return None;
     }
-    if let Some(i) = hay.find(needle) {
+    let mut exact = hay.match_indices(needle);
+    if let Some((i, _)) = exact.next() {
+        if exact.next().is_some() && short_quote(needle) {
+            return None;
+        }
         return Some((i, i + needle.len()));
     }
     let n: Vec<char> = quote_stream(needle).into_iter().map(|t| t.0).collect();
@@ -119,9 +132,15 @@ pub(crate) fn find_quote(hay: &str, needle: &str) -> Option<(usize, usize)> {
     if n.is_empty() || n.len() > h.len() {
         return None;
     }
-    h.windows(n.len())
-        .find(|w| w.iter().zip(&n).all(|(a, b)| a.0 == *b))
-        .and_then(|w| Some((w.first()?.1, w.last()?.2)))
+    let mut hits = h
+        .windows(n.len())
+        .filter(|w| w.iter().zip(&n).all(|(a, b)| a.0 == *b))
+        .map(|w| (w.first().map_or(0, |t| t.1), w.last().map_or(0, |t| t.2)));
+    let first = hits.next()?;
+    if hits.next().is_some() && short_quote(needle) {
+        return None;
+    }
+    Some(first)
 }
 
 /// Lowercased, whitespace-collapsed, quote-folded text used in fingerprints.

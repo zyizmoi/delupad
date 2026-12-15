@@ -84,6 +84,18 @@ pub struct ValidatedAnnotation {
     pub created_at_ms: u64,
 }
 
+impl ValidatedAnnotation {
+    /// Recomputes the fingerprint after the block id was corrected to the
+    /// paragraph the card actually landed on (store-time rescue).
+    pub fn refingerprint(&mut self) {
+        self.fingerprint = fingerprint(&[
+            self.kind.as_str(),
+            &normalise_key(&self.quote),
+            self.block_id.as_str(),
+        ]);
+    }
+}
+
 /// Why a reply could not be read at all.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -99,7 +111,14 @@ pub enum ProcessError {
     MissingAnnotations,
 }
 
-fn extract_json(raw: &str) -> Result<Value, ProcessError> {
+/// The tolerant JSON extraction every reply parse uses (whole text first,
+/// then the outermost object): fences and prose around the object are
+/// accepted. Public so recounts elsewhere read the reply the same way.
+///
+/// # Errors
+/// [`ProcessError::InvalidJson`] when neither the whole text nor its
+/// outermost object parses.
+pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
     let t = raw.trim();
     let first = serde_json::from_str::<Value>(t);
     match first {
@@ -559,6 +578,41 @@ mod tests {
             &Feedback::default(),
         );
         assert!(out.is_empty(), "an ambiguous quote drops: {out:?}");
+    }
+
+    /// A short quote standing more than once in its paragraph never marks
+    /// the first copy; a long repeated quote takes the first place.
+    #[test]
+    fn a_short_repeated_quote_drops_a_long_one_takes_first() {
+        let mut p = plan();
+        p.blocks = vec![BlockText::new(
+            "b1",
+            "the cat sat. the dog ran. Trees are cheap infrastructure for every street.",
+        )];
+        let out = run(
+            &p,
+            vec![ann("b1", "the", "question", "minor", "high")],
+            &Feedback::default(),
+        );
+        assert!(out.is_empty(), "a lone repeated 'the' never marks: {out:?}");
+        let mut dup = plan();
+        dup.blocks = vec![BlockText::new(
+            "b1",
+            "Trees are cheap infrastructure. Trees are cheap infrastructure.",
+        )];
+        let out = run(
+            &dup,
+            vec![ann(
+                "b1",
+                "Trees are cheap infrastructure.",
+                "question",
+                "minor",
+                "high",
+            )],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "a long repeated quote takes the first place");
+        assert_eq!((out[0].range.start(), out[0].range.end()), (0, 31));
     }
 
     #[test]
