@@ -1135,12 +1135,12 @@ impl<L: LlmClient> ReaderSession<L> {
         // off or muted in this note (C09-01).
         let earlier = if !local_model
             && st.is_some_and(|st| {
-            self.wants_earlier(
-                &st.engine.settings().enabled_kinds,
-                &plan.note_id,
-                plan.started_at_ms,
-            )
-        }) {
+                self.wants_earlier(
+                    &st.engine.settings().enabled_kinds,
+                    &plan.note_id,
+                    plan.started_at_ms,
+                )
+            }) {
             self.related(ws, path, &plan.blocks)
         } else {
             Vec::new()
