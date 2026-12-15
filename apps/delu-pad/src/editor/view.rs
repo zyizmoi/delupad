@@ -6135,26 +6135,10 @@ impl EntityInputHandler for Editor {
         self.type_text(text, window, cx);
         #[cfg(delu_ime_counters)]
         if head == TITLE {
-            self.log_title_ledger("replace_text", text);
+            log_title_ledger(&self.core, "replace_text", text);
         }
         if let Some(m) = marked_after {
             self.marked = m;
-        }
-    }
-
-    /// Trial-build ledger (`--cfg delu_ime_counters`, local phone rounds
-    /// only): the title block's text after an IME edit, so the scripted
-    /// driver can prove which note is open before it types. Never in
-    /// normal builds.
-    #[cfg(delu_ime_counters)]
-    fn log_title_ledger(&self, kind: &str, text: &str) {
-        if let Some(t) = self.core.text_of(TITLE) {
-            log::info!(
-                target: "delu",
-                "ime-editor: {kind} block=BlockId(0) head_text={:?} ins={:?}",
-                t.text,
-                text
-            );
         }
     }
 
@@ -6221,7 +6205,7 @@ impl EntityInputHandler for Editor {
         self.core.replace_in_block(head, r.clone(), text);
         #[cfg(delu_ime_counters)]
         if head == TITLE {
-            self.log_title_ledger("replace_and_mark", text);
+            log_title_ledger(&self.core, "replace_and_mark", text);
         }
         self.marked = (!text.is_empty()).then(|| (head, r.start..r.start + text.len()));
         if let Some(ns) = new_sel {
@@ -6280,6 +6264,22 @@ impl EntityInputHandler for Editor {
         let cache = self.cache.borrow();
         let l = cache.get(&head)?;
         Some(to16(&t, l.index_for(p).min(t.len())))
+    }
+}
+
+/// Trial-build ledger (`--cfg delu_ime_counters`, local phone rounds
+/// only): the title block's text after an IME edit, so the scripted
+/// driver can prove which note is open before it types. Never in
+/// normal builds.
+#[cfg(delu_ime_counters)]
+fn log_title_ledger(core: &Core, kind: &str, text: &str) {
+    if let Some(t) = core.text_of(TITLE) {
+        log::info!(
+            target: "delu",
+            "ime-editor: {kind} block=BlockId(0) head_text={:?} ins={:?}",
+            t.text,
+            text
+        );
     }
 }
 
