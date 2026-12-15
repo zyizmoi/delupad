@@ -596,6 +596,10 @@ mod tests {
     /// fail plainly (an error, never a panic, never a hang). No live daemon.
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one fake-server scenario reads as one story: serve, probe, read, stop"
+    )]
     async fn a_local_server_both_shapes_find_pick_read_and_stop() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
