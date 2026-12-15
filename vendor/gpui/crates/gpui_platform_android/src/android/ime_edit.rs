@@ -2419,7 +2419,18 @@ mod caret_placement_roundtrip_tests {
     //! keyboard's text and caret after every delivery: insertions only in
     //! `random_letter_by_letter_plain_commits_match_keyboard` (the recorded
     //! Gboard flow), then the full op mix in
-    //! `random_keyboard_ops_match_keyboard` and its long ignored form.
+    //! `random_keyboard_ops_match_keyboard` and its long ignored forms.
+    //! The op mix follows the recorded Pixel ledgers (commitText per
+    //! letter, deleteSurroundingText autocorrect as its own delivery,
+    //! commitCompletion suggestions, setSelection, stale generations
+    //! dropped/rebased after pushes) plus the shapes those ledgers do
+    //! not reach but other IMEs deliver (a composing region kept over
+    //! commits and finished by one commit, a commit coalesced with a
+    //! caret move, a selection replaced by typing, a phrase committed
+    //! at once). Crossed edits with a diverged editor (hardware-key
+    //! edits racing IME snapshots) stay covered by the deterministic
+    //! dispatch tests (`crossed_edit_*`); this harness's editor never
+    //! diverges on its own, so it cannot reach that path honestly.
     use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, utf16_len};
     use std::ops::Range;
 
@@ -2537,6 +2548,14 @@ mod caret_placement_roundtrip_tests {
                 compose: None,
                 generation: self.generation,
             };
+            self.deliver_snap(snap, false);
+        }
+
+        /// Deliver an explicit snapshot. `allow_push_drop` permits the
+        /// crossed/stale path's PushEditorDrop (the window pushes the
+        /// editor state and the edit is dropped — the stale-echo shape);
+        /// on the current-generation path a push-drop is a bug here.
+        fn deliver_snap(&mut self, snap: ImeSnapshot, allow_push_drop: bool) {
             let action =
                 self.machine
                     .on_snapshot(snap.clone(), &self.editor.text, true, false, true);
@@ -2555,7 +2574,21 @@ mod caret_placement_roundtrip_tests {
                 }
                 ImeAction::UnmarkOnly => self.editor.mark = None,
                 ImeAction::Drop | ImeAction::SetBaseline => {}
-                ImeAction::PushEditorDrop(r) => panic!("push-editor drop {r:?} snap={snap:?}"),
+                ImeAction::PushEditorDrop(r) => {
+                    assert!(allow_push_drop, "push-editor drop {r:?} snap={snap:?}");
+                    // The window pushes the editor state; the dropped edit
+                    // never lands and the keyboard buffer becomes the editor's.
+                    let editor_snap = ImeSnapshot {
+                        text: self.editor.text.clone(),
+                        selection: self.editor.caret..self.editor.caret,
+                        compose: None,
+                        generation: 0,
+                    };
+                    self.generation = self.machine.note_push(editor_snap);
+                    self.keyboard = self.editor.text.clone();
+                    self.kcaret = self.editor.caret;
+                    return;
+                }
             }
             let editor_snap = ImeSnapshot {
                 text: self.editor.text.clone(),
@@ -2573,6 +2606,103 @@ mod caret_placement_roundtrip_tests {
                 self.keyboard = snap.text.clone();
                 self.kcaret = snap.selection.start;
             }
+        }
+
+        /// One composing letter: the compose span (kept across commits, as
+        /// finishComposingText-ledgers and non-Gboard IMEs do) grows by the
+        /// letter at the caret, which sits at the span's end.
+        fn compose_type(&mut self, ch: char, span_start: usize) {
+            self.keyboard = insert16(&self.keyboard, self.kcaret, &ch.to_string());
+            self.kcaret += ch.len_utf16();
+            let snap = ImeSnapshot {
+                text: self.keyboard.clone(),
+                selection: self.kcaret..self.kcaret,
+                compose: Some(span_start..self.kcaret),
+                generation: self.generation,
+            };
+            self.deliver_snap(snap, false);
+        }
+
+        /// Same composing text, caret moved inside the span (a conversion
+        /// cursor, as Japanese IMEs deliver): a selection-only delivery
+        /// inside the composition. The keyboard caret itself does not move.
+        fn compose_cursor(&mut self, span: Range<usize>, sel16: usize) {
+            let snap = ImeSnapshot {
+                text: self.keyboard.clone(),
+                selection: sel16..sel16,
+                compose: Some(span.clone()),
+                generation: self.generation,
+            };
+            self.deliver_snap(snap, false);
+            // deliver_snap settled the keyboard caret to the snapshot's;
+            // the real buffer's caret stays at the span end.
+            self.kcaret = span.end;
+        }
+
+        /// Commit the composing span: one delivery, compose cleared, the
+        /// span replaced by the committed text, caret after it.
+        fn compose_commit(&mut self, span: Range<usize>, committed: &str) {
+            self.keyboard = splice16(&self.keyboard, span.clone(), committed);
+            self.kcaret = span.start + utf16_len(committed);
+            self.deliver();
+        }
+
+        /// Autocorrect as two deliveries (deleteSurroundingText, then
+        /// commitText — the recorded Gboard shape): delete the span, then
+        /// insert the correction at its start.
+        fn two_step_replace(&mut self, span: Range<usize>, replacement: &str) {
+            self.keyboard = splice16(&self.keyboard, span.clone(), "");
+            self.kcaret = span.start;
+            self.deliver();
+            self.keyboard = insert16(&self.keyboard, self.kcaret, replacement);
+            self.kcaret += utf16_len(replacement);
+            self.deliver();
+        }
+
+        /// A commit and a caret move in one delivery (commitText with a
+        /// cursor position, or a setSelection coalesced into the same
+        /// snapshot between polls): text inserted at the caret, selection
+        /// ends at `new_sel16` in the new text.
+        fn commit_move(&mut self, ins: &str, new_sel16: usize) {
+            self.keyboard = insert16(&self.keyboard, self.kcaret, ins);
+            self.kcaret = new_sel16;
+            self.deliver();
+        }
+
+        /// Replace a selected range by typing (one delivery: the selected
+        /// text is deleted and the typed text inserted, caret after it).
+        fn selection_replace(&mut self, sel: Range<usize>, ins: &str) {
+            self.keyboard = splice16(&self.keyboard, sel.clone(), ins);
+            self.kcaret = sel.start + utf16_len(ins);
+            self.deliver();
+        }
+
+        /// Caret moved on the keyboard side only (setSelection): a
+        /// selection-only delivery. The editor is not notified — its
+        /// caret and live mark stay where they were.
+        fn ime_move(&mut self, pos16: usize) {
+            self.kcaret = pos16;
+            self.deliver();
+        }
+
+        /// The window pushes the editor state to the IME as the new
+        /// baseline generation (the resync after a caret divergence):
+        /// the keyboard buffer and caret become the editor's.
+        fn resync_push(&mut self) {
+            // Every editor push in window.rs carries `compose: None`
+            // (editor_state and the dispatch push alike; resync_ime even
+            // bails while the baseline is composing), so a pushed
+            // baseline never carries a stale compose span into
+            // compose_replacement's prev_compose.
+            let snap = ImeSnapshot {
+                text: self.editor.text.clone(),
+                selection: self.editor.caret..self.editor.caret,
+                compose: None,
+                generation: 0,
+            };
+            self.generation = self.machine.note_push(snap);
+            self.keyboard = self.editor.text.clone();
+            self.kcaret = self.editor.caret;
         }
 
         fn type_batch(&mut self, batch: &str) {
@@ -2838,8 +2968,13 @@ mod caret_placement_roundtrip_tests {
         let mut trace: VecDeque<String> = VecDeque::new();
         for step in 0..steps {
             let overlong = utf16_len(&intent) > 160;
-            let roll = if overlong { 55 + rng.below(45) } else { rng.below(100) };
+            let roll = if overlong { 55 + rng.below(45) } else { rng.below(122) };
             let mut desc = String::new();
+            // Ops that can legitimately leave the editor caret where the
+            // diff landed it (a coalesced caret move, a replacement
+            // commit sharing a suffix): the window resync then pushes
+            // the editor caret to the IME, modelled below.
+            let mut caret_checked = true;
             match roll {
                 0..=34 => {
                     let ch = letters[rng.below(letters.len())];
@@ -2929,14 +3064,205 @@ mod caret_placement_roundtrip_tests {
                     icaret = pos;
                     rt.tap(pos);
                 }
-                _ => {
+                95..=99 => {
                     desc.push_str("hide-show");
                     rt.hide_show();
+                }
+                100..=104 => {
+                    // A composing region kept over several letters, then
+                    // finished by one commit (same word, a correction, or
+                    // a CJK conversion). Sometimes the caret sits inside
+                    // the span between letters (a conversion cursor).
+                    caret_checked = false;
+                    let composed: String = (0..(2 + rng.below(4)))
+                        .map(|_| letters[rng.below(letters.len())])
+                        .collect();
+                    let committed: String = match rng.below(3) {
+                        0 => composed.clone(),
+                        1 => corrections[rng.below(corrections.len())].to_owned(),
+                        _ => ["\u{4F60}\u{597D}", "\u{6F22}\u{5B57}", "\u{3042}\u{3044}\u{3046}"]
+                            [rng.below(3)]
+                            .to_owned(),
+                    };
+                    desc.push_str(&format!("compose {composed:?}->{committed:?}"));
+                    let span_start = icaret;
+                    let mut composed_len = 0usize;
+                    for ch in composed.chars() {
+                        intent = insert16(&intent, icaret, &ch.to_string());
+                        icaret += ch.len_utf16();
+                        composed_len += ch.len_utf16();
+                        rt.compose_type(ch, span_start);
+                        assert_eq!(
+                            rt.editor.text, intent,
+                            "seed={seed} step={step} compose letter {ch:?} editor={:?} keyboard={:?} mark={:?}",
+                            rt.editor.text, rt.keyboard, rt.editor.mark,
+                        );
+                    }
+                    if rng.below(2) == 0 {
+                        rt.compose_cursor(span_start..span_start + composed_len, span_start);
+                        assert_eq!(
+                            rt.editor.text, intent,
+                            "seed={seed} step={step} compose cursor editor={:?} keyboard={:?} mark={:?}",
+                            rt.editor.text, rt.keyboard, rt.editor.mark,
+                        );
+                    }
+                    intent = splice16(&intent, span_start..icaret, &committed);
+                    icaret = span_start + utf16_len(&committed);
+                    rt.compose_commit(span_start..span_start + composed_len, &committed);
+                    assert_eq!(
+                        rt.editor.text, intent,
+                        "seed={seed} step={step} compose commit editor={:?} keyboard={:?} mark={:?}",
+                        rt.editor.text, rt.keyboard, rt.editor.mark,
+                    );
+                }
+                105..=108 => {
+                    // Autocorrect as two deliveries: deleteSurroundingText
+                    // takes the word, commitText brings the correction.
+                    desc.push_str("autocorrect-2step");
+                    let applied = word_span16(&intent, icaret).and_then(|(span, word)| {
+                        if span.end != icaret {
+                            return None;
+                        }
+                        let cand = corrections[rng.below(corrections.len())];
+                        if cand == word {
+                            return None;
+                        }
+                        intent = splice16(&intent, span.clone(), "");
+                        icaret = span.start;
+                        intent = insert16(&intent, icaret, cand);
+                        icaret += utf16_len(cand);
+                        Some((span, cand))
+                    });
+                    match applied {
+                        Some((span, cand)) => rt.two_step_replace(span, cand),
+                        None => {
+                            intent = insert16(&intent, icaret, "a");
+                            icaret += 1;
+                            rt.type_batch("a");
+                        }
+                    }
+                }
+                109..=112 => {
+                    // A commit coalesced with a caret move in one delivery.
+                    caret_checked = false;
+                    let ins: String = (0..(1 + rng.below(2)))
+                        .map(|_| letters[rng.below(letters.len())])
+                        .collect();
+                    for ch in ins.chars() {
+                        intent = insert16(&intent, icaret, &ch.to_string());
+                        icaret += ch.len_utf16();
+                    }
+                    let n = intent.chars().count();
+                    let new_sel = char_boundary16(&intent, rng.below(n + 1));
+                    desc.push_str(&format!("commit-move {ins:?}->{new_sel}"));
+                    icaret = new_sel;
+                    rt.commit_move(&ins, new_sel);
+                }
+                113..=115 => {
+                    // Behind-newest generations after a push: a stale echo
+                    // (the base text redelivered: dropped) or a genuine
+                    // edit built on the pre-push buffer (rebased crossed).
+                    if rng.below(2) == 0 {
+                        desc.push_str("stale-echo");
+                        rt.hide_show();
+                        let snap = ImeSnapshot {
+                            text: rt.keyboard.clone(),
+                            selection: rt.kcaret..rt.kcaret,
+                            compose: None,
+                            generation: rt.generation.saturating_sub(1),
+                        };
+                        rt.deliver_snap(snap, true);
+                    } else {
+                        desc.push_str("stale-crossed-type");
+                        rt.hide_show();
+                        let old_gen = rt.generation - 1;
+                        let ch = letters[rng.below(letters.len())];
+                        let stale_text = insert16(&rt.keyboard.clone(), rt.kcaret, &ch.to_string());
+                        let sel = rt.kcaret + ch.len_utf16();
+                        let snap = ImeSnapshot {
+                            text: stale_text,
+                            selection: sel..sel,
+                            compose: None,
+                            generation: old_gen,
+                        };
+                        intent = insert16(&intent, icaret, &ch.to_string());
+                        icaret += ch.len_utf16();
+                        rt.deliver_snap(snap, true);
+                    }
+                }
+                116..=118 => {
+                    // A selected range replaced by typing, in one delivery.
+                    caret_checked = false;
+                    let n = intent.chars().count();
+                    if n == 0 {
+                        desc.push_str("sel-replace (empty) type");
+                        intent = insert16(&intent, icaret, "a");
+                        icaret += 1;
+                        rt.type_batch("a");
+                    } else {
+                        let s_ix = rng.below(n + 1);
+                        let e_ix = (s_ix + 1 + rng.below(3)).min(n);
+                        let sel_start = char_boundary16(&intent, s_ix);
+                        let sel_end = char_boundary16(&intent, e_ix);
+                        let ins: String = (0..(1 + rng.below(3)))
+                            .map(|_| letters[rng.below(letters.len())])
+                            .collect();
+                        desc.push_str(&format!("sel-replace {sel_start}..{sel_end} {ins:?}"));
+                        intent = splice16(&intent, sel_start..sel_end, &ins);
+                        icaret = sel_start + utf16_len(&ins);
+                        rt.selection_replace(sel_start..sel_end, &ins);
+                    }
+                }
+                119..=120 => {
+                    // A phrase committed at once (gesture typing, dictation,
+                    // a paste): spaces and punctuation inside one delivery.
+                    let phrases = [
+                        "harbor light",
+                        "don't stop.",
+                        "a, b: c",
+                        "timber! Yang?",
+                        "e-mail me at 5",
+                    ];
+                    let phrase = phrases[rng.below(phrases.len())];
+                    desc.push_str(&format!("phrase {phrase:?}"));
+                    for ch in phrase.chars() {
+                        intent = insert16(&intent, icaret, &ch.to_string());
+                        icaret += ch.len_utf16();
+                    }
+                    rt.type_batch(phrase);
+                }
+                121 => {
+                    // Caret moved on the keyboard side only (setSelection),
+                    // editor mark and caret untouched, then a letter typed
+                    // before any resync runs.
+                    let n = intent.chars().count();
+                    let pos = char_boundary16(&intent, rng.below(n + 1));
+                    let ch = letters[rng.below(letters.len())];
+                    desc.push_str(&format!("ime-move {pos} type {ch:?}"));
+                    icaret = pos;
+                    rt.ime_move(pos);
+                    intent = insert16(&intent, icaret, &ch.to_string());
+                    icaret += ch.len_utf16();
+                    rt.type_batch(&ch.to_string());
+                }
+                _ => {
+                    desc.push_str("backspace-fallback");
+                    if let Some(len) = prev_char_len16(&intent, icaret) {
+                        intent = splice16(&intent, icaret - len..icaret, "");
+                        icaret -= len;
+                    }
+                    rt.backspace();
                 }
             }
             trace.push_back(format!("{step}:{desc}"));
             if trace.len() > 24 {
                 trace.pop_front();
+            }
+            if !caret_checked && rt.editor.caret != icaret {
+                // The window resync pushes the editor caret to the IME;
+                // typing continues from there.
+                rt.resync_push();
+                icaret = rt.editor.caret;
             }
             assert!(
                 rt.editor.text == intent
@@ -2975,6 +3301,20 @@ mod caret_placement_roundtrip_tests {
     fn random_keyboard_ops_long_acceptance() {
         let mut total = 0usize;
         for seed in 0..64u64 {
+            total += run_random_ops(seed, 16_384);
+            eprintln!("seed {seed} ok ({total} steps so far)");
+        }
+        assert!(total >= 1_000_000, "long ops run steps: {total}");
+    }
+
+    /// Second long form on disjoint seeds (round-2 review): another
+    /// 64 × 16384 = 1,048,576 steps, seeds 10_000..10_064, so the two
+    /// ignored runs together exceed two million steps.
+    #[test]
+    #[ignore = "long random acceptance B (1M+ steps, seeds 10000..); run with --ignored"]
+    fn random_keyboard_ops_long_acceptance_b() {
+        let mut total = 0usize;
+        for seed in 10_000..10_064u64 {
             total += run_random_ops(seed, 16_384);
             eprintln!("seed {seed} ok ({total} steps so far)");
         }
