@@ -148,7 +148,6 @@ feature_list=()
 # never does, and the feature is not a default of the app either.
 if [ "$variant" = debug ]; then
   feature_list+=(perf-hud) # debug only: a release variant adds no dev features
-  feature_list+=(dock-mic)
 fi
 # A profiling build keeps the symbol table so a phone trace or a backtrace names our functions;
 # it costs APK size (about 45 MB) and nothing in memory, since symbols are outside every load

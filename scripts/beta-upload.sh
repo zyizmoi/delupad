@@ -10,10 +10,12 @@
 # scripts/release.sh with SIGNING_IDENTITY=- and DELU_APP_FEATURES=beta):
 # delu-pad-<version>+<stamp>-macos-<arch>-unsigned.dmg, at most one per
 # arch, and its .sha256 sidecar (written by release.sh) must still match.
-# Every image must also be a numbered beta version (0.2.0-beta.1) and pass
-# the key scan below (xtask guard no-dev-keys plus oc_sk_/sk- patterns on the
-# mounted app binaries); the script refuses before uploading anything when
-# either check fails, in dry-run mode too.
+# Every image must also be a numbered beta version (0.2.0-beta.1), pass the
+# installer-window layout check (platforms/macos/check-dmg.sh: the mounted
+# .DS_Store, background and icon positions must match dmg-layout.env), and
+# pass the key scan below (xtask guard no-dev-keys plus oc_sk_/sk- patterns on
+# the mounted app binaries); the script refuses before uploading anything
+# when any check fails, in dry-run mode too.
 #
 # Uploads, in this order, through the signed-in cf CLI (cf r2 objects put;
 # the cf session for the maintainer-cloudflare-account account is already on this machine):
@@ -38,6 +40,8 @@
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# A leaked packaging preview switch must never weaken the layout check below.
+unset DMG_PLAIN DMG_BG_TIFF DMG_EXPECT_BG_TIFF
 
 BUCKET=${DELU_BETA_BUCKET:-delupad-beta}
 GUIDE=docs/beta/tester-guide.md
@@ -166,6 +170,14 @@ case $VERSION in
   *)
     die "version $VERSION is not a numbered beta version; refusing to upload (build from the v0.2.0-beta.N tag first)" ;;
 esac
+
+# Layout check every image first, dry-run included: mount each disk image and
+# refuse one whose installer window was not laid out (no .DS_Store, no
+# background, or positions that disagree with platforms/macos/dmg-layout.env).
+for dmg in "${DMGS[@]}"; do  # nonempty-array
+  platforms/macos/check-dmg.sh "$dmg" || die "layout check failed for ${dmg##*/}; refusing to upload it (rebuild the beta package so make-dmg.sh lays out the window)"
+  echo "beta-upload.sh: layout check passed for ${dmg##*/}"
+done
 
 # Key scan every image before anything is uploaded, dry-run included: mount
 # each disk image and scan the shipped binaries for a baked-in owner key.

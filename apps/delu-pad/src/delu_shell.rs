@@ -2266,8 +2266,13 @@ impl Workspace {
         } else {
             113.
         };
+        // Without the `voice` feature the mic takes no room at all: no icon width is
+        // reserved on any bar, so Links and the title keep the space it used.
+        let voice_on = cfg!(feature = "voice");
         let mic_full = if touch { 98. } else { 88. };
-        let mic_icon = if compact {
+        let mic_icon = if !voice_on {
+            0.
+        } else if compact {
             mic_full
         } else if touch {
             44.
@@ -2280,11 +2285,20 @@ impl Workspace {
         let show_new =
             !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open);
         let new_note_w = if show_new { bh + gap } else { 0. };
-        // Check me, the counter and More never leave; phones keep the mic too
+        // Check me, the counter and More never leave; phones keep the mic too (with `voice`)
         let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + new_note_w
             + if reader {
-                check_w + COUNTER_W + COUNTER_TEXT + if compact { mic_icon + gap } else { 2. * gap }
+                check_w
+                    + COUNTER_W
+                    + COUNTER_TEXT
+                    + if compact && voice_on {
+                        mic_icon + gap
+                    } else if compact {
+                        0.
+                    } else {
+                        2. * gap
+                    }
             } else {
                 0.
             };
@@ -2304,7 +2318,7 @@ impl Workspace {
             0.
         };
         let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
-        let mut extras = if reader && !compact {
+        let mut extras = if reader && !compact && voice_on {
             Extras {
                 mic_icon: mic_icon + gap,
                 mic_label: mic_full - mic_icon,
@@ -2370,7 +2384,7 @@ impl Workspace {
             extras,
             env.layout.docked() && !touch,
         );
-        if compact {
+        if compact && voice_on {
             plan.mic = true;
             plan.mic_label = true;
         }

@@ -18,11 +18,9 @@ use crate::ui::TipExt;
 /// Control height.
 pub(crate) const CONTROL: f32 = 48.;
 
-/// The dock mic (Speak a note): dev builds only (feature `dock-mic`, passed by the dev
-/// recipes), hidden in production. The top-bar mic and palette Speak are not gated by this.
-// TODO(owner): decide whether production ships the dock mic; flip this one line (or delete
-// the bb-speak child) to settle it.
-pub(crate) const DOCK_MIC: bool = cfg!(feature = "dock-mic");
+/// The dock mic (Speak a note): part of voice capture, so it rides the `voice` feature
+/// (the old `dock-mic` flag folded in) and is off in every build, dev recipes included.
+pub(crate) const DOCK_MIC: bool = cfg!(feature = "voice");
 
 /// The pill's text: "4 notes", "1 note", "0 notes", or "reading ¶6" while the reader works. The
 /// hold is the banner's news, never the dock's.

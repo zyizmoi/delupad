@@ -14,6 +14,7 @@ time. Please include it in every bug report.*
 
 ### What's new
 
+- **Saved keys sit under names you will recognise.** Delupad now keeps AI keys under "Delupad AI keys" and sync and git secrets under "Delupad sync and git" in your keychain; a key saved by beta.1 moves to the new name by itself the first time it is used, and nothing changes for you.
 - **A shorter Getting started.** The Graph and download screens are now one
   step, and connecting an AI service is one step of its own. Pressing Back
   closes only the Getting started card and returns you to your note. The card
