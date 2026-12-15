@@ -37,8 +37,8 @@ features=(); # window.__delu (src/delu_reader/debug.rs, feature debug-api) is de
 if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed,debug-api); fi
 # The Perf HUD is a dev overlay: only a quick build that asks for it passes the feature
 # (`PERF_HUD=1`, set by scripts/web-dev.sh). The release build and CI's FAST build ask for nothing.
-# The dock mic (`dock-mic`) rides along: present in dev web builds, hidden in production.
-if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud,dock-mic); fi
+# Voice capture stays off in dev web builds too: no recipe passes the `voice` feature.
+if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud); fi
 # The updater row is dev-only too: scripts/web-dev.sh sets UPDATER=1 for the quick build
 # it serves; the release build and CI's FAST build never pass the feature (the shipped
 # web build has no update row and makes no update request).

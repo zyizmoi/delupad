@@ -240,6 +240,13 @@ fn round(k: f32) -> (f32, f32) {
 /// A pose a voice surface holds for as long as its state lasts (design/motion.md, "Delu while you
 /// speak"). Every one is built from the scales and shifts the moments already use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "voice"),
+    allow(
+        dead_code,
+        reason = "the held poses belong to the voice surfaces, gated out without it"
+    )
+)]
 pub(crate) enum Held {
     /// Listening and the voice is heard: the eyes wide, the corner standing.
     Listening,
@@ -258,6 +265,10 @@ pub(crate) enum Held {
 }
 
 impl Held {
+    #[cfg_attr(
+        not(feature = "voice"),
+        allow(dead_code, reason = "only the voice surfaces hold a pose")
+    )]
     /// How long the entry into the pose plays, for the two that have one.
     fn entry(self) -> Option<Duration> {
         match self {
@@ -851,6 +862,10 @@ pub(crate) fn thinking_at(s: f32, coat: Coat) -> Div {
     draw(s, thinking_pose(1.), coat, Extra::NONE)
 }
 
+#[cfg_attr(
+    not(feature = "voice"),
+    allow(dead_code, reason = "only the voice surfaces draw a held pose")
+)]
 /// Delu in a voice surface at `s` px, holding `h`. `entered` is when the surface got into this
 /// state: the Listening pose opens over `--dur-beat` once and the Worried mouth turns over
 /// `--dur-medium` once; every other swap is at once. It asks for frames only while that one entry

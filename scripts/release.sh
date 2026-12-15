@@ -190,6 +190,10 @@ if [ "$with_updater" = 1 ]; then
 <key>SUEnableInstallerLauncherService</key><true/>
 "
 fi
+# No microphone usage description: voice capture is off in every build (the `voice`
+# feature, guard no-voice), so the app never opens the microphone. System-keyboard
+# dictation still works: macOS delivers it as committed text through the text system,
+# which needs no usage description and no audio-input entitlement.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -204,7 +208,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build_number</string>
 <key>DeluVersion</key><string>$stamp</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>NSMicrophoneUsageDescription</key><string>Delupad records a voice note when you press the microphone button.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>Delupad keeps your notes as plain files in a folder in Documents.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
