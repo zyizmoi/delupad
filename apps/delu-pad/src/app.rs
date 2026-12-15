@@ -1807,6 +1807,7 @@ impl Workspace {
                         )),
                     }
                 }
+                self.reader_submit_editing(cx);
                 self.current = None;
                 self.editor = None;
                 self.editor_sub = None;
@@ -2915,6 +2916,7 @@ impl Workspace {
         }
         match self.store.delete(&id) {
             Ok(()) => {
+                self.reader_submit_editing(cx);
                 self.editor = None;
                 self.current = None;
             }
@@ -3033,6 +3035,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|c| self.store.top_of(c).is_none())
             {
+                self.reader_submit_editing(cx);
                 self.save_task = None;
                 self.unsaved = false;
                 self.current = None;
@@ -3121,6 +3124,7 @@ impl Workspace {
                     listed.warnings.extend(l.warnings);
                 }
                 if w.current.as_ref().is_some_and(|c| done.deleted.contains(c)) {
+                    w.reader_submit_editing(cx);
                     w.save_task = None;
                     w.unsaved = false;
                     w.current = None;
@@ -4199,6 +4203,10 @@ impl Workspace {
         if cx.try_global::<DataRemoved>().is_some() {
             return true;
         }
+        // A half-typed note of your own in the Delu panel is kept in its
+        // note here, where every save, switch, window close and quit
+        // already funnels through.
+        self.reader_submit_editing(cx);
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
