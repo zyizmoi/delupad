@@ -5,6 +5,8 @@ export const site = {
   url: "https://beta.example.com",
   /** Where the beta download lives. Empty while the beta is closed; set it and a "Download the beta" button appears under the platform table. */
   betaUrl: "",
+  /** Local AI wording ("or a local model on your computer", the "No LLM required" lines by the question chips). Must match what the app ships: true only while the shipped build offers its local model. */
+  localAi: true,
   title: "Delupad. The writing app that asks questions.",
   description:
     "Delupad is a writing app with a reader that pushes back. It asks hard questions about your draft and never writes a word. Plain Markdown files, no account.",
@@ -14,6 +16,9 @@ export const site = {
 export const clicks = {
   hosts: ["beta.example.com", "localhost:8787", "127.0.0.1:8787"],
 } as const;
+
+/** The local AI wording switch (see `site.localAi`): true shows it, false removes it cleanly. */
+export const localAi = site.localAi;
 
 export const beta = {
   open: site.betaUrl.length > 0,
@@ -26,9 +31,9 @@ export const platforms = "Where Delupad runs";
 /** The rows of the platform table, in the order of the line above. */
 export const platformRows = [
   { name: "macOS", icon: "apple", beta: true },
-  { name: "Windows", icon: "windows", beta: true },
   { name: "Linux", icon: "linux", beta: true },
   { name: "Android", icon: "android", beta: true },
+  { name: "Windows", icon: "windows", beta: false },
   { name: "iOS", icon: "apple", beta: false },
   { name: "Web", icon: "web", beta: false },
 ] as const;
