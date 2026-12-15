@@ -1304,7 +1304,7 @@ impl Workspace {
                     }
                     cx.notify();
                 } else {
-                    this.flush_on_window_inactive(cx);
+                    this.flush_on_window_inactive(window, cx);
                 }
             }),
             cx.subscribe_in(
@@ -1795,7 +1795,7 @@ impl Workspace {
                     && let Some(ed) = &self.editor
                 {
                     match self.store.recover_later(&ed.read(cx).core.doc) {
-                        Ok(()) => kept = true,
+                        Ok(_) => kept = true,
                         Err(e) => crate::logging::write(&format!(
                             "Could not preserve unsaved note: {e:#}"
                         )),
@@ -4188,22 +4188,85 @@ impl Workspace {
         self.flush_inner(cx)
     }
 
-    /// Window inactive (HOME, screen off, another app in front): the open
-    /// note is flushed now, busy or not. Pause cannot wait for a file task
-    /// to finish — the process can die inside that window — and `flush`
-    /// already settles what blocks it (the in-flight autosave lands via
-    /// `settle_autosave`, queued tree writes are made by
-    /// `settle_tree_writes`), the same settle-and-block quit and
-    /// note-switch take. The block is bounded by those settlements, not
-    /// by the whole busy file task. Round-7 review: the old guards
-    /// (`!file_task_busy`, no pending tree writes) duplicated that
-    /// settling and only added the loss hole.
-    pub(crate) fn flush_on_window_inactive(&mut self, cx: &mut Context<Self>) {
+    /// Window inactive (HOME, screen off, another app in front). Nothing
+    /// pending: flush at once. Busy (a file task on its way, or tree
+    /// writes pending): never settle synchronously — `flush`'s
+    /// settlements queue behind the batch lock (`begin_batch` holds it
+    /// for the whole import/delete batch), so settling here could block
+    /// the window thread for the whole batch, long enough for Android
+    /// to end the app (round-2 review Q3). Instead the recovery copy is
+    /// written at once (no library lock; `recover_later_for`) and a
+    /// landed waiter flushes the note as soon as the batch ends, if the
+    /// process lives; if it dies first, the recovery copy comes back at
+    /// the next open as its own note. A landed normal save discards the
+    /// recovery copy it supersedes.
+    pub(crate) fn flush_on_window_inactive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_card_drag(cx);
         self.cancel_shortcut_recording(cx);
-        self.flush(cx);
-        #[cfg(not(target_family = "wasm"))]
-        self.dsync_background_flush(cx);
+        if cx.try_global::<DataRemoved>().is_none() {
+            if !self.store.file_task_busy() && !self.tree_writes_pending() {
+                self.flush(cx);
+            } else {
+                let recovery = self
+                    .unsaved
+                    .then(|| {
+                        let ed = self.editor.as_ref()?;
+                        let doc = &ed.read(cx).core.doc;
+                        let written = match self.current.as_deref() {
+                            Some(id) => self.store.recover_later_for(id, doc),
+                            None => self.store.recover_later(doc),
+                        };
+                        match written {
+                            Ok(path) => Some(path),
+                            Err(error) => {
+                                crate::logging::write(&format!(
+                                    "Could not preserve unsaved note: {error:#}"
+                                ));
+                                None
+                            }
+                        }
+                    })
+                    .flatten();
+                if self.unsaved {
+                    self.spawn_landed_flush(window, recovery, cx);
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            self.dsync_background_flush(cx);
+        }
+    }
+
+    /// After a busy pause: wait for the batch (and queued tree writes) to
+    /// end, then flush on the window thread. Re-checks after every wake,
+    /// so a new batch starting in between re-arms the wait instead of
+    /// queueing its save behind the new lock. On a successful flush the
+    /// recovery copy written at pause is discarded: the saved file
+    /// supersedes it, and keeping it would resurrect a duplicate
+    /// “(recovered copy)” at the next open.
+    fn spawn_landed_flush(
+        &mut self,
+        window: &mut Window,
+        recovery: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                Self::tree_writes_landed(&this, cx).await;
+                let landed = this.update(cx, |w, cx| {
+                    if w.store.file_task_busy() || w.tree_writes_pending() {
+                        return false;
+                    }
+                    let saved = w.flush_inner(cx);
+                    if saved && let Some(path) = &recovery {
+                        let _ = delu_doc::vfs::remove_file(path);
+                    }
+                    true
+                });
+                if landed.unwrap_or(true) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// The save itself. The on-save reader trigger (F10) does not live here: it fires

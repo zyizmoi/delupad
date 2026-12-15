@@ -3589,13 +3589,18 @@ impl Store {
         recovery_dir_for(&self.key)
     }
 
-    pub fn recover_later(&self, doc: &Document) -> Result<()> {
+    /// Serialize `doc` into the recovery copies, without taking the library
+    /// write lock (atomic write only): safe at pause while a batch holds
+    /// the lock. Returns the copy's path so the caller can discard it once
+    /// a normal save has landed (the busy-pause landed flush); unconsumed
+    /// copies are restored as separate “(recovered copy)” notes at open
+    /// and never overwrite the original file.
+    pub fn recover_later(&self, doc: &Document) -> Result<PathBuf> {
         let dir = self.recovery_dir();
         crate::vfs::create_dir_all(&dir)?;
-        write_atomic(
-            &dir.join(format!("{}.xml", uuid::Uuid::new_v4())),
-            docxml::serialize(doc).as_bytes(),
-        )
+        let path = dir.join(format!("{}.xml", uuid::Uuid::new_v4()));
+        write_atomic(&path, docxml::serialize(doc).as_bytes())?;
+        Ok(path)
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -11017,6 +11022,65 @@ mod tests {
         drop(s);
         assert_eq!(lib.open().list().len(), 2);
         crate::vfs::remove_dir_all(recovery).unwrap();
+    }
+
+    /// Pause while a batch holds the lock (round-2 review Q3): the recovery
+    /// copy is written without the lock, comes back as a separate note
+    /// after the process dies inside the batch, never overwrites the
+    /// original (even when a newer save lands afterwards), and is
+    /// consumed (gone) at that open.
+    #[test]
+    fn recovery_written_under_the_batch_lock_comes_back_and_never_overwrites() {
+        let lib = Lib::new("recovery-busy");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("disk v1")).unwrap();
+        let unsaved = Document {
+            title: crate::model::RichText::plain("disk v1"),
+            blocks: vec![crate::model::Block::text("unsaved words")],
+            ..Default::default()
+        };
+        s.begin_batch().unwrap();
+        let recovery = s.recover_later(&unsaved).unwrap();
+        assert!(recovery.is_file(), "recovery copy written under the lock");
+        // The process dies inside the batch: no save, store dropped.
+        drop(s);
+        let mut s = lib.open();
+        assert_eq!(
+            s.load(&id).unwrap().title.text,
+            "disk v1",
+            "the original file is untouched by the recovery copy"
+        );
+        assert!(!recovery.exists(), "the copy is consumed at open");
+        let recovered = s
+            .list()
+            .into_iter()
+            .find(|e| e.title == "disk v1 (recovered copy)")
+            .expect("the recovered copy came back as its own note");
+        assert_eq!(s.load(&recovered.id).unwrap().plain_text(), "unsaved words");
+        // A newer save of the original after the recovery still wins there.
+        let v2 = Document {
+            title: crate::model::RichText::plain("disk v1"),
+            blocks: vec![crate::model::Block::text("newer words")],
+            ..Default::default()
+        };
+        s.save(&id, &v2).unwrap();
+        assert_eq!(s.load(&id).unwrap().plain_text(), "newer words");
+        assert_eq!(
+            s.load(&recovered.id).unwrap().plain_text(),
+            "unsaved words",
+            "the recovered copy keeps its own text"
+        );
+        drop(s);
+        let mut s = lib.open();
+        assert_eq!(
+            s.list()
+                .iter()
+                .filter(|e| e.title == "disk v1 (recovered copy)")
+                .count(),
+            1,
+            "consumed once: no second recovered copy at the next open"
+        );
+        crate::vfs::remove_dir_all(s.recovery_dir()).unwrap();
     }
 
     #[test]
