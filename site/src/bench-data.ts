@@ -110,7 +110,8 @@ export function startNotes(): Record<string, BenchNote> {
 }
 export const ASKED_AT_START: Asked[] = [{ n: OPEN_AT_START, k: ASK_AT_START }];
 
-export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const esc = (s: string): string =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const tick = (s: string): string => esc(s).replace(/’/g, "'");
 const hi = (s: string, mine?: boolean): string => (mine ? `<mark>${s}</mark>` : s);
 

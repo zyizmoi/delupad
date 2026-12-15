@@ -5,7 +5,7 @@ export const site = {
   url: "https://beta.example.com",
   /** Where the beta download lives. Empty while the beta is closed; set it and a "Download the beta" button appears under the platform table. */
   betaUrl: "",
-  /** Local AI wording ("or a local model on your computer", the "No LLM required" lines by the question chips). Must match what the app ships: true only while the shipped build offers its local model. */
+  /** The local model line only ("or a local model on your computer"). The "No LLM required" lines by the question chips are always true (the on-device embeddings model) and are not gated. Must match what the app ships: true only while the shipped build offers its local model. */
   localAi: true,
   title: "Delupad. The writing app that asks questions.",
   description:

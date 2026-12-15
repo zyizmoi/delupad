@@ -266,7 +266,9 @@ a.u.is-on { --t: 1; }
 
 /* The player controls ride with the card (see asks.ts). */
 .motion [data-enter] { opacity: 0; transform: translateY(1.5rem); }
-.asks__bar { display: grid; gap: 8px; margin-bottom: 14px; }
+/* The player bar exists only with JavaScript: without it the cards simply stack. */
+.asks__bar { display: none; }
+.js .asks__bar { display: grid; gap: 8px; margin-bottom: 14px; }
 .asks__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); }
 .asks__pos { font: 400 var(--step--1)/1 var(--font-file); color: var(--color-ink-3); font-variant-numeric: tabular-nums; }
 .asks__ctl { display: flex; align-items: center; gap: 6px; }
@@ -304,8 +306,7 @@ a.u.is-on { --t: 1; }
 .asks .note__kind { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; }
 .asks .note__sub { margin-left: -8px; font-weight: 500; }
 .asks .note__sub::before { content: "\00a0·\00a0" / ""; } /* decoration only: screen readers hear "Fallacy: appeal to motive" */
-/* With no script there is no player: the first kind shows, finished. */
-html:not(.js) .asks .notes > .note:not(:first-child) { display: none; }
+/* With no script there is no player: every kind shows, stacked and finished. */
 
 /* ---------- Does it write for me? ---------- */
 .wr { padding: 0 0 var(--space-xl-3xl); background: var(--color-paper-2); }
@@ -392,6 +393,9 @@ html:not(.js) .modes { display: none; }
 .bench input::placeholder { color: var(--color-ink-3); opacity: 1; }
 .bench__find:focus-within { box-shadow: inset 0 0 0 2px var(--color-ink); }
 .bench input[type="text"]:focus { outline: none; }
+@media (forced-colors: active) {
+  .bench input[type="text"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
 .bench__hits { position: absolute; z-index: 5; left: var(--space-xs); right: var(--space-xs); top: calc(100% + 4px); padding: var(--space-2xs); background: var(--color-raised); border-radius: var(--radius-m); box-shadow: 0 0 0 1px var(--color-rule-2), var(--shadow-shot); }
 .bench__hits[hidden] { display: none; }
 .bench__hits li { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-2xs) var(--space-xs); min-height: 44px; align-content: center; border-radius: 8px; font-size: var(--step-0); cursor: pointer; animation: bench-in 220ms var(--ease-out) both; }

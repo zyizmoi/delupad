@@ -87,9 +87,9 @@ Rules kept everywhere:
 - Only `transform`, `opacity`, a clip and stroke offsets move. Nothing changes layout; measured CLS 0 on load and through a full scroll at 1440 and 390.
 - Nothing loops at rest, and every scene stops when its section leaves the screen or the tab hides. A visitor's own action interrupts any running response and always wins (the Graph switch seeks the pin; bench actions are instant).
 - Small things may overshoot (notes dropping in, a tick, the pad's corner); panels and text never do. Three named easings (--ease-out, --ease-in, --ease-in-out), plus the small spring curves the app itself uses for ticks and drops.
-- Text is never hidden longer than its entrance. Starting states exist only under a `.motion` class the gate script adds, and a timer removes it if the motion script never arrives.
+- Text is never hidden longer than its entrance. Starting states exist only under a `.motion` class the gate script adds, and a timer removes it if the motion script never sets its scenes up.
 - After a jump (an anchor link, the End key) everything already passed appears at once: the Graph's arrival plays out unseen above, so the drawing above is finished, never blank.
-- At most one pinned scene, only in a window at least 77.5 rem wide and 52 rem tall (wide enough that the two-column drawing keeps its labels at 15 px, tall enough to hold it); none on phones. Phones get the same beats played once, not nothing.
+- At most one pinned scene, only in a window at least 77.5 rem wide and 52 rem tall (wide enough that the two-column drawing keeps its labels at 15 px, tall enough to hold it); none on phones. Phones get the same beats played once, not nothing. The two motion branches partition every window size exactly (the wide condition and its complement), and the 4 second guard in Base.astro stays armed until the scenes are set up, so nothing can stay hidden if motion setup fails. Verified by a width sweep (320 to 2560 in steps of 64 at five heights, resizing between sizes) asserting every text ends at full opacity.
 - Reduced motion: no scenes at all. Every section is laid out complete and still, the player opens every kind finished, and the Graph switch still works. No smooth-scroll hijack either way.
 - No JS: the same still page, with the static bench, pair, tree and file view rendered from `bench-data.ts`.
 

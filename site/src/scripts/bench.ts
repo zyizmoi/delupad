@@ -232,8 +232,21 @@ if (bench) {
     if (!goBtn) return;
     if (dragged) { dragged = false; return; }
     const wasNode = goBtn.classList.contains("node");
+    const from = open;
+    const wasBack = !wasNode && Boolean(goBtn.closest("[data-b-back]"));
     go(goBtn.dataset.go!);
-    if (wasNode) bench.querySelector<HTMLElement>(".node[aria-current='true']")?.focus({ preventScroll: true });
+    // Opening a note redraws the body and the Linked here row, destroying the button that
+    // had focus. Put focus back on the same kind of control in the new note: the matching
+    // cite or back-link when there is one, else the current note on the map.
+    let restore: HTMLElement | null = null;
+    if (wasNode) {
+      restore = bench.querySelector<HTMLElement>(".node[aria-current='true']");
+    } else {
+      const pool = wasBack ? el("back") : el("body");
+      restore = pool.querySelector<HTMLElement>(`[data-go="${CSS.escape(from)}"]`);
+      restore ??= bench.querySelector<HTMLElement>(".node[aria-current='true']");
+    }
+    restore?.focus({ preventScroll: true });
   });
   bench.addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;

@@ -232,12 +232,10 @@ const backlinks = Object.keys(benchNotes).filter((x) => x !== OPEN_AT_START && l
             <div class="bench__askl">
               <h3 class="day__title">Asked this before? See where.</h3>
               <p>Delupad links questions that mean the same thing, even in different words.</p>
-              {localAi && (
-                <div class="bench__llm">
-                  <p class="bench__no">No LLM required.</p>
-                  <p class="bench__how">Runs on your device after one small download.</p>
-                </div>
-              )}
+              <div class="bench__llm">
+                <p class="bench__no">No LLM required.</p>
+                <p class="bench__how">Runs on your device after one small download.</p>
+              </div>
             </div>
             <div class="askchips" role="group" aria-label="Put one of these questions in your note">
               {ASK_KEYS.map((k) => (
