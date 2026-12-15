@@ -2068,6 +2068,8 @@ impl Workspace {
         let phone_sheet =
             crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let drawer = self.gx_drawer();
+        // Item 32: key caps on the sheet's buttons only where keys are shown.
+        let keys_shown = crate::shortcuts::show_hints() && !phone_sheet;
         let (title, words) = self
             .entries
             .iter()
@@ -2161,7 +2163,7 @@ impl Workspace {
                             .h(px(26.))
                             .px(px(7.))
                             .text_size(px(12.))
-                            .child(kbd_s("P", c(Token::Ink3)))
+                            .when(keys_shown, |d| d.child(kbd_s("P", c(Token::Ink3))))
                             .on_click(cx.listener(move |w, _, _, cx| {
                                 w.gx.path = Some(PathState {
                                     from: Some(me2.clone()),

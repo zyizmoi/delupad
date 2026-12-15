@@ -1673,6 +1673,39 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
     );
 }
 
+/// Item 10: in the drawer (320 px) the long library name stays on one line,
+/// shortened with an ellipsis, instead of wrapping mid-word onto a second line.
+#[gpui::test]
+fn the_drawer_footer_name_stays_on_one_line(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..155)
+        .map(|i| {
+            (
+                format!("Umbrella Notes/Note {i:03}"),
+                format!("# Note {i:03}\n\nx\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let name = cx.debug_bounds("lib-foot-name").expect("the footer's name");
+    let count = cx.debug_bounds("lib-foot-count").expect("the file count");
+    assert!(
+        name.size.height <= count.size.height + px(2.),
+        "the name is one line: {name:?} vs count {count:?}"
+    );
+    assert!(
+        name.right() <= count.left() + px(0.5),
+        "the name ends before the count: {name:?} {count:?}"
+    );
+}
+
 /// QA 62: the first frame of the phone's Settings open is not the bare page. The note it was
 /// opened from stays drawn under the transparent sheet and is gone once the sheet has arrived.
 #[gpui::test]

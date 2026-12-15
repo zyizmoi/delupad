@@ -609,6 +609,38 @@ fn list_pages_carry_new_note_with_the_sidebar_closed(cx: &mut TestAppContext) {
     );
 }
 
+/// Item 45: with the sidebar closed, a quick page (Today here) carries the
+/// same search trigger a note page does; with it open, the sidebar's own field
+/// is the one entry and the header carries none.
+#[gpui::test]
+fn quick_pages_carry_the_search_trigger_with_the_sidebar_closed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.show_view(View::Quick(crate::delu_shell::Quick::Today), cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("palette-trigger").is_some()
+            || cx.debug_bounds("palette-trigger-icon").is_some(),
+        "Today carries a search trigger with the sidebar closed"
+    );
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.show_view(View::Quick(crate::delu_shell::Quick::Today), cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("palette-trigger").is_none(),
+        "no second search entry beside the sidebar's field"
+    );
+}
+
 /// F2 (Graph): the crowded graph bar carries the pen alone at its right with
 /// the sidebar closed, and none with it open.
 #[gpui::test]

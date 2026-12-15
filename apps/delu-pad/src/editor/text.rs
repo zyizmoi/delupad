@@ -2051,6 +2051,19 @@ fn wiki_right_pad(next: Option<char>) -> f32 {
     }
 }
 
+/// Item 13: the chip fill's right extension past its last segment's rect. Mid-text
+/// the rect already ends at the shifted end position (both pads are in the glyph
+/// shift at that index), so extending again would double the right pad (10 px
+/// inside the fill against 5 px on the left). At the text's end the rect ends at
+/// the last glyph, so the pad belongs there.
+fn wiki_fill_right(next: Option<char>, at_text_end: bool) -> f32 {
+    if at_text_end {
+        wiki_right_pad(next)
+    } else {
+        0.
+    }
+}
+
 /// A `[[wiki]]` link: drawn as a chip in the ink colour (design/mockup.html `.wl`), not as a link.
 fn is_wiki(m: &Marks) -> bool {
     m.link
@@ -3344,13 +3357,14 @@ impl Element for RichTextElement {
                     .text
                     .get(range.end..)
                     .and_then(|s| s.chars().next());
+                let at_text_end = range.end >= self.text.text.len();
                 let rects = self.painted_range(layout, reflow, range);
                 let end = rects.len().saturating_sub(1);
                 for (i, seg) in rects.into_iter().enumerate() {
                     let r = seg.bounds;
                     let inset = ((r.size.height - px(self.spec.size * 1.25)) / 2.).max(px(0.));
                     let right = if i == end {
-                        px(wiki_right_pad(next))
+                        px(wiki_fill_right(next, at_text_end))
                     } else {
                         px(WIKI_PAD)
                     };
@@ -5139,6 +5153,18 @@ mod tests {
         assert_eq!(wiki_right_pad(Some('?')), 1.);
         assert_eq!(wiki_right_pad(Some('y')), WIKI_PAD);
         assert_eq!(wiki_right_pad(None), WIKI_PAD);
+    }
+
+    /// Item 13: mid-text the fill does not extend again (the rect already carries
+    /// the pad, so the inside right pad equals the 5 px left one); at the text's
+    /// end it adds the pad the rect lacks.
+    #[test]
+    fn a_chip_fill_is_symmetric() {
+        use super::{WIKI_PAD, wiki_fill_right};
+        assert_eq!(wiki_fill_right(Some(' '), false), 0.);
+        assert_eq!(wiki_fill_right(Some(','), false), 0.);
+        assert_eq!(wiki_fill_right(None, true), WIKI_PAD);
+        assert_eq!(wiki_fill_right(Some('.'), true), 1.);
     }
 
     #[test]

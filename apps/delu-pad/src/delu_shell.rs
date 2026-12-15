@@ -2619,13 +2619,16 @@ impl Workspace {
                         .child("Links"),
                 )
                 .when(self.gx_live_dot(), |d| {
-                    // Slice D: the silent signal — a 6 px ink dot, no badge.
+                    // Slice D: the silent signal — a 6 px ink dot, no badge. Item 14:
+                    // inset far enough to sit inside the pill's round end at both
+                    // bar heights (26 px desktop, the taller touch bar), not on it.
+                    let inset = if touch { 8. } else { 5. };
                     d.child(
                         div()
                             .debug_selector(|| "tb-conn-live-dot".into())
                             .absolute()
-                            .top(px(5.))
-                            .right(px(5.))
+                            .top(px(inset))
+                            .right(px(inset))
                             .w(px(6.))
                             .h(px(6.))
                             .rounded_full()

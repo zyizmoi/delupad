@@ -95,6 +95,14 @@ impl Workspace {
         if self.still_loading(cx) {
             return;
         }
+        // Item 37: the web build has no folder picker (prompt_for_paths resolves
+        // to nothing), so its footer folder button silently did nothing on a
+        // phone. There it makes a folder in this library instead.
+        #[cfg(target_family = "wasm")]
+        {
+            self.new_folder(None, window, cx);
+            return;
+        }
         let paths = pick(cx);
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = paths.await else { return };

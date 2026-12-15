@@ -31,9 +31,11 @@ pub(crate) fn when_at(m: u64) -> String {
 fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) -> String {
     let when = when_at(r.modified);
     if active && now_notes > 0 {
+        // Item 9: pluralise "note", not the whole phrase ("5 notes from Delu",
+        // never "5 note from Delus").
         format!(
-            "{when} \u{b7} {}",
-            crate::plural::counted(now_notes, "note from Delu")
+            "{when} \u{b7} {} from Delu",
+            crate::plural::counted(now_notes, "note")
         )
     } else {
         when
@@ -1338,6 +1340,10 @@ impl Workspace {
                                 .min_w(px(40.))
                                 .overflow_hidden()
                                 .debug_selector(|| "lib-foot-name".into())
+                                // Item 10: one line, shortened with an ellipsis,
+                                // never wrapped mid-word.
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 .child(if lib_name.is_empty() {
                                     "notes".to_string()
                                 } else {
@@ -1654,7 +1660,9 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 16., ink3))
             .child("Search or do anything\u{2026}")
-            .children(crate::shortcuts::show_hints().then(|| {
+            // Item 11: a phone never shows the ⌘K chip in its drawer search (the
+            // compact layout), whatever the pointer or keyboard state says.
+            .children((crate::shortcuts::show_hints() && !compact).then(|| {
                 crate::design::badge::key_hint_style(
                     div()
                         .debug_selector(|| "sb-search-hint".into())
@@ -2322,14 +2330,17 @@ impl Workspace {
                             ))
                             .when(self.gx_live_dot(), |d| {
                                 // Slice D: the silent signal — a 6 px ink dot, no badge.
+                                // Item 14: inset 10 px puts the dot (centre 13 px from
+                                // the circle's centre, radius 3) fully inside the
+                                // 24 px-radius button; 7 px put it outside the edge.
                                 d.child(
                                     div()
                                         .when(cfg!(test), |d| {
                                             d.debug_selector(|| "phone-conn-live-dot".into())
                                         })
                                         .absolute()
-                                        .top(px(7.))
-                                        .right(px(7.))
+                                        .top(px(10.))
+                                        .right(px(10.))
                                         .w(px(6.))
                                         .h(px(6.))
                                         .rounded_full()
@@ -2500,6 +2511,24 @@ impl Workspace {
 
 #[cfg(test)]
 mod touch_layout_tests {
+    /// Item 9: the active row's reader count pluralises the noun, in plain words.
+    #[test]
+    fn note_meta_says_notes_from_delu() {
+        let row = crate::sidebar_model::TreeRow {
+            id: "n".into(),
+            title: "N".into(),
+            depth: 0,
+            folder: false,
+            open: false,
+            count: None,
+            hidden: None,
+            modified: 0,
+        };
+        let meta = super::note_meta(&row, true, 5);
+        assert!(meta.contains("5 notes from Delu"), "{meta}");
+        assert!(!meta.contains("Delus"), "{meta}");
+        assert!(super::note_meta(&row, true, 1).contains("1 note from Delu"));
+    }
     use super::{TouchItem, TouchListLayout};
 
     /// The touch list's item indices: the fixed quick rows (Today, Inbox, Pinned,

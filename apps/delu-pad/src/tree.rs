@@ -699,26 +699,10 @@ impl Workspace {
             .flex_col()
             .bg(Theme::bg_overlay())
             .rounded_l(px(9.))
-            .child(search)
-            .children(from.clone().map(|name| {
-                div()
-                    .mx(px(8.))
-                    .h(px(row_h))
-                    .pl(px(10.))
-                    .pr(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(9.))
-                    .bg(Theme::fill_hover_strong())
-                    .child(icon("folder", 15., Theme::icon()))
-                    .child(
-                        div()
-                            .ml(px(8.))
-                            .text_size(px(theme::ui_font()))
-                            .line_height(px(theme::ui_font() + 7.))
-                            .child(ui_text(name)),
-                    )
-            }));
+            // Item 37: no source pill here: the dialog title already says
+            // "Move from X to", and the pill listed the source folder a second
+            // time beside its own row in the tree.
+            .child(search);
 
         let row = |key: String, selected: bool| {
             div()
@@ -941,6 +925,15 @@ impl Workspace {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
+                    .child(
+                        // Item 37: a folder can be made here, then chosen as the
+                        // destination without leaving the dialog.
+                        Button::ghost("move-new-folder")
+                            .label(crate::settings::tr("新建文件夹", "New folder"))
+                            .when(compact, |d| d.h(px(48.)))
+                            .debug_name("move-new-folder")
+                            .on_click(cx.listener(|w, _, _, cx| w.move_new_folder(cx))),
+                    )
                     .child(
                         Button::outline("move-cancel")
                             .label(crate::settings::text("取消"))

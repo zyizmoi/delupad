@@ -1113,9 +1113,10 @@ fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
         cx.debug_bounds("menu-shortcut-⌘,").is_none(),
         "and no ⌘, on the same row"
     );
+    // Item 11: on a phone the drawer search never shows the ⌘K chip, keyboard or not.
     assert!(
-        cx.debug_bounds("sb-search-hint").is_some(),
-        "the drawer's search hint comes back with the keyboard"
+        cx.debug_bounds("sb-search-hint").is_none(),
+        "no search hint chip on the phone drawer"
     );
     set_key_hints_for_test(None);
 }
