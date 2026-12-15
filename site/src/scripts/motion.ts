@@ -64,7 +64,6 @@ const peekPad = (scope: ParentNode) => {
 // switching); the pinned scene further down only takes over the buttons while it exists. ---
 const graphFig = document.querySelector<HTMLElement>("[data-gx]");
 let graphPin: ScrollTrigger | null = null;
-let graphTouched = false;
 const setGraphMode = (mode: "all" | "ten") => {
   if (!graphFig) return;
   graphFig.dataset.mode = mode;
@@ -75,7 +74,6 @@ const setGraphMode = (mode: "all" | "ten") => {
 if (graphFig) {
   all<HTMLButtonElement>("[data-gx-btn]", graphFig).forEach((b) => {
     b.addEventListener("click", () => {
-      graphTouched = true;
       const mode = b.dataset.gxBtn === "ten" ? "ten" : "all";
       if (graphPin) {
         // Seek within the pin: the scroll position is the timeline, so the choice and the
@@ -197,34 +195,40 @@ if (motionOn) {
 
         if (wide) {
           const svg = graphFig.querySelector(".gx__svg--wide")!;
-          // First the notes drop in and the links draw, as the section arrives (once, in
-          // scroll time before the pin). Only then does the pin take the figure: inside it,
-          // the tensions pull taut and everything else fades. So the pinned scene never
-          // opens blank, from either direction, and after an anchor jump past it the
-          // drawing above is simply there.
-          const arrival = gsap.timeline({ paused: true });
+          const section = graphFig.closest<HTMLElement>("section")!;
+          // The notes drop in and the links draw scrubbed to the scroll, completing just
+          // before the pin starts, so the first notes are already there when the section
+          // arrives and the pinned scene never opens blank. (Scrubbed, an anchor jump past
+          // the section lands with progress 1: the finished drawing, not a blank stage.)
+          const arrival = gsap.timeline({
+            defaults: { ease: "none" },
+            scrollTrigger: { trigger: graphFig, start: "top bottom", end: "top 45%", scrub: 0.3, refreshPriority: 1 },
+          });
           const afterDrop = dropNotes(arrival, svg, 0);
           drawLinks(arrival, svg, afterDrop);
-          arrival.eventCallback("onComplete", () => graphFig.classList.add("in"));
-          ScrollTrigger.create({
-            trigger: graphFig, start: "top 85%", once: true,
-            onEnter: () => arrival.play(0),
-          });
-          if (graphFig.getBoundingClientRect().bottom < 0) { arrival.progress(1); graphFig.classList.add("in"); }
 
+          // Then the pin takes the whole section, heading and switch included, with the
+          // section's own top padding as air under the sticky nav (the drawing is height-
+          // capped while pinned, see .graph.is-pinned in global.css). Inside it, the
+          // tensions pull taut and everything else fades to only the tensions.
           const tl = gsap.timeline({ defaults: { ease: "none" } });
           const afterTension = pullTensions(tl, svg, 0.1);
           tl.to({}, { duration: 0.3 });
           tl.to(svg.querySelector(".gx__rest"), { opacity: 0, duration: 0.55, ease: "none", clearProps: "opacity" }, afterTension + 0.3);
           tl.to({}, { duration: 0.45 });
           const st = ScrollTrigger.create({
-            trigger: graphFig, start: "top top+=72", end: "+=950", pin: true, scrub: 0.4, anticipatePin: 1,
+            trigger: section, start: "top top", end: "+=950", pin: true, scrub: 0.4, anticipatePin: 1, refreshPriority: 2,
             animation: tl,
             onUpdate: (self) => {
               graphPin = self;
               setGraphMode(self.progress > 0.55 ? "ten" : "all");
             },
-            onToggle: (self) => { if (self.isActive) graphPin = self; },
+            onToggle: (self) => {
+              // The class compacts the pinned section by transform only (see global.css):
+              // no padding or spacing moves, so engaging the pin shifts no layout at all.
+              section.classList.toggle("is-pinned", self.isActive);
+              if (self.isActive) graphPin = self;
+            },
           });
           graphPin = st;
         } else {
@@ -236,9 +240,8 @@ if (motionOn) {
         const afterDrop = dropNotes(tl, svg, 0);
         const afterLinks = drawLinks(tl, svg, afterDrop);
         pullTensions(tl, svg, afterLinks);
-        tl.eventCallback("onComplete", () => {
-          window.setTimeout(() => { if (!graphTouched) setGraphMode("ten"); }, 1500);
-        });
+        // Resting state, as in D: every link showing, tensions drawn. The switch is the
+        // reader's to flip; nothing changes by itself once the drawing has landed.
         ScrollTrigger.create({
           trigger: graphFig, start: "top 88%", once: true,
           onEnter: () => tl.play(0),
@@ -279,6 +282,78 @@ if (motionOn) {
         opacity: 1, y: -4, duration: 0.5, stagger: 0.2, ease: EASE,
         scrollTrigger: { trigger: "[data-pad-sleep]", start: "top 92%", once: true },
       });
+
+      // 6b. Will it keep up? The thought cloud (SpeedSlot.astro), one timeline played once
+      // when the section is well in view, then still. Bubbles pop up from the sheet, the
+      // cloud opens over it, its letters drift slowly out through the dissolving right
+      // edge (outline segments fade, loose puffs break off and drift away, the edge fill
+      // fades with them: no hard cut edge), a beat, then every letter snaps home on the
+      // sheet fast, bottom line first, caret last. With reduced motion or no script the
+      // picture rests at the mid-slip still the component renders. A hidden tab stops
+      // the ticker by itself; off screen afterwards nothing runs.
+      const slot = document.querySelector<HTMLElement>("[data-speed-slot]");
+      if (slot) {
+        const cloudTimelines = all<SVGSVGElement>(".cloud-svg", slot).map((svg) => {
+          const q = <T extends Element>(sel: string) => all<T>(sel, svg);
+          const flies = q<SVGTextElement>(".fly-letter");
+          const homes = q<SVGTextElement>(".home-letter");
+          const sheet = svg.querySelector(".sheet");
+          const cloud = svg.querySelector(".cloud");
+          const bubbles = svg.querySelector(".bubbles");
+          const caret = svg.querySelector(".caret");
+          gsap.set(sheet, { opacity: 0 });
+          gsap.set(flies, { opacity: 0, x: 0, y: 0, rotation: 0 });
+          gsap.set(homes, { opacity: 0 });
+          const tl = gsap.timeline({ paused: true, defaults: { ease: "power1.out" } });
+          q(".bubble").forEach((bEl, i) => {
+            tl.fromTo(bEl, { opacity: 0, scale: 0.3, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, i * 0.13);
+          });
+          tl.fromTo(cloud, { opacity: 0, scale: 0.82, transformOrigin: "20% 90%" }, { opacity: 1, scale: 1, duration: 0.55, ease: "power3.out" }, 0.36);
+          flies.forEach((f, i) => {
+            const a = Number(f.dataset.a ?? 0);
+            tl.to(f, { opacity: 1, duration: 0.35 }, 0.55 + i * 0.012);
+            if (a > 0) {
+              tl.to(f, {
+                x: Number(f.dataset.dx), y: Number(f.dataset.dy), rotation: Number(f.dataset.rot),
+                opacity: 1 - 0.3 * a, duration: 1.25, ease: "sine.inOut",
+              }, 1.25 + (1 - a) * 0.3);
+            }
+          });
+          // The right edge really dissolves: segments fade and drift, loose puffs break
+          // off and wander, and the letters slip through the gap that opens.
+          tl.to(q(".cloud-edge"), { opacity: 0, x: 26, duration: 1, ease: "sine.in", stagger: 0.05 }, 1.2);
+          tl.to(q(".cloud-seg--edge"), { opacity: 0, duration: 1, ease: "sine.in", stagger: 0.05 }, 1.2);
+          const loose = q(".loose-puff");
+          tl.fromTo(loose, { opacity: 0, x: 0, y: 0 }, { opacity: 0.85, duration: 0.25, ease: "power1.out", stagger: 0.12 }, 1.25);
+          tl.to(loose, { x: 34, y: -16, opacity: 0, duration: 1.1, ease: "sine.out", stagger: 0.12 }, 1.5);
+          const T = 2.85;
+          tl.set(sheet, { opacity: 1 }, T);
+          tl.fromTo(sheet, { scale: 0.985, transformOrigin: "50% 0%" }, { scale: 1, duration: 0.09, ease: "power2.out" }, T);
+          flies.forEach((f, i) => {
+            const home = homes[i];
+            const at = T + 0.03 + Number(f.dataset.order) * 0.017;
+            tl.to(f, {
+              x: Number(f.dataset.hdx), y: Number(f.dataset.hdy), rotation: 0,
+              duration: 0.17, ease: "power2.in",
+            }, at);
+            // Landing swaps the flying letter for the one at home (timeline sets, so a
+            // jumped-past progress(1) finishes in the same state as a played ending).
+            tl.set(f, { opacity: 0 }, at + 0.17);
+            if (home) tl.set(home, { opacity: 1 }, at + 0.17);
+          });
+          tl.to([cloud, bubbles], { opacity: 0.42, duration: 0.5 }, T + 0.55);
+          tl.set(caret, { opacity: 1 }, T + 0.75);
+          tl.to({}, { duration: 0.3 }, T + 0.8);
+          return tl;
+        });
+        ScrollTrigger.create({
+          trigger: "#speed", start: "top 65%", once: true,
+          onEnter: () => cloudTimelines.forEach((t) => t.play(0)),
+        });
+        // Jumped past it (an anchor): played through at once, finished still above.
+        const speedRect = slot.getBoundingClientRect();
+        if (speedRect.bottom < 0) cloudTimelines.forEach((t) => t.progress(1));
+      }
 
       // 7. Everything else rises once, and each highlighter mark is drawn once. After a jump
       // (an anchor link, the End key) whatever is already behind the reader appears at once,

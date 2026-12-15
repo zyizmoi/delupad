@@ -146,8 +146,8 @@ export function bodyHtml(notes: Record<string, BenchNote>, open: string): string
     if (b.td !== undefined) {
       return `<label class="todo"><input type="checkbox" data-td="${i}"${b.d ? " checked" : ""}><span class="todo__box" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3.500 8.500l3 3 6-7"/></svg></span><span class="todo__t">${esc(b.td)}</span></label>`;
     }
-    const text = b.mine && !b.l ? `<span class="is-new">${esc(b.t ?? "")}</span>` : esc(b.t ?? "");
-    return `<p class="w-p">${text}${b.l ? `${b.t ? " " : ""}<button type="button" class="cite" data-go="${esc(b.l)}">${esc(b.l)}</button>` : ""}</p>`;
+    const text = b.mine && !b.l ? `<span class="is-added">${esc(b.t ?? "")}</span>` : esc(b.t ?? "");
+    return `<p class="w-p">${text}${b.l ? `${b.t ? " " : ""}<button type="button" class="cite" data-go="${esc(b.l)}"><span>${esc(b.l)}</span></button>` : ""}</p>`;
   }).join("");
 }
 

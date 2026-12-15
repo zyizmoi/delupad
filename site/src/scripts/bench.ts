@@ -299,10 +299,15 @@ if (bench) {
   });
   const endDrag = (e: PointerEvent) => {
     if (!dragName) return;
-    dragged = dragMoved;
+    // A plain click (no drag): leave the node alone. Redrawing the map here would replace
+    // the node under the pointer and swallow the click that follows.
+    const wasDrag = dragMoved;
+    dragged = wasDrag;
     dragName = null;
-    drawMap();
-    (e.target as Element).releasePointerCapture?.(e.pointerId);
+    dragMoved = false;
+    if (wasDrag) drawMap();
+    const node = e.target as Element;
+    if (node.hasPointerCapture?.(e.pointerId)) node.releasePointerCapture(e.pointerId);
   };
   bench.addEventListener("pointerup", endDrag);
   bench.addEventListener("pointercancel", endDrag);
