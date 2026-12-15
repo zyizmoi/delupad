@@ -787,7 +787,7 @@ fn apply_plan_for_test(ws: &mut common::Ws, vault: &MemoryVault, plan: &delu_cor
 fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
     let vault = MemoryVault::new();
     let a_text = "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# A\n\nAlpha quote lives here.\n";
-    let b_text = "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# B\n\nBeta quote lives here.\n";
+    let b_text = "# B\n\nBeta quote lives here.\n";
     vault.put("A.md", a_text).unwrap();
     vault.put("B.md", b_text).unwrap();
     let mut ws = open(vault.clone());
@@ -803,9 +803,16 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         NewAnnotation::new(Kind::Comment, Author::User, s, e),
     ))
     .unwrap();
-    let b_bare = delu_md::frontmatter_remove(b_text, "delu-id");
-    block_on(ws.external_change(&p("B.md"), b_bare.as_bytes())).unwrap();
-    assert!(ws.note(&p("B.md")).unwrap().id.is_none());
+    // B's card sits in B's own minted log; giving B the shared delu-id
+    // line after the fact makes B a duplicate carrier with the card in
+    // the wrong log — the damaged state the plan repairs. (Annotating B
+    // while duplicated would mint fresh instead of filing under K.)
+    let b_bare = b_text;
+    let b_mint = ws.note(&p("B.md")).unwrap().id.clone().unwrap();
+    let b_shared = delu_md::frontmatter_set(b_bare, "delu-id", "00000000000009515GDCKH559V");
+    vault.put("B.md", &b_shared).unwrap();
+    block_on(ws.external_change(&p("B.md"), b_shared.as_bytes())).unwrap();
+    assert!(ws.note(&p("B.md")).unwrap().id.is_some());
     block_on(ws.set_state(&p("A.md"), &qa, State::Detached)).unwrap();
     let log_before = log(&vault, "00000000000009515GDCKH559V");
 
@@ -817,14 +824,20 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         },
         delu_core::NoteSnapshot {
             path: p("B.md"),
-            text: b_bare.clone(),
+            text: b_shared.clone(),
             modified: 0,
         },
     ];
-    let logs = vec![delu_core::LogSnapshot {
-        id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
-        text: log_before.clone(),
-    }];
+    let logs = vec![
+        delu_core::LogSnapshot {
+            id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
+            text: log_before.clone(),
+        },
+        delu_core::LogSnapshot {
+            id: b_mint.clone(),
+            text: log(&vault, b_mint.as_str()),
+        },
+    ];
     let plan = delu_core::plan_repairs(&notes, &logs);
     apply_plan_for_test(&mut ws, &vault, &plan);
 
@@ -839,12 +852,16 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
     assert_eq!(b_anns[0].id, qb);
     assert_eq!(b_anns[0].note_id, b_id);
     assert_eq!(b_anns[0].state, State::Open);
-    // Append-only: the source log still holds both original Created lines.
+    // Append-only: both source logs keep their original Created lines;
+    // the move appended a Deleted to B's minted log.
     let log_after = log(&vault, "00000000000009515GDCKH559V");
     for line in log_before.lines() {
         assert!(log_after.contains(line), "kept: {line}");
     }
-    assert!(log_after.contains("\"deleted\""), "{log_after}");
+    assert!(
+        log(&vault, b_mint.as_str()).contains("\"deleted\""),
+        "B's minted log gained the Deleted"
+    );
     // A second plan over the repaired state is empty.
     let notes2 = vec![
         delu_core::NoteSnapshot {
@@ -941,9 +958,9 @@ fn two_devices_planning_the_same_library_converge() {
     let build = || {
         let vault = MemoryVault::new();
         let a_text = format!("---\ndelu-id: {K}\n---\n# A\n\nAlpha quote lives here.\n");
-        let b_text = format!("---\ndelu-id: {K}\n---\n# B\n\nBeta quote lives here.\n");
+        let b_text = "# B\n\nBeta quote lives here.\n";
         vault.put("A.md", &a_text).unwrap();
-        vault.put("B.md", &b_text).unwrap();
+        vault.put("B.md", b_text).unwrap();
         let mut ws = open(vault.clone());
         let (s, e) = span(&a_text, "Alpha quote");
         block_on(ws.add_annotation(
@@ -951,14 +968,16 @@ fn two_devices_planning_the_same_library_converge() {
             NewAnnotation::new(Kind::Comment, Author::User, s, e),
         ))
         .unwrap();
-        let (s, e) = span(&b_text, "Beta quote");
+        let (s, e) = span(b_text, "Beta quote");
         block_on(ws.add_annotation(
             &p("B.md"),
             NewAnnotation::new(Kind::Comment, Author::User, s, e),
         ))
         .unwrap();
-        let bare = delu_md::frontmatter_remove(&b_text, "delu-id");
-        block_on(ws.external_change(&p("B.md"), bare.as_bytes())).unwrap();
+        let b_mint = ws.note(&p("B.md")).unwrap().id.clone().unwrap();
+        let shared = delu_md::frontmatter_set(b_text, "delu-id", K);
+        vault.put("B.md", &shared).unwrap();
+        block_on(ws.external_change(&p("B.md"), shared.as_bytes())).unwrap();
         let notes = vec![
             delu_core::NoteSnapshot {
                 path: p("A.md"),
@@ -971,10 +990,16 @@ fn two_devices_planning_the_same_library_converge() {
                 modified: 0,
             },
         ];
-        let logs = vec![delu_core::LogSnapshot {
-            id: delu_core::NoteId::new(K),
-            text: log(&vault, K),
-        }];
+        let logs = vec![
+            delu_core::LogSnapshot {
+                id: delu_core::NoteId::new(K),
+                text: log(&vault, K),
+            },
+            delu_core::LogSnapshot {
+                id: b_mint.clone(),
+                text: log(&vault, b_mint.as_str()),
+            },
+        ];
         delu_core::plan_repairs(&notes, &logs)
     };
     let (pa, pb) = (build(), build());
