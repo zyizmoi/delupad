@@ -1210,8 +1210,25 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
-    /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
-    /// the best related blocks from other notes.
+    /// The kinds a local run asks for: the local tier minus what the person
+    /// has really turned off. Only a kind with a switch can be off
+    /// (`disabled_kinds` comes from the switches); the tier kinds without a
+    /// switch (question, evidence gap, ambiguity) are always on for a local
+    /// model, even though they never appear in a cloud run's kinds.
+    fn disabled_kinds(&self, path: &VaultPath) -> Vec<delu_ai::Kind> {
+        self.notes
+            .get(path)
+            .map_or_else(Vec::new, |st| st.engine.settings().disabled_kinds.clone())
+    }
+
+    fn local_kinds(disabled: &[delu_ai::Kind]) -> Vec<delu_ai::Kind> {
+        LOCAL_TIER_KINDS
+            .iter()
+            .filter(|k| !disabled.contains(k))
+            .copied()
+            .collect()
+    }
+
     /// The note's blocks in document order (the prompt context) and the
     /// title block's id (the first level-1 heading), if tracked.
     fn snapshot_and_title<V: Vault, C: Clock, I: IdGen>(
@@ -1285,24 +1302,9 @@ impl<L: LlmClient> ReaderSession<L> {
         plan.min_severity_auto = self.min_severity_for(task);
         if model.provider.is_local() {
             plan.local_limit = true;
-            // The tier kinds minus what the person has really turned off.
-            // Only a kind with a switch can be off (`disabled_kinds` comes
-            // from the switches); the tier kinds without a switch (question,
-            // evidence gap, ambiguity) are always on for a local model, even
-            // though they never appear in a cloud run's kinds.
-            let disabled = self
-                .notes
-                .get(path)
-                .map_or_else(Vec::new, |st| st.engine.settings().disabled_kinds.clone());
-            plan.kinds = LOCAL_TIER_KINDS
-                .iter()
-                .filter(|k| !disabled.contains(k))
-                .copied()
-                .collect();
-            // The title is context for a local model, never a block under
-            // review: small models quote the title line itself and waste
-            // the card on it. It stays in the snapshot above, so the model
-            // still reads it. Cloud runs are unchanged.
+            // Tier kinds minus switched-off kinds; see `local_kinds`. The title
+            // stays snapshot context, never under review (see the title test).
+            plan.kinds = Self::local_kinds(&self.disabled_kinds(path));
             if let Some(title) = &title_block {
                 plan.blocks.retain(|b| &b.block_id != title);
             }
@@ -2750,6 +2752,10 @@ mod tests {
     /// leaves three; every tier kind off runs nothing and says so. A cloud
     /// run with the same settings keeps exactly the five switched kinds.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one chain from switch state to request body, case by case"
+    )]
     fn local_kinds_come_from_switches_to_the_request_body() {
         use delu_ai::{Kind, ProviderKind};
         let switched = [
@@ -2801,13 +2807,12 @@ mod tests {
                 .as_ref()
                 .and_then(|s| s.pointer("/properties/annotations/items/properties/kind/enum"))
                 .and_then(serde_json::Value::as_array)
-                .map(|a| {
+                .map_or_else(Vec::new, |a| {
                     a.iter()
                         .filter_map(serde_json::Value::as_str)
                         .map(str::to_owned)
                         .collect()
                 })
-                .unwrap_or_default()
         };
         // Default switches: four tier kinds reach the local request.
         let (capture, outcome) = run_case(ProviderKind::Ollama, vec![]);
