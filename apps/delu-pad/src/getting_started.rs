@@ -2210,6 +2210,14 @@ impl Workspace {
         } else {
             head_el
         };
+        // Scroll edges (the settings window head's bottom hairline, made
+        // conditional): a rule under the pinned head only while content is
+        // scrolled under it, and over the footer only while more content is
+        // below the fold. The head carries its own bottom room either way.
+        let gs_scroll = crate::design::scroll::handle("gs-scroll");
+        let scrolled_under = f32::from(gs_scroll.offset().y) < -0.5;
+        let more_below =
+            f32::from(gs_scroll.offset().y) > -f32::from(gs_scroll.max_offset().y).max(0.) + 0.5;
         let pad = if compact {
             14.
         } else if medium {
@@ -2347,7 +2355,27 @@ impl Workspace {
             .text_color(c(Token::Ink))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(close_el)
-            .child(div().flex_none().px(px(pad)).pt(px(pad)).child(header))
+            .child(
+                div()
+                    .flex_none()
+                    .relative()
+                    .px(px(pad))
+                    .pt(px(pad))
+                    .pb(px(10.))
+                    .child(header)
+                    .when(scrolled_under, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "gs-head-edge".into())
+                                .absolute()
+                                .left(px(0.))
+                                .right(px(0.))
+                                .bottom(px(0.))
+                                .h(px(1.))
+                                .bg(c(Token::Rule)),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .id("gs-scroll")
@@ -2367,6 +2395,18 @@ impl Workspace {
                     .px(px(pad))
                     .pb(px(pad))
                     .child(footer)
+                    .when(more_below, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "gs-foot-edge".into())
+                                .absolute()
+                                .top(px(0.))
+                                .left(px(0.))
+                                .right(px(0.))
+                                .h(px(1.))
+                                .bg(c(Token::Rule)),
+                        )
+                    })
                     .child(
                         canvas(move |b, _, _| foot_cell.set(Some(b)), |_, _, _, _| {})
                             .absolute()
