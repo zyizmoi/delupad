@@ -2087,7 +2087,7 @@ impl Workspace {
                 .gx_compass(me, side_w, 250., true, cx)
                 .border_b_1()
                 .border_color(c(Token::Rule));
-            let groups = self.gx_groups(me, cx);
+            let groups = self.gx_groups(me, window, cx);
             div()
                 .id("gx-side-body")
                 .flex_1()
@@ -2481,15 +2481,16 @@ impl Workspace {
                         .map(|s| div().flex_none().child(s).into_any_element()),
                 )
             });
-        // never a modal: a failure is one line in the strip (spec 6.5, Error)
-        if let Some(e) = st.error.as_deref() {
+        // never a modal: a failure is one plain line in the strip (spec 6.5, Error;
+        // the shared plain mapping, never a provider body)
+        if let Some(e) = &st.error {
             row = row.child(
                 div()
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
                     .text_color(c(Token::Ink2))
-                    .child(e.to_owned()),
+                    .child(e.display_line()),
             );
         }
         if hidden > 0 {

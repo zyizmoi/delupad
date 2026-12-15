@@ -1171,7 +1171,6 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
     );
     let chips_found = [
         "cx-filter-All",
-        "cx-filter-Live",
         "cx-filter-Tensions",
         "cx-filter-Related",
         "cx-filter-Links",
@@ -1658,9 +1657,8 @@ fn live_group_states(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-live-group").is_some(),
         "the live group heads the list at 1440"
     );
-    // The head meta rides its own line under the title and stays inside the panel
-    // at desktop width (inline, it ran past the panel edge: owner, screenshots).
-    assert_inside(cx, "gx-panel", "gx-live-head-meta");
+    // The live block stays inside the panel at desktop width.
+    assert_inside(cx, "gx-panel", "gx-live-group");
     let (note, other) = ws.read_with(cx, |w, _| {
         let note = w.reader.path.clone().expect("a note is open");
         let other = w
@@ -1702,16 +1700,20 @@ fn live_group_states(cx: &mut TestAppContext) {
         "hit row at 1440"
     );
     assert!(
-        cx.debug_bounds("gx-live-quote-0").is_some(),
-        "passage quoted word for word"
+        cx.debug_bounds("gx-live-hit-0").is_some(),
+        "the hit card shows the passage"
     );
     assert!(
         cx.debug_bounds("tb-conn-live-dot").is_some(),
         "desktop Links dot"
     );
     assert!(
-        cx.debug_bounds("gx-live-subline").is_some(),
-        "header subline"
+        cx.debug_bounds("gx-live-subline").is_none(),
+        "no header subline repeats the list (gallery redesign)"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-near").is_some(),
+        "the Near this paragraph heading stands over its hits"
     );
     draw(cx, &ws, (390., 844.));
     assert!(cx.debug_bounds("gx-live-hit-0").is_some(), "hit row at 390");
@@ -1719,7 +1721,7 @@ fn live_group_states(cx: &mut TestAppContext) {
         cx.debug_bounds("phone-conn-live-dot").is_some(),
         "phone Links dot"
     );
-    assert_inside(cx, "gx-panel-sheet", "gx-live-head-meta");
+    assert_inside(cx, "gx-panel-sheet", "gx-live-hit-0");
     let ran_before = ws.read_with(cx, |w, _| w.gx.live_queries_run);
     ws.update(cx, |w, cx| {
         w.reader.window_active = true;
@@ -1806,6 +1808,13 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
         }];
         cx.notify();
     });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-no-0").is_none(),
+        "actions stay hidden until the card is picked"
+    );
+    let card = cx.debug_bounds("gx-live-hit-0").expect("the hit card");
+    cx.simulate_click(card.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     let no = cx.debug_bounds("gx-live-no-0").expect("Not related button");
     cx.simulate_click(no.center(), gpui::Modifiers::none());
@@ -2820,13 +2829,16 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
     );
     for chip in [
         "cx-filter-All",
-        "cx-filter-Live",
         "cx-filter-Tensions",
         "cx-filter-Related",
         "cx-filter-Links",
     ] {
         assert!(cx.debug_bounds(chip).is_some(), "the {chip} filter chip");
     }
+    assert!(
+        cx.debug_bounds("cx-filter-Live").is_none(),
+        "no Live chip: near passages are Related items"
+    );
     let sim_hops = ws.read_with(cx, |w, cx| {
         let me = w.reader.path.clone().expect("the open note");
         w.gx_connections(&me, cx)
@@ -2836,8 +2848,8 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
             .sum::<usize>()
     });
     assert!(
-        cx.debug_bounds("gx-similar-bar-0").is_some(),
-        "the similar row shows its bar (similar hops: {sim_hops})"
+        cx.debug_bounds("gx-similar-row-0").is_some(),
+        "the elsewhere similar card shows (similar hops: {sim_hops})"
     );
     let tensions = cx
         .debug_bounds("gx-group-tensions")
@@ -2846,11 +2858,11 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
         .debug_bounds("gx-group-links")
         .expect("the Links heading");
     let similar = cx
-        .debug_bounds("gx-group-similar")
-        .expect("the Similar passages heading");
+        .debug_bounds("gx-group-elsewhere")
+        .expect("the Elsewhere heading");
     assert!(
-        tensions.origin.y < links.origin.y && links.origin.y < similar.origin.y,
-        "group order Tensions, Links, Similar passages: {tensions:?} {links:?} {similar:?}"
+        tensions.origin.y < similar.origin.y && similar.origin.y < links.origin.y,
+        "group order Tensions, Elsewhere, Links: {tensions:?} {links:?} {similar:?}"
     );
     let chip = cx
         .debug_bounds("cx-filter-Tensions")
@@ -2870,14 +2882,14 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
         "Links filtered out"
     );
     assert!(
-        cx.debug_bounds("gx-group-similar").is_none(),
-        "Similar passages filtered out"
+        cx.debug_bounds("gx-group-elsewhere").is_none(),
+        "Elsewhere filtered out"
     );
     let chip = cx.debug_bounds("cx-filter-All").expect("the All chip");
     cx.simulate_click(chip.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("gx-group-similar").is_some(),
+        cx.debug_bounds("gx-group-elsewhere").is_some(),
         "All restores every group"
     );
     draw(cx, &ws, (390., 844.));
@@ -3047,7 +3059,7 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     });
     assert_eq!(
         counts.all,
-        counts.live + counts.tensions + counts.related + counts.links,
+        counts.tensions + counts.related + counts.links,
         "All is the union of the chips: {counts:?}"
     );
     assert_eq!(
@@ -3055,7 +3067,6 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
         "one confirmed tension + one proposed pulls-against: {counts:?}"
     );
     assert_eq!(counts.proposed, 2, "two proposals: {counts:?}");
-    assert_eq!(counts.live, 0, "no live query ran: {counts:?}");
     let (sims, prop_tys) = ws.update(cx, |w, cx| {
         let me = w.reader.path.clone().expect("the open note");
         let sims = w
@@ -3085,12 +3096,15 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
         "gx-group-tensions",
         "gx-group-related",
         "gx-group-links",
-        "gx-group-similar",
+        "gx-group-elsewhere",
         "gx-proposal-meta",
-        "gx-live-group",
     ] {
         assert!(cx.debug_bounds(sel).is_some(), "All shows {sel}");
     }
+    assert!(
+        cx.debug_bounds("gx-group-near").is_none(),
+        "no near hits: no Near heading (an empty group has none)"
+    );
     let click = |cx: &mut VisualTestContext, chip: &'static str| {
         let b = cx.debug_bounds(chip).expect("the chip");
         cx.simulate_click(b.center(), gpui::Modifiers::none());
@@ -3113,8 +3127,8 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
         "related under Related"
     );
     assert!(
-        cx.debug_bounds("gx-group-similar").is_some(),
-        "similar passages under Related"
+        cx.debug_bounds("gx-group-elsewhere").is_some(),
+        "elsewhere passages under Related"
     );
     assert!(
         cx.debug_bounds("gx-proposal-meta").is_some(),
@@ -3132,15 +3146,6 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("gx-proposal-meta").is_none(),
         "no proposal is a link here"
-    );
-    assert!(
-        cx.debug_bounds("gx-group-tensions").is_none(),
-        "tensions out"
-    );
-    click(cx, "cx-filter-Live");
-    assert!(
-        cx.debug_bounds("gx-live-group").is_some(),
-        "the live group under Live"
     );
     assert!(
         cx.debug_bounds("gx-group-tensions").is_none(),
@@ -3213,8 +3218,8 @@ fn a_landed_result_redraws_the_open_panel(cx: &mut TestAppContext) {
         "the confirmed tension stands"
     );
     assert!(
-        cx.debug_bounds("gx-group-similar").is_none(),
-        "no similarity index yet, so no Similar passages"
+        cx.debug_bounds("gx-group-elsewhere").is_none(),
+        "no similarity index yet, so no Elsewhere passages"
     );
     let before = ws.read_with(cx, |w, cx| {
         let me = w.reader.path.clone().expect("the open note");
@@ -3250,7 +3255,7 @@ fn a_landed_result_redraws_the_open_panel(cx: &mut TestAppContext) {
     plain_frame(cx);
     assert!(landed, "the similar passage lands in the counts");
     assert!(
-        cx.debug_bounds("gx-group-similar").is_some(),
+        cx.debug_bounds("gx-group-elsewhere").is_some(),
         "the landed similarity redraws the panel on its own, with no click"
     );
     assert!(
@@ -3311,6 +3316,190 @@ fn the_panel_resizes_by_its_left_edge(cx: &mut TestAppContext) {
     );
     cx.simulate_mouse_up(edge, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.run_until_parked();
+}
+
+/// No text leaves its card at any width from the panel minimum to its maximum
+/// (owner, 15 Dec 2026: titles ran past the right edge at the default width).
+/// The fixture carries every card kind — confirmed tension, both proposals,
+/// an elsewhere similar passage, written links and linked-here lines — plus a
+/// one-word note title longer than the minimum panel is wide, and Markdown in
+/// the passages. The chips stay on one row at every width.
+#[gpui::test]
+fn panel_text_stays_inside_its_card_at_every_width(cx: &mut TestAppContext) {
+    let ann = |event: &str, id: &str, exact: &str, start: usize, src: &str, quote: &str| {
+        format!(
+            r#"{{"type":"created","event_id":"{event}","at":1,"annotation":{{"id":"{id}","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":{},"end":{}}},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{{"note_id":"{src}","block_id":"b1","quote":"{quote}"}}]}}}}"#,
+            start,
+            start + exact.len()
+        )
+    };
+    let shared =
+        "We bought the same heavy boots and walked the same muddy lane every morning for years.";
+    let long_title = "Supercalifragilisticexpialidocious";
+    let self_text = format!(
+        "---\nid: 01QA48SELF\n---\n# Bus manifesto\n\nThe bus is ours and nobody should have to wait in the rain for it, not in February, not with the shopping, not ever, and the timetable is a promise the city makes to the poorest streets first. See [[Walking is great]].\n\n- **Our** bus, our streets\n- every morning\n\n{shared}\n"
+    );
+    let walk_text = "---\nid: 01QA48SRC\n---\n# Walking is great\n\nWalking beats any bus on a wet night. You see more, you never wait, and you arrive already awake with your face turned to the weather. Back to [[Bus manifesto]].\n\nI never wait for anything at a bus stop any more.\n".to_owned();
+    let long_text = format!(
+        "---\nid: 01QA48SRC2\n---\n# {long_title}\n\nA very long name for a short note about buses. See [[Bus manifesto]].\n\n> [!NOTE]\n> Mind the platform edge.\n\n{shared}\n"
+    );
+    let exact = "The bus is ours and nobody should have to wait in the rain for it, not in February, not with the shopping, not ever, and the timetable is a promise the city makes to the poorest streets first.";
+    let start = self_text.find(exact).expect("the quote stands in its note");
+    let ann1 = ann(
+        "ev1",
+        "01QA48CARD00000000000000001",
+        exact,
+        start,
+        "01QA48SRC",
+        "Walking beats any bus on a wet night. You see more, you never wait, and you arrive already awake with your face turned to the weather.",
+    );
+    let quote = |text: &str, exact: &str, note: &str| {
+        let start = text.find(exact).expect("the quote stands in its note");
+        serde_json::json!({
+            "note": note, "block": 1,
+            "anchor": {"exact": exact, "prefix": "", "suffix": "", "start": start, "end": start + exact.len()},
+            "cut": false,
+        })
+    };
+    let rel1 = serde_json::json!({
+        "ev": "proposed", "eid": "evp1",
+        "edge": delu_graph::EdgeId::derive(
+            delu_graph::EdgeType::PullsAgainst,
+            "Essays/Bus manifesto.md",
+            "Essays/Supercalifragilisticexpialidocious.md",
+            "",
+        ).as_str(),
+        "type": "pulls_against",
+        "a": "Essays/Bus manifesto.md",
+        "b": "Essays/Supercalifragilisticexpialidocious.md",
+        "evidence": [
+            quote(&self_text, "The bus is ours and nobody should have to wait in the rain for it", "Essays/Bus manifesto.md"),
+            quote(&long_text, "A very long name for a short note about buses.", "Essays/Supercalifragilisticexpialidocious.md"),
+        ],
+        "by": "ai", "model": "mock",
+        "reason": "The long-named note says buses are a chore best avoided.",
+        "confidence": 800,
+        "basis": crate::delu_graph::build::passage_basis(
+            delu_graph::content_hash("The bus is ours and nobody should have to wait in the rain for it"),
+            delu_graph::content_hash("A very long name for a short note about buses.")),
+        "at": 2,
+    })
+    .to_string();
+    let files = [
+        ("Essays/Bus manifesto".to_owned(), self_text),
+        ("Essays/Walking is great".to_owned(), walk_text),
+        (format!("Essays/{long_title}"), long_text),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{ann1}\n"),
+        ),
+        (
+            ".delu/graph/relations.jsonl".to_owned(),
+            format!("{rel1}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Bus manifesto")
+            .map(|e| e.id.clone())
+            .expect("the open note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    seed_hashing_embedder(&ws, cx);
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    for _ in 0..2000 {
+        let indexed = ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            w.gx_connections(&me, cx)
+                .iter()
+                .any(|(t, hs)| *t == delu_graph::EdgeType::SimilarTo && !hs.is_empty())
+        });
+        if indexed {
+            break;
+        }
+        draw(cx, &ws, (1440., 900.));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    let sels = [
+        "gx-filter-chips",
+        "cx-filter-All",
+        "cx-filter-Tensions",
+        "cx-filter-Related",
+        "cx-filter-Links",
+        "gx-group-tensions",
+        "gx-group-elsewhere",
+        "gx-group-related",
+        "gx-group-links",
+        "gx-proposal-card-pc-0",
+        "gx-tension-row-0",
+        "gx-similar-row-0",
+        "gx-linked-title-0",
+        "gx-linked-title-1",
+        "gx-linked-line-0-0",
+        "gx-panel-foot",
+    ];
+    let mut width = 300.;
+    while width <= 560. {
+        ws.update(cx, |w, cx| {
+            w.connections_width = width;
+            cx.notify();
+        });
+        draw(cx, &ws, (1440., 900.));
+        let panel = cx.debug_bounds("gx-panel").expect("the panel");
+        assert!(
+            (f32::from(panel.size.width) - width).abs() <= 1.5,
+            "panel at {width}: {panel:?}"
+        );
+        let right = f32::from(panel.right());
+        let left = f32::from(panel.origin.x);
+        for sel in sels {
+            if let Some(b) = cx.debug_bounds(sel) {
+                assert!(
+                    f32::from(b.right()) <= right + 1. && f32::from(b.origin.x) >= left - 1.,
+                    "{sel} escapes the panel at width {width}: \
+                     left {} right {} panel {left}..{right}",
+                    f32::from(b.origin.x),
+                    f32::from(b.right()),
+                );
+            }
+        }
+        let chips: Vec<_> = [
+            "cx-filter-All",
+            "cx-filter-Tensions",
+            "cx-filter-Related",
+            "cx-filter-Links",
+        ]
+        .iter()
+        .filter_map(|c| cx.debug_bounds(c))
+        .collect();
+        assert_eq!(chips.len(), 4, "four chips at width {width}");
+        let y0 = f32::from(chips[0].origin.y);
+        assert!(
+            chips
+                .iter()
+                .all(|c| (f32::from(c.origin.y) - y0).abs() <= 1.),
+            "the chips stay on one row at width {width}: {chips:?}"
+        );
+        width += 20.;
+    }
+    // The fixture really did put every card kind on screen at the maximum.
+    for sel in [
+        "gx-group-tensions",
+        "gx-group-elsewhere",
+        "gx-group-links",
+        "gx-proposal-card-pc-0",
+        "gx-tension-row-0",
+        "gx-similar-row-0",
+    ] {
+        assert!(cx.debug_bounds(sel).is_some(), "All shows {sel}");
+    }
 }
 
 /// Slice B: a tension's preview opens the side-by-side compare in the panel (wide
@@ -3507,24 +3696,28 @@ the valley does differently at all.";
     });
     draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("gx-live-quote-0").is_some(),
-        "the cut passage is quoted at 1440"
+        cx.debug_bounds("gx-live-hit-0").is_some(),
+        "the cut passage card shows at 1440"
     );
-    assert_inside(cx, "gx-panel", "gx-live-quote-0");
+    assert_inside(cx, "gx-panel", "gx-live-hit-0");
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("gx-live-quote-0").is_some(),
-        "the cut passage is quoted at 390"
+        cx.debug_bounds("gx-live-hit-0").is_some(),
+        "the cut passage card shows at 390"
     );
     draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-open-0").is_none(),
+        "actions stay hidden until the card is picked"
+    );
     let row = cx
         .debug_bounds("gx-live-hit-0")
-        .expect("the hit row previews in place");
+        .expect("the hit card picks in place");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     let open = cx
-        .debug_bounds("gx-preview-open")
-        .expect("the preview's Open button");
+        .debug_bounds("gx-live-open-0")
+        .expect("the picked card's Open button");
     cx.simulate_click(open.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, cx| {

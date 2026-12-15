@@ -1,6 +1,6 @@
-//! The Connections panel (spec 6.2, connections redesign slice B): the typed relationships of one note as one
-//! filtered list in group order — Similar while you write, Tensions (with an in-panel compare), Proposed,
-//! Related, Links and Similar passages — each row previewing in place, with Show in graph as the exit to
+//! The Connections panel (spec 6.2; gallery redesign, 15 Dec 2026): the typed relationships of one note as one
+//! filtered list in group order — Tensions (with an in-panel compare), Near this paragraph, Elsewhere in
+//! this note, Related and Links — each row previewing in place, with Show in graph as the exit to
 //! the whole-library Graph page (the panel's mini-graph is gone). Proposal Confirm, Not related and Undo too.
 
 use delu_graph::{EdgeType, Endpoint, Hop, NoteKey, Status};
@@ -8,7 +8,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
 
-use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, kg_plum, mono, num, sample};
+use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, mono, num, sample};
 use super::compass;
 use super::scene::Filter;
 use super::{
@@ -38,12 +38,23 @@ pub(crate) const PANEL_MIN_CONTENT: f32 = 560.;
 pub(crate) const LIVE_PAUSE_MS: u64 = 1_500;
 
 // No word minimum for a live query (owner, 15 Dec 2026, as for reads): a short paragraph is
-// queried like any other, and the similarity floor (the engine's `min_cosine`, the same one
-// the Similar passages edges use) is the only gate on what comes back. Only an empty
-// paragraph has nothing to compare.
+// queried like any other, and the passage floor (the engine's `passage_min_cosine`, 0.50 —
+// measured on the static model: true matches 0.51-0.71, unrelated passages up to 0.44) is
+// the only gate on what comes back. Only an empty paragraph has nothing to compare.
 
 /// How much of a hit block is quoted, as `passage_evidence` in the engine cuts it.
 const LIVE_PASSAGE_CHARS: usize = 240;
+
+/// What a picked passage card's Open does: open the note, or open it at the
+/// hit passage (the near-this-paragraph hits carry their verbatim quote).
+pub(crate) enum PassageOpen {
+    Note(String),
+    AtQuote {
+        rel: String,
+        block: usize,
+        quote: String,
+    },
+}
 
 fn serif() -> &'static str {
     "Newsreader"
@@ -68,13 +79,17 @@ pub(crate) fn quote(who: &str, text: &str, lines: usize) -> Div {
         )
         .child(
             div()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
                 .font_family(serif())
                 .text_size(px(15.))
                 .line_height(px(20.4))
                 .font_weight(prose_weight())
                 .text_color(c(Token::Ink))
                 .line_clamp(lines)
-                .child(text.to_owned()),
+                .text_ellipsis()
+                .child(plain_evidence(text)),
         )
 }
 
@@ -89,14 +104,121 @@ pub(crate) fn shown_quote(quote: &str, cut: bool) -> String {
     }
 }
 
-/// Evidence as shown: stored quotes are exact source slices, link syntax included
-/// (`[label](url)`, `[[page|label]]`); the panel shows the words only. Display
-/// only — a preview's needle stays verbatim (see `shown_quote`). Unbalanced
-/// brackets are left as written.
+/// Evidence as shown: stored quotes are exact source slices, Markdown included
+/// (links, emphasis, bullets, callouts, headings); the panel shows the words only,
+/// one readable passage (lines joined, runs of space collapsed). Display only — a
+/// preview's needle stays verbatim (see `shown_quote`). Unbalanced brackets and
+/// unpaired emphasis are left as written.
 pub(crate) fn plain_evidence(text: &str) -> String {
+    let mut joined = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mut s = line.trim_start();
+        // A table separator line (`|---|---|`) is structure, not words.
+        if s.starts_with('|')
+            && s.contains('-')
+            && s.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+        {
+            continue;
+        }
+        while let Some(rest) = s.strip_prefix('>') {
+            s = rest.trim_start();
+        }
+        if s.starts_with('#') {
+            s = s.trim_start_matches('#').trim_start();
+        }
+        // A callout tag (`> [!NOTE]`) names the box, not the passage.
+        if let Some(rest) = s.strip_prefix("[!")
+            && let Some(end) = rest.find(']')
+        {
+            s = rest[end + 1..].trim_start();
+        }
+        for marker in ["- ", "* ", "+ "] {
+            if let Some(rest) = s.strip_prefix(marker) {
+                s = rest;
+                break;
+            }
+        }
+        // A numbered list marker (`12. `) is structure too.
+        let digits: usize = s.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0
+            && let Some(rest) = s[digits..].strip_prefix(". ")
+        {
+            s = rest;
+        }
+        if s.starts_with('|') {
+            // Table cells read as words in a row.
+            let cells: String = s.chars().map(|c| if c == '|' { ' ' } else { c }).collect();
+            s = cells.trim_start();
+            if !joined.is_empty() && !s.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(s);
+            continue;
+        }
+        if !joined.is_empty() && !s.is_empty() {
+            joined.push(' ');
+        }
+        joined.push_str(s);
+    }
+    let stripped = plain_inline(&joined);
+    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The inline half of [`plain_evidence`]: links show their words, paired emphasis
+/// and code ticks show their text. Unpaired markers stay as written.
+fn plain_inline(text: &str) -> String {
+    fn paired<'a>(rest: &'a str, token: &str) -> Option<(&'a str, &'a str)> {
+        let tail = rest.strip_prefix(token)?;
+        let end = tail.find(token)?;
+        Some((&tail[..end], &tail[end + token.len()..]))
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while !rest.is_empty() {
+        // Paired emphasis and code: `**bold**`, `__bold__`, `~~gone~~`, `` `code` ``.
+        let mut handled = false;
+        for token in ["**", "__", "~~"] {
+            if let Some((inner, tail)) = paired(rest, token) {
+                out.push_str(&plain_inline(inner));
+                rest = tail;
+                handled = true;
+                break;
+            }
+        }
+        if handled {
+            continue;
+        }
+        if let Some(tail) = rest.strip_prefix('`') {
+            let ticks = 1 + tail.chars().take_while(|c| *c == '`').count();
+            let token: String = "`".repeat(ticks);
+            if let Some((inner, tail)) = paired(rest, &token) {
+                out.push_str(inner);
+                rest = tail;
+                continue;
+            }
+        }
+        // Single `*italic*`: paired only, never a stray multiplication star
+        // (`2 * 3` keeps its star, and an unclosed `**` stays as written).
+        if rest.starts_with('*')
+            && !rest.starts_with("**")
+            && let Some((inner, tail)) = paired(rest, "*")
+            && !inner.is_empty()
+            && inner.trim() == inner
+        {
+            out.push_str(&plain_inline(inner));
+            rest = tail;
+            continue;
+        }
+        // `_italic_` only at word edges, so snake_case keeps its underscores.
+        if rest.starts_with('_')
+            && out.chars().next_back().is_none_or(|c| !c.is_alphanumeric())
+            && let Some((inner, tail)) = paired(rest, "_")
+            && tail.chars().next().is_none_or(|c| !c.is_alphanumeric())
+        {
+            out.push_str(&plain_inline(inner));
+            rest = tail;
+            continue;
+        }
         // An embed/image marker belongs to the link it introduces, not the words.
         let link_at = if let Some(tail) = rest.strip_prefix("![[") {
             Some(("![[", tail, true))
@@ -162,6 +284,44 @@ mod plain_evidence_tests {
             "a [bracket with no link"
         );
         assert_eq!(plain_evidence("a [[unclosed"), "a [[unclosed");
+    }
+
+    #[test]
+    fn markdown_structure_shows_the_words_only() {
+        assert_eq!(
+            plain_evidence("The **bus is ours** because [[Walking is great|walking]] matters."),
+            "The bus is ours because walking matters."
+        );
+        assert_eq!(
+            plain_evidence("- first point\n- second point"),
+            "first point second point"
+        );
+        assert_eq!(
+            plain_evidence("* item one\n2. item two"),
+            "item one item two"
+        );
+        assert_eq!(
+            plain_evidence("> [!NOTE]\n> Mind the wet platform."),
+            "Mind the wet platform."
+        );
+        assert_eq!(
+            plain_evidence("> [!NOTE] Mind the wet platform."),
+            "Mind the wet platform."
+        );
+        assert_eq!(
+            plain_evidence("## A heading\n\nBody words."),
+            "A heading Body words."
+        );
+        assert_eq!(
+            plain_evidence("Use `code` and *soft* words here."),
+            "Use code and soft words here."
+        );
+        assert_eq!(plain_evidence("snake_case stays"), "snake_case stays");
+        assert_eq!(plain_evidence("2 * 3 = 6"), "2 * 3 = 6");
+        assert_eq!(
+            plain_evidence("| Name | Buses |\n|---|---|\n| ours | yes |"),
+            "Name Buses ours yes"
+        );
     }
 }
 
@@ -1099,7 +1259,10 @@ impl Workspace {
         )
     }
 
-    /// The proposal card (spec 6.20): the one shape a proposed relation takes.
+    /// The proposal card (spec 6.20, gallery `.cd.tn`): the one shape a proposed
+    /// relation takes — its kind and "Suggested", the other note's name and its
+    /// passage, Delu's reason as the ask, and Confirm / Not related / Open. The
+    /// actions always show: a proposal is a decision waiting, not a row to pick.
     pub(crate) fn gx_proposal_card(
         &self,
         p: &ProposalCard,
@@ -1110,11 +1273,10 @@ impl Workspace {
     ) -> AnyElement {
         let mine_left = me == Some(p.left.as_str());
         let mine_right = me == Some(p.right.as_str());
-        let (label, other, mine_q, their_q) = if mine_left {
+        let (kind_label, other, their_q) = if mine_left {
             (
-                format!("This note {}", p.label),
+                capitalise(p.label),
                 p.right_title.clone(),
-                p.left_quote.clone(),
                 p.right_quote.clone(),
             )
         } else if mine_right {
@@ -1122,31 +1284,17 @@ impl Workspace {
                 EdgeType::Supports | EdgeType::ExpandsOn => {
                     format!("{} this note", capitalise(p.label))
                 }
-                _ => format!("This note {}", p.label),
+                _ => capitalise(p.label),
             };
-            (
-                l,
-                p.left_title.clone(),
-                p.right_quote.clone(),
-                p.left_quote.clone(),
-            )
+            (l, p.left_title.clone(), p.left_quote.clone())
         } else {
             (
                 capitalise(p.label),
                 p.right_title.clone(),
-                p.left_quote.clone(),
                 p.right_quote.clone(),
             )
         };
         let f = Filter::of(p.ty);
-        let key = p.will_write.1;
-        let whose = if me == Some(p.will_write.0.as_str()) {
-            "this note's".to_owned()
-        } else if p.will_write.0 == p.left {
-            format!("{}'s", p.left_title)
-        } else {
-            format!("{}'s", p.right_title)
-        };
         let (e1, e2) = (p.clone(), p.edge.clone());
         let me1 = me.map(str::to_owned);
         let rel_open = if mine_left {
@@ -1154,73 +1302,71 @@ impl Workspace {
         } else {
             p.left.as_str().to_owned()
         };
+        let slug = format!("gx-proposal-card-{id}");
         div()
             .id(SharedString::from(id.to_owned()))
+            .debug_selector(move || slug.clone())
             .flex()
             .flex_col()
-            .p(px(14.))
-            .pt(px(12.))
-            .pb(px(13.))
-            .mx(px(-4.))
+            .p(px(12.))
+            .pt(px(10.))
             .mb(px(4.))
             .rounded(px(10.))
             .border_1()
-            .border_dashed()
-            .border_color(c(Token::Ink4))
+            .border_color(c(Token::Rule2))
             .bg(c(Token::Raised))
             .when(focused, |d| d.border_2().border_color(c(Token::Focus)))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(6.))
                     .text_size(px(12.5))
-                    .font_weight(FontWeight(650.))
-                    .text_color(c(Token::Ink2))
+                    .font_weight(FontWeight(600.))
+                    .text_color(c(Token::Ink))
                     .child(sample(f, true, 28., c(Token::Raised)))
-                    .child(label)
+                    .child(div().min_w_0().child(kind_label))
                     .child(
                         div()
                             .debug_selector(|| "gx-proposal-meta".into())
                             .ml_auto()
-                            .font_family(mono())
-                            .font_weight(FontWeight::NORMAL)
+                            .flex_none()
+                            .font_weight(FontWeight(500.))
                             .text_size(px(11.))
                             .text_color(c(Token::Ink3))
-                            .child(format!("proposed \u{b7} {}", ago(p.at))),
+                            .child("Suggested"),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(13.5))
+                    .mt(px(6.))
+                    .text_size(px(14.))
                     .font_weight(FontWeight(650.))
-                    .mt(px(5.))
-                    .mb(px(8.))
                     .text_color(c(Token::Ink))
                     .child(other),
             )
-            .child(quote("This note", &mine_q, 3))
-            .child(div().h(px(6.)))
-            .child(quote("Theirs", &their_q, 3))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .mt(px(2.))
+                    .font_family(serif())
+                    .text_size(px(15.))
+                    .line_height(px(21.))
+                    .text_color(c(Token::Ink2))
+                    .line_clamp(3)
+                    .text_ellipsis()
+                    .child(plain_evidence(&their_q)),
+            )
             .child(
                 div()
                     .mt(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .font_family(mono())
-                    .text_size(px(11.))
-                    .text_color(c(Token::Ink3))
-                    .child(icon("dl-check", 12., c(Token::Ink3)))
-                    .child("both passages found word for word"),
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(c(Token::Ink))
+                    .child(p.reason.clone()),
             )
-            .child(gx_reader_line(
-                p.reason.clone(),
-                "Delu \u{b7} shown here only",
-                "gx-proposal-panel".into(),
-                cx,
-            ))
             .child(
                 div()
                     .mt(px(10.))
@@ -1232,7 +1378,6 @@ impl Workspace {
                             .h(px(26.))
                             .px(px(8.))
                             .text_size(px(12.))
-                            .child(kbd_s("A", c(Token::Paper3)))
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_confirm(&e1, me1.as_deref(), window, cx)
                             })),
@@ -1242,7 +1387,6 @@ impl Workspace {
                             .h(px(26.))
                             .px(px(8.))
                             .text_size(px(12.))
-                            .child(kbd_s("D", c(Token::Ink3)))
                             .on_click(
                                 cx.listener(move |w, _, window, cx| w.gx_dismiss(&e2, window, cx)),
                             ),
@@ -1252,66 +1396,53 @@ impl Workspace {
                             .h(px(26.))
                             .px(px(8.))
                             .text_size(px(12.))
-                            .child(kbd_s("\u{21b5}", c(Token::Ink3)))
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_open_note(&rel_open, window, cx)
                             })),
                     ),
             )
-            .child(
-                div()
-                    .mt(px(9.))
-                    .font_family(mono())
-                    .text_size(px(11.))
-                    .text_color(c(Token::Ink3))
-                    .child(format!("Confirm writes {key}: in {whose} frontmatter")),
-            )
             .into_any_element()
     }
 
-    fn gx_group_head(
-        &self,
-        kind: Filter,
-        slug: &str,
-        text: &str,
-        plum_tile: bool,
-        count: usize,
-        meta: Option<&str>,
-    ) -> Div {
-        let lead = if plum_tile {
-            kg_plum(18.).into_any_element()
-        } else if matches!(kind, Filter::Links | Filter::Backs | Filter::Expands) {
-            icon("dl-arrow-r", 16., c(Token::Ink3)).into_any_element()
-        } else {
-            sample(kind, false, 28., c(Token::Paper)).into_any_element()
-        };
-        let meta_el = div()
-            .ml_auto()
-            .flex()
-            .gap(px(6.))
-            .font_family(mono())
-            .font_weight(FontWeight::NORMAL)
-            .text_size(px(11.))
-            .children(meta.map(str::to_owned))
-            .child(count.to_string());
+    /// A group heading directly above its own items (gallery `.gh`): the label in
+    /// ink-3 semibold, its count at the right in mono. Callers push it only when
+    /// the group has items — an empty group has no heading.
+    fn gx_group_head(&self, slug: &str, text: &str, count: usize) -> Div {
         let slug = slug.to_owned();
-        div()
+        let mut head = div()
             .debug_selector(move || format!("gx-group-{slug}"))
-            .h(px(30.))
-            .mt(px(10.))
             .flex()
             .items_center()
             .gap(px(8.))
+            .pt(px(14.))
+            .pb(px(6.))
+            .px(px(8.))
             .text_size(px(12.))
             .font_weight(FontWeight(600.))
             .text_color(c(Token::Ink3))
-            .child(lead)
-            .child(div().min_w_0().child(text.to_owned()))
-            .child(meta_el)
+            .child(div().flex_1().min_w_0().child(text.to_owned()));
+        if count > 0 {
+            head = head.child(
+                div()
+                    .font_family(mono())
+                    .font_weight(FontWeight::NORMAL)
+                    .text_size(px(11.))
+                    .child(count.to_string()),
+            );
+        }
+        head
     }
 
-    /// The groups of one note's connections, as the panel and the Graph's side panel show them.
-    pub(crate) fn gx_groups(&mut self, me: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The groups of one note's connections, as the panel and the Graph's side panel show them:
+    /// Tensions, then the one similar list (Near this paragraph, then Elsewhere in this note),
+    /// then Related, then Links. A heading stands directly above its own items and only when
+    /// the group has some.
+    pub(crate) fn gx_groups(
+        &mut self,
+        me: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let groups = self.gx_connections(me, cx);
         let props = self.gx_proposals_of(me, cx);
         let hops = |tys: &[EdgeType]| -> Vec<Hop> {
@@ -1346,26 +1477,14 @@ impl Workspace {
                 }
                 acc
             });
-        let sims = hops(&[EdgeType::SimilarTo]);
         let tags = self.gx_shared_tags(me, cx);
         let mut prop_id = 0usize;
         let mut out: Vec<AnyElement> = Vec::new();
-        // Slice D's Similar while you write group heads the list (spec §1.2 order), under All and the Live chip.
-        if show(PanelFilter::Live) {
-            out.push(self.gx_live_group(me, cx));
-        }
         let pulls = hops(&[EdgeType::PullsAgainst]);
         if show(PanelFilter::Tensions) && (!pulls.is_empty() || !pulls_prop.is_empty()) {
             out.push(
-                self.gx_group_head(
-                    Filter::Pulls,
-                    "tensions",
-                    "Tensions",
-                    true,
-                    pulls.len() + pulls_prop.len(),
-                    None,
-                )
-                .into_any_element(),
+                self.gx_group_head("tensions", "Tensions", pulls.len() + pulls_prop.len())
+                    .into_any_element(),
             );
             for p in &pulls_prop {
                 let id = format!("pc-{prop_id}");
@@ -1439,23 +1558,70 @@ impl Workspace {
                 }
             }
         }
+        // The one similar list, under All and Related: passages near the paragraph being
+        // written first (the live group, with its working states), then the similar
+        // passages elsewhere in the library — no note twice across the two.
+        if show(PanelFilter::Related) {
+            if let Some(near) = self.gx_live_group(me, window, cx) {
+                out.push(near);
+            }
+            let elsewhere = self.gx_elsewhere(me, cx);
+            if !elsewhere.is_empty() {
+                out.push(
+                    self.gx_group_head("elsewhere", "Elsewhere in this note", elsewhere.len())
+                        .into_any_element(),
+                );
+                for (i, h) in elsewhere.iter().enumerate() {
+                    let rel = h
+                        .other
+                        .note()
+                        .map(|k| k.as_str().to_owned())
+                        .unwrap_or_default();
+                    let row_ref = ExpandedRow::Edge {
+                        edge: h.edge.id.clone(),
+                        other: rel.clone(),
+                    };
+                    let evidence = self
+                        .gx_why(&h.edge.id, cx)
+                        .iter()
+                        .find(|q| q.note.as_str() != me)
+                        .map(|q| shown_quote(&q.exact, q.cut))
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| {
+                            shown_quote(
+                                &quotes_of(h, me).1,
+                                h.edge
+                                    .quotes
+                                    .iter()
+                                    .find(|q| q.note.as_str() != me)
+                                    .is_some_and(|q| q.cut),
+                            )
+                        });
+                    out.push(self.gx_passage_card(
+                        window,
+                        &format!("gx-similar-row-{i}"),
+                        &format!("gx-similar-open-{i}"),
+                        None,
+                        None,
+                        &title_of(h),
+                        &plain_evidence(&evidence),
+                        &row_ref,
+                        PassageOpen::Note(rel),
+                        cx,
+                    ));
+                }
+            }
+        }
         let qs = hops(&[EdgeType::SameQuestion]);
         let agree = hops(&[EdgeType::Supports, EdgeType::ExpandsOn]);
         if show(PanelFilter::Related)
-            && (!qs.is_empty()
-                || !agree.is_empty()
-                || !related_prop.is_empty()
-                || !sims.is_empty()
-                || !tags.is_empty())
+            && (!qs.is_empty() || !agree.is_empty() || !related_prop.is_empty() || !tags.is_empty())
         {
             out.push(
                 self.gx_group_head(
-                    Filter::SameQuestion,
                     "related",
                     "Related",
-                    false,
-                    qs.len() + agree.len() + related_prop.len() + sims.len() + tags.len(),
-                    None,
+                    qs.len() + agree.len() + related_prop.len() + tags.len(),
                 )
                 .into_any_element(),
             );
@@ -1536,6 +1702,7 @@ impl Workspace {
                     other: rel.clone(),
                 };
                 out.push(self.gx_row(
+                    window,
                     &format!("ag-{i}"),
                     arrow,
                     &title_of(h),
@@ -1547,6 +1714,35 @@ impl Workspace {
                 if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
                     out.push(preview);
                 }
+            }
+            if !tags.is_empty() {
+                out.push(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .flex_wrap()
+                        .pb(px(8.))
+                        .font_family(mono())
+                        .text_size(px(11.5))
+                        .children(tags.iter().map(|(t, n)| {
+                            div()
+                                .px(px(7.))
+                                .py(px(2.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(c(Token::Rule))
+                                .text_color(c(Token::Ink2))
+                                .child(format!("#{t}"))
+                                .child(
+                                    div()
+                                        .ml(px(5.))
+                                        .text_color(c(Token::Ink3))
+                                        .child(n.to_string()),
+                                )
+                                .into_any_element()
+                        }))
+                        .into_any_element(),
+                );
             }
         }
         let links = hops(&[EdgeType::LinksTo, EdgeType::Embeds, EdgeType::RelatesTo]);
@@ -1573,12 +1769,9 @@ impl Workspace {
         {
             out.push(
                 self.gx_group_head(
-                    Filter::Links,
                     "links",
                     "Links",
-                    false,
                     links.len() + linked_count + links_prop.len(),
-                    None,
                 )
                 .into_any_element(),
             );
@@ -1604,6 +1797,7 @@ impl Workspace {
                     other: rel.clone(),
                 };
                 out.push(self.gx_row(
+                    window,
                     &format!("ln-{i}"),
                     arrow,
                     &title_of(h),
@@ -1631,12 +1825,12 @@ impl Workspace {
                     rows.push(
                         div()
                             .debug_selector(move || format!("gx-linked-title-{bi}"))
-                            .h(px(28.))
+                            .min_h(px(28.))
                             .flex()
                             .items_center()
                             .text_size(px(13.))
                             .font_weight(FontWeight(600.))
-                            .child(title)
+                            .child(div().flex_1().min_w_0().child(title))
                             .into_any_element(),
                     );
                     for (li, d) in b.lines.iter().enumerate() {
@@ -1701,158 +1895,146 @@ impl Workspace {
                 );
             }
         }
-        if show(PanelFilter::Related) && !sims.is_empty() {
-            out.push(
-                self.gx_group_head(
-                    Filter::Similar,
-                    "similar",
-                    "Similar passages",
-                    false,
-                    sims.len(),
-                    Some("by meaning \u{b7}"),
-                )
-                .into_any_element(),
-            );
-            for (i, h) in sims.iter().enumerate() {
-                let rel = h
-                    .other
-                    .note()
-                    .map(|k| k.as_str().to_owned())
-                    .unwrap_or_default();
-                let row_ref = ExpandedRow::Edge {
-                    edge: h.edge.id.clone(),
-                    other: rel.clone(),
-                };
-                let sel = self.gx.expanded.as_ref().is_some_and(|p| p.row == row_ref);
-                let w = h.edge.weight;
-                let evidence = self
-                    .gx_why(&h.edge.id, cx)
-                    .iter()
-                    .find(|q| q.note.as_str() != me)
-                    .map(|q| shown_quote(&q.exact, q.cut))
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| {
-                        shown_quote(
-                            &quotes_of(h, me).1,
-                            h.edge
-                                .quotes
-                                .iter()
-                                .find(|q| q.note.as_str() != me)
-                                .is_some_and(|q| q.cut),
-                        )
-                    });
-                let pick = row_ref.clone();
-                let row = div()
-                    .id(SharedString::from(format!("sm-{i}")))
-                    .debug_selector(move || format!("gx-similar-row-{i}"))
+        out
+    }
+
+    /// One similar-passage card (gallery `.cd`): the other note's name and its passage
+    /// (plain text, three lines at most), nothing else. Its actions — Open, and for a
+    /// near-this-paragraph hit Not related — show only on the picked card: picked by a
+    /// tap or click on the card, or by Tab to the card and Enter/Space (the first touch
+    /// tap picks, it never opens). The picked card stands raised with a border.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one card builder for the near and elsewhere lists"
+    )]
+    fn gx_passage_card(
+        &self,
+        window: &mut Window,
+        slug: &str,
+        open_sel: &str,
+        no_sel: Option<&str>,
+        dismiss_idx: Option<usize>,
+        title: &str,
+        passage: &str,
+        row: &ExpandedRow,
+        open: PassageOpen,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let picked = self.gx.expanded.as_ref().is_some_and(|p| &p.row == row);
+        let pick = row.clone();
+        let slug = slug.to_owned();
+        let el = gpui::ElementId::Name(SharedString::from(format!("{slug}-head")));
+        let handle = crate::design::focus::handle(&el, window, cx);
+        let focused = crate::design::focus::showing(&el, window, cx);
+        let mut card = div()
+            .id(SharedString::from(slug.clone()))
+            .debug_selector(move || slug.clone())
+            .flex()
+            .flex_col()
+            .p(px(8.))
+            .rounded(px(8.))
+            .when(picked, |d| {
+                d.bg(c(Token::Raised))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .p(px(10.))
+            })
+            .when(!picked && focused, |d| d.bg(c(Token::Paper3)))
+            .when(!picked, |d| d.hover(|s| s.bg(c(Token::Paper3))))
+            .child(
+                div()
+                    .id(el.clone())
+                    .track_focus(&handle)
+                    .tab_index(0)
                     .flex()
                     .flex_col()
                     .cursor_pointer()
-                    .child(
-                        div()
-                            .h(px(36.))
-                            .mx(px(-8.))
-                            .px(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .rounded(px(6.))
-                            .text_size(px(13.))
-                            .cursor_pointer()
-                            .when(sel, |d| d.bg(c(Token::Paper3)))
-                            .hover(|s| s.bg(c(Token::Paper3)))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight(600.))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(title_of(h)),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("gx-similar-bar-{i}"))
-                                    .w(px(40.))
-                                    .h(px(3.))
-                                    .rounded(px(2.))
-                                    .bg(c(Token::Rule))
-                                    .flex_none()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(w.clamp(0., 1.)))
-                                            .rounded(px(2.))
-                                            .bg(c(Token::Ink3)),
-                                    ),
-                            ),
-                    )
-                    .when(!evidence.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .mx(px(8.))
-                                .pb(px(6.))
-                                .font_family(serif())
-                                .text_size(px(13.5))
-                                .line_height(px(18.))
-                                .text_color(c(Token::Ink2))
-                                .line_clamp(2)
-                                .child(evidence.clone()),
-                        )
-                    })
                     .on_click(cx.listener(move |w, _, window, cx| {
                         w.gx_pick_or_open(pick.clone(), window, cx)
-                    }));
-                out.push(row.into_any_element());
-                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                    out.push(preview);
-                }
-            }
-        }
-        if show(PanelFilter::Related) && !tags.is_empty() {
-            out.push(
-                self.gx_group_head(Filter::Tags, "tags", "Shares tags", false, tags.len(), None)
-                    .into_any_element(),
-            );
-            out.push(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .flex_wrap()
-                    .pb(px(8.))
-                    .font_family(mono())
-                    .text_size(px(11.5))
-                    .children(tags.iter().map(|(t, n)| {
-                        div()
-                            .px(px(7.))
-                            .py(px(2.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(c(Token::Rule))
-                            .text_color(c(Token::Ink2))
-                            .child(format!("#{t}"))
-                            .child(
-                                div()
-                                    .ml(px(5.))
-                                    .text_color(c(Token::Ink3))
-                                    .child(n.to_string()),
-                            )
-                            .into_any_element()
                     }))
-                    .into_any_element(),
+                    .on_key_down(cx.listener({
+                        let row = row.clone();
+                        move |w, ev: &KeyDownEvent, window, cx| {
+                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                w.gx_pick_or_open(row.clone(), window, cx);
+                            }
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight(600.))
+                            .text_color(c(Token::Ink))
+                            .child(title.to_owned()),
+                    )
+                    .when(!passage.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .mt(px(2.))
+                                .font_family(serif())
+                                .text_size(px(15.))
+                                .line_height(px(21.))
+                                .text_color(c(Token::Ink2))
+                                .line_clamp(3)
+                                .text_ellipsis()
+                                .child(passage.to_owned()),
+                        )
+                    }),
             );
+        if picked {
+            let open_sel = open_sel.to_owned();
+            let mut actions = div().flex().gap(px(6.)).mt(px(10.));
+            actions = match open {
+                PassageOpen::Note(rel) => actions.child(
+                    btn(SharedString::from(open_sel.clone()), "Open")
+                        .h(px(26.))
+                        .px(px(8.))
+                        .text_size(px(12.))
+                        .debug_selector(move || open_sel.clone())
+                        .on_click(
+                            cx.listener(move |w, _, window, cx| w.gx_open_note(&rel, window, cx)),
+                        ),
+                ),
+                PassageOpen::AtQuote { rel, block, quote } => actions.child(
+                    btn(SharedString::from(open_sel.clone()), "Open")
+                        .h(px(26.))
+                        .px(px(8.))
+                        .text_size(px(12.))
+                        .debug_selector(move || open_sel.clone())
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.gx_open_at_quote(&rel, block, &quote, window, cx)
+                        })),
+                ),
+            };
+            if let (Some(sel), Some(idx)) = (no_sel, dismiss_idx) {
+                let sel = sel.to_owned();
+                actions = actions.child(
+                    btn(SharedString::from(sel.clone()), "Not related")
+                        .h(px(26.))
+                        .px(px(8.))
+                        .text_size(px(12.))
+                        .debug_selector(move || sel.clone())
+                        .on_click(
+                            cx.listener(move |w, _, window, cx| w.gx_live_dismiss(idx, window, cx)),
+                        ),
+                );
+            }
+            card = card.child(actions);
         }
-        out
+        card.into_any_element()
     }
 
     /// One row of the list: arrow, title and a meta line at the right (the verb, its
     /// date, or the link's direction), with the other note's quoted passage under it
     /// when the row has evidence. Its tap goes through [`Self::gx_pick_or_open`] with
     /// the row it names: a preview in the editor panel and sheet, a selection on the
-    /// Graph. The expanded row stands shaded.
+    /// Graph. The expanded row stands shaded. The row is tabbable: Enter picks it.
     fn gx_row(
         &self,
+        window: &mut Window,
         id: &str,
         arrow: &str,
         title: &str,
@@ -1867,8 +2049,13 @@ impl Workspace {
         let pick = row.clone();
         let evidence = plain_evidence(evidence);
         let bare = evidence.is_empty();
+        let el = gpui::ElementId::Name(SharedString::from(format!("{id}-row")));
+        let handle = crate::design::focus::handle(&el, window, cx);
+        let focused = crate::design::focus::showing(&el, window, cx);
         div()
-            .id(SharedString::from(id.to_owned()))
+            .id(el.clone())
+            .track_focus(&handle)
+            .tab_index(0)
             .debug_selector(move || name.clone())
             .mx(px(-8.))
             .px(px(8.))
@@ -1876,8 +2063,16 @@ impl Workspace {
             .flex_col()
             .rounded(px(6.))
             .cursor_pointer()
-            .when(sel, |d| d.bg(c(Token::Paper3)))
+            .when(sel || focused, |d| d.bg(c(Token::Paper3)))
             .hover(|s| s.bg(c(Token::Paper3)))
+            .on_key_down(cx.listener({
+                let pick = row.clone();
+                move |w, ev: &KeyDownEvent, window, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        w.gx_pick_or_open(pick.clone(), window, cx);
+                    }
+                }
+            }))
             .child(
                 div()
                     .h(px(if bare { 36. } else { 24. }))
@@ -1917,12 +2112,16 @@ impl Workspace {
             .when(!bare, |d| {
                 d.child(
                     div()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
                         .pb(px(5.))
                         .font_family(serif())
                         .text_size(px(13.5))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .line_clamp(2)
+                        .line_clamp(3)
+                        .text_ellipsis()
                         .child(evidence.to_owned()),
                 )
             })
@@ -2114,41 +2313,79 @@ impl Workspace {
         out
     }
 
-    /// The filter chips under the panel header (slice B, the mockup's filter chips):
-    /// All, Similar while you write, Tensions, Related and Links, wrapping at phone
-    /// width. The selected chip stands ink-filled; a tap keeps only its group.
-    fn gx_filter_chips(&self, counts: PanelCounts, cx: &mut Context<Self>) -> Div {
+    /// The filter chips under the panel header (gallery `.fl`): one row — All,
+    /// Tensions, Related, Links — at every width from the panel minimum up. A chip
+    /// shows its count only when it has one; the selected chip stands on the
+    /// raised-muted fill.
+    fn gx_filter_chips(
+        &self,
+        counts: PanelCounts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let filter = self.gx.panel_filter;
-        let one = |value: PanelFilter, name: &'static str, cx: &mut Context<Self>| {
+        let one = |value: PanelFilter,
+                   name: &'static str,
+                   window: &mut Window,
+                   cx: &mut Context<Self>| {
             let on = filter == value;
-            let text = format!("{} {}", value.label(), counts.of(value));
-            let chip = if on {
-                btn_primary(SharedString::from(format!("cx-chip-{name}")), &text)
-            } else {
-                btn(SharedString::from(format!("cx-chip-{name}")), &text)
-            };
-            chip.h(px(24.))
-                .px(px(10.))
-                .text_size(px(12.))
+            let count = counts.of(value);
+            let el = gpui::ElementId::Name(SharedString::from(format!("cx-chip-{name}")));
+            let handle = crate::design::focus::handle(&el, window, cx);
+            let focused = crate::design::focus::showing(&el, window, cx);
+            let mut chip = div()
+                .id(el)
+                .track_focus(&handle)
+                .tab_index(0)
                 .debug_selector(move || format!("cx-filter-{name}"))
+                .h(px(28.))
+                .px(px(7.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(3.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .font_weight(if on {
+                    FontWeight(650.)
+                } else {
+                    FontWeight(500.)
+                })
+                .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
+                .when(on || focused, |d| d.bg(c(Token::Paper3)))
+                .hover(|s| s.bg(c(Token::Paper3)))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     w.gx.panel_filter = value;
                     cx.notify();
                 }))
+                .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, _, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        w.gx.panel_filter = value;
+                        cx.notify();
+                    }
+                }))
+                .child(div().flex_none().child(value.label()));
+            if count > 0 {
+                chip = chip.child(
+                    div()
+                        .flex_none()
+                        .font_family(mono())
+                        .text_size(px(11.))
+                        .text_color(c(Token::Ink3))
+                        .child(count.to_string()),
+                );
+            }
+            chip
         };
-        let mut row = div()
+        div()
+            .debug_selector(|| "gx-filter-chips".into())
             .flex()
-            .flex_wrap()
-            .gap(px(6.))
-            .child(one(PanelFilter::All, "All", cx))
-            .child(one(PanelFilter::Live, "Live", cx))
-            .child(one(PanelFilter::Tensions, "Tensions", cx));
-        // Two tidy rows by design at every width (owner evidence, 15 Dec 2026: "Links" alone
-        // on the second line read as a mistake wherever the counts fell — at phone width and
-        // at a dragged-wider panel alike).
-        row = row.child(div().w_full().h(px(0.)));
-        row.child(one(PanelFilter::Related, "Related", cx))
-            .child(one(PanelFilter::Links, "Links", cx))
+            .gap(px(2.))
+            .child(one(PanelFilter::All, "All", window, cx))
+            .child(one(PanelFilter::Tensions, "Tensions", window, cx))
+            .child(one(PanelFilter::Related, "Related", window, cx))
+            .child(one(PanelFilter::Links, "Links", window, cx))
     }
 
     /// The compass of one note at w by h, with a 24 px hit area on each neighbour.
@@ -2241,7 +2478,7 @@ impl Workspace {
             || pane_w - PANEL_MIN_W < PANEL_MIN_CONTENT;
         let panel_w = self.gx_panel_w(pane_w);
         let compare_open = !sheet && self.gx.expanded.as_ref().is_some_and(|p| p.compare);
-        let groups = self.gx_groups(&me, cx);
+        let groups = self.gx_groups(&me, window, cx);
         let body = if groups.is_empty() {
             // An empty filter says what is empty there, never that nothing exists anywhere.
             let (head, line) = match self.gx.panel_filter {
@@ -2251,7 +2488,7 @@ impl Workspace {
                 ),
                 PanelFilter::Related => (
                     "Nothing related yet",
-                    "Same question, backs up, expands on, similar passages and shared tags appear here.",
+                    "Passages near this paragraph, similar passages elsewhere, same question, backs up, expands on and shared tags appear here.",
                 ),
                 PanelFilter::Links => (
                     "No links here",
@@ -2302,7 +2539,7 @@ impl Workspace {
                 }))
                 .into_any_element()
         };
-        let chips = self.gx_filter_chips(counts, cx);
+        let chips = self.gx_filter_chips(counts, window, cx);
         let foot = self.gx_panel_foot(window, cx);
         let resize_handle = self.gx_panel_resize_handle(window, cx);
         let inner = div()
@@ -2350,7 +2587,7 @@ impl Workspace {
                                     .font_weight(FontWeight(650.))
                                     .child("Connections"),
                             )
-                            .child(num(count.to_string()))
+                            .when(count > 0, |d| d.child(num(count.to_string())))
                             .child(
                                 div()
                                     .ml_auto()
@@ -2366,24 +2603,7 @@ impl Workspace {
                                     )),
                             ),
                     )
-                    .when(self.gx_live_dot(), |d| {
-                        let n = self.gx.live_hits.len();
-                        d.child(
-                            div()
-                                .debug_selector(|| "gx-live-subline".into())
-                                .px(px(18.))
-                                .pb(px(6.))
-                                .font_family(mono())
-                                .text_size(px(11.))
-                                .text_color(c(Token::Ink3))
-                                .child(if n == 1 {
-                                    "1 related passage while writing".to_owned()
-                                } else {
-                                    format!("{n} related passages while writing")
-                                }),
-                        )
-                    })
-                    .child(div().px(px(18.)).pb(px(10.)).child(chips)),
+                    .child(div().px(px(12.)).pb(px(10.)).child(chips)),
             )
             .child(
                 div()
@@ -2392,10 +2612,18 @@ impl Workspace {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.gx.scroll)
-                    .pl(px(18.))
-                    .pr(px(16.))
-                    .pt(px(2.))
-                    .child(body),
+                    // Padding lives on the content, not the scroll container: padding
+                    // on the scroller is not subtracted from the width text wraps at,
+                    // so clamped quotes painted past the card at the minimum width
+                    // (owner QA, 15 Dec 2026; the Graph side panel already pads inside).
+                    .child(
+                        div()
+                            .w_full()
+                            .pl(px(18.))
+                            .pr(px(16.))
+                            .pt(px(2.))
+                            .child(body),
+                    ),
             )
             .child(
                 div()
@@ -2508,24 +2736,11 @@ impl Workspace {
         let ai_on = crate::settings::prefs().graph.ai_relations;
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
         let (text, working, failed) = if let Some(e) = &st.error {
-            // Provider errors arrive as whole JSON bodies; the footer takes the first line, cut.
-            let e = e.lines().next().unwrap_or_default();
-            let e = if e.chars().count() > 110 {
-                format!("{}\u{2026}", e.chars().take(110).collect::<String>())
-            } else {
-                e.to_owned()
-            };
-            (
-                format!("Couldn't update connections \u{b7} {e}"),
-                false,
-                true,
-            )
+            // One plain line from the shared mapping (`delu_reader::plain_llm_failure`):
+            // never the provider's raw body, which stays in the call log.
+            (e.display_line(), false, Some(e.action))
         } else if st.checking {
-            (
-                "Checking relations with your provider".to_owned(),
-                true,
-                false,
-            )
+            ("Looking for tensions\u{2026}".to_owned(), true, None)
         } else {
             match st.phase {
                 Phase::Building { done, total } => (
@@ -2535,10 +2750,10 @@ impl Workspace {
                         "Indexing your notes on this device".to_owned()
                     },
                     true,
-                    false,
+                    None,
                 ),
-                Phase::Loading => ("Reading your notes on this device".to_owned(), true, false),
-                Phase::Off => ("No library index yet".to_owned(), false, false),
+                Phase::Loading => ("Reading your notes on this device".to_owned(), true, None),
+                Phase::Off => ("No library index yet".to_owned(), false, None),
                 Phase::Ready if !ai_on => (
                     if meaning_on {
                         "Relation checks off \u{b7} similar passages on this device".to_owned()
@@ -2546,13 +2761,13 @@ impl Workspace {
                         "Relation checks off".to_owned()
                     },
                     false,
-                    false,
+                    None,
                 ),
                 Phase::Ready if st.held == "no provider ready" => (
                     "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
                         .to_owned(),
                     false,
-                    false,
+                    None,
                 ),
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
@@ -2565,31 +2780,21 @@ impl Workspace {
                         }
                     ),
                     false,
-                    false,
+                    None,
                 ),
-                Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, false),
+                Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, None),
                 Phase::Ready => {
                     let when = if st.last_ms > 0 {
                         format!(" \u{b7} updated {}", ago(st.last_ms))
                     } else {
                         String::new()
                     };
-                    let prov = if st.provider {
-                        " \u{b7} relations with your provider"
-                    } else {
-                        ""
-                    };
-                    let dev = if meaning_on {
-                        " \u{b7} similar on this device"
-                    } else {
-                        ""
-                    };
-                    (format!("Up to date{when}{prov}{dev}"), false, false)
+                    (format!("Up to date{when}"), false, None)
                 }
             }
         };
         let mut out: Vec<AnyElement> = Vec::new();
-        if working || failed {
+        if working || failed.is_some() {
             let alpha = if working && crate::design::motion::animating() {
                 window.request_animation_frame();
                 let p = (crate::delu_reader::clock::now_ms() % 1600) as f32 / 1600.;
@@ -2614,21 +2819,40 @@ impl Workspace {
                 .debug_selector(|| "gx-foot-text".into())
                 .flex_1()
                 .min_w_0()
+                .when(failed.is_some(), |d| d.text_color(c(Token::Ink)))
                 .child(text)
                 .into_any_element(),
         );
-        if failed {
-            out.push(
-                btn("gx-foot-retry", "Try again")
-                    .h(px(22.))
-                    .px(px(8.))
-                    .text_size(px(11.))
-                    .debug_selector(|| "gx-foot-retry".into())
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.graph.update(cx, |g, cx| g.retry_checks(cx));
-                    }))
-                    .into_any_element(),
-            );
+        match failed {
+            Some(delu_reader::FailureAction::ChangeModel) => {
+                out.push(
+                    btn("gx-foot-change-model", "Change model")
+                        .h(px(22.))
+                        .px(px(8.))
+                        .text_size(px(11.))
+                        .flex_none()
+                        .debug_selector(|| "gx-foot-change-model".into())
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.open_settings(crate::settings::Page::Reader, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            Some(delu_reader::FailureAction::TryAgain) => {
+                out.push(
+                    btn("gx-foot-retry", "Try again")
+                        .h(px(22.))
+                        .px(px(8.))
+                        .text_size(px(11.))
+                        .flex_none()
+                        .debug_selector(|| "gx-foot-retry".into())
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.graph.update(cx, |g, cx| g.retry_checks(cx));
+                        }))
+                        .into_any_element(),
+                );
+            }
+            None => {}
         }
         out
     }
@@ -2833,7 +3057,7 @@ fn q2(text: &str, who: &str) -> Div {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(text.to_owned()),
+                .child(plain_evidence(text)),
         )
         .child(
             div()
@@ -3187,7 +3411,7 @@ impl Workspace {
         let key_refs: Vec<&NoteKey> = keys.iter().collect();
         let texts = self.graph.read(cx).live_texts(&key_refs);
         let dismissals = self.graph.update(cx, |g, _cx| g.passage_dismissals());
-        let mut hits = Vec::new();
+        let mut hits: Vec<super::LiveHit> = Vec::new();
         for h in raw {
             let Some(text) = texts.get(&h.key) else {
                 continue;
@@ -3206,6 +3430,11 @@ impl Workspace {
                 continue;
             };
             if live_hit_dismissed(&me, &h.key, &for_.text, hit_text, &dismissals) {
+                continue;
+            }
+            // One card per note in the near list (its best hit): a second passage
+            // from the same note is the elsewhere list's business, not a repeat here.
+            if hits.iter().any(|x| x.key == h.key) {
                 continue;
             }
             hits.push(super::LiveHit {
@@ -3295,156 +3524,18 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// One live hit row (slice D): azure verb and a bar with no number, the other
-    /// note's title, its passage quoted word for word, and Open / Not related.
-    fn gx_live_hit_row(
-        &self,
-        i: usize,
-        hit: &super::LiveHit,
+    /// The "Near this paragraph" group (slice D): the live hits as passage cards
+    /// under their heading, or one of its working states (off, consent, downloading,
+    /// failed, indexing, needs-download) with no heading. Ready with no hits it is
+    /// `None` — no empty group, no heading. Under the Related chip only hits show.
+    pub(crate) fn gx_live_group(
+        &mut self,
+        me: &str,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let azure = crate::delu_reader::kinds::style(delu_annot::Kind::Counterpoint)
-            .hue()
-            .ink;
-        let rel = hit.key.as_str().to_owned();
-        let title = entry_by_rel(&self.entries, &rel)
-            .map(|e| e.title.clone())
-            .unwrap_or_else(|| hit.key.title_hint().to_owned());
-        let row_ref = ExpandedRow::Live {
-            note: rel.clone(),
-            block: hit.block,
-            basis: delu_graph::content_hash(&hit.hit_text),
-        };
-        let open_rel = rel.clone();
-        let quote = hit.quote.clone();
-        let block = hit.block as usize;
-        div()
-            .id(SharedString::from(format!("gx-live-row-{i}")))
-            .debug_selector(move || format!("gx-live-hit-{i}"))
-            .flex()
-            .flex_col()
-            .pb(px(10.))
-            .child(
-                div()
-                    .id(SharedString::from(format!("gx-live-head-{i}")))
-                    .flex()
-                    .flex_col()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.gx_pick_or_open(row_ref.clone(), window, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .font_family(mono())
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight(600.))
-                                    .text_color(azure)
-                                    .child("Similar passage"),
-                            )
-                            .child(
-                                div()
-                                    .w(px(40.))
-                                    .h(px(3.))
-                                    .rounded(px(2.))
-                                    .bg(c(Token::Rule))
-                                    .flex_none()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(hit.score.clamp(0., 1.)))
-                                            .rounded(px(2.))
-                                            .bg(c(Token::Ink3)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .ml_auto()
-                                    .font_family(mono())
-                                    .text_size(px(11.))
-                                    .text_color(c(Token::Ink3))
-                                    .child(format!("\u{b6}{}", hit.block + 1)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(3.))
-                            .text_size(px(13.))
-                            .font_weight(FontWeight(600.))
-                            .text_color(c(Token::Ink))
-                            .child(title.clone()),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(move || format!("gx-live-quote-{i}"))
-                            .mt(px(2.))
-                            .font_family(serif())
-                            .text_size(px(15.))
-                            .line_height(px(20.4))
-                            .font_weight(prose_weight())
-                            .text_color(c(Token::Ink))
-                            .child(format!(
-                                "\u{201c}{}\u{201d}",
-                                shown_quote(&hit.quote, hit.cut)
-                            )),
-                    )
-                    .child(
-                        div()
-                            .mt(px(2.))
-                            .font_family(mono())
-                            .text_size(px(11.))
-                            .text_color(c(Token::Ink3))
-                            .child(format!(
-                                "\u{b6}{} \u{b7} {title} \u{b7} found on this device",
-                                hit.block + 1
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .mt(px(8.))
-                    .child(
-                        btn(SharedString::from(format!("gx-live-open-{i}")), "Open")
-                            .h(px(26.))
-                            .px(px(8.))
-                            .text_size(px(12.))
-                            .debug_selector(move || format!("gx-live-open-{i}"))
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.gx_open_at_quote(&open_rel, block, &quote, window, cx);
-                            })),
-                    )
-                    .child(
-                        btn(SharedString::from(format!("gx-live-no-{i}")), "Not related")
-                            .h(px(26.))
-                            .px(px(8.))
-                            .text_size(px(12.))
-                            .debug_selector(move || format!("gx-live-no-{i}"))
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.gx_live_dismiss(i, window, cx);
-                            })),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// The "Similar while you write" group (slice D), pinned at the top of the
-    /// Connections list: its designed states (off, consent, downloading, failed,
-    /// indexing, empty), or the hits quoted word for word, each with Open and
-    /// Not related beneath a bar that carries no number.
-    pub(crate) fn gx_live_group(&mut self, me: &str, cx: &mut Context<Self>) -> AnyElement {
+    ) -> Option<AnyElement> {
         use crate::delu_sync::capability::meaning_search;
-        let hits: Vec<super::LiveHit> =
-            if self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
-                self.gx.live_hits.clone()
-            } else {
-                Vec::new()
-            };
+        let hits: Vec<super::LiveHit> = self.gx_near_hits(me);
         let state = live_state(
             meaning_search(self),
             crate::delu_sync::prefs::get().meaning_search,
@@ -3459,32 +3550,25 @@ impl Workspace {
                 crate::delu_graph::model::Phase::Building { .. }
             ),
         );
-        let count = match state {
-            LiveState::Hits => hits.len(),
-            _ => 0,
-        };
-        // The meta rides its own line under the head: inline after the title it
-        // ran past the panel edge at phone and desktop widths (owner, screenshots;
-        // `live_group_states` asserts it stays inside at 390 and 1440).
-        let mut out: Vec<AnyElement> = vec![
-            self.gx_group_head(
-                Filter::Similar,
-                "live",
-                "Similar while you write",
-                false,
-                count,
-                None,
-            )
-            .into_any_element(),
-            div()
-                .debug_selector(|| "gx-live-head-meta".into())
-                .font_family(mono())
-                .text_size(px(11.))
-                .text_color(c(Token::Ink3))
-                .pb(px(4.))
-                .child("this paragraph \u{b7} on this device")
-                .into_any_element(),
-        ];
+        // Ready and nothing near: no group at all — the panel's empty state (or the
+        // other groups) says it. A heading over nothing is the old bug. Under the
+        // Related chip only actual hits show; the working states (needs download,
+        // indexing, off) belong to All, where the panel explains itself.
+        let related_only =
+            self.view != crate::app::View::Graph && self.gx.panel_filter == PanelFilter::Related;
+        if state == LiveState::Empty || (related_only && state != LiveState::Hits) {
+            return None;
+        }
+        // The heading stands only over actual hits; the working states (off,
+        // downloading, waiting, ...) are notes without a heading, directly in
+        // the list where the hits would be.
+        let mut out: Vec<AnyElement> = Vec::new();
+        if state == LiveState::Hits {
+            out.push(
+                self.gx_group_head("near", "Near this paragraph", hits.len())
+                    .into_any_element(),
+            );
+        }
         let note = |sel: &'static str, text: String, mono_line: Option<&str>| {
             let mut d = div()
                 .debug_selector(move || sel.to_owned())
@@ -3718,24 +3802,48 @@ impl Workspace {
                 ));
             }
             LiveState::Hits => {
-                for (i, hit) in hits.iter().enumerate() {
+                for (j, hit) in hits.iter().enumerate() {
+                    let orig_idx = self
+                        .gx
+                        .live_hits
+                        .iter()
+                        .position(|h| h.key == hit.key)
+                        .unwrap_or(0);
+                    let rel = hit.key.as_str().to_owned();
+                    let title = entry_by_rel(&self.entries, &rel)
+                        .map(|e| e.title.clone())
+                        .unwrap_or_else(|| hit.key.title_hint().to_owned());
                     let row_ref = ExpandedRow::Live {
-                        note: hit.key.as_str().to_owned(),
+                        note: rel.clone(),
                         block: hit.block,
                         basis: delu_graph::content_hash(&hit.hit_text),
                     };
-                    out.push(self.gx_live_hit_row(i, hit, cx));
-                    if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                        out.push(preview);
-                    }
+                    out.push(self.gx_passage_card(
+                        window,
+                        &format!("gx-live-hit-{j}"),
+                        &format!("gx-live-open-{j}"),
+                        Some(&format!("gx-live-no-{j}")),
+                        Some(orig_idx),
+                        &title,
+                        &plain_evidence(&shown_quote(&hit.quote, hit.cut)),
+                        &row_ref,
+                        PassageOpen::AtQuote {
+                            rel,
+                            block: hit.block as usize,
+                            quote: hit.quote.clone(),
+                        },
+                        cx,
+                    ));
                 }
             }
         }
-        div()
-            .debug_selector(|| "gx-live-group".into())
-            .flex()
-            .flex_col()
-            .children(out)
-            .into_any_element()
+        Some(
+            div()
+                .debug_selector(|| "gx-live-group".into())
+                .flex()
+                .flex_col()
+                .children(out)
+                .into_any_element(),
+        )
     }
 }

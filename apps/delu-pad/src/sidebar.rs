@@ -82,8 +82,16 @@ pub(crate) fn resize_strip(
                 .left(px(line_at))
                 .w(px(2.))
                 .rounded(px(1.))
-                .when(dragging || lit, |d| d.bg(Theme::primary()))
-                .group_hover(id, |s| s.bg(Theme::primary())),
+                // The line is faint on hover and keyboard focus and full-strength only
+                // while dragging: a bright line left standing after the drag reads as
+                // a stuck edge (owner, 15 Dec 2026).
+                .when(lit, |d| {
+                    d.bg(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
+                })
+                .when(dragging, |d| d.bg(Theme::primary()))
+                .group_hover(id, |s| {
+                    s.bg(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
+                }),
         )
         .on_mouse_down(
             MouseButton::Left,
