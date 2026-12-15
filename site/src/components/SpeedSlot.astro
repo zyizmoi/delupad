@@ -61,8 +61,8 @@ function lettersFor(L: Layout): Letter[] {
           : Math.max(0, Math.min(1, (ci - n * 0.18) / (n * 0.82)));
         const dx = Math.pow(a, 1.25) * L.escapeX;
         const dy = (li === 0
-          ? -a * 34 + Math.sin(ci * 2.3) * 9 * a
-          : Math.sin(ci * 1.9) * 12 * a + a * 64) * L.escapeScale;
+          ? -a * 52 + Math.sin(ci * 2.3) * 12 * a
+          : Math.sin(ci * 1.9) * 16 * a + a * 104) * L.escapeScale;
         const rot = (rnd(li * 40 + ci) - 0.5) * 50 * a;
         const ord = orderOf(li, ci);
         out.push({
@@ -82,46 +82,47 @@ function lettersFor(L: Layout): Letter[] {
 
 interface CloudGeo { fill: string; lines: string[]; puffs: { cx: number; cy: number; r: number; dx: number; dy: number }[] }
 
-// The cloud is round lobes only, also while it opens. The fill path runs puff arcs everywhere
-// except the right-hand lobes, where chords stand in; each right lobe is its own full circle
-// (.cloud-puff) drawn behind the fill, so only its round cap shows past the chord, with the
-// puff's own stroke as the outline. In the timeline those puffs detach: each shrinks, drifts
-// off and fades as a complete circle, and the outline goes with them. No straight edge anywhere.
+// The cloud is round lobes only, in every frame. The fill and its single continuous outline
+// run outward arcs (radius 0.56d) all the way round, the right-hand side included, so the
+// edge underneath is round, never a chord. Each right-hand lobe also has its own full
+// circle (.cloud-puff) behind the fill: the very circle its arc lies on, so at rest it is
+// hidden exactly behind the lobe and the joins are clean. In the timeline a puff drifts
+// out from behind its lobe, shrinking and fading as a whole circle.
 function cloudGeo(cx: number, cy: number, w: number, h: number, n: number, seed: number): CloudGeo {
   const pts: [number, number][] = [];
   for (let k = 0; k < n; k++) {
     const a = ((k + (rnd(seed + k) - 0.5) * 0.42) / n) * Math.PI * 2 - Math.PI / 2;
     pts.push([cx + Math.cos(a) * w * 0.42, cy + Math.sin(a) * h * 0.37]);
   }
-  const lines: string[] = [];
   const puffs: CloudGeo["puffs"] = [];
   let fill = `M${r1(pts[0]![0])} ${r1(pts[0]![1])}`;
+  let lines = `M${r1(pts[0]![0])} ${r1(pts[0]![1])}`;
   pts.forEach((p, i) => {
     const q = pts[(i + 1) % n]!;
     const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
     const mx = (p[0] + q[0]) / 2;
     const my = (p[1] + q[1]) / 2;
+    const r = d * 0.56;
+    const seg = `A${r1(r)} ${r1(r)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
+    fill += seg;
+    lines += seg;
     if (mx > cx + w * 0.14) {
-      fill += `L${r1(q[0])} ${r1(q[1])}`;
-      const ox = mx - cx;
-      const oy = my - cy;
-      const ol = Math.hypot(ox, oy) || 1;
-      const ux = ox / ol;
-      const uy = oy / ol;
-      const R = d * 0.6;
-      const inset = R - d * (0.6 - Math.sqrt(0.6 * 0.6 - 0.25));
+      // The arc's own centre: inset from the chord midpoint along the chord normal (the
+      // ellipse radial is not the normal on diagonal segments, and an off-centre circle
+      // pokes past its lobe). Shrunk a little about that centre, the whole circle sits
+      // inside the fill at rest; it emerges whole as it drifts off along the normal.
+      let nx = -(q[1] - p[1]) / d;
+      let ny = (q[0] - p[0]) / d;
+      if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }
+      const inset = Math.sqrt(r * r - (d / 2) * (d / 2));
       puffs.push({
-        cx: r1(mx - ux * inset), cy: r1(my - uy * inset), r: r1(R),
-        dx: r1(ux * 34), dy: r1(uy * 20 - 12),
+        cx: r1(mx - nx * inset), cy: r1(my - ny * inset), r: r1(r * 0.78),
+        dx: r1(nx * 70), dy: r1(ny * 36 - 18),
       });
-    } else {
-      const arc = `M${r1(p[0])} ${r1(p[1])}A${r1(d * 0.56)} ${r1(d * 0.56)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
-      lines.push(arc);
-      fill += `A${r1(d * 0.56)} ${r1(d * 0.56)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
     }
   });
   fill += "Z";
-  return { fill, lines, puffs };
+  return { fill, lines: [lines], puffs };
 }
 
 function svgInner(L: Layout): string {
@@ -153,17 +154,17 @@ function svgInner(L: Layout): string {
 }
 
 const wide: Layout = {
-  id: "wide", vbW: 600, vbH: 520, fs: 30,
+  id: "wide", vbW: 600, vbH: 520, fs: 56,
   cloudCx: 330, cloudCy: 84, cloudW: 545, cloudH: 265,
   sheetX: -10, sheetTop: 292, sheetRight: 600, sheetBottom: 715, fold: 54, padR: 20,
-  homeX: 42, homeTop: 350, escapeX: 118, escapeScale: 1,
+  homeX: 42, homeTop: 350, escapeX: 132, escapeScale: 1,
   bubbles: [[150, 232, 17], [118, 256, 11.5], [92, 274, 7.5]],
 };
 const phone: Layout = {
-  id: "phone", vbW: 520, vbH: 640, fs: 32,
+  id: "phone", vbW: 520, vbH: 640, fs: 50,
   cloudCx: 255, cloudCy: 88, cloudW: 505, cloudH: 250,
   sheetX: -5, sheetTop: 400, sheetRight: 545, sheetBottom: 800, fold: 48, padR: 22,
-  homeX: 47, homeTop: 458, escapeX: 84, escapeScale: 0.85,
+  homeX: 47, homeTop: 458, escapeX: 110, escapeScale: 0.85,
   bubbles: [[88, 228, 16], [62, 268, 11], [40, 302, 7]],
 };
 ---

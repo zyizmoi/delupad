@@ -343,7 +343,7 @@ if (motionOn) {
           q<SVGCircleElement>(".cloud-puff").forEach((pEl, i) => {
             tl.to(pEl, {
               x: Number(pEl.dataset.dx ?? 0), y: Number(pEl.dataset.dy ?? 0),
-              scale: 0.5, transformOrigin: "50% 50%", opacity: 0,
+              scale: 0.55, transformOrigin: "50% 50%", opacity: 0,
               duration: 1.15, ease: "sine.in",
             }, 1.3 + i * 0.1);
           });
