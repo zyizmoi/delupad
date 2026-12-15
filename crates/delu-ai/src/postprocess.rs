@@ -383,14 +383,28 @@ fn named_kind(item: &Value) -> Option<Kind> {
 }
 
 /// A card's kind: as written (forgivingly spelled) when readable; a real
-/// quote with a question but no readable kind becomes a question.
-fn resolve_kind(item: &Value, question_text: Option<&str>) -> Result<Kind, DropReason> {
+/// quote with an actual question but no readable kind becomes a question.
+/// A merely declarative `note`/`text` field is not a question: the item
+/// is dropped for its missing kind instead of becoming a generic card.
+fn resolve_kind(
+    item: &Value,
+    question_text: Option<&str>,
+    asked: bool,
+) -> Result<Kind, DropReason> {
     match named_kind(item) {
         Some(k) => Ok(k),
-        None if question_text.is_some_and(|q| !q.trim().is_empty()) => Ok(Kind::Question),
+        None if asked || question_text.is_some_and(|q| q.trim_end().ends_with('?')) => {
+            Ok(Kind::Question)
+        }
         None if str_field(item, "kind").is_some() => Err(DropReason::KindNotAllowed),
         None => Err(DropReason::MissingField),
     }
+}
+
+/// Whether text carries actual words (a letter or digit somewhere), as
+/// opposed to empty, blank or punctuation-only filler.
+fn has_words(s: &str) -> bool {
+    s.chars().any(char::is_alphanumeric)
 }
 
 /// The title a missing title is made from: the kind's own name, no new text.
@@ -437,8 +451,9 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
     }
 
     let note_text = field_str(item, &["note", "text"]);
+    let asked = str_field(item, "question_for_author").is_some_and(has_words);
     let question_text = field_str(item, &["question_for_author"]).or_else(|| note_text.clone());
-    let mut kind = resolve_kind(item, question_text.as_deref())?;
+    let mut kind = resolve_kind(item, question_text.as_deref(), asked)?;
     let body_raw = field_str(item, &["body", "note", "text"]).unwrap_or_default();
     let body = clean(&body_raw, BODY_WORDS);
     let question = clean(question_text.as_deref().unwrap_or_default(), QUESTION_WORDS);
@@ -447,7 +462,8 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
     // question-shaped body (a question for the author, or ending in "?")
     // shows as a question; anything else is dropped with its own reason.
     if ctx.plan.local_limit && !crate::LOCAL_TIER_KINDS.contains(&kind) {
-        let interrogative = !question.is_empty() || body.trim_end().ends_with('?');
+        let interrogative =
+            asked || body.trim_end().ends_with('?') || question.trim_end().ends_with('?');
         if kind == Kind::Fallacy || !interrogative {
             return Err(DropReason::KindNotAllowed);
         }
@@ -477,14 +493,15 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         .unwrap_or(Confidence::Medium);
 
     let mut title = clean(str_field(item, "title").unwrap_or_default(), TITLE_WORDS);
+    // A card needs content: body or question with actual words (any route).
+    if !has_words(&body) && !has_words(&question) {
+        return Err(DropReason::MissingField);
+    }
     if title.is_empty() {
         title = kind_title(kind);
     }
     if proposes_wording(&format!("{title} {body} {question}")) {
         return Err(DropReason::Wording);
-    }
-    if title.is_empty() {
-        return Err(DropReason::MissingField);
     }
 
     let sources = validate_sources(item, ctx);
@@ -1105,6 +1122,55 @@ mod tests {
         );
     }
 
+    /// A card needs content: a real quote plus a body or question with
+    /// actual words. Empty, blank and punctuation-only text never lands,
+    /// on any route; a kindless declarative note is not a question either.
+    #[test]
+    fn cards_need_actual_words() {
+        let p = plan();
+        let mk = |body: &str, question: &str| {
+            let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+            a["body"] = json!(body);
+            a["question_for_author"] = json!(question);
+            a
+        };
+        for (body, question) in [("", ""), ("   ", "  "), ("...", "?!"), ("—", "…")] {
+            let out = run(&p, vec![mk(body, question)], &Feedback::default());
+            assert!(
+                out.is_empty(),
+                "body={body:?} question={question:?} must drop: {out:?}"
+            );
+        }
+        // Words in the question alone carry the card.
+        let out = run(
+            &p,
+            vec![mk("", "Who disagrees here?")],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "{out:?}");
+        // Kindless with only a declarative note: not a question, dropped.
+        let mut declarative = ann("b1", "Everyone always", "question", "minor", "high");
+        declarative.as_object_mut().expect("item").remove("kind");
+        declarative["note"] = json!("Everyone always agrees about this.");
+        declarative["body"] = json!("");
+        declarative["question_for_author"] = json!("");
+        let out = run(&p, vec![declarative], &Feedback::default());
+        assert!(
+            out.is_empty(),
+            "declarative note is not a question: {out:?}"
+        );
+        // Kind, quote and a synthesized title alone never make a card.
+        let mut bare = ann("b1", "Everyone always", "assumption", "minor", "high");
+        bare["body"] = json!("");
+        bare["question_for_author"] = json!("");
+        bare["title"] = json!("");
+        let out = run(&p, vec![bare], &Feedback::default());
+        assert!(
+            out.is_empty(),
+            "title from the kind's name is not content: {out:?}"
+        );
+    }
+
     #[test]
     fn accepts_exact_and_normalised_quotes() {
         let p = plan();
@@ -1388,7 +1454,7 @@ mod tests {
     #[test]
     fn tolerates_fences_extra_fields_and_missing_optional_fields() {
         let p = plan();
-        let j = "Here you go:\n```json\n{\"annotations\":[{\"block_id\":\"b1\",\"quote\":\"Everyone\",\"kind\":\"question\",\"confidence\":\"high\",\"title\":\"T\",\"extra\":[1]}],\"nothing_to_flag\":false,\"x\":1}\n```";
+        let j = "Here you go:\n```json\n{\"annotations\":[{\"block_id\":\"b1\",\"quote\":\"Everyone\",\"kind\":\"question\",\"confidence\":\"high\",\"title\":\"T\",\"body\":\"A body with words.\",\"extra\":[1]}],\"nothing_to_flag\":false,\"x\":1}\n```";
         let out = process_response(&p, j, &p.blocks, &[], &Feedback::default(), 0);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].severity, Severity::Minor);
