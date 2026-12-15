@@ -8,7 +8,6 @@ Round 7: inferred_replacement places a pure insertion by the IME caret when the 
 
 Round 7 review (blockers 1-2): the caret placement now carries the full reproduces check — the slice ending at the caret, placed at the candidate start, must rebuild the snapshot exactly (prefix + inserted + suffix), with the candidate text taken from the snapshot itself so rotated multi-character insertions ("te" before "the" diffing as "et") place correctly; a caret that merely coincides with equal text (abxz -> abxabz, caret 2) falls back to plain. The newest-generation plain path places pure insertions and deletions by the caret through the same reproduces-checked `diff_with_cursor`. The editor side (apps/delu-pad, not in this patch) now trusts an explicit platform range over its live mark. Acceptance: seeded random op mix (letters, space, multi-char commits, backspace, delete, autocorrect, suggestion, tap caret, hide/show, emoji, combining marks, CJK) asserting editor == keyboard text and caret after every step — short form in the normal run, long form (64 seeds x 16384 steps = 1,048,576) ignored by default.
 diff --git a/crates/gpui_platform_android/src/android/ime_edit.rs b/crates/gpui_platform_android/src/android/ime_edit.rs
-index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc2850127f6a 100644
 index 8c2fa15c0541ce3634ec0c6a548578dc69201009..24f2e13b917ed5484a2ba984024f17644bd6c751 100644
 --- a/crates/gpui_platform_android/src/android/ime_edit.rs
 +++ b/crates/gpui_platform_android/src/android/ime_edit.rs
@@ -2250,23 +2249,16 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..24f2e13b917ed5484a2ba984024f1764
      #[test]
      fn non_word_or_off_caret_insertions_stay_plain() {
          // Space ends the word: no inference (the editor ends the mark instead).
-@@ -219,6 +2343,286 @@ mod compose_replacement_tests {
 @@ -219,6 +2410,578 @@ mod compose_replacement_tests {
      }
  }
  
 +#[cfg(test)]
 +mod caret_placement_roundtrip_tests {
-+    //! Round-7 review: letter-by-letter plain commits through the real
-+    //! dispatch machine and a faithful editor model (the live-mark
-+    //! preference of `replace_and_mark_text_in_range` and the mark rules of
 +    //! Round-7 review: plain commits through the real dispatch machine and
 +    //! a faithful editor model (the range-trusting contract of
 +    //! `replace_and_mark_text_in_range` and the mark rules of
 +    //! `replace_text_in_range`, in UTF-16 units). The editor must equal the
-+    //! keyboard's text after every delivery. No backspaces or caret moves
-+    //! mid-word here: insertions only, which is the recorded Gboard flow
-+    //! (each letter its own commit, caret right after it).
 +    //! keyboard's text and caret after every delivery: insertions only in
 +    //! `random_letter_by_letter_plain_commits_match_keyboard` (the recorded
 +    //! Gboard flow), then the full op mix in
@@ -2295,9 +2287,6 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..24f2e13b917ed5484a2ba984024f1764
 +
 +    impl MarkEditor {
 +        fn apply_mark(&mut self, range: Range<usize>, composed: &str, sel_start: usize) {
-+            // Editor preference (`(Some(r), _) => r`): a live mark wins over
-+            // the machine range, whatever the machine range was.
-+            let mut r = self.mark.clone().unwrap_or(range);
 +            // Editor contract (apps/delu-pad/src/editor/view.rs
 +            // `replace_and_mark_text_in_range`): an explicit range from the
 +            // platform wins over the editor's live mark, and the mark then
