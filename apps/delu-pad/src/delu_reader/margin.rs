@@ -1695,6 +1695,11 @@ pub(super) fn detached_group(
             let (r, x) = (d.all_ids(), d.all_ids());
             let s = d.id.clone();
             let picked = selected.as_deref() == Some(d.id.as_str());
+            // One box in both states: the same padding and left edge picked
+            // or not (the picked 1 px border eats into its padding), only
+            // border, fill and shadow change, so the content never jumps
+            // when the pick walks the list and the buttons never touch the
+            // bottom edge.
             let mut item = div()
                 .id(SharedString::from(format!("detached-{}", d.id)))
                 .relative()
@@ -1702,6 +1707,8 @@ pub(super) fn detached_group(
                 .flex_col()
                 .gap(px(2.))
                 .pt(px(4.))
+                .pb(px(6.))
+                .px(px(6.))
                 .cursor_pointer()
                 .when(picked, |i| {
                     i.rounded(px(6.))
@@ -1709,7 +1716,9 @@ pub(super) fn detached_group(
                         .border_color(ink(Token::Rule2))
                         .bg(ink(Token::Raised))
                         .shadow(crate::design::shadow::note())
-                        .px(px(6.))
+                        .pt(px(3.))
+                        .pb(px(5.))
+                        .px(px(5.))
                         .when(crate::design::focus::visible(), |i| {
                             i.child(crate::design::focus::ring(6.))
                         })
@@ -1773,7 +1782,7 @@ pub(super) fn detached_group(
                                     b.debug_selector(|| "detached-reattach".into())
                                 })
                                 .label("Re-attach to selection")
-                                .kbd("R")
+                                .when(picked, |b| b.kbd("R"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     let ids = r.clone();
@@ -1793,7 +1802,7 @@ pub(super) fn detached_group(
                                     b.debug_selector(|| "detached-delete".into())
                                 })
                                 .label("Delete")
-                                .kbd("D")
+                                .when(picked, |b| b.kbd("D"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     let ids = x.clone();

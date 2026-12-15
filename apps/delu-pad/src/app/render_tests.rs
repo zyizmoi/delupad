@@ -1401,6 +1401,9 @@ fn v4_accept_move(
     draw(cx, &ws, (width, 900.));
     let press = caret_point(&ws, cx, block, at + run_len.min(2)) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(24.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -1664,6 +1667,9 @@ fn v4_hold_cross<'a>(
     draw(cx, &ws, (width, 900.));
     let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -1727,6 +1733,9 @@ fn v4_cross_accept_move(
     draw(cx, &ws, (width, 900.));
     let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -1970,6 +1979,9 @@ fn v4_held_frame_is_the_dropped_paragraph(
     select_text(&ws, cx, p2, run, run + "Habits are".len());
     draw(cx, &ws, (width, 900.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -2134,6 +2146,9 @@ fn v4_glide_common_start<'a>(
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(24.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -2195,6 +2210,9 @@ fn v4_hold_run_at_named<'a>(
     draw(cx, &ws, (width, 900.));
     let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(24.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -2387,6 +2405,9 @@ fn text_drag_deadline_snaps(
     let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, b, 8);
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -2582,6 +2603,9 @@ fn text_drag_escape_settles(cx: &mut TestAppContext, level: crate::design::motio
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -3420,6 +3444,9 @@ fn drag_polish_hold<'a>(
     draw(cx, &ws, (width, 900.));
     let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(24.), px(0.)),
         Some(gpui::MouseButton::Left),

@@ -5147,6 +5147,56 @@ fn the_detached_list_is_the_phone_sheets_last_group(cx: &mut TestAppContext) {
     );
 }
 
+/// The picked detached entry is the same box as the unpicked one: picking
+/// it (border and fill) must not shift its content right or drop its
+/// buttons onto the bottom edge, and the R/D key hints ride only on the
+/// picked entry's buttons.
+#[gpui::test]
+fn a_picked_detached_entry_keeps_the_unpicked_box(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    let lost = own_comment_on(&ws, cx, "quota");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let before = cx
+        .debug_bounds("detached-reattach")
+        .expect("the detached entry's button is drawn");
+    let group_before = cx.debug_bounds("detached-list").expect("its list is drawn");
+    assert!(
+        group_before.bottom() - before.bottom() >= px(14.),
+        "unpicked: the buttons clear the bottom edge: {before:?} in {group_before:?}"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_select(Some(lost), window, cx));
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let after = cx
+        .debug_bounds("detached-reattach")
+        .expect("the picked entry's button is drawn");
+    let group_after = cx.debug_bounds("detached-list").expect("its list is drawn");
+    assert_eq!(
+        after.left(),
+        before.left(),
+        "picked: the content keeps the unpicked left edge (was 7 px right)"
+    );
+    assert!(
+        group_after.bottom() - after.bottom() >= px(14.),
+        "picked: the buttons clear the bottom edge: {after:?} in {group_after:?}"
+    );
+    assert!(
+        after.right() > before.right(),
+        "picked: the R/D key hints widen the buttons only on the picked entry"
+    );
+}
+
 /// With nothing living left to open the sheet on, the notes pill opens
 /// the Detached list alone as the sheet, and its × shuts it.
 #[gpui::test]
@@ -5421,9 +5471,9 @@ fn sidecar_thawed(dir: &std::path::Path, files: &[std::path::PathBuf]) {
 
 /// A half-typed own comment whose sidecar write fails (disk full, folder
 /// gone, no permission) is kept whole: the words stay in the box, the app
-/// stays open behind the same save-failed dialog as a note that could
-/// not be saved, and Try again really writes them. The first ⌘Q must not
-/// quit over lost words.
+/// stays open behind the comment's own save-failed dialog (a comment is
+/// what could not be saved, not the note), and Try again really writes
+/// them. The first ⌘Q must not quit over lost words.
 #[gpui::test]
 fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -5464,7 +5514,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
         (
             w.reader.editing.is_some(),
             w.reader.note_field.read(cx).text.to_string(),
-            matches!(w.confirm, Some(crate::app::Confirm::SaveFailed)),
+            matches!(w.confirm, Some(crate::app::Confirm::CommentSaveFailed)),
             body,
         )
     });
@@ -5473,7 +5523,10 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
         field, "half typed words",
         "the words are still in the field"
     );
-    assert!(dialog, "the save-failed dialog answers the failed write");
+    assert!(
+        dialog,
+        "the comment's own dialog answers the failed write, not the note's"
+    );
     assert!(
         !body.iter().any(|b| b == "half typed words"),
         "nothing was written: {body:?}"
@@ -5483,7 +5536,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
     // The disk frees up; Try again really tries again.
     sidecar_thawed(&dir, &files);
     cx.update(|window, cx| {
-        ws.update(cx, |w, cx| w.resolve_save_failed(true, window, cx));
+        ws.update(cx, |w, cx| w.resolve_comment_failed(true, window, cx));
     });
     cx.run_until_parked();
     let body: Vec<String> = ws.read_with(cx, |w, _| {
@@ -5506,8 +5559,8 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
 }
 
 /// Giving up from that dialog is the author's by-choice discard: the quit
-/// proceeds and the words are gone because the author said so, with the
-/// same dialog as a note give-up.
+/// proceeds and the words are gone because the author said so ("Leave
+/// without this comment").
 #[gpui::test]
 fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
@@ -5530,12 +5583,12 @@ fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
     assert!(
         ws.read_with(cx, |w, _| matches!(
             w.confirm,
-            Some(crate::app::Confirm::SaveFailed)
+            Some(crate::app::Confirm::CommentSaveFailed)
         )),
-        "setup: the dialog is up"
+        "setup: the comment's dialog is up"
     );
     cx.update(|window, cx| {
-        ws.update(cx, |w, cx| w.resolve_save_failed(false, window, cx));
+        ws.update(cx, |w, cx| w.resolve_comment_failed(false, window, cx));
     });
     cx.run_until_parked();
     sidecar_thawed(&dir, &files);
