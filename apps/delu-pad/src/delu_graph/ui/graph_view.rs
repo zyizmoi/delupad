@@ -19,13 +19,11 @@ impl Workspace {
     /// chip mask): the chip's count is a count, like the Tensions and Proposed
     /// chips beside the row (item 1; the 1-8 keys still work, unlabelled).
     fn gx_filter_count(&self, f: Filter) -> usize {
-        self.gx.scene.as_ref().map_or(0, |s| {
-            s.edges
-                .iter()
-                .flat_map(|e| &e.rels)
-                .filter(|(ty, _, _)| Filter::of(*ty) == f)
-                .count()
-        })
+        // Round 5: counted once when the scene was built; a chip lookup is O(1).
+        self.gx
+            .scene
+            .as_ref()
+            .map_or(0, |s| s.filter_counts[f as usize])
     }
 
     fn gx_chip_button(
