@@ -3755,7 +3755,10 @@ impl Editor {
             return false;
         };
         // Item 43: say so instead of silently leaving the old clipboard.
-        if crate::clipboard::plain_too_long(text.len(), crate::clipboard::COPY_LIMIT) {
+        if crate::clipboard::plain_too_long(
+            crate::clipboard::parcel_units(&text),
+            crate::clipboard::COPY_LIMIT,
+        ) {
             self.toast_kind(
                 crate::editor_ui::ToastKind::Error,
                 crate::settings::tr("太长，无法在此复制。", "Too long to copy here."),
@@ -3783,7 +3786,10 @@ impl Editor {
         let Some((text, blocks)) = self.core.copied_all() else {
             return false;
         };
-        if crate::clipboard::plain_too_long(text.len(), crate::clipboard::COPY_LIMIT) {
+        if crate::clipboard::plain_too_long(
+            crate::clipboard::parcel_units(&text),
+            crate::clipboard::COPY_LIMIT,
+        ) {
             self.toast_kind(
                 crate::editor_ui::ToastKind::Error,
                 crate::settings::tr("太长，无法在此复制。", "Too long to copy here."),
@@ -3814,6 +3820,16 @@ impl Editor {
             ..Default::default()
         };
         let (text, xml) = (doc.plain_text(), docxml::serialize(&doc));
+        // Round 5: a picture over the parcel limit refuses with a message
+        // (copied() would drop it and send only its alt text).
+        if crate::clipboard::picture_too_long(&text, &xml, &doc.blocks) {
+            self.toast_kind(
+                crate::editor_ui::ToastKind::Error,
+                crate::settings::tr("太长，无法在此复制。", "Too long to copy here."),
+                cx,
+            );
+            return false;
+        }
         // A script's stand-in clipboard (devtools `clip`) instead of the system one.
         if let Some(f) = crate::clipboard::FAKE_CLIPBOARD.lock().unwrap().as_mut() {
             *f = crate::clipboard::FakeClipboard {
