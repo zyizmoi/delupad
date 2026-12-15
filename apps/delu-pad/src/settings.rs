@@ -779,6 +779,17 @@ pub fn load() {
     // consent stays the explicit Forget/remove-key paths (beta.2 QA 8).
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
+    // Item 39: on the web each library carries its own preferences file, but the
+    // look belongs to the app: the browser-stored app look wins over this
+    // library's copy (see `app_look`).
+    #[cfg(target_family = "wasm")]
+    {
+        let stored = app_look_stored();
+        let (appearance, dark_style) =
+            app_look(stored.as_ref().map(|(a, d)| (a.as_str(), d.as_str())), &p);
+        p.appearance = appearance;
+        p.dark_style = dark_style;
+    }
     apply(p);
 }
 
@@ -1007,6 +1018,33 @@ fn record_look(look: &str) {
     }
 }
 
+/// Item 39: the app look kept in the browser, apart from any library's files.
+/// `Some` only once a look has been saved app-wide; an explicitly stored empty
+/// string (System / warm) still counts as stored.
+#[cfg(target_family = "wasm")]
+fn app_look_stored() -> Option<(String, String)> {
+    let w = web_sys::window()?;
+    let storage = w.local_storage().ok().flatten()?;
+    let appearance = storage.get_item("delu.appearance").ok().flatten()?;
+    let dark_style = storage
+        .get_item("delu.dark-style")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    Some((appearance, dark_style))
+}
+
+/// Item 39: remember the app look in the browser (see [`app_look_stored`]).
+#[cfg(target_family = "wasm")]
+fn record_app_look(p: &Preferences) {
+    let Some(w) = web_sys::window() else { return };
+    let Ok(Some(storage)) = w.local_storage() else {
+        return;
+    };
+    let _ = storage.set_item("delu.appearance", &p.appearance);
+    let _ = storage.set_item("delu.dark-style", &p.dark_style);
+}
+
 /// Draw light or dark as the preference and the system say, in the dark style the
 /// preference names; true when the look or the style changed (a style change is treated
 /// like a look change: themes touch and the theme blink).
@@ -1058,6 +1096,45 @@ pub fn thermal_hot(cx: &App) -> bool {
         cx.thermal_state(),
         gpui::ThermalState::Serious | gpui::ThermalState::Critical
     )
+}
+
+/// Item 3: Paper mode's caption explains only the choices the row offers on this
+/// platform (the web build cannot see the battery saver, so it says nothing of Auto).
+fn paper_caption() -> String {
+    if paper_setting_words().contains(&"") {
+        tr(
+            "静止画面，黑白墨色。自动：设备省电或发热时停止动画。",
+            "Still screen, black on white. Auto: stops moving things when the device saves power or runs hot.",
+        )
+        .into()
+    } else {
+        tr("静止画面，黑白墨色。", "Still screen, black on white.").into()
+    }
+}
+
+/// Item 4: Interface size's three segments. The middle is the default size, as
+/// Text size already says, not the system font (a different row entirely).
+fn ui_font_labels() -> [&'static str; 3] {
+    [tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")]
+}
+
+/// Item 22: Title glides in only works at Motion Playful; while it cannot, its
+/// switch shows off (its stored choice stays for when Motion returns).
+fn title_glides_shown(on: bool, enabled: bool) -> bool {
+    on && enabled
+}
+
+/// Item 39: the web look (light/dark and dark style) is the app's own, kept in
+/// the browser apart from any library, so switching libraries never changes it.
+/// A stored app look wins over the copy in one library's preferences file; with
+/// nothing stored yet, the file's choice stands. (Native builds keep these in
+/// the app settings already and never call this.)
+#[allow(dead_code, reason = "the wasm load path and its tests are the callers")]
+fn app_look(stored: Option<(&str, &str)>, p: &Preferences) -> (String, String) {
+    match stored {
+        Some((appearance, dark_style)) => (appearance.to_owned(), dark_style.to_owned()),
+        None => (p.appearance.clone(), p.dark_style.clone()),
+    }
 }
 
 /// The stored words Paper mode's row offers, in segment order: the web build cannot see
@@ -1260,6 +1337,8 @@ fn write_prefs(p: &Preferences) -> anyhow::Result<()> {
 
 pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
     write_prefs(p)?;
+    #[cfg(target_family = "wasm")]
+    record_app_look(p);
     // The document theme, font and 正文字号 are the top-level folder in front's (W21).
     if let Some(root) = look_dir() {
         let look = crate::store::FolderLook {
@@ -4592,7 +4671,7 @@ impl Workspace {
                     segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match pr.motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
                         crate::design::paper::still(), false, None,
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
-                row(tr("纸面模式", "Paper mode"), Some(tr("静止画面，黑白墨色。自动：设备省电或发热时停止动画。", "Still screen, black on white. Auto: stops moving things when the device saves power or runs hot.").into()), {
+                row(tr("纸面模式", "Paper mode"), Some(paper_caption().into()), {
                     let pref = crate::design::paper::PaperPref::from_setting(&pr.paper);
                     let words = paper_setting_words();
                     let sel = words.iter().position(|w| *w == pref.to_setting()).unwrap_or(0);
@@ -4649,7 +4728,7 @@ impl Workspace {
                                 .child(mini(tr("标题", "Title"), true)),
                         )
                         .child(
-                            switch("pref-title-travel", on)
+                            switch("pref-title-travel", title_glides_shown(on, enabled))
                                 .disabled(!enabled)
                                 .when(enabled, |s| s.on_click(cx.listener(|w, _, _, cx| {
                                     let next = if title_travel_on() { "off" } else { "" };
@@ -4663,7 +4742,8 @@ impl Workspace {
                 self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), tr("界面按钮和菜单。你的正文仍用自己的字体。", "Buttons and menus. Your writing keeps its own font."), cx).into_any_element(),
                 row(tr("界面字号", "Interface size"), None, {
                     let sel = match pr.ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
-                    segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
+                    let labels = ui_font_labels();
+                    segmented("ui-font", &labels, sel,
                         |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
                 }).into_any_element(),
             ]))
@@ -6738,7 +6818,63 @@ mod set_aside_tests {
 
 #[cfg(test)]
 mod look_tests {
-    use super::{Preferences, resolved_look};
+    use super::{
+        Preferences, app_look, paper_caption, resolved_look, title_glides_shown, ui_font_labels,
+    };
+
+    /// Item 3: the Paper mode caption explains only choices the row offers on this
+    /// platform (the web build offers Off and On, never Auto).
+    #[test]
+    fn the_paper_caption_matches_the_choices_offered() {
+        let offered_auto = super::paper_setting_words().contains(&"");
+        let caption = paper_caption();
+        assert_eq!(
+            caption.contains("Auto"),
+            offered_auto,
+            "caption {caption:?} vs offered auto={offered_auto}"
+        );
+    }
+
+    /// Item 4: the middle Interface size choice reads Default, like Text size.
+    #[test]
+    fn interface_size_says_default() {
+        assert_eq!(ui_font_labels(), ["Small", "Default", "Large"]);
+    }
+
+    /// Item 22: with Motion off (Title glides in unavailable), the switch shows
+    /// off instead of staying on.
+    #[test]
+    fn title_glides_shows_off_when_unavailable() {
+        assert!(title_glides_shown(true, true));
+        assert!(!title_glides_shown(true, false));
+        assert!(!title_glides_shown(false, true));
+        assert!(!title_glides_shown(false, false));
+    }
+
+    /// Item 39: on the web the look is the app's, stored apart from any library:
+    /// a stored app look wins over one library file's copy, and with none stored
+    /// the file's own choice stands.
+    #[test]
+    fn the_app_look_wins_over_a_library_copy() {
+        let mut p = Preferences::default();
+        p.appearance = "light".into();
+        p.dark_style = "black".into();
+        assert_eq!(
+            app_look(Some(("dark", "")), &p),
+            ("dark".to_string(), String::new()),
+            "the stored app look replaces the library copy"
+        );
+        assert_eq!(
+            app_look(Some(("", "black")), &p),
+            (String::new(), "black".to_string()),
+            "an explicitly stored empty (System) still wins"
+        );
+        assert_eq!(
+            app_look(None, &p),
+            ("light".to_string(), "black".to_string()),
+            "nothing stored yet: the file's choice stands"
+        );
+    }
 
     #[test]
     fn the_look_follows_the_preference_then_the_system() {

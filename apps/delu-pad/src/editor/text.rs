@@ -2042,13 +2042,21 @@ fn bold_weight() -> FontWeight {
 /// A wiki chip's inline padding (mockup `.wl{padding:1px 5px}`).
 const WIKI_PAD: f32 = 5.;
 
-/// The space a wiki chip leaves after its last glyph: 5 px, or 1 px before
-/// punctuation, so "Parking." does not read as "Parking .".
-fn wiki_right_pad(next: Option<char>) -> f32 {
-    match next {
-        Some('.' | ',' | ';' | ':' | '!' | '?' | ')' | ']') => 1.,
-        _ => WIKI_PAD,
-    }
+/// The space a wiki chip leaves after its last glyph: WIKI_PAD always
+/// (round 4: no tuck). The link keeps its full room on both sides in every
+/// case, and punctuation follows after that room, outside the fill.
+fn wiki_right_pad(_next: Option<char>) -> f32 {
+    WIKI_PAD
+}
+
+/// Item 5 (rounds 3-4): the chip fill's right extension past its last segment's
+/// rect is always 0. The rect's right edge is the shifted end position, which
+/// already carries the full right room (wiki_right_pad, untucked in round 4)
+/// at the text's end as much as mid-text, so the fill's inside pad is
+/// WIKI_PAD on both sides of the link's own words in every case, and
+/// punctuation follows after that room, outside the fill.
+fn wiki_fill_right(_next: Option<char>, _at_text_end: bool) -> f32 {
+    0.
 }
 
 /// A `[[wiki]]` link: drawn as a chip in the ink colour (design/mockup.html `.wl`), not as a link.
@@ -3344,13 +3352,14 @@ impl Element for RichTextElement {
                     .text
                     .get(range.end..)
                     .and_then(|s| s.chars().next());
+                let at_text_end = range.end >= self.text.text.len();
                 let rects = self.painted_range(layout, reflow, range);
                 let end = rects.len().saturating_sub(1);
                 for (i, seg) in rects.into_iter().enumerate() {
                     let r = seg.bounds;
                     let inset = ((r.size.height - px(self.spec.size * 1.25)) / 2.).max(px(0.));
                     let right = if i == end {
-                        px(wiki_right_pad(next))
+                        px(wiki_fill_right(next, at_text_end))
                     } else {
                         px(WIKI_PAD)
                     };
@@ -5130,15 +5139,34 @@ mod tests {
         }
     }
 
-    /// The chip's trailing space shrinks before punctuation, so the period does
-    /// not float away from the words.
+    /// Round 4: no tuck. The chip keeps its full WIKI_PAD room after its last
+    /// glyph whatever follows, so the fill's inside pad is even on both sides
+    /// and punctuation stands outside the fill, after that room.
     #[test]
     fn a_chip_tucks_punctuation_in() {
         use super::{WIKI_PAD, wiki_right_pad};
-        assert_eq!(wiki_right_pad(Some('.')), 1.);
-        assert_eq!(wiki_right_pad(Some('?')), 1.);
+        assert_eq!(wiki_right_pad(Some('.')), WIKI_PAD);
+        assert_eq!(wiki_right_pad(Some(',')), WIKI_PAD);
+        assert_eq!(wiki_right_pad(Some(')')), WIKI_PAD);
+        assert_eq!(wiki_right_pad(Some('?')), WIKI_PAD);
         assert_eq!(wiki_right_pad(Some('y')), WIKI_PAD);
         assert_eq!(wiki_right_pad(None), WIKI_PAD);
+    }
+
+    /// Item 5 (rounds 3-4): the fill's inside pad is WIKI_PAD on both sides of
+    /// the link's own words in every case, punctuation outside the fill after
+    /// that room: the fill extends nothing past the segment rect, whose right
+    /// edge already carries the full right room, at the end as mid-text.
+    #[test]
+    fn a_chip_fill_is_symmetric() {
+        use super::wiki_fill_right;
+        assert_eq!(wiki_fill_right(Some(' '), false), 0.);
+        assert_eq!(wiki_fill_right(Some('y'), false), 0.);
+        assert_eq!(wiki_fill_right(Some(','), false), 0.);
+        assert_eq!(wiki_fill_right(Some('.'), false), 0.);
+        assert_eq!(wiki_fill_right(Some(')'), false), 0.);
+        assert_eq!(wiki_fill_right(None, true), 0.);
+        assert_eq!(wiki_fill_right(Some('.'), true), 0.);
     }
 
     #[test]

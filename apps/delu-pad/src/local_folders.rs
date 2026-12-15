@@ -62,6 +62,7 @@ fn pick_with(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn pick(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
     pick_with(cx, tr("添加到侧栏", "Add to Sidebar"))
 }
@@ -95,12 +96,20 @@ impl Workspace {
         if self.still_loading(cx) {
             return;
         }
-        let paths = pick(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(paths) = paths.await else { return };
-            let _ = this.update_in(cx, |w, window, cx| w.add_folders(&paths, window, cx));
-        })
-        .detach();
+        // Item 37: the web build has no folder picker (prompt_for_paths resolves
+        // to nothing), so its footer folder button silently did nothing on a
+        // phone. There it makes a folder in this library instead.
+        #[cfg(target_family = "wasm")]
+        self.new_folder(None, window, cx);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let paths = pick(cx);
+            cx.spawn_in(window, async move |this, cx| {
+                let Some(paths) = paths.await else { return };
+                let _ = this.update_in(cx, |w, window, cx| w.add_folders(&paths, window, cx));
+            })
+            .detach();
+        }
     }
 
     /// Add `dirs` as top-level folders; the sidebar shows the last one. A folder
@@ -455,6 +464,7 @@ impl Workspace {
             })
         };
         if gone(self, &self.current) {
+            self.reader_submit_editing(cx);
             self.current = None;
             self.editor = None;
             self.editor_sub = None;

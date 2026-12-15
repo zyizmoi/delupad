@@ -10,7 +10,7 @@ import sharp from "sharp";
 
 export const SHARE = { width: 1200, height: 630 } as const;
 export const SHARE_ALT =
-  "Delupad's sleeping pad and the words You write. It asks. Beside them a sentence from a draft is underlined, and a question card asks: Unstated assumption. Better for whom?";
+  "Delupad's sleeping pad and the words You write. It asks. Beside them a sentence from a draft is underlined, and a question card asks: Unstated assumption. This counts on the new homes going to people who need them. How would you make sure they do?";
 
 const color = {
   paper: "#f9f6f1", // --color-paper
@@ -62,9 +62,8 @@ function picture(): Node {
   const draft = h(
     "div",
     { display: "flex", flexDirection: "column", gap: 6, width: 400, padding: "26px 28px 60px", background: color.raised, borderRadius: 22, boxShadow: `0 24px 60px -20px ${color.shadow}`, fontFamily: "Newsreader", fontSize: 30, lineHeight: 1.25, color: color.ink },
-    claim("Obviously a first draft"),
-    claim("written by hand will be"),
-    claim("better than one typed."),
+    claim("Rents only fall when"),
+    claim("cities build more."),
   );
   const card = h(
     "div",
@@ -75,8 +74,8 @@ function picture(): Node {
       h("div", { display: "flex", width: 26, height: 26, borderRadius: 13, border: `3.5px dashed ${color.assume}` }, ""),
       "Unstated assumption",
     ),
-    h("div", { display: "flex", paddingTop: 12, fontSize: 36, fontWeight: 600, letterSpacing: -0.5, color: color.ink }, "Better for whom?"),
-    h("div", { display: "flex", paddingTop: 6, fontSize: 25, lineHeight: 1.3, color: color.ink2 }, "This assumes one way of drafting suits every writer."),
+    h("div", { display: "flex", paddingTop: 12, fontSize: 30, fontWeight: 600, letterSpacing: -0.5, lineHeight: 1.2, color: color.ink }, "This counts on the new homes going to people who need them."),
+    h("div", { display: "flex", paddingTop: 6, fontSize: 25, lineHeight: 1.3, color: color.ink2 }, "How would you make sure they do?"),
   );
   // The card is lifted onto the draft with a translate, which takes no room; the padding keeps the pair centred.
   const right = h("div", { display: "flex", flexDirection: "column", paddingTop: 42, paddingRight: 48 }, draft, card);

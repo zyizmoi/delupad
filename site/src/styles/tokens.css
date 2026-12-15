@@ -26,6 +26,9 @@
   --color-pear-ink: oklch(27% 0.05 108);
   --color-pear-ink-soft: oklch(42% 0.09 108);
   --color-focus: oklch(21% 0.012 70);
+  --plum-night: oklch(74% 0.18 330); /* tension lines on night (Graph) */
+  --night-3: oklch(34% 0.012 80); /* tiles on night (Graph key, bench map) */
+  --color-thought: oklch(31% 0.012 80); /* the thought cloud's fill (Will it keep up?) */
 
   /* The five kinds of question: line, tint, ink */
   --color-counter: oklch(56.3% 0.135 243);
