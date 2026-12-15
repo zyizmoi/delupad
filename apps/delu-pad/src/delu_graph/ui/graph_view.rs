@@ -91,9 +91,13 @@ impl Workspace {
         // the full desktop bar (find, layout, scope, tabs) needs GRAPH_BAR_MIN; a narrower pane
         // (a docked sidebar, or a tablet) gets the compact set below. Density still comes from
         // the pointer, not this measurement.
+        // The wide form gains the New note pen at its right end (28 wide, the bar
+        // height, plus the right cluster's 6 gap), so the switch point counts
+        // both: at the bare minimum the pen pushed the close button out of the
+        // window (F7, 1060-1081 wide).
         let wide_bar = crate::delu_mobile::metrics::current().docked()
             && !crate::delu_mobile::touch_targets()
-            && pane_w >= crate::delu_mobile::size_class::GRAPH_BAR_MIN;
+            && pane_w >= crate::delu_mobile::size_class::GRAPH_BAR_MIN + 28. + 6.;
         // The New note pen at the right (design-notes §11.3): a crowded bar, so
         // the pen alone -- only with no sidebar beside the page, as everywhere.
         let show_pen = self.layout_seen != crate::delu_mobile::Layout::Compact
