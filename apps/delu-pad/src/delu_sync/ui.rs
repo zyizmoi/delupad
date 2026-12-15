@@ -438,8 +438,10 @@ impl Workspace {
             ),
         )];
         if p.enabled {
-            let secrets = self.sync.native.secrets.as_ref();
-            let saved = secrets.is_some_and(|s| s.token(&p.remote).is_some());
+            let secrets = shared_secrets_if_opened(cx);
+            let saved = secrets
+                .as_ref()
+                .is_some_and(|s| s.token(&p.remote).is_some());
             let keychain_note = if crate::delu_settings::SESSION_ONLY_DEV {
                 " This build keeps it until you quit; no keychain is used.".to_owned()
             } else if secrets.as_ref().is_some_and(|s| !s.in_keychain) {

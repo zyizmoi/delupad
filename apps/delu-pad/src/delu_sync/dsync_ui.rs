@@ -407,12 +407,8 @@ impl Workspace {
         let device_f = ui.device.clone();
         let devices = ui.devices.clone();
         #[cfg(not(target_family = "wasm"))]
-        let saved_secret = self
-            .sync
-            .native
-            .secrets
-            .as_ref()
-            .is_some_and(|s| s.creation_secret(&host).is_some());
+        let saved_secret =
+            shared_secrets_if_opened(cx).is_some_and(|s| s.creation_secret(&host).is_some());
         #[cfg(target_family = "wasm")]
         let saved_secret = self.sync.native.delu_creation_saved.contains(&host);
         let git_also_on = root.as_deref().is_some_and(|r| git_on_for(&p, r));
