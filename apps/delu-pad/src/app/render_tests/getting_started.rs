@@ -2355,3 +2355,162 @@ fn unsaved_typed_key_blocks_start_writing(cx: &mut TestAppContext) {
     assert!(seen(), "finishing wrote seen");
     crate::design::motion::set_test_level(None);
 }
+
+/// Opens Meet Delu with a typed, unsaved OpenAI key (the M1 arrange step).
+fn typed_unsaved_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
+    open_flow(ws, cx, 4);
+    draw(cx, ws, (1440., 1400.));
+    click(cx, "OpenAI");
+    draw(cx, ws, (1440., 1400.));
+    click(cx, "reader-key");
+    draw(cx, ws, (1440., 1400.));
+    cx.simulate_input("sk-typed-key-1111");
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 1400.));
+    assert!(
+        ws.update(cx, |w, cx| w.gs_unsaved_key(cx)),
+        "arrange: the typed key is unsaved"
+    );
+}
+
+fn typed_key_state(cx: &mut VisualTestContext) -> (bool, String) {
+    cx.update(|_, app| Workspace::reader_typed_key_state(app))
+}
+
+fn assert_typed_key_discarded(cx: &mut VisualTestContext) {
+    assert_eq!(
+        typed_key_state(cx),
+        (false, String::new()),
+        "the typed key left nothing in the shared field"
+    );
+}
+
+/// M1: Esc with a typed, unsaved key closes the flow, writes seen, and
+/// discards the typed text (the field's Cancel never sees the key).
+#[gpui::test]
+fn typed_key_discarded_on_escape(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    typed_unsaved_key(&ws, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "Esc closed the flow"
+    );
+    assert!(seen(), "Esc wrote seen");
+    assert_typed_key_discarded(cx);
+    crate::design::motion::set_test_level(None);
+}
+
+/// M1: the close affordance discards a typed, unsaved key the same way.
+#[gpui::test]
+fn typed_key_discarded_on_close(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    typed_unsaved_key(&ws, cx);
+    click(cx, "gs-close-x");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "close ended the flow"
+    );
+    assert!(seen(), "close wrote seen");
+    assert_typed_key_discarded(cx);
+    crate::design::motion::set_test_level(None);
+}
+
+/// M1: system Back discards a typed, unsaved key without writing seen.
+#[gpui::test]
+fn typed_key_discarded_on_system_back(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    typed_unsaved_key(&ws, cx);
+    ws.update_in(cx, |w, _, cx| w.gs_end_back(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "Back closed the flow"
+    );
+    assert!(!seen(), "Back wrote no seen");
+    assert_typed_key_discarded(cx);
+    crate::design::motion::set_test_level(None);
+}
+
+/// M1: Paste saves the clipboard key and discards the typed one with it:
+/// the field is empty behind the hint face afterwards.
+#[gpui::test]
+fn typed_key_discarded_when_paste_saves(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    typed_unsaved_key(&ws, cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-clipboard-key-2222".to_string(),
+    ));
+    click(cx, "reader-paste");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let saved = cx.update(|_, app| {
+        let secrets = crate::delu_settings::secrets(app);
+        crate::delu_settings::has_key(&secrets, crate::delu_settings::Provider::OpenAi)
+    });
+    assert!(saved, "a key reached the secret store");
+    assert_eq!(
+        crate::settings::prefs()
+            .reader
+            .key_hint(crate::delu_settings::Provider::OpenAi),
+        Some(crate::delu_settings::key_hint_for("sk-clipboard-key-2222").as_str()),
+        "the clipboard key is the saved one, not the typed one"
+    );
+    assert_typed_key_discarded(cx);
+    crate::design::motion::set_test_level(None);
+}
+
+/// M1: switching provider rows discards the typed key with the editing face,
+/// so it can never save under the other provider.
+#[gpui::test]
+fn typed_key_discarded_on_row_switch(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    typed_unsaved_key(&ws, cx);
+    click(cx, "Anthropic");
+    draw(cx, &ws, (1440., 900.));
+    assert_typed_key_discarded(cx);
+    assert!(
+        !ws.update(cx, |w, cx| w.gs_unsaved_key(cx)),
+        "nothing unsaved is carried to the other row"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// M2: the Page thumbs are a roving group: Tab reaches the picked thumb,
+/// Right picks the next theme without advancing the flow.
+#[gpui::test]
+fn page_thumbs_pick_by_keyboard(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    let before = crate::settings::prefs().theme.clone();
+    focus_primary(cx);
+    tab_n(cx, 3);
+    assert!(
+        !primary_focused(cx),
+        "Tab left the primary for a screen control"
+    );
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        3,
+        "Right in the Page group picks, it does not advance"
+    );
+    assert_ne!(
+        crate::settings::prefs().theme,
+        before,
+        "Right picked the next page theme"
+    );
+    crate::design::motion::set_test_level(None);
+}
