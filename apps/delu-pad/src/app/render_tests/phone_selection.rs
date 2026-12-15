@@ -2124,10 +2124,18 @@ fn a_long_press_extend_held_at_the_edge_scrolls_with_a_still_finger(cx: &mut Tes
 
 /// With the keyboard up, the visible bottom is the keyboard's top, not the window's: a
 /// finger 120 px above the keyboard rests (no zone), a finger over the keyboard scrolls.
+/// The animation clock is frozen and stepped 16 ms a frame, so each autoscroll step's
+/// `dt` is exact (900 px/s at full speed past the edge = 14.4 px a step) whatever pace
+/// the machine is running at — the scroll total never depends on real frame times.
 #[gpui::test]
 fn handle_autoscroll_uses_the_keyboard_inset_not_the_window_edge(cx: &mut TestAppContext) {
+    use std::time::Duration;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     crate::delu_mobile::set_keyboard(320.);
+    // Freeze before the editor exists, so its drag clock reads the frozen age and the
+    // steps below control every autoscroll `dt`.
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    let mut age = Duration::ZERO;
     let (ws, cx) = open_with_text(cx, &many_paras(60));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
@@ -2145,17 +2153,33 @@ fn handle_autoscroll_uses_the_keyboard_inset_not_the_window_edge(cx: &mut TestAp
     draw(cx, &ws, (390., 844.));
     let rested = scroll_top(&ws, cx);
     for _ in 0..10 {
+        age += Duration::from_millis(16);
+        crate::design::motion::freeze(Some(age));
         draw(cx, &ws, (390., 844.));
     }
     let still = scroll_top(&ws, cx) == rested;
     let over_keyboard = point(x, px(visible_bottom + 40.));
     cx.simulate_event(touch_ev(35, gpui::TouchPhase::Moved, over_keyboard));
     draw(cx, &ws, (390., 844.));
-    let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 1 has"));
+    // Bounded loop on the scroll delta at stepped frames (as the sibling autoscroll
+    // tests bound on real draws): past the visible edge the speed is the full
+    // 900 px/s, so 16 ms steps pass 80 px within a handful of frames, every run.
+    let mut reached = false;
+    for _ in 0..60 {
+        age += Duration::from_millis(16);
+        crate::design::motion::freeze(Some(age));
+        draw(cx, &ws, (390., 844.));
+        if scroll_top(&ws, cx) - rested > px(80.) {
+            reached = selected_text(&ws, cx).contains("paragraph 1 has");
+            break;
+        }
+    }
     let scrolled = scroll_top(&ws, cx) - rested;
     cx.simulate_event(touch_ev(35, gpui::TouchPhase::Ended, over_keyboard));
     draw(cx, &ws, (390., 844.));
+    crate::design::motion::freeze(None);
     crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     assert!(
         still,
         "120 px above the keyboard is outside the zone: no scrolling"
@@ -2165,7 +2189,6 @@ fn handle_autoscroll_uses_the_keyboard_inset_not_the_window_edge(cx: &mut TestAp
         scrolled > px(30.),
         "over the keyboard (past the visible bottom) the page scrolls: {scrolled:?}"
     );
-    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// Copy all on the closed bar: one tap copies the whole note (title excluded, as Copy with
