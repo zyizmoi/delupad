@@ -477,6 +477,57 @@ mod tests {
         req.messages.iter().map(Message::joined_text).collect()
     }
 
+    fn schema_kinds(req: &CompletionRequest) -> Vec<String> {
+        req.json_schema
+            .as_ref()
+            .and_then(|s| s.pointer("/properties/annotations/items/properties/kind/enum"))
+            .and_then(Value::as_array)
+            .map_or_else(Vec::new, |a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+    }
+
+    #[test]
+    fn local_schema_prompt_and_check_share_one_kind_list() {
+        let mut local = input();
+        local.model.provider = ProviderKind::Ollama;
+        local.enabled_kinds = Kind::ALL.to_vec();
+        let req = build_prompt(&local);
+        let mut tier: Vec<String> = crate::LOCAL_TIER_KINDS
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .collect();
+        tier.sort();
+        let mut offered = schema_kinds(&req);
+        offered.sort();
+        assert_eq!(offered, tier, "schema enum is the tier list");
+        let text = all_text(&req);
+        assert!(text.contains("evidence_gap"), "prompt names the same list");
+        assert_eq!(
+            req.json_schema
+                .as_ref()
+                .and_then(|s| s.pointer("/properties/annotations/maxItems")),
+            Some(&serde_json::json!(6)),
+            "bounded for a local server"
+        );
+        let cloud = build_prompt(&input());
+        assert_eq!(
+            schema_kinds(&cloud),
+            Kind::ALL
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            "cloud keeps every kind"
+        );
+        assert_eq!(
+            cloud.json_schema.as_ref(),
+            Some(&crate::schema::critique_json_schema())
+        );
+    }
+
     #[test]
     fn a_local_model_is_asked_for_questions_only() {
         let mut i = input();

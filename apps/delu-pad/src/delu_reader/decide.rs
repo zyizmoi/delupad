@@ -175,6 +175,7 @@ pub(crate) fn log_drops(
     validated: usize,
     unlocated: usize,
     stored: usize,
+    drops: &delu_ai::DropCounts,
 ) {
     let reasons: serde_json::Map<String, serde_json::Value> = drops
         .iter()

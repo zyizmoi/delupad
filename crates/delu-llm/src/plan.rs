@@ -410,13 +410,17 @@ fn kind_support(provider: &ProviderKind) -> KindSupport {
             schema: true,
             session_key: true,
         },
-        ProviderKind::Ollama | ProviderKind::LmStudio => KindSupport {
-            cache: false,
-            schema: true,
-            session_key: false,
-        },
-        // The compatible gateway and any kind added later support nothing
-        // until their dialect is known.
+        // The compatible gateway takes a schema where the server offers it
+        // (Ollama's and LM Studio's /v1 both do); a server that refuses it
+        // gets one schema-less retry, remembered (see `RigClient::complete`).
+        ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::OpenAiCompatible { .. } => {
+            KindSupport {
+                cache: false,
+                schema: true,
+                session_key: false,
+            }
+        }
+        // Any kind added later supports nothing until its dialect is known.
         _ => KindSupport {
             cache: false,
             schema: false,

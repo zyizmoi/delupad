@@ -126,13 +126,23 @@ pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
     match first {
         Ok(v) => Ok(v),
         Err(e) => {
-            let inner = t
-                .find('{')
-                .zip(t.rfind('}'))
-                .and_then(|(a, b)| t.get(a..=b));
-            inner
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .ok_or_else(|| ProcessError::InvalidJson(e.to_string()))
+            // The outermost bracketed span, object or array (a bare array
+            // reply is extracted whole, not as its first object).
+            let span = |open: char, close: char| {
+                t.find(open)
+                    .zip(t.rfind(close))
+                    .and_then(|(a, b)| t.get(a..=b))
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            };
+            let array_first = t
+                .find('[')
+                .is_some_and(|a| t.find('{').is_none_or(|b| a < b));
+            let inner = if array_first {
+                span('[', ']').or_else(|| span('{', '}'))
+            } else {
+                span('{', '}').or_else(|| span('[', ']'))
+            };
+            inner.ok_or_else(|| ProcessError::InvalidJson(e.to_string()))
         }
     }
 }
@@ -223,6 +233,14 @@ fn locate_in_reviewed<'a>(
         .find(|b| b.block_id.attr_safe() == id || b.block_id.as_str() == id);
     if let Some(found) = named.and_then(|pb| in_block(ctx, pb, quote)) {
         return Ok(found);
+    }
+    // A short quote repeated inside its named paragraph never marks a copy.
+    if short_quote(quote)
+        && let Some(nb) =
+            named.and_then(|pb| ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id))
+        && crate::text::quote_occurrences(&nb.text, quote) > 1
+    {
+        return Err(DropReason::ShortRepeat);
     }
     let mut hits = ctx
         .plan
@@ -403,11 +421,13 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
     };
     // The named block first; if the id is misspelled or the quote sits in
     // another reviewed paragraph, a unique match anywhere in the reviewed
-    // text lands the card on the paragraph it is actually in. An ambiguous
-    // quote (several paragraphs) drops, as before.
-    let (plan_block, text, (a, z)) = locate_in_reviewed(ctx, id, quote_raw)?;
-    let range = ByteRange::new(a, z)?;
-    let quote = range.slice(text)?.to_owned();
+    // text lands the card on the paragraph it is actually in.
+    let (plan_block, text, (a, z)) = locate_in_reviewed(ctx, &id, quote_raw)?;
+    let range = ByteRange::new(a, z).ok_or(DropReason::QuoteNotFound)?;
+    let quote = range
+        .slice(text)
+        .ok_or(DropReason::QuoteNotFound)?
+        .to_owned();
     if !ctx.plan.allowed.is_empty()
         && !ctx.plan.allowed.iter().any(|(id, span)| {
             id == &plan_block.block_id && range.start() < span.end && span.start < range.end()
@@ -416,9 +436,16 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         return Err(DropReason::QuoteNotFound);
     }
 
-    let mut kind = Kind::parse(str_field(item, "kind")?)?;
-    // A local tier never names a fallacy and never relabels one: checked on the kind as
-    // written, before the unknown-fallacy downgrade below can turn it into an assumption.
+    let note_text = field_str(item, &["note", "text"]);
+    let question_text = field_str(item, &["question_for_author"]).or_else(|| note_text.clone());
+    let mut kind = resolve_kind(item, question_text.as_deref())?;
+    let body_raw = field_str(item, &["body", "note", "text"]).unwrap_or_default();
+    let body = clean(&body_raw, BODY_WORDS);
+    let question = clean(question_text.as_deref().unwrap_or_default(), QUESTION_WORDS);
+    // A local tier never shows a kind outside its list as written, and never
+    // a fallacy or a steelman at all. Decided by what the item says: a
+    // question-shaped body (a question for the author, or ending in "?")
+    // shows as a question; anything else is dropped with its own reason.
     if ctx.plan.local_limit && !crate::LOCAL_TIER_KINDS.contains(&kind) {
         let interrogative = !question.is_empty() || body.trim_end().ends_with('?');
         if kind == Kind::Fallacy || !interrogative {
@@ -552,6 +579,88 @@ pub fn try_process_response(
     feedback: &Feedback,
     now_ms: u64,
 ) -> Result<Vec<ValidatedAnnotation>, ProcessError> {
+    try_process_response_counted(
+        plan,
+        response_json,
+        note_blocks,
+        earlier_blocks,
+        feedback,
+        now_ms,
+    )
+    .map(|(out, _)| out)
+}
+
+/// The complete per-item objects of a truncated reply: scans the items
+/// array (after `"annotations"`, or the bare array itself), tracking brace
+/// depth string-aware, and parses each object that closed before the cut.
+fn salvage_items(raw: &str) -> Vec<Value> {
+    let start = raw
+        .find("\"annotations\"")
+        .and_then(|at| raw[at..].find('[').map(|i| at + i))
+        .or_else(|| raw.find('['));
+    let Some(start) = start else {
+        return Vec::new();
+    };
+    let bytes = raw.as_bytes();
+    let mut out = Vec::new();
+    let mut i = start + 1;
+    while i < bytes.len() {
+        if bytes[i] != b'{' {
+            i += 1;
+            continue;
+        }
+        let obj_start = i;
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut esc = false;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if c == b'\\' {
+                    esc = true;
+                } else if c == b'"' {
+                    in_str = false;
+                }
+            } else if c == b'"' {
+                in_str = true;
+            } else if c == b'{' || c == b'[' {
+                depth += 1;
+            } else if c == b'}' || c == b']' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(&raw[obj_start..=i]) {
+            out.push(v);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Like [`try_process_response`] but also counts, per rule, the cards that
+/// were dropped (the `delu-drops` log line): quote not found, paragraph not
+/// found, kind not allowed, wording, floor, cap, muted, duplicate, missing
+/// field, short repeat.
+///
+/// # Errors
+/// [`ProcessError`] when the reply is too large, not JSON, or has no `annotations` array.
+pub fn try_process_response_counted(
+    plan: &RunPlan,
+    response_json: &str,
+    note_blocks: &[BlockText],
+    earlier_blocks: &[EarlierBlock],
+    feedback: &Feedback,
+    now_ms: u64,
+) -> Result<(Vec<ValidatedAnnotation>, DropCounts), ProcessError> {
     if response_json.len() > MAX_RESPONSE_BYTES {
         return Err(ProcessError::TooLarge(response_json.len()));
     }
@@ -592,12 +701,23 @@ pub fn try_process_response(
         feedback,
         now: now_ms,
     };
-    let mut candidates: Vec<(usize, ValidatedAnnotation)> = items
-        .iter()
-        .take(MAX_ITEMS)
-        .enumerate()
-        .filter_map(|(i, it)| validate_item(it, &ctx).map(|a| (i, a)))
-        .collect();
+    let mut drops: std::collections::BTreeMap<DropReason, usize> =
+        std::collections::BTreeMap::new();
+    if truncated {
+        // The cut tail: one item never arrived whole.
+        *drops.entry(DropReason::Cap).or_insert(0) += 1;
+    }
+    if items.len() > MAX_ITEMS {
+        *drops.entry(DropReason::Cap).or_insert(0) += items.len() - MAX_ITEMS;
+    }
+    let mut bump = |r: DropReason| *drops.entry(r).or_insert(0) += 1;
+    let mut candidates: Vec<(usize, ValidatedAnnotation)> = Vec::new();
+    for (i, it) in items.iter().take(MAX_ITEMS).enumerate() {
+        match validate_item(it, &ctx) {
+            Ok(a) => candidates.push((i, a)),
+            Err(r) => bump(r),
+        }
+    }
     candidates.sort_by_key(|(i, a)| (Reverse(a.severity), Reverse(a.confidence), *i));
 
     let mut seen = BTreeSet::new();
@@ -816,6 +936,175 @@ mod tests {
     /// shortened to a word boundary, an unknown confidence word defaults
     /// to medium (not the floor), and a sourceless contradiction relabels
     /// to a question instead of dropping.
+    #[test]
+    fn form_is_forgiven_substance_is_not() {
+        let p = plan();
+        for kind in ["evidence gap", "Assumption", "EVIDENCE-GAP", "Question"] {
+            let out = run(
+                &p,
+                vec![ann("b1", "Everyone always agrees", kind, "MINOR", "High")],
+                &Feedback::default(),
+            );
+            assert_eq!(out.len(), 1, "kind {kind:?} survives: {out:?}");
+        }
+        // Overlong quote: shortened, still verbatim.
+        let long_block = BlockText::new("b1", "word ".repeat(60).trim_end());
+        let mut lp = plan();
+        lp.blocks = vec![long_block, BlockText::new("b2", "Second block here.")];
+        let long_quote = "word ".repeat(55).trim_end().to_owned();
+        let out = run(
+            &lp,
+            vec![ann("b1", &long_quote, "question", "minor", "high")],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "an overlong quote shortens: {out:?}");
+        assert!(out[0].quote.chars().count() <= 200);
+        // Unknown confidence word defaults to medium, above the auto floor.
+        let out = run(
+            &p,
+            vec![ann(
+                "b1",
+                "Everyone always agrees",
+                "question",
+                "minor",
+                "very sure",
+            )],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "unknown confidence survives: {out:?}");
+        assert_eq!(out[0].confidence, Confidence::Medium);
+        // Contradiction without sources relabels to a question.
+        let out = run(
+            &p,
+            vec![ann(
+                "b1",
+                "Everyone always agrees",
+                "contradiction",
+                "minor",
+                "high",
+            )],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "sourceless contradiction relabels: {out:?}");
+        assert_eq!(out[0].kind, Kind::Question);
+    }
+
+    /// Every drop says why, in counts: one entry per rule that fired.
+    #[test]
+    fn every_drop_reason_is_counted() {
+        let p = plan();
+        let items = vec![
+            ann(
+                "b1",
+                "not in the text at all here",
+                "question",
+                "minor",
+                "high",
+            ),
+            ann(
+                "b9",
+                "also not in the text anywhere",
+                "question",
+                "minor",
+                "high",
+            ),
+            ann(
+                "b1",
+                "Everyone always agrees",
+                "nonsense_kind",
+                "minor",
+                "high",
+            ),
+            ann("b1", "Everyone always agrees", "question", "minor", "high"),
+        ];
+        let mut items = items;
+        // A wording proposal on the last card.
+        items[3]["body"] = json!("Consider writing this instead: hello");
+        let j = json!({"annotations": items, "nothing_to_flag": false}).to_string();
+        let (out, drops) =
+            try_process_response_counted(&p, &j, &p.blocks, &[], &Feedback::default(), 99).unwrap();
+        assert!(out.is_empty());
+        let get = |k: &str| drops.iter().find(|(n, _)| *n == k).map_or(0, |(_, c)| *c);
+        assert_eq!(get("quote_not_found"), 1, "{drops:?}");
+        assert_eq!(get("paragraph_not_found"), 1, "{drops:?}");
+        assert_eq!(get("kind_not_allowed"), 1, "{drops:?}");
+        assert_eq!(get("wording"), 1, "{drops:?}");
+    }
+
+    /// The live phi3/gemma3 captures (typed address, no schema sent): each
+    /// reply still lands at least one question on its paragraph.
+    #[test]
+    fn live_small_model_shapes_land() {
+        let note = include_str!("../../delu-reader/tests/fixtures/phi3-note.md");
+        let paras: Vec<&str> = note.split("\n\n").skip(1).collect();
+        assert_eq!(paras.len(), 3, "heading plus three paragraphs");
+        let mut p = plan();
+        p.local_limit = true;
+        p.manual = true;
+        p.blocks = paras
+            .iter()
+            .enumerate()
+            .map(|(i, t)| BlockText::new(format!("b{}", i + 1), t.trim()))
+            .collect();
+        let phi3 = include_str!("../../delu-reader/tests/fixtures/phi3-live-content.txt");
+        let out = process_response(&p, phi3, &p.blocks, &[], &Feedback::default(), 99);
+        assert_eq!(out.len(), 1, "phi3 lands one card: {out:?}");
+        assert!(
+            out[0].quote.starts_with("Trees are cheap infrastructure"),
+            "the shortened verbatim quote: {}",
+            out[0].quote
+        );
+        let gemma = include_str!("../../delu-reader/tests/fixtures/gemma3-live-content.txt");
+        let out = process_response(&p, gemma, &p.blocks, &[], &Feedback::default(), 99);
+        assert_eq!(out.len(), 1, "gemma3 lands one card: {out:?}");
+        assert_eq!(out[0].kind, Kind::Question, "kindless card with a question");
+        assert_eq!(out[0].title, "Question", "title from the kind's name");
+    }
+
+    /// The default-route captures: phi3's reply was cut at the token limit
+    /// mid-item; gemma3's was an honest nothing-to-flag.
+    #[test]
+    fn default_route_captures_salvage_and_stay_honest() {
+        let note = include_str!("../../delu-reader/tests/fixtures/phi3-note.md");
+        let paras: Vec<&str> = note.split("\n\n").skip(1).collect();
+        let mut p = plan();
+        p.blocks = paras
+            .iter()
+            .enumerate()
+            .map(|(i, t)| BlockText::new(format!("b{}", i + 1), t.to_string()))
+            .collect();
+        p.local_limit = true;
+        p.kinds = Kind::ALL.to_vec();
+        let phi3 = include_str!("../../delu-reader/tests/fixtures/phi3-default-content.txt");
+        let (out, drops) =
+            try_process_response_counted(&p, phi3, &p.blocks, &[], &Feedback::default(), 99)
+                .expect("whole items before the cut are salvaged, not an error");
+        let by = |label: &str| {
+            drops
+                .iter()
+                .find(|(d, _)| *d == label)
+                .map_or(0, |(_, n)| *n)
+        };
+        assert!(by("cap") >= 1, "the cut tail counted once: {drops:?}");
+        // No salvaged card is shown under a kind outside the local list:
+        // the counterpoint whose body asks a question shows as a question.
+        assert!(
+            out.iter()
+                .all(|a| crate::LOCAL_TIER_KINDS.contains(&a.kind)),
+            "never steelman/counterpoint/contradiction as written: {out:?}"
+        );
+        assert_eq!(out.len(), 2, "two salvaged cards, as questions: {out:?}");
+        assert!(out.iter().all(|a| a.kind == Kind::Question), "{out:?}");
+        let gemma = include_str!("../../delu-reader/tests/fixtures/gemma3-default-content.txt");
+        let (out, drops) =
+            try_process_response_counted(&p, gemma, &p.blocks, &[], &Feedback::default(), 99)
+                .expect("valid empty");
+        assert!(
+            out.is_empty() && drops.is_empty(),
+            "nothing-to-flag, shown as nothing new"
+        );
+    }
+
     #[test]
     fn accepts_exact_and_normalised_quotes() {
         let p = plan();

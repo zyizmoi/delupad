@@ -5229,7 +5229,18 @@ impl Workspace {
         };
         cx.spawn(async move |this, cx| {
             let http = crate::delu_egress::local_http();
-            let found = delu_llm::discover_local_server(&*http, 1_500).await;
+            let found = match &custom {
+                Some(root) => delu_llm::probe_local_server(
+                    &*http,
+                    root,
+                    delu_llm::LocalServerKind::Custom,
+                    None,
+                    1_500,
+                )
+                .await
+                .ok(),
+                None => delu_llm::discover_local_server(&*http, 1_500).await,
+            };
             let _ = this.update(cx, |w, cx| w.finish_local_probe(generation, found, cx));
         })
         .detach();
@@ -8284,6 +8295,27 @@ mod tests {
         assert!(!Provider::OnThisComputer.saved_custom_refused(&prefs));
         prefs.local_address = "http://192.168.1.20:1234/v1".into();
         assert!(Provider::OnThisComputer.saved_custom_refused(&prefs));
+    }
+
+    #[test]
+    fn a_typed_address_in_use_is_never_overwritten() {
+        let mut prefs = ReaderPrefs::default();
+        prefs.provider = Provider::OnThisComputer;
+        assert!(
+            !Provider::custom_address_in_use(&prefs),
+            "empty: not in use"
+        );
+        prefs.local_kind = LocalKind::Custom;
+        prefs.local_address = "http://127.0.0.1:11999/v1".into();
+        assert!(Provider::custom_address_in_use(&prefs));
+        prefs.local_address = "http://192.168.1.20:1234/v1".into();
+        assert!(
+            !Provider::custom_address_in_use(&prefs),
+            "refused: not in use"
+        );
+        prefs.local_kind = LocalKind::Ollama;
+        prefs.local_address = String::new();
+        assert!(!Provider::custom_address_in_use(&prefs));
     }
 
     /// A saved custom address is re-checked at use: a LAN address in synced
