@@ -84,6 +84,11 @@ fn the_flow_walks_five_screens_and_back() {
     f.start(0, true);
     assert!(f.open && f.step == 0);
     assert!(!f.back(), "no Back on the first screen");
+    assert_eq!(
+        f.shown_steps(),
+        vec![0, 1, 2, 3, 4],
+        "a first run shows five"
+    );
     assert!(f.next() && f.step == 1);
     assert!(f.next() && f.step == 2);
     assert!(f.next() && f.step == 3);
@@ -645,6 +650,26 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
             "phone segments sit {pad} inside the {sel} track: {seg:?} {first:?} {last:?}"
         );
     }
+
+    // Meet Delu at 1440x800 (owner, 15 Dec 2026): the whole card, buttons
+    // included, fits an 800 px high window with no provider open — every
+    // connect row sits above the pinned footer without scrolling.
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 800.));
+    draw(cx, &ws, (1440., 800.));
+    let card800 = cx.debug_bounds("gs-card").expect("the card is drawn");
+    assert!(
+        card800.bottom() <= px(800. - 28.),
+        "the card clears the status strip at 1440x800: {card800:?}"
+    );
+    let next = cx.debug_bounds("gs-next").expect("Start writing");
+    let last_row = cx
+        .debug_bounds("OpenCode Go")
+        .expect("the last connect row");
+    assert!(
+        last_row.bottom() <= next.origin.y,
+        "every connect row is above the footer at 1440x800, no scroll: row {last_row:?}, footer {next:?}"
+    );
 }
 
 /// Beta.2 QA F3: at 360×640 every Page tile (label included, inside the thumb) and the

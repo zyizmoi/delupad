@@ -3320,6 +3320,14 @@ impl Workspace {
             None
         };
         let (sub, state_text) = provider_tile_copy(q, keyed, signed_in, on, prefs.model(), check);
+        // In Getting started a row shows a state only when there is one: the
+        // empty states (No key yet, Not checked, Sign in) stay silent, the
+        // subtitle already says as much (spec §5.5).
+        let state_text = if flow && matches!(state_text, "No key yet" | "Not checked" | "Sign in") {
+            ""
+        } else {
+            state_text
+        };
         let state: AnyElement = div().child(state_text).into_any_element();
         let t = td();
         let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
