@@ -27,7 +27,7 @@ use crate::wire::{Layout, Marks, Rewrite};
 
 /// A custom OpenAI-compatible endpoint (Ollama, LM Studio, Gemini compat, a user's own server):
 /// Chat Completions with an optional bearer key.
-const COMPAT: Dialect = Dialect::gateway("openai-compatible", "http://localhost:11434/v1", "");
+const COMPAT: Dialect = Dialect::gateway("openai-compatible", "http://127.0.0.1:11434/v1", "");
 
 /// The Vercel AI Gateway: an OpenAI-compatible base URL. rig has no dialect of its own for it
 /// (and refuses `reasoning` options for a gateway it does not know), so it borrows OpenRouter's
@@ -231,7 +231,7 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
         other => {
             let default = match other {
                 ProviderKind::Google => "https://generativelanguage.googleapis.com/v1beta/openai",
-                ProviderKind::LmStudio => "http://localhost:1234/v1",
+                ProviderKind::LmStudio => "http://127.0.0.1:1234/v1",
                 ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
                 _ => return Err(LlmError::Unsupported(other.to_string())),
             };
@@ -265,9 +265,9 @@ fn ollama_model(
     model_id: String,
 ) -> DynModel<Completion> {
     let mut cfg = OllamaConfig::new();
-    if let Some(b) = base {
-        cfg = cfg.with_base_url(native_root(b));
-    }
+    // Always the literal, never rig's name default: a name could resolve away
+    // from this machine after the probe found the server (see `check_provider_endpoint`).
+    cfg = cfg.with_base_url(native_root(base.unwrap_or("http://127.0.0.1:11434")));
     if !key.is_empty() {
         cfg = cfg.with_api_key(key);
     }
@@ -291,8 +291,8 @@ pub(crate) fn call_is_loopback(provider: &ProviderKind, base: Option<&str>) -> b
     let url: &str = match base {
         Some(b) => b,
         None => match provider {
-            ProviderKind::Ollama => "http://localhost:11434",
-            ProviderKind::LmStudio => "http://localhost:1234/v1",
+            ProviderKind::Ollama => "http://127.0.0.1:11434",
+            ProviderKind::LmStudio => "http://127.0.0.1:1234/v1",
             ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
             _ => return false,
         },
@@ -304,13 +304,9 @@ pub(crate) fn call_is_loopback(provider: &ProviderKind, base: Option<&str>) -> b
 /// be called is the override, else a custom provider's own URL; every other default is a fixed
 /// https address (or a local server's loopback address).
 fn check_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(), LlmError> {
-    let url = base.or(match provider {
-        ProviderKind::OpenAiCompatible { base_url } => Some(base_url.as_str()),
-        _ => None,
-    });
-    match url.map(crate::endpoint::check_endpoint) {
-        Some(Err(e)) => Err(LlmError::Unsupported(e.to_string())),
-        _ => Ok(()),
+    match crate::endpoint::check_provider_endpoint(provider, base) {
+        Err(e) => Err(LlmError::Unsupported(e.to_string())),
+        Ok(_) => Ok(()),
     }
 }
 
@@ -384,6 +380,51 @@ fn ollama_num_ctx(req: &Ours) -> u32 {
     .unwrap_or(crate::OLLAMA_MAX_NUM_CTX)
 }
 
+/// What one provider kind's dialect carries of the options a request may set
+/// (cache marks and retention, a session cache key, a structured-output
+/// schema). The one place this is decided: an option a kind does not support
+/// is left out in `request`, never sent to be refused. Local kinds support no
+/// cache (nothing bills it; two of the three dialects refuse the option) and
+/// the openai-compatible gateway refuses schema and session options as
+/// unmapped; native Ollama and LM Studio (OpenAI dialect) take a schema.
+/// Reasoning effort is decided with the same table's match in `request`.
+struct KindSupport {
+    cache: bool,
+    schema: bool,
+    session_key: bool,
+}
+
+fn kind_support(provider: &ProviderKind) -> KindSupport {
+    match provider {
+        ProviderKind::Anthropic
+        | ProviderKind::OpenAi
+        | ProviderKind::OpenAiChatGpt
+        | ProviderKind::OpenRouter
+        | ProviderKind::VercelAiGateway => KindSupport {
+            cache: true,
+            schema: true,
+            session_key: true,
+        },
+        ProviderKind::OpenCodeGo | ProviderKind::OpenCode => KindSupport {
+            cache: false,
+            schema: true,
+            session_key: true,
+        },
+        ProviderKind::Ollama | ProviderKind::LmStudio => KindSupport {
+            cache: false,
+            schema: true,
+            session_key: false,
+        },
+        // The compatible gateway and any kind added later support nothing
+        // until their dialect is known.
+        _ => KindSupport {
+            cache: false,
+            schema: false,
+            session_key: false,
+        },
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "one request plan in wire order: history, cache marks, thinking, schema"
@@ -422,21 +463,16 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
             _ => Message::assistant(m.joined_text()),
         }));
     }
-    // OpenCode Go caches prefixes by itself (its models list a cache-read price and no write
-    // price), and rig has no cache option mapping for it ("`cache` is not supported ... send it
-    // through additional_params"): send no breakpoints, and keep the session key for affinity.
-    // A server on this computer is the same: rig's Ollama builder rejects the `cache` option
-    // outright ("Ollama has no prompt cache retention"), which failed every app read before
-    // any HTTP call, and local servers bill no cache reads to mark. Ollama's warmth is
-    // keep_alive, written by the body rewrite below.
-    if matches!(
-        req.model.provider,
-        ProviderKind::OpenCodeGo
-            | ProviderKind::OpenCode
-            | ProviderKind::Ollama
-            | ProviderKind::LmStudio
-            | ProviderKind::OpenAiCompatible { .. }
-    ) {
+    // Option support is decided in one place (`kind_support`): an option the
+    // kind's dialect refuses is left out here, before rig's builder sees it,
+    // never sent to fail the read. OpenCode Go caches prefixes by itself and
+    // rig has no cache mapping for it; a server on this computer bills no
+    // cache reads to mark, and rig's Ollama builder rejects the `cache`
+    // option outright ("Ollama has no prompt cache retention") while the
+    // openai-compatible gateway dialect refuses it as unmapped. Ollama's
+    // warmth is keep_alive, written by the body rewrite below.
+    let support = kind_support(&req.model.provider);
+    if !support.cache {
         points.clear();
         breakpoints.clear();
     }
@@ -457,7 +493,9 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
             CacheRetention::Short
         });
     }
-    if let Some(k) = &req.session_key {
+    if support.session_key
+        && let Some(k) = &req.session_key
+    {
         r.options = std::mem::take(&mut r.options).cache_key(k.as_str());
     }
     match (&req.model.provider, req.thinking) {
@@ -484,7 +522,13 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
         }
         // Gateways: rig refuses the portable option ("no option mapping is known"), so an
         // asked-for effort goes in as the OpenAI-compatible field; Off sends nothing.
-        (_, Thinking::Off) => {}
+        // A server on this computer takes no effort field either: left out,
+        // so a thinking tier can never fail a local read.
+        (_, Thinking::Off)
+        | (
+            ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::OpenAiCompatible { .. },
+            _,
+        ) => {}
         // OpenCode Go: the effort names each model lists (see `delu_ai::wire_effort`).
         (ProviderKind::OpenCodeGo | ProviderKind::OpenCode, t) => {
             if let Some(e) = delu_ai::wire_effort(&req.model.model, t) {
@@ -498,7 +542,12 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
     if plan {
         r = r.provider_option(OpenAiOptions::new().store(false));
     }
-    if let Some(schema) = &req.json_schema {
+    // Schema support is per kind (`kind_support`): where the dialect refuses
+    // the option, the prompt's own JSON demand stands alone (every app parse
+    // reads JSON out of text either way).
+    if support.schema
+        && let Some(schema) = &req.json_schema
+    {
         let s = rig::schemars::Schema::try_from(schema.clone())
             .map_err(|_| LlmError::Unsupported("json_schema must be an object".into()))?;
         r = r.output_schema(s);
@@ -553,6 +602,8 @@ mod tests {
             (ProviderKind::OpenRouter, "http://10.0.0.1.nip.io"),
             (ProviderKind::Ollama, "http://my-server.example:11434/v1"),
             (ProviderKind::LmStudio, "ftp://localhost:1234"),
+            (ProviderKind::LmStudio, " http://192.168.1.5:1234/v1 "),
+            (ProviderKind::Ollama, "https://192.168.1.9:11434/v1"),
             (
                 ProviderKind::OpenAiCompatible {
                     base_url: "https://x.example/v1".into(),
@@ -571,22 +622,16 @@ mod tests {
         };
         assert!(matches!(
             build(&req(custom), &Auth::api_key("k")),
-            Err(LlmError::Unsupported(m)) if m.contains("https://")
+            Err(LlmError::Unsupported(m))
+                if m == "That address is on another computer. Delupad only connects to AI on this one."
         ));
         for (p, url) in [
             (ProviderKind::Ollama, "http://localhost:11434/v1"),
-            (ProviderKind::LmStudio, " http://192.168.1.5:1234/v1 "),
             (
                 ProviderKind::OpenAiCompatible {
                     base_url: "https://x.example/v1".into(),
                 },
                 "http://[::1]:8080/v1",
-            ),
-            (
-                ProviderKind::OpenAiCompatible {
-                    base_url: "https://x.example/v1".into(),
-                },
-                "http://studio.local/v1",
             ),
             (ProviderKind::Anthropic, "https://proxy.example/v1"),
         ] {
@@ -706,7 +751,8 @@ mod tests {
             assert_eq!(!planned.rewrite.is_noop(), expect, "{p}");
         }
         // A local server gets no cache marks and no cache option: rig's Ollama
-        // builder rejects `cache` before any HTTP call.
+        // builder rejects `cache` before any HTTP call. Checked through `build`,
+        // where the effective endpoint (the loopback clear's condition) is known.
         for p in [
             ProviderKind::Ollama,
             ProviderKind::LmStudio,
@@ -714,12 +760,28 @@ mod tests {
                 base_url: "http://127.0.0.1:8080/v1".into(),
             },
         ] {
-            let planned = request(&req(p.clone()), false).unwrap();
+            let built = build(&req(p.clone()), &Auth::api_key("k")).unwrap();
             assert!(
-                planned.request.cache_points.is_empty(),
+                built.request.cache_points.is_empty(),
                 "no cache marks for {p}"
             );
         }
+        // The gateway dialect refuses the cache option outright, remote or
+        // not, so a compatible endpoint's marks are left out too; a native
+        // OpenAI endpoint keeps its marks and its bytes.
+        let remote = ProviderKind::OpenAiCompatible {
+            base_url: "https://compat.example/v1".into(),
+        };
+        let built = build(&req(remote), &Auth::api_key("k")).unwrap();
+        assert!(
+            built.request.cache_points.is_empty(),
+            "the gateway dialect refuses cache marks, remote or not"
+        );
+        let native = build(&req(ProviderKind::OpenAi), &Auth::api_key("k")).unwrap();
+        assert!(
+            !native.request.cache_points.is_empty(),
+            "a native OpenAI endpoint keeps its cache marks"
+        );
     }
 
     #[test]

@@ -214,6 +214,9 @@ pub(crate) struct Run {
     pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
     /// The library folder the run's bridge covers (None for a note with no folder).
     pub(crate) top: Option<String>,
+    /// The provider that started this run runs on this computer, captured at
+    /// start: the run is priced by it, not by the choice when it lands.
+    pub(crate) local: bool,
     /// Micro-dollars set aside for an automatic run before it was sent, given back when it lands.
     pub(crate) reserved: delu_ai::MicroUsd,
     /// When the first validated card landed, in ms after this run started (Check me only).
@@ -525,6 +528,10 @@ pub(crate) struct DeluReader {
     /// The note whose reply field is open.
     pub(crate) replying: Option<String>,
     pub(crate) reply_field: Entity<TextField>,
+    /// Half-typed replies kept by annotation id, for this session only: a
+    /// reply is never sent by itself, so leaving a note keeps the words
+    /// here and the field shows them again on return.
+    pub(crate) reply_drafts: HashMap<String, String>,
     /// Dismissed notes still shown as an undo strip, with their deadline.
     pub(crate) undo: Vec<(String, Instant)>,
     /// A kind dismissed twice: "fewer like this?" is on offer.
@@ -643,6 +650,7 @@ impl DeluReader {
             hover: None,
             replying: None,
             reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
+            reply_drafts: HashMap::new(),
             undo: Vec::new(),
             fewer: None,
             calm: false,

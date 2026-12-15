@@ -455,7 +455,14 @@ server: mixed content and private-network rules, and both servers
 gate browser origins behind their own settings) and on Android
 (cleartext traffic is off there). The saved Ollama and LM Studio rows
 of older builds migrate to it at load, keeping the saved model
-(`migrate_local_server`).
+(`migrate_local_server`). Going back is lossy, by decision: an older
+build reads the saved row through the usual unknown-value fallback as
+not connected (it never sends, and the consent answer survives), but
+any save by that build drops the `local_kind`/`local_address` fields
+it does not know, so a later upgrade finds no saved provider and no
+custom address. That is the accepted cost of the fallback design
+(the same pattern as earlier provider additions); the custom-server
+case is the real loss, accepted knowingly rather than by surprise.
 
 **Finding it.** Opening Settings › Delu AI with the row chosen looks
 once at the two well-known loopback ports (`127.0.0.1:11434`, then
@@ -521,16 +528,23 @@ the engine already can (no earlier passages for a local model, then
 one paragraph under review) and is only then not sent, with the
 plain line "This note is too long for this model. Try a larger model,
 or a shorter note." Nothing is ever trimmed silently. With no known
-cap, the run goes ahead. A reply that cannot be used (broken JSON,
-quotes not in the note: the checks drop those) settles as nothing
-new, with "Nothing new. A larger model may read better." on a manual
-Check me and silence on an automatic run. It is not an error and it
-is not retried: the blocks count as read until their text changes.
-Structured output follows each server's own answer (Ollama native
-`format` JSON schema, LM Studio `response_format` json_schema; both
-warn that small models are unreliable at it, which is why the reply
-is always validated locally), and thinking models are asked at the
-tier effort the provider mapping already chooses.
+cap, the run goes ahead. A reply that cannot be read (broken JSON,
+a reply cut off at the cap) is not read-and-empty: nothing is
+stored, the blocks stay unchecked for one automatic retry and
+settle only after the second unreadable answer (a manual press
+always reads again), and a manual Check me says plainly "Delu
+couldn't read this model's answer. Try a larger model." (a cloud
+model's unreadable answer fails the run instead, with "Delu
+couldn't read the answer. Try again."). Cards whose quotes are not
+in the note are dropped by the checks; the rest of a reply is kept
+and shown with no warning. Structured output follows each
+server's own answer (Ollama native `format` JSON schema, LM Studio
+`response_format` json_schema, a custom compatible endpoint gets
+none and its prompt's JSON demand stands alone; all warn that small
+models are unreliable at it, which is why the reply is always
+validated locally), and thinking models are asked at the tier
+effort the provider mapping already chooses, except on this
+computer, where no effort field is sent.
 
 **Getting started.** The rebuilt flow's AI screen lists providers
 from `Provider::listed`, so this row arrives there as "On this

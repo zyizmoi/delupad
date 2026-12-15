@@ -138,12 +138,18 @@ pub enum RunOutcome {
     Created(Vec<Annotation>),
     /// The run was applied but stored nothing: the model flagged nothing
     /// (`validated` is 0), or every card that passed the checks was already
-    /// on the note or could not be anchored there (`validated` counts them).
-    /// A manual Check me can say which of the two it was; an automatic run
-    /// stays silent either way.
+    /// on the note (`validated` counts them; `unlocated` counts the ones
+    /// that could not be anchored and `raw_dropped` the reply cards the
+    /// checks dropped before that). A manual Check me can say which of the
+    /// two it was; an automatic run stays silent either way.
     Empty {
         /// How many cards passed the checks (0 when the model flagged nothing).
         validated: usize,
+        /// Of the validated cards, how many could not be anchored in the note.
+        unlocated: usize,
+        /// Reply cards the checks dropped before validation (0 when the
+        /// whole reply was unreadable; that is `NothingUsable` instead).
+        raw_dropped: usize,
     },
     /// A reviewed block changed while the model was answering; nothing was stored.
     Discarded,
@@ -151,12 +157,19 @@ pub enum RunOutcome {
     /// paragraph with no earlier passages. Nothing was sent. The reviewed blocks
     /// count as settled, so the run is not replanned until their text changes.
     TooLong,
-    /// A local model answered, but nothing in the reply could be used (broken JSON,
-    /// or every card failed the checks). Nothing was stored and no error stands:
-    /// the blocks count as settled, so a weak answer is not asked about again
-    /// until the text changes. Only local runs settle this way; a cloud failure
-    /// still fails the run.
-    NothingUsable,
+    /// A local model answered, but the answer could not be read (broken JSON,
+    /// a reply cut off at the cap), or every card that passed the checks
+    /// could not be anchored in the note. Nothing was stored and no error
+    /// stands, but the blocks are not counted as read: they stay unchecked
+    /// for one automatic retry and settle only after the second unreadable
+    /// answer (until their text changes).
+    NothingUsable {
+        /// Validated cards that could not be anchored anywhere in the note
+        /// (0 when the reply itself was unreadable).
+        unlocated: usize,
+        /// Reply cards the checks dropped before validation.
+        raw_dropped: usize,
+    },
 }
 
 impl RunOutcome {
@@ -164,7 +177,9 @@ impl RunOutcome {
     pub fn created(&self) -> &[Annotation] {
         match self {
             Self::Created(a) => a,
-            Self::Empty { .. } | Self::Discarded | Self::TooLong | Self::NothingUsable => &[],
+            Self::Empty { .. } | Self::Discarded | Self::TooLong | Self::NothingUsable { .. } => {
+                &[]
+            }
         }
     }
 }

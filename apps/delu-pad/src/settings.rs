@@ -3955,6 +3955,12 @@ impl Workspace {
     }
 
     pub(crate) fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
+        // Opening the AI panel earns one fresh look for a server on this
+        // computer (see `local_rechecked` in delu_settings): no polling.
+        if page == Page::Reader && cx.try_global::<crate::delu_settings::ReaderUi>().is_some() {
+            cx.global_mut::<crate::delu_settings::ReaderUi>()
+                .reset_recheck();
+        }
         self.cancel_shortcut_recording(cx);
         // a page asked for inside Settings is a browser entry of its own on the web, so Back
         // lands on the list (the phone) or the page before it (QA 48 A12, QA 49 D1)

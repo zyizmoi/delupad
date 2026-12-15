@@ -16,6 +16,9 @@ set -u
 root=${0:A:h:h}
 cd "$root"
 runs=${RUNS:-10}
+# The release binary is named explicitly here (a speed measurement); startup_probe
+# (through tools/app_launch.py) refuses it without this acknowledgement.
+export DELU_ALLOW_RELEASE_BINARY=1
 bin=${BIN:-$root/target/release/delu-pad}
 hf="$root/target/tools/bin/hyperfine"
 

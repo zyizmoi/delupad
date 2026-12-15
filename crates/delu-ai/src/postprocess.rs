@@ -84,6 +84,18 @@ pub struct ValidatedAnnotation {
     pub created_at_ms: u64,
 }
 
+impl ValidatedAnnotation {
+    /// Recomputes the fingerprint after the block id was corrected to the
+    /// paragraph the card actually landed on (store-time rescue).
+    pub fn refingerprint(&mut self) {
+        self.fingerprint = fingerprint(&[
+            self.kind.as_str(),
+            &normalise_key(&self.quote),
+            self.block_id.as_str(),
+        ]);
+    }
+}
+
 /// Why a reply could not be read at all.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -99,7 +111,14 @@ pub enum ProcessError {
     MissingAnnotations,
 }
 
-fn extract_json(raw: &str) -> Result<Value, ProcessError> {
+/// The tolerant JSON extraction every reply parse uses (whole text first,
+/// then the outermost object): fences and prose around the object are
+/// accepted. Public so recounts elsewhere read the reply the same way.
+///
+/// # Errors
+/// [`ProcessError::InvalidJson`] when neither the whole text nor its
+/// outermost object parses.
+pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
     let t = raw.trim();
     let first = serde_json::from_str::<Value>(t);
     match first {
@@ -178,24 +197,54 @@ fn validate_sources(item: &Value, ctx: &Ctx<'_>) -> Vec<Source> {
     out
 }
 
-fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
-    let id = str_field(item, "block_id")?;
-    let plan_block = ctx
+/// Where a quote sits among the reviewed blocks: the named block's match if
+/// it has one, else the unique match anywhere in the reviewed text (the
+/// model named the wrong paragraph, or spelled the id differently).
+/// `None` when no block has it or several do.
+fn locate_in_reviewed<'a>(
+    ctx: &Ctx<'a>,
+    id: &str,
+    quote: &str,
+) -> Option<(&'a BlockText, &'a str, (usize, usize))> {
+    fn in_block<'a>(
+        ctx: &Ctx<'a>,
+        pb: &'a BlockText,
+        quote: &str,
+    ) -> Option<(&'a BlockText, &'a str, (usize, usize))> {
+        let nb = ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id)?;
+        find_quote(&nb.text, quote).map(|r| (pb, nb.text.as_str(), r))
+    }
+    let named = ctx
         .plan
         .blocks
         .iter()
-        .find(|b| b.block_id.attr_safe() == id || b.block_id.as_str() == id)?;
-    let text = &ctx
-        .note_blocks
+        .find(|b| b.block_id.attr_safe() == id || b.block_id.as_str() == id);
+    if let Some(found) = named.and_then(|pb| in_block(ctx, pb, quote)) {
+        return Some(found);
+    }
+    let mut hits = ctx
+        .plan
+        .blocks
         .iter()
-        .find(|b| b.block_id == plan_block.block_id)?
-        .text;
+        .filter_map(|pb| in_block(ctx, pb, quote));
+    let first = hits.next()?;
+    if hits.next().is_some() {
+        return None;
+    }
+    Some(first)
+}
 
+fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
+    let id = str_field(item, "block_id")?;
     let quote_raw = str_field(item, "quote")?;
     if quote_raw.trim().chars().count() > MAX_QUOTE_CHARS {
         return None;
     }
-    let (a, z) = find_quote(text, quote_raw)?;
+    // The named block first; if the id is misspelled or the quote sits in
+    // another reviewed paragraph, a unique match anywhere in the reviewed
+    // text lands the card on the paragraph it is actually in. An ambiguous
+    // quote (several paragraphs) drops, as before.
+    let (plan_block, text, (a, z)) = locate_in_reviewed(ctx, id, quote_raw)?;
     let range = ByteRange::new(a, z)?;
     let quote = range.slice(text)?.to_owned();
     if !ctx.plan.allowed.is_empty()
@@ -466,6 +515,106 @@ mod tests {
         process_response(p, &j, &p.blocks, &[], fb, 99)
     }
 
+    /// A quote that is in the note lands on the paragraph it is in, whatever
+    /// block the model named (or how it spelled the id), when the match is
+    /// unique. Markup and dash spellings do not lose a verbatim quote.
+    #[test]
+    fn a_quote_lands_where_it_is_whatever_the_model_named() {
+        let p = plan();
+        // Named the wrong paragraph; the quote is in b2.
+        let out = run(
+            &p,
+            vec![ann("b1", "Second block here", "question", "minor", "high")],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "the card survives: {out:?}");
+        assert_eq!(out[0].block_id.as_str(), "b2");
+        // An id spelling the plan never issued; the quote is unique to b1.
+        let out = run(
+            &p,
+            vec![ann(
+                "p1",
+                "Everyone always agrees",
+                "question",
+                "minor",
+                "high",
+            )],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "the card survives: {out:?}");
+        assert_eq!(out[0].block_id.as_str(), "b1");
+        // Markup in the source, dashes spelled either way in the quote.
+        let mut marked = plan();
+        marked.blocks = vec![BlockText::new(
+            "b1",
+            "This is **really** the case \u{2014} always.",
+        )];
+        for quote in [
+            "really the case \u{2014} always",
+            "really the case - always",
+        ] {
+            let out = run(
+                &marked,
+                vec![ann("b1", quote, "question", "minor", "high")],
+                &Feedback::default(),
+            );
+            assert_eq!(out.len(), 1, "quote {quote:?} survives markup/dashes");
+        }
+        // The same quote in two blocks, named at neither: ambiguous, dropped.
+        let mut dup = plan();
+        dup.blocks = vec![
+            BlockText::new("b1", "Repeated sentence here."),
+            BlockText::new("b2", "Repeated sentence here."),
+        ];
+        let out = run(
+            &dup,
+            vec![ann(
+                "nope",
+                "Repeated sentence",
+                "question",
+                "minor",
+                "high",
+            )],
+            &Feedback::default(),
+        );
+        assert!(out.is_empty(), "an ambiguous quote drops: {out:?}");
+    }
+
+    /// A short quote standing more than once in its paragraph never marks
+    /// the first copy; a long repeated quote takes the first place.
+    #[test]
+    fn a_short_repeated_quote_drops_a_long_one_takes_first() {
+        let mut p = plan();
+        p.blocks = vec![BlockText::new(
+            "b1",
+            "the cat sat. the dog ran. Trees are cheap infrastructure for every street.",
+        )];
+        let out = run(
+            &p,
+            vec![ann("b1", "the", "question", "minor", "high")],
+            &Feedback::default(),
+        );
+        assert!(out.is_empty(), "a lone repeated 'the' never marks: {out:?}");
+        let mut dup = plan();
+        dup.blocks = vec![BlockText::new(
+            "b1",
+            "Trees are cheap infrastructure. Trees are cheap infrastructure.",
+        )];
+        let out = run(
+            &dup,
+            vec![ann(
+                "b1",
+                "Trees are cheap infrastructure.",
+                "question",
+                "minor",
+                "high",
+            )],
+            &Feedback::default(),
+        );
+        assert_eq!(out.len(), 1, "a long repeated quote takes the first place");
+        assert_eq!((out[0].range.start(), out[0].range.end()), (0, 31));
+    }
+
     #[test]
     fn accepts_exact_and_normalised_quotes() {
         let p = plan();
@@ -514,7 +663,15 @@ mod tests {
             ],
             &Feedback::default(),
         );
-        assert!(out.is_empty());
+        // Quotes nowhere in the note (and empty/overlong ones) stay dropped.
+        // A quote that IS in the note lands on its paragraph whatever id was
+        // named (unknown "b9", wrong "b2"): both rescue to b1 here.
+        assert!(
+            out.iter()
+                .all(|a| a.quote == "Everyone" && a.block_id.as_str() == "b1"),
+            "only the rescued in-note quotes survive: {out:?}"
+        );
+        assert!(!out.is_empty(), "the rescued cards landed");
     }
 
     #[test]

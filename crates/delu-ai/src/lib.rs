@@ -83,13 +83,15 @@ pub use opencode::{
     OPENCODE_PAID_FALLBACK_MODEL, OpenCodeModel, OpenCodePickerRow, opencode_go_only,
     opencode_model, opencode_not_available_copy, opencode_picker_rows, opencode_trains_on_content,
 };
-pub use postprocess::{ProcessError, ValidatedAnnotation, process_response, try_process_response};
+pub use postprocess::{
+    ProcessError, ValidatedAnnotation, extract_json, process_response, try_process_response,
+};
 pub use prompt::{
     BlockText, EarlierBlock, PromptInput, build_prompt, escape_untrusted, system_prompt,
 };
 pub use provider::{
     AuthMethod, Capabilities, ConfigError, GO_WARNING, ProviderConfig, RetryClass, WebSupport,
-    backoff_ms, classify_error,
+    backoff_ms, classify_error, host_is_loopback,
 };
 pub use schema::{
     AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,
