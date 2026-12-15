@@ -787,6 +787,7 @@ impl Workspace {
         self.reader_stash_reply(cx);
         self.reader.cards.clear();
         self.reader.detached.clear();
+        self.reader.detached_sheet = false;
         self.reader.highlights.clear();
         self.reader.read_to = None;
         self.reader.selected = None;
@@ -823,8 +824,12 @@ impl Workspace {
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.sync_due = None;
         // The previous note's panel state leaves with it, before anything
-        // can paint or refresh the new note from a stale list.
-        self.reader_submit_editing(cx);
+        // can paint or refresh the new note from a stale list. When its
+        // half-typed words could not be written they stay where they were
+        // being written, and the panel does not swap under them.
+        if !self.reader_submit_editing(cx) {
+            return;
+        }
         self.reader_reset_note(cx);
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
@@ -3037,6 +3042,7 @@ impl Workspace {
         if self.reader.editing.is_some() && self.reader.editing != id {
             self.reader_note_submit(cx);
         }
+        self.reader.detached_sheet = false;
         let opened = id.is_some() && self.reader.selected != id;
         let own = id
             .as_ref()
@@ -3080,6 +3086,24 @@ impl Workspace {
             return self.reader_toggle_margin(window, cx);
         }
         self.dismiss_soft_keyboard(window, cx);
+        // The phone's comments sheet: shut the open one, else open the
+        // first note's, else (nothing living left) the Detached list alone.
+        if self.reader.selected.is_some() || self.reader.detached_sheet {
+            self.reader_select(None, window, cx);
+        } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
+            self.reader_select(Some(first), window, cx);
+        } else if !self.reader.detached.is_empty() {
+            self.reader.detached_sheet = true;
+            self.reader_notify_margin(cx);
+            cx.notify();
+        }
+    }
+
+    /// Shuts the phone's Detached-only comments sheet.
+    pub(crate) fn reader_close_detached_sheet(&mut self, cx: &mut Context<Self>) {
+        self.reader.detached_sheet = false;
+        self.reader_notify_margin(cx);
+        cx.notify();
     }
 
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {
@@ -3195,7 +3219,14 @@ impl Workspace {
         };
         let mut cards: Vec<Card> = anns
             .iter()
-            .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
+            .filter(|a| {
+                shown(a)
+                    && !self
+                        .reader
+                        .detached
+                        .iter()
+                        .any(|d| d.all_ids().iter().any(|i| i == a.id.as_str()))
+            })
             .map(|a| {
                 Card::from_annotation(a, &|id| {
                     source_title(b.note_title(id), || self.library_title_of(id.as_str()))
@@ -3722,10 +3753,16 @@ impl Workspace {
             return;
         }
         // Another note is being written: its half-typed words are kept in
-        // their own note before the field is replaced with these.
-        if self.reader_submit_editing(cx) {
-            self.reader_refresh(cx);
+        // their own note before the field is replaced with these. When
+        // that write fails the field is not replaced: the words stay
+        // where they were being written.
+        if !self.reader_submit_editing(cx) {
+            let f = self.reader.note_field.focus_handle(cx);
+            window.focus(&f, cx);
+            window.request_virtual_keyboard();
+            return;
         }
+        self.reader_refresh(cx);
         self.reader.editing = Some(id.to_owned());
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = None;
@@ -3751,31 +3788,59 @@ impl Workspace {
     }
 
     /// Keeps the note field's words in their own note (an empty new note is
-    /// dropped from the sidecar). True when a note was being written.
+    /// dropped from the sidecar). True when nothing is being written, or
+    /// the words are safely in their note.
     /// Called by Enter, and by every route that leaves the current note
     /// (save, quit, switch, trash): the path is the note the field belongs
     /// to, so no guard may stop it at the last moment it is still current.
+    /// A failed write (disk full, folder gone, no permission) keeps the
+    /// words in the box and returns false: callers that act at the first
+    /// press (quit, close, switch, replace) must not proceed over them —
+    /// `flush` reports the failed save and its dialog's Try again retries
+    /// here. Only an explicit discard (`reader_drop_editing` at Give up,
+    /// Esc in the field) lets the words go.
     pub(crate) fn reader_submit_editing(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.reader.editing.clone() else {
+            return true;
+        };
         let Some(path) = self.reader.path.clone() else {
             return false;
         };
         let Some(id) = self.reader.editing.take() else {
             return false;
         };
-        let body = self.reader.note_field.read(cx).text.trim().to_owned();
-        let fresh = std::mem::take(&mut self.reader.fresh);
-        if let Some(b) = self.reader.bridge.as_mut() {
-            let ann = AnnotationId::new(id.as_str());
-            let r = if body.is_empty() {
-                if fresh { b.remove(&path, &ann) } else { Ok(()) }
-            } else {
-                b.edit(&path, &ann, &body)
-            };
-            if let Err(e) = r {
+        let ann = AnnotationId::new(id.as_str());
+        let r = if body.is_empty() {
+            b.remove(&path, &ann)
+        } else {
+            b.edit(&path, &ann, &body)
+        };
+        match r {
+            Ok(()) => {
+                self.reader.editing = None;
+                self.reader.fresh = false;
+                true
+            }
+            Err(e) => {
                 self.reader_trouble(e.friendly(), cx);
+                false
             }
         }
-        true
+    }
+
+    /// Lets the note field's words go, by the author's choice only (the
+    /// save-failed dialog's Give up): an empty new note is still dropped
+    /// from the sidecar when that write lands.
+    pub(crate) fn reader_drop_editing(&mut self, _cx: &mut Context<Self>) {
+        let Some(id) = self.reader.editing.take() else {
+            return;
+        };
+        let fresh = std::mem::take(&mut self.reader.fresh);
+        if fresh
+            && let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut())
+        {
+            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
+        }
     }
 
     /// Esc in the note field.
@@ -3815,6 +3880,20 @@ impl Workspace {
         }
         self.reader.reply_drafts.remove(id);
         self.reader_refresh(cx);
+    }
+
+    /// Delete every note a Detached entry stands for.
+    pub(crate) fn reader_delete_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        for id in ids {
+            self.reader_delete(id, cx);
+        }
+    }
+
+    /// Re-attach every note a Detached entry stands for onto the selection.
+    pub(crate) fn reader_reattach_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        for id in ids {
+            self.reader_reattach(id, cx);
+        }
     }
 
     /// "Re-attach": a detached annotation moves onto the text now selected in the note.

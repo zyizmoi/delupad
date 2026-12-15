@@ -642,6 +642,113 @@ pub(super) struct Open {
 }
 
 impl MarginView {
+    /// The phone comments sheet with no living card to open on: the
+    /// Detached list alone, as its only group.
+    pub(super) fn detached_sheet(
+        &self,
+        items: &[super::state::Detached],
+        open: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Open {
+        let env = crate::delu_mobile::env(cx);
+        let vis = window.fully_visible_bounds();
+        let vh = f32::from(vis.bottom())
+            .min(env.size.1 - env.keyboard)
+            .max(200.);
+        let (vw, safe_b) = (env.size.0, env.safe.bottom);
+        let inner = div()
+            .relative()
+            .w(px(vw))
+            .flex()
+            .flex_col()
+            .bg(ink(Token::Raised))
+            .border_t_1()
+            .border_color(ink(Token::Rule2))
+            .rounded_t(px(22.))
+            .shadow(crate::design::shadow::popover())
+            .px(px(18.))
+            .pt(px(8.))
+            .pb(px(safe_b + 6.))
+            .text_size(px(15.))
+            .max_h(px(vh * 0.85))
+            .child(
+                div()
+                    .w(px(36.))
+                    .h(px(5.))
+                    .rounded(px(3.))
+                    .bg(ink(Token::Rule2))
+                    .mx_auto()
+                    .mb(px(10.)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .mb(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(15.5))
+                            .font_weight(FontWeight(700.))
+                            .text_color(ink(Token::Ink2))
+                            .child(format!("Detached ({})", items.len())),
+                    )
+                    .child(
+                        div()
+                            .id("detached-sheet-close")
+                            .debug_selector(|| "detached-sheet-close".into())
+                            .size(px(48.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(ink(Token::Paper3)))
+                            .child(icon("x", 16., ink(Token::Ink3)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                let _ = this
+                                    .ws
+                                    .update(cx, |w, cx| w.reader_close_detached_sheet(cx));
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("detached-sheet-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(super::margin::detached_group(items, open, cx)),
+            );
+        let el = deferred(
+            anchored()
+                .position(point(px(0.), px(vh)))
+                .anchor(Anchor::BottomLeft)
+                .fit_none()
+                .child(
+                    crate::design::motion::arrive(
+                        "touch-sheet-arrive",
+                        div()
+                            .id("touch-sheet")
+                            .debug_selector(|| "touch-sheet".into())
+                            .occlude()
+                            .child(inner),
+                    )
+                    .travel(crate::design::motion::Travel::OwnHeight)
+                    .spring(0.62)
+                    .over(crate::design::motion::SHEET)
+                    .leave_if(None),
+                ),
+        )
+        .with_priority(5)
+        .into_any_element();
+        Open { el, inflow: None }
+    }
+
     /// The open note on this layout: the sheet over the window (Compact) or the card in the flow.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn touch_open(
@@ -655,6 +762,7 @@ impl MarginView {
         field: Entity<crate::input::TextField>,
         editing: bool,
         note_field: Entity<crate::input::TextField>,
+        detached: (&[super::state::Detached], bool),
         heights: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
         now: i64,
         leaving: Option<f32>,
@@ -820,6 +928,7 @@ impl MarginView {
                 cx,
             );
             let safe_b = env.safe.bottom;
+            let (detached_items, detached_open) = detached;
             let inner = div()
                 .relative()
                 .w(px(vw))
@@ -903,6 +1012,7 @@ impl MarginView {
                             ),
                     )
                 })
+                // (the Detached group rides at the scroll body's end, above)
                 .when(full, |d| d.h(px((vh - env.safe.top - 6. - 48.).max(200.))))
                 .when(!full, |d| d.max_h(px(vh * 0.85)));
             // delu 0154: a predictive Back gesture in flight carries the sheet down

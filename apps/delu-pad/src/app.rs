@@ -4263,8 +4263,11 @@ impl Workspace {
         }
         // A half-typed note of your own in the Delu panel is kept in its
         // note here, where every save, switch, window close and quit
-        // already funnels through.
-        self.reader_submit_editing(cx);
+        // already funnels through. When that write fails the words stay
+        // in the box and this flush fails with the note's own save: the
+        // save-failed dialog answers, Try again retries the write, and
+        // nothing proceeds over the lost words.
+        let submitted = self.reader_submit_editing(cx);
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
@@ -4279,7 +4282,7 @@ impl Workspace {
                 .flatten()
         {
             self.open_note_refused(&f.id, cx);
-            return true;
+            return submitted;
         }
         // The file is not text any more: it is never written over, and what was typed since
         // goes to 版本历史 as a failed save's does (§4.3).
@@ -4299,19 +4302,19 @@ impl Workspace {
                 self.unsaved = false;
                 self.dirty_since = None;
             }
-            return true;
+            return submitted;
         }
         // 版本历史 preview: the editor holds an older snapshot, so writing it
         // would overwrite the live document with history.
         if self.preview.is_some() {
-            return true;
+            return submitted;
         }
         if !self.unsaved {
-            return true;
+            return submitted;
         }
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             self.unsaved = false;
-            return true;
+            return submitted;
         };
         // A rename or move on its way lands first: this save then goes where the file is.
         self.settle_tree_writes(cx);
@@ -4351,7 +4354,7 @@ impl Workspace {
         // A failed save tries again SAVE_MAX_DELAY after this attempt, not on every keystroke.
         self.dirty_since = self.unsaved.then(Instant::now);
         cx.notify();
-        !self.unsaved
+        submitted && !self.unsaved
     }
 
     /// Save the open document before something replaces it. When the save
@@ -4473,6 +4476,9 @@ impl Workspace {
                 return;
             }
         } else {
+            // The half-typed panel note is given up with the note text, by
+            // the author's choice here and nowhere else.
+            self.reader_drop_editing(cx);
             let Some(id) = self.current.clone() else {
                 return;
             };
