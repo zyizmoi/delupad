@@ -95,6 +95,33 @@ pub(crate) fn plain_too_long(text_len: usize, limit: Option<usize>) -> bool {
     matches!(copy_mode(text_len, usize::MAX, limit), CopyMode::Refuse)
 }
 
+/// The size one string contributes to the Android parcel: UTF-16 code units
+/// at 2 bytes each (round 5: the binder parcel is UTF-16, so counting UTF-8
+/// bytes understated ASCII text by half).
+pub(crate) fn parcel_units(s: &str) -> usize {
+    s.encode_utf16().count() * 2
+}
+
+/// True when a picture parcel (text + DocxXML + the picture bytes) fits: the
+/// picture stage of the staged fallback (pictures first, then formatting).
+pub(crate) fn picture_fits(text: &str, xml: &str, pic_len: usize, limit: Option<usize>) -> bool {
+    let text_len = parcel_units(text);
+    matches!(
+        copy_mode(text_len, text_len + parcel_units(xml) + pic_len, limit),
+        CopyMode::Full
+    )
+}
+
+/// True when `blocks` copy as a picture whose bytes put the parcel over the
+/// limit (the copy_image path, which has no text fallback of its own).
+pub(crate) fn picture_too_long(text: &str, xml: &str, blocks: &[delu_doc::model::Block]) -> bool {
+    let dir = crate::store::Store::active_dir();
+    match delu_doc::clip_html::picture_only(blocks, &dir) {
+        Some((bytes, _)) => !picture_fits(text, xml, bytes.len(), COPY_LIMIT),
+        None => false,
+    }
+}
+
 /// Our copy for the clipboard: the text, the blocks as DocxXML for pasting
 /// back here and as HTML for Word, browsers and online documents (Feishu
 /// pastes the HTML): CF_HTML on Windows, a page elsewhere (`public.html`,
