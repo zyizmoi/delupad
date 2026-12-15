@@ -2864,10 +2864,8 @@ impl Workspace {
                 div()
                     .min_w_0()
                     .flex_1()
-                    .when(touch, |d| d.child(line.clone()))
-                    .when(!touch, |d| {
-                        d.overflow_hidden().text_ellipsis().child(line.clone())
-                    }),
+                    .when(touch, |d| d.child(line))
+                    .when(!touch, |d| d.overflow_hidden().text_ellipsis().child(line)),
             );
         if turn_on {
             strip = strip.child(
