@@ -3,11 +3,11 @@
 
 Usage: python3 platforms/macos/make-dmg-previews.py [output-dir]
 
-For each background concept in dmg-concepts/ (plus the wired background),
-renders the TIFF with render-dmg-background.sh, then composites the window
-frame, the background, the real app icon, the real Applications folder icon
-and the captions Finder would draw, in light and dark chrome at 1x and 2x,
-into the output directory (default target/dmg-previews/). A footer line in
+For the wired background (dmg-background.svg), renders the TIFF with
+render-dmg-background.sh, then composites the window frame, the background,
+the real app icon, the real Applications folder icon and the captions
+Finder would draw, in light and dark chrome at 1x and 2x, into the output
+directory (default target/dmg-previews/) as final-*.png. A footer line in
 every PNG says it is a composite. Dark previews keep the light content area:
 over a picture background Finder forces a light window with black captions
 in both appearances (see dmgtools/README.md).
@@ -151,10 +151,12 @@ Dark previews keep the light content area on purpose: over a picture
 background Finder forces a light window with black icon captions in both
 system appearances (see `platforms/macos/dmgtools/README.md`).
 
-Concepts: A asleep-trail (recommended, wired), B ruled-margin, C pear-swoosh.
-The `.dmg` files beside these previews are real disk images built from a
+Final design: the owner-picked ruled-paper background with three rising
+z marks, wired in `platforms/macos/dmg-background.svg` (final-*.png here).
+`delupad-final.dmg` beside these previews is a real disk image built from a
 stand-in fixture app bundle (the ad-hoc signed test app the beta-host tests
-use), one per concept, each passing `platforms/macos/check-dmg.sh`.
+use), passing `platforms/macos/check-dmg.sh`. Earlier concept previews and
+images from the previous round also remain in this folder, untouched.
 """
 
 
@@ -164,9 +166,7 @@ def main(argv):
     layout = read_layout()
     app_icon = Image.open(os.path.join(ROOT, "design/logo/icons/app-icon-1024.png")).convert("RGBA")
     concepts = [
-        ("concept-a-asleep-trail", os.path.join(HERE, "dmg-concepts/concept-a-asleep-trail.svg")),
-        ("concept-b-ruled-margin", os.path.join(HERE, "dmg-concepts/concept-b-ruled-margin.svg")),
-        ("concept-c-pear-swoosh", os.path.join(HERE, "dmg-concepts/concept-c-pear-swoosh.svg")),
+        ("final", os.path.join(HERE, "dmg-background.svg")),
     ]
     with tempfile.TemporaryDirectory(prefix="delu-dmg-previews.") as work:
         apps_icon = folder_icon(work)

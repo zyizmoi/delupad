@@ -1,31 +1,27 @@
-# DMG window background concepts
+# DMG window background: picked concept
 
-Three takes on the install window, all 640x400 pt with the app icon centred
-at (170, 190) and Applications at (470, 190), 128 pt icons (`../dmg-layout.env`).
-Finder draws both icons and their captions itself; the captions land about
-y 262-282 under each icon, so every concept keeps those zones plain paper.
-All artwork is flat project drawing in Delupad tokens (DESIGN.md section 3):
-no gradients, shadows or glows, and no other app's installer copied.
+The owner picked concept B, "Ruled margin", with one change: the sleeping
+face above the arrow (both eyes and the mouth) is out, and concept A's three
+rising z's take its place. Everything else from B stays: the ruled lines on
+`--paper-2`, the leader arrow with its pear dot, the caption, and the colours.
 
-Finder over a picture background always uses a light window with black icon
-captions, in both system appearances (see `../dmgtools/README.md`), so all
-three surfaces stay light warm paper; a dark surface would fight the captions.
+The z's rise from the Delupad icon (left) towards the arrow (centre), in B's
+ink (`#443F39`). Each z sits in a band between two ruled lines, so no rule
+crosses one; the cascade stays clear of both icons, their Finder captions
+(y 262-282, kept on plain paper) and the arrow at y 190.
 
-| Concept | Idea | Drag cue |
-|---|---|---|
-| A `concept-a-asleep-trail.svg` | The pad asleep (rising Z marks, dog-ear corner echo) over a pear trail between the icons | Dotted ink path with arrowhead on a pear (`--hl-mark`) trail |
-| B `concept-b-ruled-margin.svg` | A ruled note page on `--paper-2`; Delu's sleeping face above a margin leader line | Solid leader line, pear dot at centre, arrowhead |
-| C `concept-c-pear-swoosh.svg` | A broad pear swoosh with a crescent moon and stars | Ink arrow on the swoosh |
+Concepts A ("Asleep, with a trail", previously wired) and C ("Pear swoosh")
+were not picked; their files are removed. Their previews and test images
+from the previous round remain untouched in `target/dmg-previews/`.
 
-**Recommended: A.** It is the most Delupad (the asleep pad is the brand mark),
-the pear trail reads as "yours, here" in the design language, and the dotted
-path plus arrowhead leaves no doubt about the drag direction. B is the
-calmest, C the boldest.
-
-`../dmg-background.svg` is the wired copy of A. To switch concepts, copy the
-chosen file over it and run `../render-dmg-background.sh`. Render any concept
-with:
+`../dmg-background.svg` is the wired final artwork (this folder's
+`concept-b-ruled-margin.svg` is its source copy; keep the two in sync).
+Render the shipped TIFF with:
 
 ```sh
-platforms/macos/render-dmg-background.sh platforms/macos/dmg-concepts/concept-b-ruled-margin.svg /path/to/out.tiff
+platforms/macos/render-dmg-background.sh
 ```
+
+Finder over a picture background always uses a light window with black icon
+captions, in both system appearances (see `../dmgtools/README.md`), so the
+surface stays light warm paper, as in every concept.
