@@ -221,7 +221,7 @@ fn is_trivial(text: &str) -> bool {
     // A bare link or path: one token with no spaces. Prose in a script
     // written without spaces is never a bare path, slash or not.
     let one_token = t.split_whitespace().nth(1).is_none();
-    one_token && (t.contains("://") || t.contains('/'))
+    one_token && !crate::text::has_spaceless_script(t) && (t.contains("://") || t.contains('/'))
 }
 
 /// Stage-1 heuristics: no network, no model, deterministic.

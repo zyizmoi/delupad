@@ -2325,6 +2325,143 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_pending_read_held_when_the_stamp_moved_reads_only_after_an_edit() {
+        // M2: the sidecar's fingerprint (provider|model|mode|consent|key hash)
+        // must still match on reopen. A moved stamp holds the paragraph like
+        // an in-session switch: no send, until its text changes.
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let stamp_a = "OpenCodeGo|muse-ember-1.1-free|AfterParagraph|0|0|aaaa";
+        let stamp_b = "Anthropic|claude-x|AfterParagraph|0|0|bbbb";
+        let t0: u64;
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &by_name(ESSAY),
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            b.set_pending_stamp(stamp_a.to_owned());
+            written(&mut b, 1);
+            t0 = now_ms();
+            let run = b
+                .tick_at(t0, env(true, false, false))
+                .into_iter()
+                .next()
+                .unwrap();
+            let result = drive(run.call(&*b.client())).unwrap();
+            b.finish(run, result).unwrap();
+            b.sync_note("Cars.md", &edited).unwrap();
+            b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+        }
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(&edited),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.set_pending_stamp(stamp_b.to_owned());
+        b.sync_note("Cars.md", &edited).unwrap();
+        assert!(
+            b.tick_at(t0 + 90_000, env(true, false, false)).is_empty(),
+            "a moved stamp holds the restored read"
+        );
+        assert!(
+            b.tick_at(t0 + 300_000, env(true, false, false)).is_empty(),
+            "still held until the text changes"
+        );
+        let edited2 = edited.replace(PARA_B, &format!("{PARA_B} truly"));
+        b.sync_note("Cars.md", &edited2).unwrap();
+        b.leave("Cars.md", None, Some(&format!("{PARA_B} truly")))
+            .unwrap();
+        let runs = b.tick_at(t0 + 300_000, env(true, false, false));
+        assert_eq!(runs.len(), 1, "an edit releases the held paragraph");
+        assert!(
+            runs[0]
+                .plan()
+                .blocks
+                .iter()
+                .any(|x| x.text.contains("truly")),
+            "the edited text reads"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_note_does_not_restore_pending_twice() {
+        // L5: pending restore is keyed by note id, so a rename cannot restore
+        // a second time (re-marking a paragraph the author re-entered).
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &by_name(ESSAY),
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            written(&mut b, 1);
+            let t0 = now_ms();
+            let run = b
+                .tick_at(t0, env(true, false, false))
+                .into_iter()
+                .next()
+                .unwrap();
+            let result = drive(run.call(&*b.client())).unwrap();
+            b.finish(run, result).unwrap();
+            b.sync_note("Cars.md", &edited).unwrap();
+            b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+        }
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(&edited),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &edited).unwrap();
+        // The author re-enters paragraph B and edits it: it owes a read only
+        // after it settles again, never at once.
+        let edited2 = edited.replace(PARA_B, &format!("{PARA_B} truly"));
+        b.sync_note("Cars.md", &edited2).unwrap();
+        let edited_at = now_ms();
+        // Point the sidecar at the edited B: a second restore (the bug) would
+        // mark it cursor-left again and read it at once.
+        let pending_dir = dir.join(".delu").join("pending");
+        let sidecar = std::fs::read_dir(&pending_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .next()
+            .expect("one sidecar")
+            .path();
+        std::fs::write(
+            &sidecar,
+            format!("{}\n\n", delu_ai::content_hash(&format!("{PARA_B} truly"))),
+        )
+        .unwrap();
+        b.rename("Cars.md", "Autos.md").unwrap();
+        b.sync_note("Autos.md", &edited2).unwrap();
+        let runs = b.tick_at(edited_at, env(true, false, false));
+        assert!(
+            runs.is_empty(),
+            "no second restore after rename: {:?}",
+            runs.iter()
+                .map(|r| r.plan().blocks.len())
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_pending_sidecar_holds_hashes_only_and_an_removed_note_takes_it() {
         // The sidecar is `.delu/pending/<id>.txt`: two comma-separated lines of
         // numbers (owed block hashes, recent run starts), never note text.

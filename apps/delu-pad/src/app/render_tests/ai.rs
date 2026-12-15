@@ -374,7 +374,123 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         status.contains("stopped") && status.contains("plan limit"),
         "the bar says stopped and why: {status}"
     );
-    // Check me can still be tried; a success clears the stop.
+    let tip = ws.read_with(cx, |w, _| w.reader.bar_status().tip.clone());
+    assert!(
+        tip.contains("Plan limit used up"),
+        "the popover sentence: {tip}"
+    );
+    // L2: one core kind — consent held wins over waiting in both
+    // formatters; stopped wins over replying in both.
+    ws.update(cx, |w, _| {
+        w.reader.stopped = None;
+        w.reader.consent_held = true;
+        w.reader.wake_at = Some(crate::delu_reader::clock::now_ms() + 60_000);
+    });
+    let (long, short) = ws.read_with(cx, |w, _| {
+        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    });
+    assert_eq!(long, "held until you choose");
+    assert_eq!(
+        short, "",
+        "the short word never claims waiting under consent"
+    );
+    ws.update(cx, |w, _| {
+        w.reader.consent_held = false;
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
+        });
+        w.reader.replying = Some("n1".into());
+    });
+    let (long, short) = ws.read_with(cx, |w, _| {
+        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    });
+    assert!(long.starts_with("stopped"), "{long}");
+    assert_eq!(short, "stopped");
+    ws.update(cx, |w, _| {
+        w.reader.replying = None;
+        w.reader.wake_at = None;
+    });
+    // M3: the stop persists device-locally and restores under the same
+    // stamp; a model change (new stamp) clears it instead.
+    ws.update(cx, |w, cx| {
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
+        });
+        w.reader_persist_stopped(cx);
+        w.reader.stopped = None;
+    });
+    let saved = crate::settings::prefs().reader;
+    assert_eq!(saved.stopped_line.as_deref(), Some("plan limit used up"));
+    ws.update(cx, |w, cx| {
+        let stamp = w.reader_stamp_now(cx);
+        w.reader_restore_stopped(&stamp, cx);
+    });
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.stopped.is_some()),
+        "a same-stamp restart restores the stop"
+    );
+    // A model change (new stamp, prefs swapped directly so no client is
+    // rebuilt mid-test) clears the remembered stop instead.
+    let orig_prefs = crate::settings::prefs();
+    let mut changed = orig_prefs.clone();
+    changed.reader.model = "claude-sonnet-5-5".into();
+    crate::settings::set_prefs_for_test(changed);
+    ws.update(cx, |w, cx| {
+        w.reader.stopped = None;
+        let stamp = w.reader_stamp_now(cx);
+        w.reader_restore_stopped(&stamp, cx);
+    });
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.stopped.is_none()),
+        "a model change clears the remembered stop"
+    );
+    assert!(
+        crate::settings::prefs().reader.stopped_line.is_none(),
+        "and clears the record"
+    );
+    crate::settings::set_prefs_for_test(orig_prefs);
+    // Check me can still be tried; a success clears the stop. Resync first
+    // (the mismatch leg rebuilt the client), then put the mock back behind
+    // the now-current choice so no later sync replaces it.
+    ws.update(cx, |w, cx| w.reader_sync_client(cx));
+    let http = delu_ports::ReplayHttp::new();
+    let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let client = crate::delu_egress::Egress::with_fake_llm_http(shared, http, true);
+    let hold = client.test_hold();
+    hold.set(false);
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        },
+        test_double: false,
+        refusal: None,
+        hold: hold.clone(),
+        builtin_key: false,
+    };
+    ws.update(cx, |w, _| {
+        let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
+        bridge.set_client(&built);
+        w.reader.test_double = false;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+    });
+    ws.update(cx, |w, _| {
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
+        });
+    });
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     for _ in 0..40 {
         cx.run_until_parked();

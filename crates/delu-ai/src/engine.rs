@@ -363,6 +363,19 @@ impl ReaderEngine {
         }
     }
 
+    /// Holds only the blocks whose current text hashes to one of `hashes`
+    /// (a restored pending read whose waiting conditions no longer hold):
+    /// they read again only when their text changes, like [`Self::hold_unread`].
+    pub fn hold_hashes(&mut self, hashes: &[u64]) {
+        for (id, st) in &self.blocks {
+            let hash = content_hash(&st.text);
+            if hashes.contains(&hash) {
+                self.gate_skipped
+                    .insert(id.clone(), (hash, GateReason::Held));
+            }
+        }
+    }
+
     /// Records a decision model's answer for `block`. Ignored unless `content_hash` is the hash
     /// of the block's current text, so a stale answer can never gate newer text.
     pub fn record_remote(&mut self, block: &BlockId, content_hash: u64, signals: RemoteSignals) {
