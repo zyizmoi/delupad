@@ -1288,42 +1288,39 @@ impl Workspace {
     /// function the header, the chips, the top bar's Links button and the Graph's
     /// side panel read, so every count on screen is the same count.
     pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
+        // Every count mirrors the rows `gx_groups` renders (owner, 15 Dec 2026:
+        // a count must always equal the rows under it): confirmed hops only
+        // (proposals count once, as their cards), similar passages as the one
+        // near + elsewhere list, tags as their pills, links as the merged
+        // per-note entries. Types no group renders (cites, tagged-to-a-tag)
+        // count nowhere.
         let mut c = PanelCounts::default();
+        let conns = self.gx_connections(me, cx);
+        let hop_count = |tys: &[delu_graph::EdgeType]| -> usize {
+            conns
+                .iter()
+                .filter(|(t, _)| tys.contains(t))
+                .flat_map(|(_, hs)| hs.iter())
+                .filter(|h| h.edge.status != delu_graph::Status::Proposed)
+                .count()
+        };
+        use delu_graph::EdgeType as Ty;
+        c.tensions = hop_count(&[Ty::PullsAgainst]);
+        c.related = hop_count(&[Ty::SameQuestion, Ty::Supports, Ty::ExpandsOn])
+            + self.gx_near_hits(me, cx).len()
+            + self.gx_elsewhere(me, cx).len()
+            + self.gx_shared_tags(me, cx).len();
+        c.links = self.gx_link_entries(me, cx).len();
+        let props = self.gx_proposals_of(me, cx);
+        c.proposed = props.len();
         let add = |chip: PanelFilter, n: usize, c: &mut PanelCounts| match chip {
             PanelFilter::Tensions => c.tensions += n,
             PanelFilter::Related => c.related += n,
             PanelFilter::Links => c.links += n,
             _ => {}
         };
-        for (ty, hops) in self.gx_connections(me, cx).iter() {
-            if *ty == delu_graph::EdgeType::SimilarTo {
-                // Counted as rendered below: one elsewhere card per note.
-                continue;
-            }
-            add(panel_chip_of(*ty), hops.len(), &mut c);
-        }
-        c.related += self.gx_near_hits(me, cx).len() + self.gx_elsewhere(me, cx).len();
-        let props = self.gx_proposals_of(me, cx);
-        c.proposed = props.len();
         for p in props.iter() {
             add(panel_chip_of(p.ty), 1, &mut c);
-        }
-        c.related += self.gx_shared_tags(me, cx).len();
-        if self.view != View::Graph {
-            // The panel's Linked here lines, counted as rendered (blank lines skipped).
-            c.links += self
-                .gx_linked_lines()
-                .iter()
-                .flat_map(|b| b.lines.iter())
-                .filter(|l| {
-                    !l.line
-                        .iter()
-                        .map(|(seg, _)| seg.as_str())
-                        .collect::<String>()
-                        .trim()
-                        .is_empty()
-                })
-                .count();
         }
         c.all = c.tensions + c.related + c.links;
         c
