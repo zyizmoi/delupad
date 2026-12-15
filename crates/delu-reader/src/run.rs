@@ -1,5 +1,7 @@
 //! One critique run: the request to send, and how a reply becomes margin annotations.
 
+use std::future;
+
 use delu_ai::{
     BlockText, CompletionRequest, CompletionResponse, EarlierBlock, LlmClient, LlmError, LlmFuture,
     ModelRef, RunPlan, ValidatedAnnotation,
@@ -28,6 +30,12 @@ pub struct PendingRun {
     /// reviewed block a margin note may quote from. Empty on a whole-note run (any quote
     /// in a reviewed block may show). Filtered in `finish`, after post-processing.
     pub(crate) allowed: Vec<(delu_ai::BlockId, std::ops::Range<usize>)>,
+    /// The request does not fit the local model's known context, even after shrinking
+    /// (no earlier passages, one paragraph under review). It is never sent: `call` and
+    /// `call_stream` refuse it without touching the client, and `finish` settles the
+    /// run as [`RunOutcome::TooLong`] so the paragraph is not asked about again until
+    /// its text changes.
+    pub(crate) too_long: bool,
 }
 
 impl PendingRun {
@@ -51,11 +59,22 @@ impl PendingRun {
         self.earlier.iter().map(|e| &e.block)
     }
 
+    /// True when this run was planned but not sent because it does not fit the local
+    /// model's known context (see the field). The host shows the plain line for it.
+    pub fn too_long_for_model(&self) -> bool {
+        self.too_long
+    }
+
     /// Sends the request to `llm`.
     pub fn call<'a, L: LlmClient + ?Sized>(
         &self,
         llm: &'a L,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if self.too_long {
+            return Box::pin(future::ready(Err(LlmError::Unsupported(
+                "the note does not fit this model".into(),
+            ))));
+        }
         llm.complete(self.request.clone())
     }
 
@@ -74,6 +93,12 @@ impl PendingRun {
         llm: &'a L,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if self.too_long {
+            let _ = sink;
+            return Box::pin(future::ready(Err(LlmError::Unsupported(
+                "the note does not fit this model".into(),
+            ))));
+        }
         llm.complete_stream(self.request.clone(), sink)
     }
 
@@ -89,6 +114,20 @@ impl PendingRun {
                 id == &v.block_id && v.range.start() < range.end && range.start < v.range.end()
             })
     }
+}
+
+/// The token estimate prepare uses against a local model's known context: a quarter of
+/// the request's characters (the mock's counting) plus the output budget. The same
+/// arithmetic Ollama's per-request context sizing uses.
+pub(crate) fn estimate_tokens(req: &CompletionRequest) -> usize {
+    let chars = req.system.len()
+        + req
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .map(|p| p.text.len())
+            .sum::<usize>();
+    chars / 4 + usize::try_from(req.max_output_tokens.unwrap_or(1024)).unwrap_or(1024)
 }
 
 /// What finishing a run produced.
@@ -108,6 +147,16 @@ pub enum RunOutcome {
     },
     /// A reviewed block changed while the model was answering; nothing was stored.
     Discarded,
+    /// A local model's known context cannot hold this request, even shrunk to one
+    /// paragraph with no earlier passages. Nothing was sent. The reviewed blocks
+    /// count as settled, so the run is not replanned until their text changes.
+    TooLong,
+    /// A local model answered, but nothing in the reply could be used (broken JSON,
+    /// or every card failed the checks). Nothing was stored and no error stands:
+    /// the blocks count as settled, so a weak answer is not asked about again
+    /// until the text changes. Only local runs settle this way; a cloud failure
+    /// still fails the run.
+    NothingUsable,
 }
 
 impl RunOutcome {
@@ -115,7 +164,7 @@ impl RunOutcome {
     pub fn created(&self) -> &[Annotation] {
         match self {
             Self::Created(a) => a,
-            Self::Empty { .. } | Self::Discarded => &[],
+            Self::Empty { .. } | Self::Discarded | Self::TooLong | Self::NothingUsable => &[],
         }
     }
 }

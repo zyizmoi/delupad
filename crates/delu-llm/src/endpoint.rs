@@ -36,6 +36,12 @@ pub enum EndpointError {
     Userinfo,
     /// Plain `http` to a host that is not this machine or the local network.
     PlainHttpPublic(String),
+    /// The host is not loopback, so the address cannot carry a "nothing leaves this
+    /// device" promise. Carries the host as shown.
+    NotLoopback(String),
+    /// A loopback name resolves somewhere other than this machine (or not at all), so the
+    /// address cannot be trusted to stay here. Carries the host as shown.
+    ResolvesElsewhere(String),
 }
 
 impl fmt::Display for EndpointError {
@@ -46,10 +52,18 @@ impl fmt::Display for EndpointError {
             Self::BadHost => f.write_str("The address has no valid host name."),
             Self::BadPort => f.write_str("The port in the address is not valid."),
             Self::Userinfo => f.write_str("Do not put a name or password in the address; add the key in its own field."),
-            Self::PlainHttpPublic(host) => write!(
-                f,
-                "{host} is not on this computer or your network, so the address must use https:// (plain http would send your key and notes in the clear)."
-            ),
+        Self::PlainHttpPublic(host) => write!(
+            f,
+            "{host} is not on this computer or your network, so the address must use https:// (plain http would send your key and notes in the clear)."
+        ),
+        Self::NotLoopback(host) => write!(
+            f,
+            "{host} is not on this computer. Enter a loopback address, for example http://127.0.0.1:11434/v1."
+        ),
+        Self::ResolvesElsewhere(host) => write!(
+            f,
+            "{host} does not point at this computer. Enter a loopback address, for example http://127.0.0.1:11434/v1."
+        ),
         }
     }
 }
@@ -68,6 +82,109 @@ impl std::error::Error for EndpointError {}
 /// assert!(check_endpoint("http://api.example.com/v1").is_err());
 /// ```
 pub fn check_endpoint(url: &str) -> Result<EndpointTrust, EndpointError> {
+    let (secure, host, _) = parse_endpoint(url)?;
+    if secure {
+        Ok(EndpointTrust::Secure)
+    } else if host.is_local() {
+        Ok(EndpointTrust::LocalPlain)
+    } else {
+        Err(EndpointError::PlainHttpPublic(host.shown()))
+    }
+}
+
+/// Checks an endpoint the way "another server on this computer" needs: the host must be
+/// loopback itself (`127.0.0.0/8`, `::1`, or the name `localhost`), never a LAN address or
+/// a `*.local` name, which other machines can answer. Both plain `http` and `https` pass
+/// when the host is loopback; the scheme question is settled by [`check_endpoint`] callers
+/// that also allow remote servers.
+///
+/// # Errors
+/// [`EndpointError::NotLoopback`] when the host is not loopback.
+///
+/// ```
+/// use delu_llm::{EndpointTrust, check_loopback_endpoint};
+/// assert_eq!(check_loopback_endpoint("http://127.0.0.1:11434/v1"), Ok(EndpointTrust::LocalPlain));
+/// assert!(check_loopback_endpoint("http://192.168.1.20:1234/v1").is_err());
+/// assert!(check_loopback_endpoint("http://studio.local:1234/v1").is_err());
+/// ```
+pub fn check_loopback_endpoint(url: &str) -> Result<EndpointTrust, EndpointError> {
+    let (secure, host, _) = parse_endpoint(url)?;
+    if !host.is_loopback() {
+        return Err(EndpointError::NotLoopback(host.shown()));
+    }
+    Ok(if secure {
+        EndpointTrust::Secure
+    } else {
+        EndpointTrust::LocalPlain
+    })
+}
+
+/// True when `url` names a loopback host by construction (see [`check_loopback_endpoint`]),
+/// without resolving names. The transport uses this to keep proxy settings away from local
+/// calls; the settings page additionally checks resolution ([`loopback_resolution`]) before
+/// it saves a typed name.
+#[must_use]
+pub fn is_loopback_candidate(url: &str) -> bool {
+    check_loopback_endpoint(url).is_ok()
+}
+
+/// Resolves the host of a loopback address and refuses it unless every answer is loopback:
+/// a `localhost` entry moved in the hosts file, or a name with a public answer, must not
+/// take the "nothing leaves this device" promise with it. Literal loopback addresses need
+/// no resolution. On the web build there is no resolution to ask for, and the caller (which
+/// hides this feature there) gets the construction check only.
+///
+/// # Errors
+/// [`EndpointError::ResolvesElsewhere`] when resolution fails or leaves this machine.
+pub fn loopback_resolution(url: &str) -> Result<(), EndpointError> {
+    let (secure, host, port) = parse_endpoint(url)?;
+    if !host.is_loopback() {
+        return Err(EndpointError::NotLoopback(host.shown()));
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (secure, port);
+        Ok(())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use std::net::ToSocketAddrs;
+        let name = match &host {
+            Host::Name(n) => (*n).to_owned(),
+            // A literal was checked above; nothing to resolve.
+            _ => return Ok(()),
+        };
+        let port: u16 = match port {
+            Some(p) => p.parse().map_err(|_| EndpointError::BadPort)?,
+            None => {
+                if secure {
+                    443
+                } else {
+                    80
+                }
+            }
+        };
+        let shown = host.shown();
+        let addrs = (name.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|_| EndpointError::ResolvesElsewhere(shown.clone()))?;
+        let mut any = false;
+        for addr in addrs {
+            any = true;
+            if !addr.ip().is_loopback() {
+                return Err(EndpointError::ResolvesElsewhere(shown));
+            }
+        }
+        if any {
+            Ok(())
+        } else {
+            Err(EndpointError::ResolvesElsewhere(shown))
+        }
+    }
+}
+
+/// The shared parse behind the endpoint checks: scheme, validated host, validated port.
+fn parse_endpoint(url: &str) -> Result<(bool, Host<'_>, Option<&str>), EndpointError> {
     let url = url.trim();
     if url.is_empty() {
         return Err(EndpointError::Empty);
@@ -91,14 +208,7 @@ pub fn check_endpoint(url: &str) -> Result<EndpointTrust, EndpointError> {
     {
         return Err(EndpointError::BadPort);
     }
-    let host = Host::parse(host, bracketed)?;
-    if secure {
-        Ok(EndpointTrust::Secure)
-    } else if host.is_local() {
-        Ok(EndpointTrust::LocalPlain)
-    } else {
-        Err(EndpointError::PlainHttpPublic(host.shown()))
-    }
+    Ok((secure, Host::parse(host, bracketed)?, port))
 }
 
 /// `(is_https, after "://")`, scheme matched case-insensitively.
@@ -437,5 +547,69 @@ mod tests {
         );
         let m = err("http://[2001:db8::1]/v1").to_string();
         assert!(m.contains("[2001:db8::1]"), "{m}");
+    }
+
+    #[test]
+    fn strict_loopback_accepts_only_this_machine() {
+        for u in [
+            "http://127.0.0.1:11434/v1",
+            "http://127.0.0.2:8080",
+            "http://127.255.255.254/v1",
+            "http://[::1]:8080/v1",
+            "http://[::ffff:127.0.0.1]:8080/v1",
+            "http://localhost:11434/v1",
+            "http://LOCALHOST/v1",
+            "http://localhost./v1",
+            "http://ollama.localhost:11434",
+            "https://127.0.0.1:1234/v1",
+        ] {
+            assert!(
+                check_loopback_endpoint(u).is_ok(),
+                "{u}: {:?}",
+                check_loopback_endpoint(u)
+            );
+            assert!(is_loopback_candidate(u), "{u}");
+        }
+        // The LAN and *.local allowance of check_endpoint never carries the
+        // nothing-leaves promise: another machine can answer those.
+        for u in [
+            "http://192.168.1.20:1234/v1",
+            "http://10.0.0.5:8000",
+            "http://172.16.0.1:8000",
+            "http://studio.local:1234/v1",
+            "http://[fd12:3456:789a::1]:11434/v1",
+            "http://api.example.com/v1",
+            "https://api.example.com/v1",
+            "http://8.8.8.8/v1",
+            "http://127.0.0.1.evil.example/v1",
+            "http://localhost.evil.example/v1",
+            "http://evil.localhost.evil.example/v1",
+        ] {
+            assert!(
+                matches!(
+                    check_loopback_endpoint(u),
+                    Err(EndpointError::NotLoopback(_))
+                ),
+                "{u}: {:?}",
+                check_loopback_endpoint(u)
+            );
+        }
+        assert!(matches!(
+            check_loopback_endpoint("http://user@127.0.0.1/v1"),
+            Err(EndpointError::Userinfo)
+        ));
+    }
+
+    #[test]
+    fn loopback_names_must_resolve_here() {
+        // Literals need no resolution. A localhost name resolves through the hosts
+        // file on every platform Delupad ships on; a name that does not resolve, or
+        // resolves away, is refused by loopback_resolution, never taken on trust.
+        assert!(loopback_resolution("http://127.0.0.1:11434/v1").is_ok());
+        assert!(loopback_resolution("http://localhost:11434/v1").is_ok());
+        assert!(matches!(
+            loopback_resolution("http://192.168.1.20:1234/v1"),
+            Err(EndpointError::NotLoopback(_))
+        ));
     }
 }

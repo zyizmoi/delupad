@@ -856,6 +856,10 @@ impl Workspace {
             .spend
             .borrow_mut()
             .set_cap_cents(prefs.daily_cap_cents);
+        self.reader
+            .spend
+            .borrow_mut()
+            .set_local(prefs.provider.is_local());
         self.reader_sync_client(cx);
         self.graph
             .update(cx, |g, cx| g.set_battery_on_ask(prefs.battery_on_ask, cx));
@@ -962,8 +966,15 @@ impl Workspace {
         }
         // The stamp follows consent/mode changes even when the choice stands.
         let stamp = pending_stamp(&choice, &prefs, held);
+        // The local context cap can arrive after the client was built (the probe's
+        // answer), so it follows the choice even when the client itself does not change.
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_pending_stamp(stamp.clone());
+            b.set_local_context_cap(crate::delu_settings::local_context_cap(
+                cx,
+                &prefs,
+                &choice.model,
+            ));
         }
         self.reader_restore_stopped(&stamp, cx);
         if self.reader.choice.as_ref() == Some(&choice) {
@@ -2331,12 +2342,31 @@ impl Workspace {
             self.reader_clear_stopped(cx);
         }
         let mut trouble = None;
+        let mut hint: Option<String> = None;
+        let mut settled_calm = false;
         let mut empty_validated: Option<usize> = None;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
                     Ok(delu_reader::RunOutcome::Empty { validated }) => {
                         empty_validated = Some(validated);
+                    }
+                    // A local run the model could not fit, or could not answer
+                    // usefully, settles as a plain fact on the note's line: never a
+                    // failure, never a toast, never a retry. An automatic run that
+                    // answered unusably stays silent, like any empty read.
+                    Ok(delu_reader::RunOutcome::TooLong) => {
+                        settled_calm = true;
+                        hint = Some(
+                            "This note is too long for this model. Try a larger model, or a shorter note."
+                                .into(),
+                        );
+                    }
+                    Ok(delu_reader::RunOutcome::NothingUsable) => {
+                        settled_calm = true;
+                        if manual {
+                            hint = Some("Nothing new. A larger model may read better.".into());
+                        }
                     }
                     Ok(_) => {}
                     Err(e) => trouble = Some(e.friendly()),
@@ -2351,6 +2381,7 @@ impl Workspace {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
         if trouble.is_none()
+            && !settled_calm
             && let Some(why) = failed_call.as_deref()
         {
             trouble = Some(why.to_owned());
@@ -2372,7 +2403,6 @@ impl Workspace {
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
                 self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
             }
-            None => self.reader.set_line_at(key, None),
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
         // on its own: a background read failing while someone writes stays on its note's line.
@@ -2755,7 +2785,12 @@ impl Workspace {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
         // Cards are stamped before the call ends; keep the log's invariant even with a coarse clock.
         let first_card_ms = first_card_ms.map(|f| f.min(ms));
-        let cost_micro = super::runtime::logged_cost(model, &usage);
+        let local = self
+            .reader
+            .choice
+            .as_ref()
+            .is_some_and(|c| c.provider.is_local());
+        let cost_micro = super::runtime::logged_cost(model, &usage, local);
         super::decide::log_call(super::decide::Call {
             at_ms: super::clock::now_ms(),
             task,
