@@ -79,7 +79,7 @@ stop_app() {
 start_app() {
   stop_app
   "$root/scripts/dev-bundle.sh" "$built" >/dev/null
-  DELU_HOME="$dev_library_home" "$bin" >>"$log" 2>&1 &
+  DELU_HOME="$dev_library_home" DELU_IN_MEMORY_SECRETS=1 "$bin" >>"$log" 2>&1 &
   local pid=$!
   echo $pid > "$pidfile"
   sleep 1
@@ -132,4 +132,4 @@ fi
 build
 "$root/scripts/dev-bundle.sh" "$built" >/dev/null
 echo "running $bin on $dev_library_home (quit the window to stop)"
-exec env DELU_HOME="$dev_library_home" "$bin"
+exec env DELU_HOME="$dev_library_home" DELU_IN_MEMORY_SECRETS=1 "$bin"
