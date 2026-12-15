@@ -5026,6 +5026,11 @@ impl Editor {
         self.dragging = ev.click_count <= 2;
         // Beside the text column a drag selects blocks instead (the caret above is a click's).
         if self.dragging && !ev.modifiers.shift && self.beside_column(ev.position) {
+        if ev.click_count == 1
+            && self.dragging
+            && !ev.modifiers.shift
+            && self.beside_column(ev.position)
+        {
             self.marquee = self.top_block_near(ev.position.y).map(|anchor| Marquee {
                 from: ev.position,
                 scroll: self.page.scroll_px_offset_for_scrollbar().y,
