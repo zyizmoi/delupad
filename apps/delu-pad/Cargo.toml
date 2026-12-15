@@ -117,6 +117,7 @@ serde.workspace = true
 serde_json.workspace = true
 # SemVer precedence for update::newer (already in the tree via rustc_version).
 semver.workspace = true
+unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 uuid.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "tiff"] }

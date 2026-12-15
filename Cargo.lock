@@ -1551,6 +1551,7 @@ dependencies = [
  "delu-ports",
  "futures",
  "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1801,6 +1802,7 @@ dependencies = [
  "subsecond",
  "tokio",
  "ttf-parser",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
  "wasm-bindgen",
