@@ -968,63 +968,66 @@ impl Workspace {
                     .text_ellipsis()
                     .font_weight(FontWeight(600.))
                     .child(r.to.clone()),
-            )
-            .child(
-                div()
-                    .w(px(TABLE_WIDTHS[3]))
-                    .flex_none()
-                    .font_family(mono())
-                    .text_size(px(11.5))
-                    .text_color(c(Token::Ink3))
-                    .child(r.source),
-            )
-            .child(
-                div()
-                    .w(px(TABLE_WIDTHS[4]))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .font_family(mono())
-                    .text_size(px(11.5))
-                    .text_color(c(Token::Ink3))
-                    .child(match r.strength {
-                        Some(s) => div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .w(px(40.))
-                                    .h(px(3.))
-                                    .rounded(px(2.))
-                                    .bg(c(Token::Rule))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(s.clamp(0., 1.)))
-                                            .rounded(px(2.))
-                                            .bg(c(Token::Ink3)),
-                                    ),
-                            )
-                            .child(format!("{s:.2}"))
-                            .into_any_element(),
-                        None => div().child("\u{2013}").into_any_element(),
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .font_family(serif())
-                    .text_size(px(15.))
-                    .text_color(c(Token::Ink))
-                    .child(evidence),
-            )
-            .into_any_element()
+            );
+        if !compact {
+            row = row
+                .child(
+                    div()
+                        .w(px(widths[3]))
+                        .flex_none()
+                        .font_family(mono())
+                        .text_size(px(11.5))
+                        .text_color(c(Token::Ink3))
+                        .child(r.source),
+                )
+                .child(
+                    div()
+                        .w(px(widths[4]))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .font_family(mono())
+                        .text_size(px(11.5))
+                        .text_color(c(Token::Ink3))
+                        .child(match r.strength {
+                            Some(s) => div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .w(px(40.))
+                                        .h(px(3.))
+                                        .rounded(px(2.))
+                                        .bg(c(Token::Rule))
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(relative(s.clamp(0., 1.)))
+                                                .rounded(px(2.))
+                                                .bg(c(Token::Ink3)),
+                                        ),
+                                )
+                                .child(format!("{s:.2}"))
+                                .into_any_element(),
+                            None => div().child("\u{2013}").into_any_element(),
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .font_family(serif())
+                        .text_size(px(15.))
+                        .text_color(c(Token::Ink))
+                        .child(evidence),
+                );
+        }
+        row.into_any_element()
     }
 }
 
