@@ -2079,7 +2079,6 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..24f2e13b917ed5484a2ba984024f1764
  #[cfg(test)]
  mod compose_replacement_tests {
      use super::compose_replacement;
-@@ -203,6 +2182,151 @@ mod compose_replacement_tests {
 @@ -203,6 +2230,170 @@ mod compose_replacement_tests {
          assert_eq!(got, Some((0..3, "don't".to_owned(), 5..5)));
      }
