@@ -239,7 +239,8 @@ pub(crate) fn grab_handle() -> gpui::Div {
 }
 
 impl RenderOnce for BottomSheet {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        crate::design::focus::mark_dialog_layer(window);
         let mut d = div()
             .relative()
             .w_full()

@@ -3216,7 +3216,10 @@ impl Workspace {
         {
             out.push(note(
                 "gx-reader-stopped",
-                crate::delu_reader::state::stopped_line(s),
+                crate::delu_reader::state::stopped_line(
+                    s,
+                    crate::delu_reader::env::tz_offset_at_ms(s.until_ms),
+                ),
                 Some("automatic reads stop until it clears \u{b7} Check me can still be tried"),
             ));
         } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held) {

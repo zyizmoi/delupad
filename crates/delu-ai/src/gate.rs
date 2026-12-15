@@ -218,7 +218,8 @@ fn is_trivial(text: &str) -> bool {
     if t.starts_with("```") || t.starts_with("~~~") || t.starts_with('|') || t.starts_with('#') {
         return true;
     }
-    // A bare link or path: one token with no spaces.
+    // A bare link or path: one token with no spaces. Prose in a script
+    // written without spaces is never a bare path, slash or not.
     let one_token = t.split_whitespace().nth(1).is_none();
     one_token && (t.contains("://") || t.contains('/'))
 }
@@ -309,6 +310,11 @@ mod tests {
         for t in ["ok", "12345 67890 !!!", "Parking minimums are a land tax."] {
             let d = HeuristicGate.decide(&input(&n, &b, t));
             assert!(d.run, "{t:?}");
+        }
+        // Prose in a spaceless script is never a bare path, slash or not.
+        for t in ["天气和交通都很糟糕", "天气和交通都很糟糕/拥堵"] {
+            let d = HeuristicGate.decide(&input(&n, &b, t));
+            assert!(d.run, "spaceless prose with a slash reads: {t:?}");
         }
     }
 

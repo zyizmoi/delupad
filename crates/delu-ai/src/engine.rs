@@ -1443,6 +1443,22 @@ mod tests {
         e.on_cursor_left_block(&b("p"), 400_000);
         assert!(e.tick(500_000, ENV).is_none(), "no letter or number");
         assert_eq!(gate_calls(&calls), 0);
+        // Punctuation-only edits to read prose never read again.
+        e.on_block_edited(&b("a"), &format!("{base}!!!"), 600_000);
+        e.on_cursor_left_block(&b("a"), 600_000);
+        assert!(e.tick(700_000, ENV).is_none(), "punctuation only");
+        assert_eq!(gate_calls(&calls), 0);
+        // A spaceless script: inserting a space is spacing only.
+        let zh = "\u{4f60}\u{597d}\u{4e16}\u{754c}\u{5929}\u{6c14}\u{5f88}\u{597d}";
+        read_manual(&mut e, "z", zh);
+        e.on_block_edited(
+            &b("z"),
+            "\u{4f60}\u{597d} \u{4e16}\u{754c} \u{5929}\u{6c14}\u{5f88}\u{597d}",
+            800_000,
+        );
+        e.on_cursor_left_block(&b("z"), 800_000);
+        assert!(e.tick(900_000, ENV).is_none(), "spaceless spacing only");
+        assert_eq!(gate_calls(&calls), 0);
     }
 
     #[test]

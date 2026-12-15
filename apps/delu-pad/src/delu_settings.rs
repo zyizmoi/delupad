@@ -456,7 +456,8 @@ impl Provider {
     /// A short line under a model in the menu: which jobs it answers.
     #[must_use]
     pub fn model_note(self, id: &str) -> Option<&'static str> {
-        // Free models are marked on every provider (the picker row's description).
+        // Free models are marked on every provider (the picker row's description):
+        // the known free ids, and any snapshot model priced at zero.
         if id == delu_ai::GO_BUILTIN_KEY_MODEL || id == delu_ai::OPENCODE_FREE_FLASH_MODEL {
             return Some("Free");
         }
@@ -828,6 +829,27 @@ pub struct ReaderPrefs {
     /// Runs that day, saved with the spend so the budget line counts them after a restart
     /// (UI audit F13: spend survived a restart, the run count did not).
     pub spent_runs: u32,
+    /// A used-up plan's stop, remembered on this device (never in the synced
+    /// library) so the bar still says stopped after a restart: the plain
+    /// line, the helping action, when automatic calls may resume, the
+    /// provider-named reset, and the choice fingerprint it belongs to
+    /// (a model or key change clears it).
+    #[serde(default)]
+    pub stopped_line: Option<String>,
+    #[serde(default)]
+    pub stopped_action: Option<String>,
+    #[serde(default)]
+    pub stopped_until_ms: Option<u64>,
+    #[serde(default)]
+    pub stopped_reset_ms: Option<u64>,
+    #[serde(default)]
+    pub stopped_stamp: String,
+    /// The decision gate's remembered limit refusal (until when, and the
+    /// fingerprint it belongs to), device-local like the stop above.
+    #[serde(default)]
+    pub gate_refused_until_ms: Option<u64>,
+    #[serde(default)]
+    pub gate_refused_stamp: String,
 }
 
 impl Default for ReaderPrefs {
@@ -853,6 +875,13 @@ impl Default for ReaderPrefs {
             spent_day: 0,
             spent_micro: 0,
             spent_runs: 0,
+            stopped_line: None,
+            stopped_action: None,
+            stopped_until_ms: None,
+            stopped_reset_ms: None,
+            stopped_stamp: String::new(),
+            gate_refused_until_ms: None,
+            gate_refused_stamp: String::new(),
         }
     }
 }
@@ -1801,6 +1830,10 @@ pub(crate) struct ReaderUi {
     /// Why the last sign-in failed.
     signin_error: Option<String>,
     model_open: bool,
+    /// Type-to-filter text for a long model list (cleared on open).
+    model_filter: String,
+    /// The filter row's focus handle for a long list.
+    model_filter_focus: Option<gpui::FocusHandle>,
     /// Live `/models` ids per provider, fetched on picker open (session-only).
     live_models: std::collections::HashMap<Provider, Vec<String>>,
     /// Providers whose live list is on its way.
@@ -1986,6 +2019,8 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         waiting: false,
         signin_error: None,
         model_open: false,
+        model_filter: String::new(),
+        model_filter_focus: None,
         advanced_open: false,
         live_models: std::collections::HashMap::new(),
         live_pending: std::collections::HashSet::new(),
@@ -4681,6 +4716,14 @@ impl Workspace {
                     Provider::model_label(&current),
                 )
             };
+        // A long list filters as you type (the row under the field takes
+        // the keys); the menu itself scrolls (`.fit` below).
+        let menu_long = list.len() > 24 || rows.len() > 24;
+        if menu_long {
+            let fresh = cx.focus_handle();
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.model_filter_focus.get_or_insert(fresh);
+        }
         let face = input_face("reader-model")
             .relative()
             .when(!list.is_empty(), |d| d.cursor_pointer())
@@ -4691,11 +4734,18 @@ impl Workspace {
                     .absolute()
                     .inset_0(),
             )
-            .on_click(cx.listener(move |w, _, _, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.model_open = !ui.model_open;
-                if ui.model_open {
+            .on_click(cx.listener(move |w, _, window, cx| {
+                let (open_now, filter_focus) = {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.model_open = !ui.model_open;
+                    ui.model_filter.clear();
+                    (ui.model_open, ui.model_filter_focus.clone())
+                };
+                if open_now {
                     w.reader_fetch_models(provider, cx);
+                    if menu_long && let Some(fh) = filter_focus {
+                        window.on_next_frame(move |window, cx| window.focus(&fh, cx));
+                    }
                 }
                 cx.notify();
             }));
@@ -4711,8 +4761,70 @@ impl Workspace {
                 // the field toggles the menu itself
                 .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
+            let filter = cx.global::<ReaderUi>().model_filter.clone();
+            let filter_low = filter.to_ascii_lowercase();
+            let matches_filter = |text: &str| {
+                filter_low.is_empty() || text.to_ascii_lowercase().contains(&filter_low)
+            };
+            if menu_long {
+                let fh = {
+                    let fresh = cx.focus_handle();
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.model_filter_focus
+                        .get_or_insert_with(|| fresh.clone())
+                        .clone()
+                };
+                let fh_click = fh.clone();
+                let shown = filter.clone();
+                menu = menu.child(
+                    div()
+                        .id("reader-model-filter")
+                        .debug_selector(|| "reader-model-filter".into())
+                        .track_focus(&fh)
+                        .px(px(12.))
+                        .py(px(7.))
+                        .border_b_1()
+                        .border_color(ink(Token::Rule))
+                        .text_size(px(13.))
+                        .text_color(if shown.is_empty() {
+                            ink(Token::Ink3)
+                        } else {
+                            ink(Token::Ink)
+                        })
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                            let fh = fh_click.clone();
+                            window.focus(&fh, cx);
+                        })
+                        .on_key_down(|ev, window, cx| {
+                            let k = &ev.keystroke;
+                            if k.modifiers.modified() {
+                                return;
+                            }
+                            let ui = cx.global_mut::<ReaderUi>();
+                            match k.key.as_str() {
+                                "backspace" => {
+                                    ui.model_filter.pop();
+                                }
+                                key if key.chars().count() == 1 => {
+                                    ui.model_filter.push_str(key);
+                                }
+                                _ => return,
+                            }
+                            cx.stop_propagation();
+                            window.refresh();
+                        })
+                        .child(if shown.is_empty() {
+                            "Filter models\u{2026}".to_owned()
+                        } else {
+                            shown
+                        }),
+                );
+            }
             if provider == Provider::OpenCode {
                 for row in &rows {
+                    if menu_long && !matches_filter(&format!("{} {}", row.name, row.id)) {
+                        continue;
+                    }
                     let mut desc = row.tag.clone();
                     if row.free {
                         desc = if desc.is_empty() {

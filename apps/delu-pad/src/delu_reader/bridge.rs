@@ -145,12 +145,17 @@ pub(crate) struct Bridge {
     /// The notes whose stored quotes were checked for front matter this session (see
     /// `repair_front_quotes`).
     repaired: HashSet<String>,
-    /// Notes whose persisted pending read was restored this session (once each:
-    /// restoring again after the read lands would spend a second call).
+    /// Notes whose persisted pending read was restored this session (once each,
+    /// by note id so a rename does not restore twice: restoring again after
+    /// the read lands would spend a second call).
     pending_restored: HashSet<String>,
-    /// The pending-read file content last written per note, so an unchanged
+    /// The pending-read file content last written per note id, so an unchanged
     /// pending set is not rewritten on every sync.
     pending_saved: HashMap<String, String>,
+    /// What a restored pending read must still match (provider, model, mode,
+    /// consent — a fingerprint, never a key) to be sent: set by the app when
+    /// the choice is known. `None` (tests) matches any stamp.
+    pending_stamp: Option<String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -294,7 +299,20 @@ impl Bridge {
             repaired: HashSet::new(),
             pending_restored: HashSet::new(),
             pending_saved: HashMap::new(),
+            pending_stamp: None,
         })
+    }
+
+    /// Sets what a restored pending read must match to be sent (see the field).
+    pub(crate) fn set_pending_stamp(&mut self, stamp: String) {
+        self.pending_stamp = Some(stamp);
+    }
+
+    /// The note id `path`'s pending sidecar is filed under.
+    fn pending_id(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        let id = delu_md::frontmatter_get(self.ws.text(&vp)?, "id")?;
+        Some(id.to_owned())
     }
 
     fn path(p: &str) -> Result<VaultPath, BridgeError> {
@@ -350,9 +368,9 @@ impl Bridge {
         Ok(true)
     }
 
-    /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, two
-    /// comma-separated lines (owed block hashes, recent run starts). Hashes
-    /// only, never note text.
+    /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, three
+    /// comma-separated lines (owed block hashes, recent run starts, and the
+    /// waiting-conditions fingerprint). Hashes only, never note text, never a key.
     fn pending_file(&self, path: &str) -> Option<(VaultPath, VaultPath)> {
         let vp = Self::path(path).ok()?;
         let id = delu_md::frontmatter_get(self.ws.text(&vp)?, "id")?;
@@ -364,7 +382,10 @@ impl Bridge {
     /// `ReaderSession::restore_pending`): a paragraph finished inside the
     /// gap still reads when the gap ends, even across a restart.
     fn restore_pending(&mut self, path: &str) {
-        if !self.pending_restored.insert(path.to_owned()) {
+        let Some(id) = self.pending_id(path) else {
+            return;
+        };
+        if !self.pending_restored.insert(id) {
             return;
         }
         let Some((vp, file)) = self.pending_file(path) else {
@@ -384,9 +405,26 @@ impl Bridge {
         };
         let hashes = parse(lines.next());
         let runs = parse(lines.next());
-        let _ = self
-            .session
-            .restore_pending(&self.ws, &vp, &hashes, &runs, now_ms());
+        let stamp = lines.next().unwrap_or_default().trim();
+        let matches = self
+            .pending_stamp
+            .as_deref()
+            .is_none_or(|want| want == stamp);
+        if matches {
+            let _ = self
+                .session
+                .restore_pending(&self.ws, &vp, &hashes, &runs, now_ms());
+        } else {
+            // The conditions it waited under moved (provider, model, mode or
+            // consent): hold it like an in-session switch — the run starts
+            // still count toward the library cap.
+            let _ = self
+                .session
+                .restore_pending(&self.ws, &vp, &[], &runs, now_ms());
+            let _ = self
+                .session
+                .hold_pending_hashes(&self.ws, &vp, &hashes, now_ms());
+        }
     }
 
     /// Writes the note's owed reads and run starts to its sidecar when they
@@ -396,18 +434,28 @@ impl Bridge {
         let Some((vp, file)) = self.pending_file(path) else {
             return;
         };
-        let (hashes, runs) = self.session.pending_reads(&vp, now_ms());
+        let Some(id) = self.pending_id(path) else {
+            return;
+        };
+        let now = now_ms();
+        let (hashes, mut runs) = self.session.pending_reads(&vp, now);
+        // The library's recent starts ride along, so the hourly cap counts
+        // across notes after a reopen too (merged and deduped on restore).
+        runs.extend(self.session.library_run_starts(now));
+        runs.sort_unstable();
+        runs.dedup();
         let num = |v: &[u64]| v.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
-        let content = format!("{}\n{}", num(&hashes), num(&runs));
-        if self.pending_saved.get(path).is_some_and(|c| c == &content) {
+        let stamp = self.pending_stamp.clone().unwrap_or_default();
+        let content = format!("{}\n{}\n{stamp}", num(&hashes), num(&runs));
+        if self.pending_saved.get(&id).is_some_and(|c| c == &content) {
             return;
         }
         // Nothing owed and nothing ever written this session: absence reads
         // as empty on restore, so leave no file behind.
-        if hashes.is_empty() && runs.is_empty() && !self.pending_saved.contains_key(path) {
+        if hashes.is_empty() && runs.is_empty() && !self.pending_saved.contains_key(&id) {
             return;
         }
-        self.pending_saved.insert(path.to_owned(), content.clone());
+        self.pending_saved.insert(id, content.clone());
         let _ = drive(delu_ports::Vault::write(
             &self.vault,
             &file,
@@ -1063,11 +1111,14 @@ impl Bridge {
         // The note's pending-read sidecar goes with it (ids and hashes only,
         // never text, so a leftover would be inert; deleting keeps the
         // folder honest and stops a recreated note inheriting stale hashes).
+        let id = self.pending_id(path);
         if let Some((_, file)) = self.pending_file(path) {
             let _ = drive(delu_ports::Vault::remove(&self.vault, &file));
         }
-        self.pending_saved.remove(path);
-        self.pending_restored.remove(path);
+        if let Some(id) = &id {
+            self.pending_saved.remove(id);
+            self.pending_restored.remove(id);
+        }
         self.ws.external_remove(&vp);
         Ok(())
     }

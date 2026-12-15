@@ -3652,6 +3652,17 @@ fn phone_move_to_folder_from_the_more_menu_moves_the_note(cx: &mut TestAppContex
     let cancel = cx
         .debug_bounds("move-cancel")
         .expect("the Cancel button at 360");
+    // B1: while the dialog is open the toast sits at the top, never over
+    // its buttons.
+    if let Some(toast) = cx.debug_bounds("toaster") {
+        assert!(
+            toast.bottom() <= cancel.top()
+                || toast.top() >= cancel.bottom()
+                || toast.right() <= cancel.left()
+                || toast.left() >= cancel.right(),
+            "the toast clears Cancel while the dialog is open: toast {toast:?}, cancel {cancel:?}"
+        );
+    }
     cx.simulate_click(cancel.center(), gpui::Modifiers::none());
     draw(cx, &ws, (360., 640.));
     assert!(
