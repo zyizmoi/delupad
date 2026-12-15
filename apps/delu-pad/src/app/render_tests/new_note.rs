@@ -4,7 +4,7 @@
 //! every form running `new_doc`, the ⌘N action, so each creates where ⌘N does
 //! with the caret in the title.
 
-use super::{draw, editor_focused, open_in_subfolder, open_with_note};
+use super::{draw, editor_focused, open_files_with, open_in_subfolder, open_with_note};
 use crate::app::View;
 use gpui::TestAppContext;
 
@@ -968,4 +968,157 @@ fn right_click_on_new_note_row_steals_no_focus(cx: &mut TestAppContext) {
         Some(root),
         "the handler did not move the keys to the workspace root"
     );
+}
+
+/// A new note from a list page (Inbox, Today, Pinned, Trash, Graph) starts
+/// empty with the caret in its title, by ⌘N and by the New note button alike,
+/// however many placeholder-named notes the library already holds: the file
+/// it is created under (`Untitled`, `Untitled (2)`, …) is a name, never title
+/// text for the first Enter to split into the body. Keys are dispatched as
+/// the self-test dispatches them; after a typed title, Enter and body words
+/// the file on disk holds exactly those words, under the typed title's name.
+#[gpui::test]
+fn a_new_note_from_a_list_page_starts_empty_and_saves_only_what_was_typed(cx: &mut TestAppContext) {
+    fn type_words(cx: &mut gpui::VisualTestContext, words: &str) {
+        cx.update(|window, cx| {
+            for ch in words.chars() {
+                let s = ch.to_string();
+                window.dispatch_keystroke(
+                    gpui::Keystroke {
+                        modifiers: gpui::Modifiers::default(),
+                        key: if ch == ' ' { "space".into() } else { s.clone() },
+                        key_char: Some(s),
+                    },
+                    cx,
+                );
+            }
+        });
+        cx.run_until_parked();
+    }
+
+    for existing in 0..=2usize {
+        for via_button in [false, true] {
+            for (page, view) in [
+                ("Inbox", View::Quick(crate::delu_shell::Quick::Inbox)),
+                ("Today", View::Quick(crate::delu_shell::Quick::Today)),
+                ("Pinned", View::Quick(crate::delu_shell::Quick::Pinned)),
+                ("Trash", View::Trash),
+                ("Graph", View::Graph),
+            ] {
+                let door = if via_button { "button" } else { "cmd-n" };
+                let where_ =
+                    format!("from {page} by {door} with {existing} Untitled already there");
+                let files: Vec<(String, String)> = (0..existing)
+                    .map(|i| {
+                        (
+                            if i == 0 {
+                                "Untitled".to_string()
+                            } else {
+                                format!("Untitled ({})", i + 1)
+                            },
+                            String::new(),
+                        )
+                    })
+                    .collect();
+                let (ws, cx) = open_files_with(cx, &files, false);
+                ws.update(cx, |w, cx| {
+                    w.sidebar_open = false;
+                    w.sidebar_auto_hidden = false;
+                    if page == "Graph" {
+                        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+                    } else {
+                        w.show_view(view, cx);
+                    }
+                    cx.notify();
+                });
+                draw(cx, &ws, (1440., 900.));
+                draw(cx, &ws, (1440., 900.));
+                if via_button {
+                    let btn = cx
+                        .debug_bounds("tb-new-note")
+                        .unwrap_or_else(|| panic!("the New note button is drawn {where_}"));
+                    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+                } else {
+                    cx.simulate_keystrokes("cmd-n");
+                }
+                cx.run_until_parked();
+                draw(cx, &ws, (1440., 900.));
+                draw(cx, &ws, (1440., 900.));
+                assert!(
+                    editor_focused(&ws, cx),
+                    "the new note takes the keys {where_}"
+                );
+                ws.read_with(cx, |w, cx| {
+                    let e = w
+                        .editor
+                        .as_ref()
+                        .expect("the new note is open")
+                        .read(cx);
+                    assert_eq!(
+                        e.core.doc.title.text, "",
+                        "the title starts empty {where_}: the placeholder file name is not title text"
+                    );
+                    assert_eq!(
+                        e.core.sel.head.block,
+                        delu_doc::editor::core::TITLE,
+                        "the caret starts in the title {where_}"
+                    );
+                    assert!(
+                        e.core.doc.blocks.iter().all(|b| b.text.text.is_empty()),
+                        "the body starts empty {where_}"
+                    );
+                });
+                type_words(cx, "typed title words");
+                cx.update(|window, cx| {
+                    let enter = crate::shortcuts::parse_key("enter").expect("enter parses");
+                    window.dispatch_keystroke(enter, cx);
+                });
+                cx.run_until_parked();
+                type_words(cx, "body words here");
+                draw(cx, &ws, (1440., 900.));
+                ws.read_with(cx, |w, cx| {
+                    let e = w.editor.as_ref().expect("the new note is open").read(cx);
+                    assert_eq!(
+                        e.core.doc.title.text, "typed title words",
+                        "only the typed words are the title {where_}"
+                    );
+                    assert_eq!(
+                        e.core.doc.blocks.first().map(|b| b.text.text.as_str()),
+                        Some("body words here"),
+                        "only the typed words are the body {where_}"
+                    );
+                });
+                let id = ws.update(cx, |w, cx| {
+                    assert!(w.flush(cx), "the save lands {where_}");
+                    w.current.clone().expect("the new note is open")
+                });
+                cx.run_until_parked();
+                // The rename to the typed title lands as a tree write; wait
+                // (bounded) for the file to appear under its title's name.
+                let mut disk = None;
+                for _ in 0..100 {
+                    cx.run_until_parked();
+                    draw(cx, &ws, (1440., 900.));
+                    let named = ws.read_with(cx, |w, _| w.store.file_path(&id));
+                    if let Some(path) = named
+                        && path
+                            .file_name()
+                            .is_some_and(|n| n == "typed title words.md")
+                        && let Ok(text) = std::fs::read_to_string(&path)
+                    {
+                        disk = Some(text);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let disk = disk
+                    .unwrap_or_else(|| panic!("the note was renamed to its typed title {where_}"));
+                assert_eq!(
+                    disk.trim(),
+                    "body words here",
+                    "the file on disk holds only the typed body {where_}: {disk:?}"
+                );
+            }
+        }
+    }
 }
