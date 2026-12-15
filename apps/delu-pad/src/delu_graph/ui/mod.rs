@@ -1195,6 +1195,18 @@ impl Workspace {
         v
     }
 
+    /// Sources this note and another both cite, one row per source (review High).
+    pub(crate) fn gx_cites(&self, me: &str, cx: &gpui::App) -> Rc<Vec<super::core::SharedCite>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().cites
+            && k == me
+        {
+            return v.clone();
+        }
+        let v = Rc::new(self.graph.read(cx).shared_cites(me));
+        self.gx.memo.borrow_mut().cites = Some((me.to_owned(), v.clone()));
+        v
+    }
+
     /// The notes that already have an entry in Related's relation groups for `me`:
     /// a proposed or confirmed supports/expands_on/same_question hop, or a related
     /// proposal. One entry per note in the group (owner, 15 Dec 2026): the

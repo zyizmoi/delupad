@@ -572,21 +572,41 @@ pub fn check_relation(
 /// "vitamin a's evidence", "plan b's second step" keep their reason
 /// (review Low, 15 Dec 2026).
 pub(crate) fn reason_has_internal_name(s: &str) -> bool {
+    const AFTER: [&str; 17] = [
+        "passage", "note", "from", "does", "did", "is", "has", "make", "makes", "support",
+        "supports", "prove", "proves", "show", "shows", "back", "backs",
+    ];
+    const VERBS: [&str; 11] = [
+        "support",
+        "supports",
+        "prove",
+        "proves",
+        "show",
+        "shows",
+        "make",
+        "makes",
+        "back",
+        "backs",
+        "undermines",
+    ];
     let low = s.to_lowercase();
     let toks: Vec<&str> = low
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .filter(|t| !t.is_empty())
         .collect();
     toks.iter().enumerate().any(|(i, t)| {
-        let prev = toks.get(i.wrapping_sub(1)).copied();
+        let prev = if i == 0 {
+            None
+        } else {
+            toks.get(i - 1).copied()
+        };
         let next = toks.get(i + 1).copied();
-        *t == "a's"
-            || *t == "b's"
-            || (*t == "b"
-                && matches!(
-                    prev,
-                    Some("passage" | "note" | "does" | "did" | "is" | "has" | "make" | "makes")
-                ))
+        let after = prev.is_some_and(|p| AFTER.contains(&p));
+        let either_or = (*t == "a" && next == Some("or") && toks.get(i + 2).copied() == Some("b"))
+            || (*t == "b" && prev == Some("or") && i >= 2 && toks.get(i - 2).copied() == Some("a"));
+        either_or
+            || ((*t == "a's" || *t == "b's") && after)
+            || (*t == "b" && after)
             || (*t == "a"
                 && (next == Some("s")
                     || matches!(prev, Some("passage" | "note" | "from"))
