@@ -54,8 +54,9 @@ pub(crate) struct BottomBarActions {
     pub(crate) search: Rc<dyn Fn(&mut Window, &mut App)>,
     /// The notes pill: opens the reader sheet.
     pub(crate) notes: Rc<dyn Fn(&mut Window, &mut App)>,
-    /// New note (⌘N): the pen circle's tap.
-    pub(crate) new_note: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// New note (⌘N): the pen circle's tap, with its click count for the
+    /// double-press guard.
+    pub(crate) new_note: Rc<dyn Fn(&mut Window, &mut App, usize)>,
     /// The pen's tooltip and aria label: "New note in Essays" (its ⌘N folder).
     pub(crate) new_note_tip: String,
     /// The mic: Speak a note (voice capture).
@@ -206,7 +207,7 @@ pub(crate) fn phone_bottom_bar(
                 .justify_center()
                 .cursor_pointer()
                 .tip(&nn_tip, None)
-                .on_click(move |_, w, cx| nn(w, cx))
+                .on_click(move |ev: &gpui::ClickEvent, w, cx| nn(w, cx, ev.click_count()))
                 .child(crate::design::icon(
                     "pen-line",
                     20.,

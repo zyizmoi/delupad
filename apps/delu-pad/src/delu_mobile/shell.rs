@@ -598,7 +598,8 @@ impl Workspace {
             )
         });
         let sel_name = format!("tr-{key}-{id}");
-        div()
+        let is_new_note = key == "new-note";
+        let row = div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
             .when(cfg!(any(test, feature = "debug-api")), |d| {
@@ -767,7 +768,7 @@ impl Workspace {
                     }
                 }),
             )
-            .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
+            .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
                 // A file the library cannot read opens its explanation, not a document
                 if let Some(path) = &refused_path {
                     w.mobile.drawer = false;
@@ -803,7 +804,7 @@ impl Workspace {
                 } else if key == "new-note" {
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
-                    w.new_doc(window, cx);
+                    w.new_note_from_button(ev.click_count(), window, cx);
                 } else if folder {
                     // The name opens the folder page (navigation spec §14 Q1); the drawer closes
                     // over it, as opening a note does. Its chevron is the fold.
@@ -825,8 +826,18 @@ impl Workspace {
                         w.open(&open_id, window, cx);
                     }
                 }
-            }))
-            .into_any_element()
+            }));
+        // The New note row is Tab reachable like the desktop sidebar's row (F4):
+        // the shared focus path's tab stop, ring and Enter/Space click, reporting
+        // its bounds so the keys can find it in the drawer. Its neighbours keep
+        // the keyboard path they have always had (the tree's own keys).
+        if is_new_note {
+            crate::design::focus::focusable(row, 6.)
+                .report_bounds()
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     /// The rows the pinned touch sidebar lists: the fixed quick rows (Today, Inbox,
@@ -1383,10 +1394,10 @@ impl Workspace {
                     .cursor_pointer()
                     .child(icon("pen-line", 16., c(Token::Paper)))
                     .child("New note")
-                    .on_click(cx.listener(|w, _, window, cx| {
+                    .on_click(cx.listener(|w, ev: &gpui::ClickEvent, window, cx| {
                         w.mobile.drawer = false;
                         w.mobile.notify_layer(cx);
-                        w.new_doc(window, cx)
+                        w.new_note_from_button(ev.click_count(), window, cx)
                     })),
             )
             .into_any_element()

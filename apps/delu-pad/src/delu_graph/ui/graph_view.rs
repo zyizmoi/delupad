@@ -94,6 +94,10 @@ impl Workspace {
         let wide_bar = crate::delu_mobile::metrics::current().docked()
             && !crate::delu_mobile::touch_targets()
             && pane_w >= crate::delu_mobile::size_class::GRAPH_BAR_MIN;
+        // The New note pen at the right (design-notes §11.3): a crowded bar, so
+        // the pen alone -- only with no sidebar beside the page, as everywhere.
+        let show_pen = self.layout_seen != crate::delu_mobile::Layout::Compact
+            && !crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open);
         let mode = self.gx.mode;
         // Cut to the open note, the chip says how many there are in all, as the page does.
         let tens_text = match self.gx_scope() {
@@ -493,6 +497,7 @@ impl Workspace {
                 Mode::Tensions,
                 cx,
             ))
+            .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
             .child(icon_btn("gx-more", "dots"))
             .child(div().w(px(6.)).flex_none())
             .child(self.surface_close("graph-close", cx))
