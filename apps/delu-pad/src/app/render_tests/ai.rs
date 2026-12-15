@@ -4970,6 +4970,196 @@ fn the_notes_pill_opens_the_detached_sheet_alone_on_a_phone(cx: &mut TestAppCont
     );
 }
 
+/// Setup: a phone note whose only comment detached, the Detached-only
+/// sheet open from the pill. Returns the lost comment's id.
+fn phone_detached_sheet_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    let lost = own_comment_on(ws, cx, "quota");
+    draw(cx, ws, (390., 844.));
+    draw(cx, ws, (390., 844.));
+    select_words(ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, ws, (390., 844.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+    });
+    for _ in 0..4 {
+        draw(cx, ws, (390., 844.));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached_sheet
+            && w.reader.selected.is_none()),
+        "setup: the detached-only sheet is open"
+    );
+    lost
+}
+
+fn pill_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| ws.read(cx).reader.notes_pill_focus.is_focused(window))
+}
+
+fn margin_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| ws.read(cx).reader.focus.is_focused(window))
+}
+
+/// Round 2: the Detached-only phone sheet is a layer like the card sheet:
+/// Android Back, Esc and its own × all close it (Back must not leave the
+/// note), opening puts the keys in the margin, and closing returns them
+/// to the pill that opened it.
+#[gpui::test]
+fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    phone_detached_sheet_open(&ws, cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.nav_layer_open()),
+        "the detached sheet is a Back layer"
+    );
+    assert!(
+        margin_focused(&ws, cx),
+        "opening puts the keys in the margin"
+    );
+    // Android system Back closes it in place.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.android_back(window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet && w.view == View::Doc),
+        "Back closed the sheet and stayed on the note"
+    );
+    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    // Esc closes it too (reopen first).
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+    });
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 844.));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached_sheet),
+        "setup: reopened"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        "Esc closed the sheet"
+    );
+    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    // The × button closes it (reopen first).
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+    });
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 844.));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached_sheet),
+        "setup: reopened again"
+    );
+    let close = cx
+        .debug_bounds("detached-sheet-close")
+        .expect("the × is drawn");
+    cx.simulate_click(close.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        "the × closed the sheet"
+    );
+    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+}
+
+/// On a phone the sheet covers the writing, so selecting words for
+/// Re-attach cannot happen under it: tapping Re-attach with nothing
+/// selected lets the sheet go ("Select the words it belongs to"), and
+/// the selection bar's Attach here finishes the attach once the words
+/// are chosen.
+#[gpui::test]
+fn reattach_on_a_phone_lets_the_sheet_go_and_attach_here_finishes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    phone_detached_sheet_open(&ws, cx);
+    let ids = ws.read_with(cx, |w, _| w.reader.detached[0].all_ids());
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_reattach_all(&ids, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        "the sheet let go of the screen with nothing selected"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.reattach_pending.clone()),
+        ids,
+        "the entry is armed for Attach here"
+    );
+    let slots = crate::delu_mobile::selection::bar_slots(false, false, true);
+    assert_eq!(
+        slots.first(),
+        Some(&crate::delu_mobile::selection::BarSlot::Item(
+            crate::delu_mobile::selection::BarItem::AttachHere
+        )),
+        "the selection bar offers Attach here first while armed"
+    );
+    select_words(&ws, cx, "ferry town");
+    let attached = ws.update(cx, |w, cx| w.reader_attach_pending(cx));
+    assert!(attached, "Attach here attached to the selection");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()
+            && w.reader.reattach_pending.is_empty()),
+        "the note is home and nothing stays armed"
+    );
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_ref()
+            .expect("the bridge")
+            .annotations(&a_path)
+            .iter()
+            .find(|a| a.id.to_string() == ids[0])
+            .map(|a| a.anchor.exact.clone())
+    });
+    assert_eq!(
+        quote.as_deref(),
+        Some("ferry town"),
+        "anchored on the chosen words"
+    );
+}
+
+/// On touch, Re-attach and Delete are full 44 px targets.
+#[gpui::test]
+fn the_detached_buttons_are_44_tall_on_touch(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    phone_detached_sheet_open(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    for sel in ["detached-reattach", "detached-delete"] {
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel} is drawn"));
+        assert!(
+            b.size.height >= px(44.) - px(0.5),
+            "{sel} is a 44 px target on touch: {b:?}"
+        );
+    }
+    cx.update(|_window, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Makes the open note's comment sidecar unwritable (a full disk or a
 /// read-only folder, transiently), as the navigation tests freeze a note
 /// folder. Returns what to thaw.

@@ -712,7 +712,7 @@ impl MarginView {
                                 cx.stop_propagation();
                                 let _ = this
                                     .ws
-                                    .update(cx, |w, cx| w.reader_close_detached_sheet(cx));
+                                    .update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
                             })),
                     ),
             )
