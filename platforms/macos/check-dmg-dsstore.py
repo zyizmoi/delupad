@@ -3,9 +3,11 @@
 
 Usage: check-dmg-dsstore.py <mountpoint> <dmg-layout.env>
 
-Prints one line per failed expectation and exits 1 if any failed; prints an
-ok line and exits 0 when the window size, icon size, icon positions and
-background reference all match the layout.
+Prints one line per failed expectation and exits 1 if any failed; a corrupt
+or incomplete .DS_Store fails with one plain error line. The background
+alias fields are matched exactly (volume name, volume mountpoint,
+volume-relative target path, carbon path, filename and folder name), never
+by suffix, so a record pointing at another volume or path is refused.
 """
 
 import os
@@ -29,6 +31,12 @@ def read_layout(path):
     return layout
 
 
+def text(value):
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value
+
+
 def main(argv):
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
@@ -45,58 +53,70 @@ def main(argv):
     if not os.path.isfile(store_path):
         print("check-dmg: .DS_Store is missing", file=sys.stderr)
         return 1
-    with DSStore.open(store_path, "r") as store:
-        root = store["."]
-        bwsp = root["bwsp"]
-        icvp = root["icvp"]
-        expect(
-            "window bounds",
-            bwsp.get("WindowBounds"),
-            "{{%s, %s}, {%s, %s}}"
-            % (
-                layout["DMG_WINDOW_X"],
-                layout["DMG_WINDOW_Y"],
-                layout["DMG_WINDOW_W"],
-                layout["DMG_WINDOW_H"],
-            ),
-        )
-        expect("toolbar hidden", bwsp.get("ShowToolbar"), False)
-        expect("status bar hidden", bwsp.get("ShowStatusBar"), False)
-        expect("sidebar hidden", bwsp.get("ShowSidebar"), False)
-        expect("icon size", icvp.get("iconSize"), float(layout["DMG_ICON_SIZE"]))
-        expect("text size", icvp.get("textSize"), float(layout["DMG_TEXT_SIZE"]))
-        expect("background type", icvp.get("backgroundType"), 2)
-        alias_bytes = icvp.get("backgroundImageAlias")
-        if not isinstance(alias_bytes, bytes):
-            failures.append("background alias: missing or not bytes")
-        else:
-            alias = Alias.from_bytes(alias_bytes)
-            volume = alias.volume.name
-            if isinstance(volume, bytes):
-                volume = volume.decode("utf-8", "replace")
-            expect("background volume", volume, layout["DMG_VOLUME_NAME"])
-            posix = alias.target.posix_path
-            if isinstance(posix, bytes):
-                posix = posix.decode("utf-8", "replace")
-            want_suffix = "/Volumes/%s/%s" % (
-                layout["DMG_VOLUME_NAME"],
-                layout["DMG_BG_PATH"],
+    try:
+        with DSStore.open(store_path, "r") as store:
+            root = store["."]
+            bwsp = root["bwsp"]
+            icvp = root["icvp"]
+            expect(
+                "window bounds",
+                bwsp.get("WindowBounds"),
+                "{{%s, %s}, {%s, %s}}"
+                % (
+                    layout["DMG_WINDOW_X"],
+                    layout["DMG_WINDOW_Y"],
+                    layout["DMG_WINDOW_W"],
+                    layout["DMG_WINDOW_H"],
+                ),
             )
-            if not (posix or "").endswith("/" + layout["DMG_BG_PATH"]):
-                failures.append(
-                    "background path: got %r, want it to end with %r"
-                    % (posix, want_suffix)
+            expect("toolbar hidden", bwsp.get("ShowToolbar"), False)
+            expect("status bar hidden", bwsp.get("ShowStatusBar"), False)
+            expect("sidebar hidden", bwsp.get("ShowSidebar"), False)
+            expect("icon size", icvp.get("iconSize"), float(layout["DMG_ICON_SIZE"]))
+            expect("text size", icvp.get("textSize"), float(layout["DMG_TEXT_SIZE"]))
+            expect("background type", icvp.get("backgroundType"), 2)
+            alias_bytes = icvp.get("backgroundImageAlias")
+            if not isinstance(alias_bytes, bytes):
+                failures.append("background alias: missing or not bytes")
+            else:
+                alias = Alias.from_bytes(alias_bytes)
+                volume = layout["DMG_VOLUME_NAME"]
+                parts = layout["DMG_BG_PATH"].split("/")
+                expect("background volume name", text(alias.volume.name), volume)
+                expect(
+                    "background volume mountpoint",
+                    text(alias.volume.posix_path),
+                    "/Volumes/" + volume,
                 )
-        expect(
-            "Delupad.app position",
-            tuple(store["Delupad.app"]["Iloc"]),
-            (int(layout["DMG_APP_X"]), int(layout["DMG_APP_Y"])),
+                expect(
+                    "background target path",
+                    text(alias.target.posix_path),
+                    "/" + layout["DMG_BG_PATH"],
+                )
+                expect(
+                    "background carbon path",
+                    text(alias.target.carbon_path),
+                    volume + ":" + ":\x00".join(parts),
+                )
+                expect("background filename", text(alias.target.filename), parts[-1])
+                expect("background folder name", text(alias.target.folder_name), parts[-2])
+            expect(
+                "Delupad.app position",
+                tuple(store["Delupad.app"]["Iloc"]),
+                (int(layout["DMG_APP_X"]), int(layout["DMG_APP_Y"])),
+            )
+            expect(
+                "Applications position",
+                tuple(store["Applications"]["Iloc"]),
+                (int(layout["DMG_APPS_X"]), int(layout["DMG_APPS_Y"])),
+            )
+    except Exception as exc:
+        print(
+            "check-dmg: .DS_Store is corrupt or incomplete (%s: %s)"
+            % (type(exc).__name__, exc),
+            file=sys.stderr,
         )
-        expect(
-            "Applications position",
-            tuple(store["Applications"]["Iloc"]),
-            (int(layout["DMG_APPS_X"]), int(layout["DMG_APPS_Y"])),
-        )
+        return 1
 
     if failures:
         for failure in failures:

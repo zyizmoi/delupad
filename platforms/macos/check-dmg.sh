@@ -18,10 +18,18 @@ expected_bg=${2:-${DMG_EXPECT_BG_TIFF:-$dir/dmg-background.tiff}}
 mount=$(mktemp -d "${TMPDIR:-/tmp}/delu-dmg-check.XXXXXX")
 attached=0
 cleanup() {
+  # Detach only the mount this process made, with one retry and then force
+  # (a first detach can report "Resource busy"); a failure that survives the
+  # force is reported instead of leaving a lingering mount silently.
+  local detach_failed=0
   if [ "$attached" = 1 ]; then
-    hdiutil detach "$mount" >/dev/null 2>&1 || true
+    hdiutil detach "$mount" >/dev/null 2>&1 || { sleep 1; hdiutil detach "$mount" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 || detach_failed=1; }
   fi
   rmdir "$mount" 2>/dev/null || rm -rf "$mount"
+  if [ "$detach_failed" = 1 ]; then
+    echo "check-dmg: could not detach the image it mounted at $mount" >&2
+    exit 1
+  fi
 }
 trap cleanup EXIT
 if ! hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg" >/dev/null 2>&1; then
@@ -40,5 +48,7 @@ cmp -s "$expected_bg" "$mount/$DMG_BG_PATH" || fail "the background inside diffe
 dims=$(tiffinfo "$mount/$DMG_BG_PATH" 2>/dev/null || true)
 printf '%s\n' "$dims" | grep -q "Image Width: $DMG_CONTENT_W" || fail "the background has no ${DMG_CONTENT_W} px (1x) image"
 printf '%s\n' "$dims" | grep -q "Image Width: $((DMG_CONTENT_W * 2))" || fail "the background has no $((DMG_CONTENT_W * 2)) px (2x) image"
+printf '%s\n' "$dims" | grep -q "Image Length: $DMG_CONTENT_H" || fail "the background has no ${DMG_CONTENT_H} px (1x) height"
+printf '%s\n' "$dims" | grep -q "Image Length: $((DMG_CONTENT_H * 2))" || fail "the background has no $((DMG_CONTENT_H * 2)) px (2x) height"
 python3 "$dir/check-dmg-dsstore.py" "$mount" "$dir/dmg-layout.env" || fail "the .DS_Store layout does not match dmg-layout.env (see above)"
 printf 'check-dmg: %s has the laid-out window (app, Applications link, background, .DS_Store)\n' "${dmg##*/}"

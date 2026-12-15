@@ -38,6 +38,14 @@ fail to download mid-release.
   Apple Events are unreliable (the `.DS_Store` may not be flushed) and need
   automation permission, while a written `.DS_Store` is deterministic and
   GUI-free.
+- The background alias locating fields follow a Finder-made record, as
+  documented field by field in Saffsanity/sill's `FinderAlias.swift`
+  (<https://github.com/Saffsanity/sill>): volume mountpoint `/Volumes/<name>`
+  (tag 19), the volume-relative target path `/.background/background.tiff`
+  (tag 18), the carbon path `Delupad:.background:\0background.tiff` (tag 2)
+  and the plain filename. `write-dmg-dsstore.py` sets those fields
+  explicitly; no build-machine path is written into the image.
+  `check-dmg-dsstore.py` asserts them exactly.
 - Finder label colours over a picture background: setting a background
   picture forces the Finder window to light mode, so icon captions are drawn
   black in both light and dark system appearance, and the icon-view plist
