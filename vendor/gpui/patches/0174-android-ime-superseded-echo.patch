@@ -6,11 +6,13 @@ Round 4: window dispatch serializes inputs. A slowed-device loss (trailing chara
 
 Round 7: inferred_replacement places a pure insertion by the IME caret when the diff misplaces it. Typing a letter that repeats the next character (an "e" before an old "e" in the text being edited) diffs after that character, while Gboard's caret sits after the typed letter; inference rejected the caret mismatch, the letter went out plain inside the composing mark, and the next letter's composed word duplicated the plain letter in the editor (phone: "timbee46" -> "timbeeree", "Juniindigo" -> "Juniiperiindigo"). The caret candidate (caret minus inserted length, text at the caret equal to the inserted text) now infers the word-so-far; off-caret and non-word insertions still stay plain.
 
+Round 7 review (blockers 1-2): the caret placement now carries the full reproduces check — the slice ending at the caret, placed at the candidate start, must rebuild the snapshot exactly (prefix + inserted + suffix), with the candidate text taken from the snapshot itself so rotated multi-character insertions ("te" before "the" diffing as "et") place correctly; a caret that merely coincides with equal text (abxz -> abxabz, caret 2) falls back to plain. The newest-generation plain path places pure insertions and deletions by the caret through the same reproduces-checked `diff_with_cursor`. The editor side (apps/delu-pad, not in this patch) now trusts an explicit platform range over its live mark. Acceptance: seeded random op mix (letters, space, multi-char commits, backspace, delete, autocorrect, suggestion, tap caret, hide/show, emoji, combining marks, CJK) asserting editor == keyboard text and caret after every step — short form in the normal run, long form (64 seeds x 16384 steps = 1,048,576) ignored by default.
 diff --git a/crates/gpui_platform_android/src/android/ime_edit.rs b/crates/gpui_platform_android/src/android/ime_edit.rs
 index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc2850127f6a 100644
+index 8c2fa15c0541ce3634ec0c6a548578dc69201009..24f2e13b917ed5484a2ba984024f17644bd6c751 100644
 --- a/crates/gpui_platform_android/src/android/ime_edit.rs
 +++ b/crates/gpui_platform_android/src/android/ime_edit.rs
-@@ -64,15 +64,38 @@ pub(crate) fn inferred_replacement(
+@@ -64,15 +64,60 @@ pub(crate) fn inferred_replacement(
      selection_end: usize,
  ) -> Option<(Range<usize>, String, Range<usize>)> {
      let word_char = |c: char| c.is_alphanumeric() || c == '\'';
@@ -42,8 +44,30 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +            return None;
 +        }
 +        let units: Vec<u16> = new_text.encode_utf16().collect();
-+        let at_caret: Vec<u16> = inserted.encode_utf16().collect();
-+        if units.get(cand..selection_start)? != at_caret.as_slice() {
++        // Full reproduces check (round-7 review blocker 1): placing the
++        // insertion the caret delimits (`cand..selection_start` of the
++        // snapshot) at `cand` must rebuild the snapshot exactly —
++        // prefix + inserted + suffix. The candidate text is the
++        // snapshot's own, not the diff's `inserted`: a multi-character
++        // insertion before matching text diffs rotated ("te" before
++        // "the" diffs as insertion "et" one place later), and only the
++        // snapshot's slice is what was typed. The suffix after the caret
++        // must equal the text the misplaced diff skipped over
++        // (`cand..diff_start`) followed by the text after the diff's
++        // inserted end — exactly `diff_with_cursor`'s reproduces check
++        // restated on the new text (the base is the new text minus the
++        // diff). Without it, a caret that merely coincides with equal
++        // text (abxz -> abxabz, caret 2) places the insertion at 0 and
++        // corrupts the editor text. Lengths match by construction when
++        // the candidate is honest; the slices prove the rest.
++        let ie = diff_range.start + utf16_len(inserted);
++        let lhs = units.get(selection_start..)?;
++        let mid = units.get(cand..diff_range.start)?;
++        let tail = units.get(ie..)?;
++        if lhs.len() != mid.len() + tail.len()
++            || lhs[..mid.len()] != *mid
++            || lhs[mid.len()..] != *tail
++        {
 +            return None;
 +        }
 +        (cand, selection_start)
@@ -51,7 +75,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
      // Byte offset of inserted_end (UTF-16 units) → walk back over word chars.
      let mut end_byte = None;
      let mut units = 0usize;
-@@ -96,12 +119,12 @@ pub(crate) fn inferred_replacement(
+@@ -96,12 +141,12 @@ pub(crate) fn inferred_replacement(
          start_byte = i;
      }
      let word_start = utf16_len(&new_text[..start_byte]);
@@ -66,7 +90,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
  }
  
  /// Compute the UTF-16 range in `old` and the replacement text such that
-@@ -142,6 +165,1962 @@ pub(crate) fn utf16_len(text: &str) -> usize {
+@@ -142,6 +187,1988 @@ pub(crate) fn utf16_len(text: &str) -> usize {
      text.encode_utf16().count()
  }
  
@@ -532,6 +556,9 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +                        snap.selection.end,
 +                    )
 +                });
++            let plain = marking.is_none().then(|| {
++                diff_with_cursor(&prev.text, &snap.text, snap.selection.start)
++            });
 +            self.pending = Some(snap);
 +            #[cfg(delu_ime_counters)]
 +            match &marking {
@@ -548,10 +575,17 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +                Some((range, composed, selection)) => {
 +                    ImeAction::ApplyMark { range, composed, selection }
 +                }
-+                None => ImeAction::ApplyPlain {
-+                    range: diff_range,
-+                    inserted,
-+                },
++                // Plain, but placed by the caret where the diff alone is
++                // ambiguous (a space or letter typed before the same
++                // character diffs after it): `diff_with_cursor` moves a
++                // pure insertion/deletion only when the moved placement
++                // reproduces the snapshot exactly, so the editor splices
++                // where the keyboard inserted and its caret lands where
++                // the keyboard's caret is.
++                None => {
++                    let (range, inserted) = plain.expect("plain placement computed above");
++                    ImeAction::ApplyPlain { range, inserted }
++                }
 +            };
 +        }
 +        if compose_changed && snap.compose.is_none() {
@@ -629,8 +663,24 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +    };
 +    if range.start == range.end && ins_len > 0 && cursor_utf16 >= ins_len {
 +        let cand = cursor_utf16 - ins_len;
-+        if cand != range.start && reproduces(cand, 0, &inserted) {
-+            range = cand..cand;
++        // The candidate text is the snapshot's own slice ending at the
++        // cursor, not the diff's `inserted`: a multi-character insertion
++        // before matching text diffs rotated ("te" before "the" diffs
++        // as "et" one place later), and only the snapshot's slice, placed
++        // at `cand`, reproduces the snapshot with the caret where the
++        // keyboard left it. A slice that splits a surrogate pair cannot
++        // decode and keeps the diff placement.
++        let cand_text = {
++            let snap_units: Vec<u16> = snap.encode_utf16().collect();
++            snap_units
++                .get(cand..cursor_utf16)
++                .and_then(|u| String::from_utf16(u).ok())
++        };
++        if cand != range.start
++            && let Some(cand_text) = cand_text
++            && reproduces(cand, 0, &cand_text)
++        {
++            return (cand..cand, cand_text);
 +        }
 +    } else if inserted.is_empty() && range.start < range.end {
 +        let cand = cursor_utf16;
@@ -2030,6 +2080,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
  mod compose_replacement_tests {
      use super::compose_replacement;
 @@ -203,6 +2182,151 @@ mod compose_replacement_tests {
+@@ -203,6 +2230,170 @@ mod compose_replacement_tests {
          assert_eq!(got, Some((0..3, "don't".to_owned(), 5..5)));
      }
  
@@ -2178,10 +2229,30 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +        assert_eq!(inferred_replacement("aa", &(1..1), "a", 2, 1, 2), None);
 +    }
 +
++    #[test]
++    fn a_caret_coincidence_without_reproduction_stays_plain() {
++        // Round-7 review blocker 1 counterexample: previous "abxz",
++        // snapshot "abxabz", diff (3..3, "ab"), caret at 2. The text at
++        // the caret is "ab", so the bare candidate check placed the
++        // insertion at 0 and applying it gave "ababxz". The suffix after
++        // the caret ("xabz") is not the skipped text plus the diff tail
++        // ("abx" + "z"), so no inference: plain applies at the diff
++        // range, which always reproduces the snapshot.
++        let got = inferred_replacement("abxabz", &(3..3), "ab", 5, 2, 2);
++        assert_eq!(got, None);
++        // A rotated multi-character insertion: typing "te" before "the"
++        // diffs as insertion "et" at 11, caret at 12. The snapshot's own
++        // slice at the caret ("te" at 10) is what was typed, and placing
++        // it there reproduces the snapshot — inference over the word.
++        let got = inferred_replacement("the rdaewvtethe the", &(11..11), "et", 13, 12, 12);
++        assert_eq!(got, Some((4..10, "rdaewvte".to_owned(), 8..8)));
++    }
++
      #[test]
      fn non_word_or_off_caret_insertions_stay_plain() {
          // Space ends the word: no inference (the editor ends the mark instead).
 @@ -219,6 +2343,286 @@ mod compose_replacement_tests {
+@@ -219,6 +2410,578 @@ mod compose_replacement_tests {
      }
  }
  
@@ -2190,10 +2261,17 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +    //! Round-7 review: letter-by-letter plain commits through the real
 +    //! dispatch machine and a faithful editor model (the live-mark
 +    //! preference of `replace_and_mark_text_in_range` and the mark rules of
++    //! Round-7 review: plain commits through the real dispatch machine and
++    //! a faithful editor model (the range-trusting contract of
++    //! `replace_and_mark_text_in_range` and the mark rules of
 +    //! `replace_text_in_range`, in UTF-16 units). The editor must equal the
 +    //! keyboard's text after every delivery. No backspaces or caret moves
 +    //! mid-word here: insertions only, which is the recorded Gboard flow
 +    //! (each letter its own commit, caret right after it).
++    //! keyboard's text and caret after every delivery: insertions only in
++    //! `random_letter_by_letter_plain_commits_match_keyboard` (the recorded
++    //! Gboard flow), then the full op mix in
++    //! `random_keyboard_ops_match_keyboard` and its long ignored form.
 +    use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, utf16_len};
 +    use std::ops::Range;
 +
@@ -2221,6 +2299,15 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +            // Editor preference (`(Some(r), _) => r`): a live mark wins over
 +            // the machine range, whatever the machine range was.
 +            let mut r = self.mark.clone().unwrap_or(range);
++            // Editor contract (apps/delu-pad/src/editor/view.rs
++            // `replace_and_mark_text_in_range`): an explicit range from the
++            // platform wins over the editor's live mark, and the mark then
++            // follows the applied range. On the Android newest-generation
++            // path the machine range is in editor coordinates (its text
++            // equals the editor's), and the keyboard's snapshot is the one
++            // truth; the live mark is only the fallback when no range
++            // arrives (Windows/Linux/web pass `None`).
++            let mut r = range;
 +            let len = utf16_len(&self.text);
 +            r.end = r.end.min(len);
 +            r.start = r.start.min(r.end);
@@ -2350,6 +2437,119 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +            }
 +            self.deliver();
 +        }
++
++        /// Caret moved by tap in the editor: both carets move, the live
++        /// mark clears (the editor's caret-move paths drop it), and a
++        /// selection-only snapshot follows.
++        fn tap(&mut self, pos16: usize) {
++            self.editor.caret = pos16;
++            self.editor.mark = None;
++            self.kcaret = pos16;
++            self.deliver();
++        }
++
++        fn backspace(&mut self) {
++            let Some(len) = prev_char_len16(&self.keyboard, self.kcaret) else {
++                return;
++            };
++            self.keyboard = splice16(&self.keyboard, self.kcaret - len..self.kcaret, "");
++            self.kcaret -= len;
++            self.deliver();
++        }
++
++        fn delete_forward(&mut self) {
++            let Some(len) = next_char_len16(&self.keyboard, self.kcaret) else {
++                return;
++            };
++            self.keyboard = splice16(&self.keyboard, self.kcaret..self.kcaret + len, "");
++            self.deliver();
++        }
++
++        /// Autocorrect / suggestion: the word at the caret (caret at its
++        /// end, as when a word was just typed) is replaced in one
++        /// delivery. The replacement differs at both ends, so the diff is
++        /// the whole word span. Returns false when no word is there.
++        fn replace_word(&mut self, replacement: &str) -> bool {
++            let Some((span, _word)) = word_span16(&self.keyboard, self.kcaret) else {
++                return false;
++            };
++            if span.end != self.kcaret {
++                return false;
++            }
++            self.keyboard = splice16(&self.keyboard, span.clone(), replacement);
++            self.kcaret = span.start + utf16_len(replacement);
++            self.deliver();
++            true
++        }
++
++        /// Hide then show: the composition commits (mark cleared) and the
++        /// reconnect pushes the editor state as the new baseline
++        /// generation; the keyboard buffer becomes the editor's.
++        fn hide_show(&mut self) {
++            self.editor.mark = None;
++            let snap = ImeSnapshot {
++                text: self.editor.text.clone(),
++                selection: self.editor.caret..self.editor.caret,
++                compose: None,
++                generation: 0,
++            };
++            self.generation = self.machine.note_push(snap);
++            self.keyboard = self.editor.text.clone();
++            self.kcaret = self.editor.caret;
++        }
++    }
++
++    fn prev_char_len16(text: &str, caret16: usize) -> Option<usize> {
++        let mut units = 0usize;
++        for c in text.chars() {
++            let l = c.len_utf16();
++            if units + l == caret16 {
++                return Some(l);
++            }
++            if units >= caret16 {
++                return None;
++            }
++            units += l;
++        }
++        None
++    }
++
++    fn next_char_len16(text: &str, caret16: usize) -> Option<usize> {
++        let mut units = 0usize;
++        for c in text.chars() {
++            if units == caret16 {
++                return Some(c.len_utf16());
++            }
++            units += c.len_utf16();
++        }
++        None
++    }
++
++    /// The alphanumeric/apostrophe word span touching `caret16`, in UTF-16
++    /// units of `text`, with the word itself.
++    fn word_span16(text: &str, caret16: usize) -> Option<(Range<usize>, String)> {
++        let word_char = |c: char| c.is_alphanumeric() || c == '\'';
++        let chars: Vec<char> = text.chars().collect();
++        let mut cum: Vec<usize> = Vec::with_capacity(chars.len() + 1);
++        let mut u = 0usize;
++        cum.push(0);
++        for c in &chars {
++            u += c.len_utf16();
++            cum.push(u);
++        }
++        let ix = cum.iter().position(|&x| x == caret16)?;
++        let mut s = ix;
++        while s > 0 && word_char(chars[s - 1]) {
++            s -= 1;
++        }
++        let mut e = ix;
++        while e < chars.len() && word_char(chars[e]) {
++            e += 1;
++        }
++        if s == e {
++            return None;
++        }
++        Some((cum[s]..cum[e], chars[s..e].iter().collect()))
 +    }
 +
 +    fn run_word(initial: &str, caret16: usize, word: &str, expected: &str) {
@@ -2462,6 +2662,178 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1ac626529a872c2b91044b22293cdc28
 +            }
 +            assert_eq!(rt.editor.text, intent, "seed={seed} initial={initial:?}");
 +        }
++    }
++
++    /// One seeded run of the full op mix. `intent` mirrors the keyboard
++    /// ops independently; after every step the editor must equal the
++    /// keyboard text with the caret in the same place. The seed (and the
++    /// recent-op trace) prints on any failure.
++    fn run_random_ops(seed: u64, steps: usize) -> usize {
++        use std::collections::VecDeque;
++        let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(97));
++        let fragments = [
++            "aa", "haha", "the", "timber", "indigo", "juniper", "a", "abab", "the the",
++            "mississippi", "bookkeeper", "zzz", "e", "x\u{1F600}y", "don't",
++        ];
++        let letters: Vec<char> = "aaaeehhttinopsbmkjrzdgcfvwlxyu".chars().collect();
++        let extras = ["\u{1F600}", "e\u{301}", "\u{301}", "あ", "漢", "字", "う"];
++        let corrections = ["zebra", "apple", "omega", "harbor", "timber", "bogus", "willow"];
++        let mut initial = String::new();
++        for _ in 0..=rng.below(2) {
++            if !initial.is_empty() && rng.below(2) == 0 {
++                initial.push(' ');
++            }
++            initial.push_str(fragments[rng.below(fragments.len())]);
++        }
++        let nchars = initial.chars().count();
++        let caret16 = char_boundary16(&initial, rng.below(nchars + 1));
++        let mut rt = RoundTrip::new(&initial, caret16);
++        let mut intent = initial.clone();
++        let mut icaret = caret16;
++        let mut trace: VecDeque<String> = VecDeque::new();
++        for step in 0..steps {
++            let overlong = utf16_len(&intent) > 160;
++            let roll = if overlong { 55 + rng.below(45) } else { rng.below(100) };
++            let mut desc = String::new();
++            match roll {
++                0..=34 => {
++                    let ch = letters[rng.below(letters.len())];
++                    desc.push_str(&format!("type {ch:?}"));
++                    intent = insert16(&intent, icaret, &ch.to_string());
++                    icaret += ch.len_utf16();
++                    rt.type_batch(&ch.to_string());
++                }
++                35..=44 => {
++                    desc.push_str("type space");
++                    intent = insert16(&intent, icaret, " ");
++                    icaret += 1;
++                    rt.type_batch(" ");
++                }
++                45..=54 => {
++                    let n = 2 + rng.below(3);
++                    let batch: String =
++                        (0..n).map(|_| letters[rng.below(letters.len())]).collect();
++                    desc.push_str(&format!("commit {batch:?}"));
++                    for ch in batch.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    rt.type_batch(&batch);
++                }
++                55..=64 => {
++                    desc.push_str("backspace");
++                    if let Some(len) = prev_char_len16(&intent, icaret) {
++                        intent = splice16(&intent, icaret - len..icaret, "");
++                        icaret -= len;
++                    }
++                    rt.backspace();
++                }
++                65..=69 => {
++                    desc.push_str("delete-forward");
++                    if let Some(len) = next_char_len16(&intent, icaret) {
++                        intent = splice16(&intent, icaret..icaret + len, "");
++                    }
++                    rt.delete_forward();
++                }
++                70..=74 => {
++                    let extra = extras[rng.below(extras.len())];
++                    desc.push_str(&format!("extra {extra:?}"));
++                    for ch in extra.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    rt.type_batch(extra);
++                }
++                75..=79 => {
++                    let extra = extras[rng.below(extras.len())];
++                    desc.push_str(&format!("extra {extra:?}"));
++                    for ch in extra.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    rt.type_batch(extra);
++                }
++                80..=89 => {
++                    let kind = if roll < 85 { "autocorrect" } else { "suggestion" };
++                    desc.push_str(kind);
++                    let applied = word_span16(&intent, icaret).and_then(|(span, word)| {
++                        if span.end != icaret {
++                            return None;
++                        }
++                        let first = word.chars().next()?;
++                        let last = word.chars().last()?;
++                        let cand = (0..corrections.len())
++                            .map(|i| {
++                                corrections[(rng.below(corrections.len()) + i) % corrections.len()]
++                            })
++                            .find(|c| {
++                                let mut cs = c.chars();
++                                cs.next() != Some(first) && c.chars().last() != Some(last)
++                            })?;
++                        intent = splice16(&intent, span.clone(), cand);
++                        icaret = span.start + utf16_len(cand);
++                        Some(cand)
++                    });
++                    let done = applied.is_some_and(|cand| rt.replace_word(cand));
++                    assert_eq!(done, applied.is_some(), "seed={seed} step={step} {desc}: intent/keyboard span disagreement");
++                }
++                90..=94 => {
++                    let n = intent.chars().count();
++                    let pos = char_boundary16(&intent, rng.below(n + 1));
++                    desc.push_str(&format!("tap caret {pos}"));
++                    icaret = pos;
++                    rt.tap(pos);
++                }
++                _ => {
++                    desc.push_str("hide-show");
++                    rt.hide_show();
++                }
++            }
++            trace.push_back(format!("{step}:{desc}"));
++            if trace.len() > 24 {
++                trace.pop_front();
++            }
++            assert!(
++                rt.editor.text == intent
++                    && rt.keyboard == intent
++                    && rt.editor.caret == icaret
++                    && rt.kcaret == icaret,
++                "seed={seed} step={step} op={desc}\n trace tail: {trace:?}\n editor={:?}@{} keyboard={:?}@{} intent={:?}@{} mark={:?}",
++                rt.editor.text,
++                rt.editor.caret,
++                rt.keyboard,
++                rt.kcaret,
++                intent,
++                icaret,
++                rt.editor.mark,
++            );
++        }
++        steps
++    }
++
++    #[test]
++    fn random_keyboard_ops_match_keyboard() {
++        // Short form, fixed seeds, in every normal run.
++        let mut total = 0usize;
++        for seed in 0..48u64 {
++            total += run_random_ops(seed, 220);
++        }
++        assert!(total >= 10_000, "short ops run steps: {total}");
++    }
++
++    /// Long acceptance form (ignored by default): 64 seeds × 16384 steps
++    /// = 1,048,576 steps of the full op mix. Run with:
++    /// `target/ime-host/ime_edit --ignored --nocapture` after building by
++    /// `scripts/test-android-ime.sh` (or that script's rustc line).
++    #[test]
++    #[ignore = "long random acceptance (1M+ steps); run with --ignored"]
++    fn random_keyboard_ops_long_acceptance() {
++        let mut total = 0usize;
++        for seed in 0..64u64 {
++            total += run_random_ops(seed, 16_384);
++            eprintln!("seed {seed} ok ({total} steps so far)");
++        }
++        assert!(total >= 1_000_000, "long ops run steps: {total}");
 +    }
 +}
 +

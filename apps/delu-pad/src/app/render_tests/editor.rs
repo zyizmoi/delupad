@@ -466,6 +466,70 @@ fn an_explicit_flush_cancels_the_pending_autosave_timer(cx: &mut TestAppContext)
     assert!(saved.contains("CCC"), "{saved}");
 }
 
+/// Pause (window inactive) flushes the open note even while a tree write
+/// is on its way: `flush` settles the queued write itself, so the guard
+/// that used to skip the flush at pause only left the last words to die
+/// with the process (round-7 review). The observer body is exercised
+/// through `flush_on_window_inactive` — the test platform cannot be
+/// deactivated from this crate.
+#[gpui::test]
+fn window_inactive_flushes_the_open_note_with_a_tree_write_pending(cx: &mut TestAppContext) {
+    use crate::tree_writes::{PendingRename, TreeWrite};
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text("CCC");
+        });
+        w.schedule_save(window, cx);
+        assert!(w.save_task.is_some(), "the autosave timer is armed");
+        let (id, title) = {
+            let cur = w.current.clone().expect("open");
+            let t = w
+                .entries
+                .iter()
+                .find(|e| e.id == cur)
+                .map(|e| e.title.clone())
+                .unwrap_or_default();
+            (cur, t)
+        };
+        w.queue_tree_write(
+            TreeWrite::Rename(PendingRename {
+                id,
+                title,
+                gesture: None,
+            }),
+            cx,
+        );
+        assert!(
+            w.tree_writes_pending(),
+            "the rename write is on its way at pause"
+        );
+        w.flush_on_window_inactive(cx);
+        assert!(!w.unsaved, "pause flushed despite the pending write");
+        assert!(
+            !w.tree_writes_pending(),
+            "settling made the queued write itself"
+        );
+    });
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCC"), "{saved}");
+}
+
 /// Two windows on one note (#488): the first has a background save on its way holding the text so far, types
 /// more (which the second shows), and the second saves that before the first one's write is made. The older
 /// text must not be written over the newer, neither window may read as saved while the disk is stale, and
