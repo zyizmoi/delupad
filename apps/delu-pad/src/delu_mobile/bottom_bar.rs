@@ -53,8 +53,50 @@ const TIGHT_BELOW: f32 = 360.;
 /// first thing the dock gives up, never the notes label.
 const SEARCH_LABEL_MIN: f32 = 400.;
 
-fn bar_pad(width: f32) -> f32 {
+pub(crate) fn bar_pad(width: f32) -> f32 {
     if width < NARROW_BELOW { 10. } else { 14. }
+}
+
+/// The dock's search button: a labelled pill where the width allows, the 48 px
+/// icon circle below it. Shared by the note dock and the phone quick pages
+/// (item 45 round 3: Today, Inbox and Pinned carry this same button in this
+/// same place, so a phone page is never searchless).
+pub(crate) fn phone_search_button(
+    width: f32,
+    s: Rc<dyn Fn(&mut Window, &mut App)>,
+) -> impl IntoElement {
+    div()
+        .id("bb-search")
+        .debug_selector(|| "bb-search".into())
+        .aria_label(crate::settings::tr("搜索", "Search"))
+        .relative()
+        .flex_none()
+        .h(px(CONTROL))
+        .when(width >= SEARCH_LABEL_MIN, |d| d.px(px(14.)).gap(px(6.)))
+        .when(width < SEARCH_LABEL_MIN, |d| {
+            d.w(px(CONTROL)).justify_center()
+        })
+        .rounded_full()
+        .border_1()
+        .border_color(delu::color(Token::Rule2))
+        .bg(delu::color(Token::Raised))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .text_size(px(14.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(delu::color(Token::Ink))
+        .on_click(move |_, w, cx| s(w, cx))
+        .child(crate::design::icon("search", 20., delu::color(Token::Ink)))
+        .when(width >= SEARCH_LABEL_MIN, |d| {
+            d.child(
+                div()
+                    .debug_selector(|| "bb-search-label".into())
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(crate::settings::tr("搜索", "Search")),
+            )
+        })
 }
 
 /// The bar's callbacks.
@@ -124,43 +166,10 @@ pub(crate) fn phone_bottom_bar(
         .border_t_1()
         .border_color(delu::color(Token::Rule))
         .font_family(crate::theme::UI_FONT)
-        .child(
-            // Labelled pill where the width allows, icon circle below it (aria-labelled):
-            // the notes pill is the dock's only flexible child, so a labelled Search at
-            // 360-390 px starved it into truncation (review B1).
-            div()
-                .id("bb-search")
-                .debug_selector(|| "bb-search".into())
-                .aria_label(crate::settings::tr("搜索", "Search"))
-                .relative()
-                .flex_none()
-                .h(px(CONTROL))
-                .when(width >= SEARCH_LABEL_MIN, |d| d.px(px(14.)).gap(px(6.)))
-                .when(width < SEARCH_LABEL_MIN, |d| {
-                    d.w(px(CONTROL)).justify_center()
-                })
-                .rounded_full()
-                .border_1()
-                .border_color(delu::color(Token::Rule2))
-                .bg(delu::color(Token::Raised))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(14.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(delu::color(Token::Ink))
-                .on_click(move |_, w, cx| s(w, cx))
-                .child(crate::design::icon("search", 20., delu::color(Token::Ink)))
-                .when(width >= SEARCH_LABEL_MIN, |d| {
-                    d.child(
-                        div()
-                            .debug_selector(|| "bb-search-label".into())
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .child(crate::settings::tr("搜索", "Search")),
-                    )
-                }),
-        )
+        // Labelled pill where the width allows, icon circle below it (aria-labelled):
+        // the notes pill is the dock's only flexible child, so a labelled Search at
+        // 360-390 px starved it into truncation (review B1).
+        .child(phone_search_button(width, s))
         .child(
             div()
                 .id("bb-notes")

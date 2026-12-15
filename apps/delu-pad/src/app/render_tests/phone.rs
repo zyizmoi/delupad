@@ -1728,6 +1728,32 @@ fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Item 45 (round 3): on a phone the quick pages carry the note dock's search
+/// button (bb-search, bottom-left), so Today, Inbox and Pinned are searchable
+/// with the sidebar closed.
+#[gpui::test]
+fn the_phone_quick_pages_carry_the_dock_search(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    for kind in [
+        crate::delu_shell::Quick::Today,
+        crate::delu_shell::Quick::Inbox,
+        crate::delu_shell::Quick::Pinned,
+    ] {
+        ws.update(cx, |w, cx| w.show_view(View::Quick(kind), cx));
+        draw(cx, &ws, (390., 844.));
+        draw(cx, &ws, (390., 844.));
+        let search = cx
+            .debug_bounds("bb-search")
+            .expect("the dock search button on the quick page");
+        assert!(
+            f32::from(search.size.width) >= 40. && search.bottom() <= px(844.),
+            "the search button sits at the bottom on a phone: {search:?}"
+        );
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// QA 62: the first frame of the phone's Settings open is not the bare page. The note it was
 /// opened from stays drawn under the transparent sheet and is gone once the sheet has arrived.
 #[gpui::test]
