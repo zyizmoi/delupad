@@ -1,0 +1,129 @@
+---
+// The big Graph, drawn: ten opinion pieces as dots and lines, two tensions in plum.
+// Wide screens get the 1200x640 drawing, phones the tall 360x590 one with the same tensions.
+// motion.ts drops the notes in, draws the links, then pulls the tensions taut; on wide
+// screens that plays inside one pinned scene, on phones it plays once on arrival.
+---
+<figure class="gx gx--ten" data-gx data-mode="all">
+  <svg class="gx__svg gx__svg--wide" viewBox="0 0 1200 640" role="img" aria-label="Ten short essays as dots, joined by lines. Two thick plum lines with a not-equal sign mark essays that disagree: A home for everyone with Leave the fields alone, and Fly less with Everyone should travel. Thinner lines are links and shared tags." style="--fs:18px">
+    <g class="gx__rest">
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M345 250 L210 430" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M345 250 L470 80" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M470 80 L740 150" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M740 150 L660 420" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M740 150 L925 300" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M1010 540 L700 560" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M700 560 L500 540" />
+      <path class="gx__ln gx__ln--tag" pathLength="1" d="M660 420 L925 300" />
+      <path class="gx__ln gx__ln--tag" pathLength="1" d="M210 430 L300 570" />
+      <g class="gx__tile"><rect x="781" y="348" width="24" height="24" rx="6" /><text x="793" y="365">#</text></g>
+      <g class="gx__tile"><rect x="243" y="488" width="24" height="24" rx="6" /><text x="255" y="505">#</text></g>
+      <circle class="gx__dot" cx="470" cy="80" r="7.5" />
+      <circle class="gx__dot" cx="740" cy="150" r="7.5" />
+      <circle class="gx__dot" cx="700" cy="560" r="7.5" />
+      <circle class="gx__dot" cx="500" cy="540" r="7.5" />
+      <circle class="gx__dot" cx="210" cy="430" r="7.5" />
+      <circle class="gx__dot" cx="300" cy="570" r="7.5" />
+      <g class="gx__name"><text text-anchor="middle"><tspan x="470" y="56">Make the buses free</tspan></text></g>
+      <g class="gx__name"><text text-anchor="middle"><tspan x="740" y="114">Cars out of the centre</tspan></text></g>
+      <g class="gx__name"><text text-anchor="middle"><tspan x="700" y="596">Four days is enough</tspan></text></g>
+      <g class="gx__name"><text text-anchor="middle"><tspan x="500" y="576">Pay carers properly</tspan></text></g>
+      <g class="gx__name"><text text-anchor="end"><tspan x="190" y="436">Rent is the real tax</tspan></text></g>
+      <g class="gx__name"><text text-anchor="middle"><tspan x="300" y="606">Libraries are the last free room</tspan></text></g>
+    </g>
+    <g class="gx__ten gx__ten--2">
+      <path class="gx__t1" pathLength="1" d="M925 300 L1010 540" />
+      <path class="gx__t2" pathLength="1" d="M925 300 L1010 540" />
+      <g class="gx__no"><rect x="950.5" y="403" width="34" height="34" rx="7.1" /><text x="967.5" y="426.8" style="font-size:19.5px">≠</text></g>
+    </g>
+    <g class="gx__ten">
+      <path class="gx__t1" pathLength="1" d="M345 250 L660 420" />
+      <path class="gx__t2" pathLength="1" d="M345 250 L660 420" />
+      <g class="gx__no"><rect x="478.5" y="311" width="48" height="48" rx="10.1" /><text x="502.5" y="344.6" style="font-size:27.6px">≠</text></g>
+    </g>
+    <circle class="gx__dot is-end" cx="345" cy="250" r="12" />
+    <circle class="gx__dot is-end" cx="660" cy="420" r="12" />
+    <circle class="gx__dot is-end" cx="925" cy="300" r="9" />
+    <circle class="gx__dot is-end" cx="1010" cy="540" r="9" />
+    <g class="gx__name is-end">
+      <text text-anchor="end">
+        <tspan x="325" y="190">A home for everyone</tspan>
+        <tspan class="gx__q" x="325" y="215.6">“Build wherever people need homes.”</tspan>
+      </text>
+    </g>
+    <g class="gx__name is-end">
+      <text text-anchor="start">
+        <tspan x="684" y="438">Leave the fields alone</tspan>
+        <tspan class="gx__q" x="684" y="463.6">“No more building</tspan>
+        <tspan class="gx__q" x="684" y="489.2">on green land.”</tspan>
+      </text>
+    </g>
+    <g class="gx__name is-end is-2">
+      <text text-anchor="start">
+        <tspan x="900" y="240">Fly less</tspan>
+        <tspan class="gx__q" x="900" y="265.6">“Most trips aren’t worth the flight.”</tspan>
+      </text>
+    </g>
+    <g class="gx__name is-end is-2">
+      <text text-anchor="middle">
+        <tspan x="1010" y="576">Everyone should travel</tspan>
+        <tspan class="gx__q" x="985" y="601.6">“You can’t understand a place from home.”</tspan>
+      </text>
+    </g>
+  </svg>
+  <svg class="gx__svg gx__svg--tall" viewBox="0 0 360 590" role="img" aria-label="Seven short essays as dots, joined by lines. Two thick plum lines with a not-equal sign mark essays that disagree: A home for everyone with Leave the fields alone, and Fly less with Everyone should travel. Thinner lines are links and shared tags." style="--fs:15px">
+    <g class="gx__rest">
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M60 80 L300 110" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M300 110 L300 230" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M300 230 L34 350" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M300 230 L320 380" />
+      <path class="gx__ln gx__ln--l" pathLength="1" d="M60 530 L300 510" />
+      <path class="gx__ln gx__ln--tag" pathLength="1" d="M34 350 L320 380" />
+      <g class="gx__tile"><rect x="165" y="353" width="24" height="24" rx="6" /><text x="177" y="370">#</text></g>
+      <circle class="gx__dot" cx="300" cy="110" r="7.5" />
+      <circle class="gx__dot" cx="300" cy="230" r="7.5" />
+      <circle class="gx__dot" cx="300" cy="510" r="7.5" />
+      <g class="gx__name"><text text-anchor="end"><tspan x="345" y="80">Make the buses free</tspan></text></g>
+      <g class="gx__name"><text text-anchor="end"><tspan x="280" y="226">Cars out of the centre</tspan></text></g>
+      <g class="gx__name"><text text-anchor="end"><tspan x="345" y="541">Four days is enough</tspan></text></g>
+    </g>
+    <g class="gx__ten gx__ten--2">
+      <path class="gx__t1" pathLength="1" d="M320 380 L60 530" />
+      <path class="gx__t2" pathLength="1" d="M320 380 L60 530" />
+      <g class="gx__no"><rect x="176" y="441" width="28" height="28" rx="5.9" /><text x="190" y="460.6" style="font-size:16.1px">≠</text></g>
+    </g>
+    <g class="gx__ten">
+      <path class="gx__t1" pathLength="1" d="M60 80 L34 350" />
+      <path class="gx__t2" pathLength="1" d="M60 80 L34 350" />
+      <g class="gx__no"><rect x="29" y="197" width="36" height="36" rx="7.6" /><text x="47" y="222.2" style="font-size:20.7px">≠</text></g>
+    </g>
+    <circle class="gx__dot is-end" cx="60" cy="80" r="12" />
+    <circle class="gx__dot is-end" cx="34" cy="350" r="12" />
+    <circle class="gx__dot is-end" cx="320" cy="380" r="9" />
+    <circle class="gx__dot is-end" cx="60" cy="530" r="9" />
+    <g class="gx__name is-end">
+      <text text-anchor="start">
+        <tspan x="16" y="24">A home for everyone</tspan>
+        <tspan class="gx__q" x="16" y="45">“Build wherever people need homes.”</tspan>
+      </text>
+    </g>
+    <g class="gx__name is-end">
+      <text text-anchor="start">
+        <tspan x="16" y="396">Leave the fields alone</tspan>
+        <tspan class="gx__q" x="16" y="417">“No more building</tspan>
+        <tspan class="gx__q" x="16" y="438">on green land.”</tspan>
+      </text>
+    </g>
+    <g class="gx__name is-end is-2">
+      <text text-anchor="middle"><tspan x="326" y="421">Fly less</tspan></text>
+    </g>
+    <g class="gx__name is-end is-2">
+      <text text-anchor="start"><tspan x="16" y="566">Everyone should travel</tspan></text>
+    </g>
+  </svg>
+  <ul class="gkey">
+    <li><i class="gkey__i gkey__i--no" aria-hidden="true"><b>≠</b></i>Tension</li>
+    <li><i class="gkey__i gkey__i--l" aria-hidden="true"></i>Link</li>
+    <li><i class="gkey__i gkey__i--l" aria-hidden="true"><b>#</b></i>Shared tag</li>
+  </ul>
+</figure>
