@@ -28,6 +28,103 @@ fn open_empty_folder(
     (ws, cx)
 }
 
+/// The top bar from 600 to 1600 wide with the longest status the bar can carry
+/// ("idle · paused: no provider ready"): with the sidebar closed the search
+/// trigger (field or its icon), the New note pen and Check me are always there
+/// (owner, 2026-12-15 -- they never disappear); with the sidebar beside the
+/// page its search field and New note row are. No two right-hand controls
+/// overlap at any width, and everything stays inside the window. The status
+/// words fold first, then the New note label, then the search field to its
+/// icon (the plan's own pins are in delu_shell.rs's unit tests).
+#[gpui::test]
+fn top_bar_keeps_search_new_note_and_check_me_from_600_to_1600(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| w.reader.held = "no provider ready");
+    let check = |cx: &mut gpui::VisualTestContext, w: f32, open: bool| {
+        let mut right: Vec<(String, f32, f32)> = Vec::new();
+        for s in [
+            "reader-status",
+            "reader-check",
+            "tb-new-note",
+            "palette-trigger",
+            "palette-trigger-icon",
+            "doc-more",
+        ] {
+            if let Some(b) = cx.debug_bounds(s) {
+                let x = f32::from(b.origin.x);
+                right.push((s.to_string(), x, x + f32::from(b.size.width)));
+            }
+        }
+        assert!(
+            cx.debug_bounds("reader-check").is_some(),
+            "Check me at {w} (sidebar open: {open})"
+        );
+        for (name, x0, x1) in &right {
+            assert!(
+                *x0 >= 0. && *x1 <= w,
+                "{name} inside the window at {w} (sidebar open: {open}): {x0}..{x1}"
+            );
+        }
+        for i in 0..right.len() {
+            for j in i + 1..right.len() {
+                let (a, b) = (&right[i], &right[j]);
+                assert!(
+                    a.2 <= b.1 || b.2 <= a.1,
+                    "{} and {} overlap at {w} (sidebar open: {open}): {:?} vs {:?}",
+                    a.0,
+                    b.0,
+                    a,
+                    b
+                );
+            }
+        }
+    };
+    for w in (600..=1600).step_by(50) {
+        let w = w as f32;
+        // Sidebar closed: the pen, a way into search and Check me never leave.
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = false;
+            v.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        draw(cx, &ws, (w, 800.));
+        draw(cx, &ws, (w, 800.));
+        assert!(
+            cx.debug_bounds("tb-new-note").is_some(),
+            "the New note pen with the sidebar closed at {w}"
+        );
+        assert!(
+            cx.debug_bounds("palette-trigger").is_some()
+                || cx.debug_bounds("palette-trigger-icon").is_some(),
+            "a way into search with the sidebar closed at {w}"
+        );
+        check(cx, w, false);
+        // Sidebar beside the page (the expanded widths): its field and row.
+        if w >= 1000. {
+            ws.update(cx, |v, cx| {
+                v.sidebar_open = true;
+                v.sidebar_auto_hidden = false;
+                cx.notify();
+            });
+            draw(cx, &ws, (w, 800.));
+            draw(cx, &ws, (w, 800.));
+            assert!(
+                cx.debug_bounds("sb-new-note").is_some(),
+                "the sidebar New note row at {w}"
+            );
+            assert!(
+                cx.debug_bounds("dl-search").is_some() || cx.debug_bounds("sb-search").is_some(),
+                "the sidebar search field at {w}"
+            );
+            assert!(
+                cx.debug_bounds("tb-new-note").is_none(),
+                "no top-bar pen beside the sidebar at {w}"
+            );
+            check(cx, w, true);
+        }
+    }
+}
+
 /// Every width, sidebar open and closed: exactly one labelled form with the sidebar
 /// (`sb-new-note` on the desktop, the touch row in the tablet drawer), exactly the
 /// compact form in the top bar without it (pen and words while the bar has room).

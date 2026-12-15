@@ -174,11 +174,12 @@ fn c(t: Token) -> Hsla {
 }
 
 /// What the top bar can show beside the title when the pane is narrow (DESIGN.md 10b, navigation spec
-/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the Links button, the
-/// mic, the status words and the crumb's folder are granted what room is left, in
-/// that order, so the folder leaves first and the mic and Links go before the
-/// title is cut. The right-hand controls
-/// never move. Widths are measured in the frames (a headless render of
+/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the search icon is
+/// reserved next (it never leaves while the sidebar is closed), then the crumb's folder,
+/// the Links button and the mic, the palette field's upgrade, the New note label and last
+/// the status words -- so the words fold first, then the label, then the field to its icon,
+/// and the title is cut only after all of those. The right-hand controls never move.
+/// Widths are measured in the frames (a headless render of
 /// design/mockup-navigation.html, 4 Dec 2026), see the test below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BarPlan {
@@ -190,11 +191,14 @@ pub(crate) struct BarPlan {
     pub mic: bool,
     pub mic_label: bool,
     /// The palette trigger (empty-states §6): field form, else icon form; only with the
-    /// sidebar closed, and only from leftover room (asked last).
+    /// sidebar closed. The icon is reserved before anything optional (it never
+    /// leaves: a keyboard-less user's only way into search, owner), the field is
+    /// its upgrade from leftover room.
     pub palette_field: bool,
     pub palette_icon: bool,
     /// The labelled New note button (pen + words) in the top bar: asked after the
-    /// palette trigger, so it folds to the pen alone before Links and search do.
+    /// palette trigger's field and before the status words, so the words fold
+    /// first and the label next, to the pen alone. The pen itself never leaves.
     pub new_label: bool,
 }
 
@@ -302,10 +306,10 @@ pub(crate) fn links_w() -> f32 {
 }
 
 /// `room`: the pane minus everything that never leaves (left side, Check me, More, the counter,
-/// the gap) and the whole title. What is left goes by the design's order
-/// (design/navigation/desktop-medium.png): Links first, then the mic (its
-/// icon, then its word), the status words and last the folder; they leave in the reverse order, so
-/// Speak and Links are gone before the title is ever cut.
+/// the gap) and the whole title. What is left goes in [`bar_plan_for`]'s order: the search
+/// icon reserved, the folder, Links, the mic (its icon, then its word), the palette field's
+/// upgrade, the New note label, and the status words last; they leave in reverse, so the
+/// title is cut only after the words, the label and the field have folded.
 #[cfg(test)]
 pub(crate) fn bar_plan(
     room: f32,
@@ -326,7 +330,7 @@ pub(crate) fn bar_plan(
     reason = "each bar input is a measured layout fact"
 )]
 fn bar_plan_for(
-    room: f32,
+    mut room: f32,
     title_slack: f32,
     folder: f32,
     words_extra: f32,
@@ -341,10 +345,18 @@ fn bar_plan_for(
         }
         ok
     }
-    // The folder is asked first: it shows whenever it fits, the title giving up its slack
+    // The search icon never leaves while the sidebar is closed (owner,
+    // 2026-12-15): its width is in the fixed right side the caller measured
+    // (`room` here is already past it, and 0 beside the sidebar, where the
+    // sidebar's own field is the entry), so it is simply there; what the plan
+    // spends room on is its upgrade to the field form, asked below.
+    let search_icon = extras.palette_icon > 0.;
+    // The folder is asked next: it shows whenever it fits, the title giving up its slack
     // (what it holds beyond [`TITLE_FLOOR`]) before the folder goes (QA 45 item 1).
     let keep_folder = folder > 0. && room + title_slack.max(0.) >= folder;
-    let mut room = if keep_folder { room - folder } else { room };
+    if keep_folder {
+        room -= folder;
+    }
     let links;
     let (mic, mic_label);
     if mic_first {
@@ -366,6 +378,7 @@ fn bar_plan_for(
     // trigger's and Links' (owner: a bare pen was the thing not found), while
     // the pen alone, like Check me, never leaves.
     let new_label = extras.new_label > 0. && take(&mut room, extras.new_label);
+    let words = take(&mut room, words_extra);
     BarPlan {
         folder: keep_folder,
         links,
@@ -2312,6 +2325,7 @@ impl Workspace {
         // Check me, the counter and More never leave; phones keep the mic too (with `voice`)
         let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + new_note_w
+            + palette_icon_w
             + if reader {
                 check_w
                     + COUNTER_W
@@ -2353,13 +2367,15 @@ impl Workspace {
         };
         // The palette trigger (docs/spec/specs/empty-states.md §6): only with the sidebar
         // closed (beside the page, its field is the one labelled entry), never on the phone
-        // bar. The plan asks for it last, from leftover room only.
-        if !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open) {
+        // bar. Its icon's width is in the fixed right side above; the field is a
+        // leftover-room upgrade the plan asks for before the label and the words.
+        if show_palette {
             extras.palette_field = (if touch { 200. } else { 216. }) + gap;
             extras.palette_icon = bh + gap;
         }
         // The labelled New note's words beyond its pen (pen + gap + padding +
-        // border + word, measured): asked last by the plan, so they fold first.
+        // word, measured): asked after the palette field and before the status
+        // words, so the words fold first and the label next.
         if show_new {
             let word = bar_text_w(
                 window,
@@ -3306,11 +3322,14 @@ mod tests {
         assert!((links_w() - 76.).abs() < 6.);
     }
 
-    /// The labelled New note (pen + words) folds before Links and the palette
-    /// trigger: at room for both of those but not its words, the pen alone
-    /// stays; one word's worth more and the label shows.
+    /// The owner's fold order (2026-12-15): the status words fold first, then
+    /// the labelled New note to its pen, then the palette field to its icon --
+    /// and the icon itself never leaves while the sidebar is closed: its width
+    /// is in the caller's fixed right side, so `room` here is already past it
+    /// and the icon shows at any room. The asks that remain run field upgrade
+    /// (188), label (110), words (90); each step's boundary is pinned below.
     #[test]
-    fn the_new_note_words_fold_before_links_and_search() {
+    fn the_status_words_fold_first_then_new_note_then_the_search_field() {
         use super::*;
         let links = links_w();
         let extras = Extras {
