@@ -63,16 +63,33 @@ const peekPad = (scope: ParentNode) => {
 // --- The Graph's two views. Wiring runs with or without motion (reduced motion gets plain
 // switching); the pinned scene further down only takes over the buttons while it exists. ---
 const graphFig = document.querySelector<HTMLElement>("[data-gx]");
+const graphButtons = graphFig?.closest("section") ?? graphFig;
 let graphPin: ScrollTrigger | null = null;
 const setGraphMode = (mode: "all" | "ten") => {
   if (!graphFig) return;
   graphFig.dataset.mode = mode;
-  all<HTMLButtonElement>("[data-gx-btn]", graphFig).forEach((b) => {
+  all<HTMLButtonElement>("[data-gx-btn]", graphButtons).forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.gxBtn === mode));
   });
 };
+// Note names never drop below 15 px rendered: each drawing's label size follows its on-screen
+// width (15 px target inside a 1200- or 360-unit viewBox), within D's own 18/15 px sizes above.
+const sizeGraphLabels = (): void => {
+  if (!graphFig) return;
+  all<SVGSVGElement>(".gx__svg", graphFig).forEach((svg) => {
+    const wide = svg.classList.contains("gx__svg--wide");
+    const w = svg.clientWidth;
+    if (!w) return;
+    const fs = Math.min(24, Math.max(wide ? 18 : 15, (15 * (wide ? 1200 : 360)) / w));
+    const val = `${fs.toFixed(1)}px`;
+    if (svg.style.getPropertyValue("--fs") !== val) svg.style.setProperty("--fs", val);
+  });
+};
 if (graphFig) {
-  all<HTMLButtonElement>("[data-gx-btn]", graphFig).forEach((b) => {
+  sizeGraphLabels();
+  new ResizeObserver(sizeGraphLabels).observe(graphFig);
+  addEventListener("resize", sizeGraphLabels, { passive: true });
+  all<HTMLButtonElement>("[data-gx-btn]", graphButtons).forEach((b) => {
     b.addEventListener("click", () => {
       const mode = b.dataset.gxBtn === "ten" ? "ten" : "all";
       if (graphPin) {
@@ -99,7 +116,7 @@ if (motionOn) {
 
   mm.add(
     {
-      wide: "(min-width: 60em) and (min-height: 52em)",
+      wide: "(min-width: 77.5em) and (min-height: 52em)",
       other: "(max-width: 59.99em), (max-height: 51.99em)",
     },
     (context) => {
@@ -284,11 +301,11 @@ if (motionOn) {
       });
 
       // 6b. Will it keep up? The thought cloud (SpeedSlot.astro), one timeline played once
-      // when the section is well in view, then still. Bubbles pop up from the sheet, the
-      // cloud opens over it, its letters drift slowly out through the dissolving right
-      // edge (outline segments fade, loose puffs break off and drift away, the edge fill
-      // fades with them: no hard cut edge), a beat, then every letter snaps home on the
-      // sheet fast, bottom line first, caret last. With reduced motion or no script the
+      // when the section is well in view, then still. Bubbles pop from the sheet upward, the
+      // cloud opens over it, its right-hand lobes detach as round puffs that shrink and drift
+      // off while the letters slip out, a beat, then every letter snaps home on the sheet
+      // fast, bottom line first, caret last; the empty cloud fades away completely. With
+      // reduced motion or no script the
       // picture rests at the mid-slip still the component renders. A hidden tab stops
       // the ticker by itself; off screen afterwards nothing runs.
       const slot = document.querySelector<HTMLElement>("[data-speed-slot]");
@@ -305,8 +322,9 @@ if (motionOn) {
           gsap.set(flies, { opacity: 0, x: 0, y: 0, rotation: 0 });
           gsap.set(homes, { opacity: 0 });
           const tl = gsap.timeline({ paused: true, defaults: { ease: "power1.out" } });
+          const bubbleCount = q(".bubble").length;
           q(".bubble").forEach((bEl, i) => {
-            tl.fromTo(bEl, { opacity: 0, scale: 0.3, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, i * 0.13);
+            tl.fromTo(bEl, { opacity: 0, scale: 0.3, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, (bubbleCount - 1 - i) * 0.13);
           });
           tl.fromTo(cloud, { opacity: 0, scale: 0.82, transformOrigin: "20% 90%" }, { opacity: 1, scale: 1, duration: 0.55, ease: "power3.out" }, 0.36);
           flies.forEach((f, i) => {
@@ -319,13 +337,16 @@ if (motionOn) {
               }, 1.25 + (1 - a) * 0.3);
             }
           });
-          // The right edge really dissolves: segments fade and drift, loose puffs break
-          // off and wander, and the letters slip through the gap that opens.
-          tl.to(q(".cloud-edge"), { opacity: 0, x: 26, duration: 1, ease: "sine.in", stagger: 0.05 }, 1.2);
-          tl.to(q(".cloud-seg--edge"), { opacity: 0, duration: 1, ease: "sine.in", stagger: 0.05 }, 1.2);
-          const loose = q(".loose-puff");
-          tl.fromTo(loose, { opacity: 0, x: 0, y: 0 }, { opacity: 0.85, duration: 0.25, ease: "power1.out", stagger: 0.12 }, 1.25);
-          tl.to(loose, { x: 34, y: -16, opacity: 0, duration: 1.1, ease: "sine.out", stagger: 0.12 }, 1.5);
+          // The right-hand lobes detach as whole round puffs: each shrinks, drifts off and
+          // fades, and the letters slip out through the gap that opens. No straight edge,
+          // no fill without its outline, at any moment.
+          q<SVGCircleElement>(".cloud-puff").forEach((pEl, i) => {
+            tl.to(pEl, {
+              x: Number(pEl.dataset.dx ?? 0), y: Number(pEl.dataset.dy ?? 0),
+              scale: 0.5, transformOrigin: "50% 50%", opacity: 0,
+              duration: 1.15, ease: "sine.in",
+            }, 1.3 + i * 0.1);
+          });
           const T = 2.85;
           tl.set(sheet, { opacity: 1 }, T);
           tl.fromTo(sheet, { scale: 0.985, transformOrigin: "50% 0%" }, { scale: 1, duration: 0.09, ease: "power2.out" }, T);
@@ -341,7 +362,7 @@ if (motionOn) {
             tl.set(f, { opacity: 0 }, at + 0.17);
             if (home) tl.set(home, { opacity: 1 }, at + 0.17);
           });
-          tl.to([cloud, bubbles], { opacity: 0.42, duration: 0.5 }, T + 0.55);
+          tl.to([cloud, bubbles], { opacity: 0, duration: 0.7, ease: "power1.inOut" }, T + 0.55);
           tl.set(caret, { opacity: 1 }, T + 0.75);
           tl.to({}, { duration: 0.3 }, T + 0.8);
           return tl;

@@ -323,7 +323,8 @@ html:not(.js) .asks .notes > .note:not(:first-child) { display: none; }
 
 /* ---------- Graph: the night chapter, drawn ---------- */
 .graph { padding-block: var(--space-xl-3xl); background: var(--color-night); color: var(--color-night-ink); }
-.gwrap { width: min(100% - 2 * var(--gutter), var(--page)); margin: var(--space-l-2xl) auto 0; }
+.graph__grid { display: grid; gap: var(--space-l-2xl); }
+.graph__side { display: grid; gap: var(--space-m); align-content: start; justify-items: start; }
 .gx { display: grid; gap: var(--space-m); margin: 0; }
 .gx__svg { width: 100%; height: auto; overflow: visible; }
 .gx__svg--wide { display: none; }
@@ -331,7 +332,6 @@ html:not(.js) .asks .notes > .note:not(:first-child) { display: none; }
 @media (min-width: 60em) {
   .gx__svg--wide { display: block; }
   .gx__svg--tall { display: none; }
-  .gwrap { width: min(100% - 2 * var(--gutter), 72rem); }
 }
 .gx text { font: 600 var(--fs, 18px)/1 var(--font-body); letter-spacing: -0.01em; fill: var(--color-night-ink); }
 .gx .is-end text { font-size: calc(var(--fs, 18px) * 1.16); font-weight: 720; }
@@ -369,15 +369,14 @@ html:not(.js) .modes { display: none; }
 .modes__btn[aria-pressed="true"] { background: var(--color-night-ink); color: var(--color-night); }
 .modes__btn:focus-visible { outline: 2px solid var(--color-pear); outline-offset: 2px; }
 .modes__btn[data-mode-btn="tensions"][aria-pressed="true"] { background: var(--color-contra-tint); color: var(--color-contra-ink); }
-/* While the Graph section is pinned, the drawing gives up the height the heading and switch
-   need: the whole section (heading, switch, drawing, key) stays in view. The section's own
-   spacing compacts as the pin engages (transitioned, so it settles instead of jumping):
-   5.5rem of air under the sticky nav at the top, one small gap instead of the wide one. */
-.graph .wrap, .graph .gwrap { transition: transform 0.45s var(--ease-out); }
-.graph.is-pinned .wrap { transform: translateY(-2rem); }
-.graph.is-pinned .gwrap { transform: translateY(calc(-2rem - var(--space-l-2xl) + var(--space-m))); }
-@media (min-width: 60em) and (min-height: 52em) {
-  .graph.is-pinned .gx__svg--wide { max-height: calc(100svh - 32rem); margin-inline: auto; }
+/* In a window tall and wide enough to pin, heading and switch sit in a column on the left and
+   the drawing stays large on the right, in every state (arrival included), so engaging the pin
+   changes nothing but a transform: no reflow, no layout shift. Narrower windows keep the
+   stacked drawing, wide enough that its labels stay readable. */
+.graph__grid { transition: transform 0.45s var(--ease-out); }
+@media (min-width: 77.5em) and (min-height: 52em) {
+  .graph__grid { grid-template-columns: 21rem minmax(0, 1fr); align-items: center; gap: 0 var(--space-l); width: min(100% - 2 * var(--gutter), 88rem); }
+  .graph.is-pinned .graph__grid { transform: translateY(-2rem); }
 }
 
 /* ---------- The small app (try it without AI) ---------- */
@@ -538,7 +537,7 @@ html:not(.js) .modes { display: none; }
 @media (max-width: 47.99em) { .bench__find kbd { display: none; } }
 
 /* ---------- Will it keep up? (text only; its picture slot is SpeedSlot.astro) ---------- */
-.speed2 { padding-block: var(--space-2xl-4xl); background: var(--color-night); color: var(--color-night-ink); }
+.speed2 { overflow: hidden; padding-block: var(--space-2xl-4xl); background: var(--color-night); color: var(--color-night-ink); }
 .speed2__grid { display: grid; gap: var(--space-l-2xl); }
 .speed2__grid > * { min-width: 0; }
 .speed2__text { display: grid; gap: var(--space-m); align-content: center; }
@@ -562,9 +561,9 @@ html:not(.js) .modes { display: none; }
 .speed-slot .sheet-body { fill: var(--color-raised); }
 .speed-slot .sheet-ear { fill: var(--color-rule-2); }
 .speed-slot .bubble { fill: none; stroke: var(--color-night-ink-2); stroke-width: 3; }
-.speed-slot .cloud-fill, .speed-slot .cloud-seg { fill: var(--color-thought); }
+.speed-slot .cloud-fill { fill: var(--color-thought); }
+.speed-slot .cloud-puff { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .speed-slot .cloud-line { fill: none; stroke: var(--color-night-ink-2); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.speed-slot .loose-puff { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 2.5; }
 .speed-slot .fly-letter { fill: var(--color-night-ink); text-anchor: middle; }
 .speed-slot .home-letter { fill: var(--color-ink); text-anchor: middle; }
 .speed-slot .caret { fill: var(--color-ink); }

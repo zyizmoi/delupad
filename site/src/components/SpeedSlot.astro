@@ -3,9 +3,9 @@
 // still being refined apart, so this stays one self-contained component that is easy to swap).
 // A thought sits in a cloud over the pad sheet; its letters drift out through the cloud's
 // dissolving right edge and snap home on the sheet, caret last. One GSAP timeline in
-// motion.ts plays it once when the section is well in view. The cloud's right side really
-// dissolves: the outline segments fade, loose puffs break off and drift, the edge fill fades
-// with them, and the letters slip through the gap (the mock-up's hard round fill edge is gone).
+// motion.ts plays it once when the section is well in view. The cloud's right-hand lobes
+// detach as whole round puffs that shrink and drift off, each a full circle with its outline,
+// and the empty cloud fades away completely at the end, leaving only the page.
 // With reduced motion or no JavaScript the picture rests at the mock-up's still: letters
 // mid-slip between cloud and sheet. Decorative throughout (aria-hidden); the section's own
 // lines carry the meaning. Two compositions: wide (600x520) and phone (520x640).
@@ -61,8 +61,8 @@ function lettersFor(L: Layout): Letter[] {
           : Math.max(0, Math.min(1, (ci - n * 0.18) / (n * 0.82)));
         const dx = Math.pow(a, 1.25) * L.escapeX;
         const dy = (li === 0
-          ? -a * 26 + Math.sin(ci * 2.3) * 9 * a
-          : Math.sin(ci * 1.9) * 12 * a + a * 34) * L.escapeScale;
+          ? -a * 34 + Math.sin(ci * 2.3) * 9 * a
+          : Math.sin(ci * 1.9) * 12 * a + a * 64) * L.escapeScale;
         const rot = (rnd(li * 40 + ci) - 0.5) * 50 * a;
         const ord = orderOf(li, ci);
         out.push({
@@ -80,42 +80,48 @@ function lettersFor(L: Layout): Letter[] {
   return out;
 }
 
-interface CloudGeo { fill: string; edgeSegs: string[]; lines: { d: string; edge: boolean }[]; loose: { x: number; y: number; r: number }[] }
+interface CloudGeo { fill: string; lines: string[]; puffs: { cx: number; cy: number; r: number; dx: number; dy: number }[] }
 
-// One fill path: puff arcs everywhere except the dissolving right edge, where straight
-// chords stand in. The right arcs' own segment fills sit on top as .cloud-seg--edge and
-// fade away in the timeline, leaving the chords: the edge opens instead of ending in a
-// hard round cut, and there is no second polygon to show a different tone.
+// The cloud is round lobes only, also while it opens. The fill path runs puff arcs everywhere
+// except the right-hand lobes, where chords stand in; each right lobe is its own full circle
+// (.cloud-puff) drawn behind the fill, so only its round cap shows past the chord, with the
+// puff's own stroke as the outline. In the timeline those puffs detach: each shrinks, drifts
+// off and fades as a complete circle, and the outline goes with them. No straight edge anywhere.
 function cloudGeo(cx: number, cy: number, w: number, h: number, n: number, seed: number): CloudGeo {
   const pts: [number, number][] = [];
   for (let k = 0; k < n; k++) {
     const a = ((k + (rnd(seed + k) - 0.5) * 0.42) / n) * Math.PI * 2 - Math.PI / 2;
     pts.push([cx + Math.cos(a) * w * 0.42, cy + Math.sin(a) * h * 0.37]);
   }
-  const edgeSegs: string[] = [];
-  const lines: CloudGeo["lines"] = [];
-  const loose: CloudGeo["loose"] = [];
+  const lines: string[] = [];
+  const puffs: CloudGeo["puffs"] = [];
   let fill = `M${r1(pts[0]![0])} ${r1(pts[0]![1])}`;
   pts.forEach((p, i) => {
     const q = pts[(i + 1) % n]!;
     const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    const arc = `M${r1(p[0])} ${r1(p[1])}A${r1(d * 0.56)} ${r1(d * 0.56)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
     const mx = (p[0] + q[0]) / 2;
-    const edge = mx > cx + w * 0.14;
-    lines.push({ d: arc, edge });
-    if (edge) {
-      edgeSegs.push(`${arc}Z`);
+    const my = (p[1] + q[1]) / 2;
+    if (mx > cx + w * 0.14) {
       fill += `L${r1(q[0])} ${r1(q[1])}`;
-      if (loose.length < 3 && i % 2 === 0) {
-        const my = (p[1] + q[1]) / 2;
-        loose.push({ x: r1(mx + (mx - cx) * 0.16 + 16), y: r1(my + (my - cy) * 0.16 - 8), r: r1(9 + rnd(seed + i * 3) * 6) });
-      }
+      const ox = mx - cx;
+      const oy = my - cy;
+      const ol = Math.hypot(ox, oy) || 1;
+      const ux = ox / ol;
+      const uy = oy / ol;
+      const R = d * 0.6;
+      const inset = R - d * (0.6 - Math.sqrt(0.6 * 0.6 - 0.25));
+      puffs.push({
+        cx: r1(mx - ux * inset), cy: r1(my - uy * inset), r: r1(R),
+        dx: r1(ux * 34), dy: r1(uy * 20 - 12),
+      });
     } else {
+      const arc = `M${r1(p[0])} ${r1(p[1])}A${r1(d * 0.56)} ${r1(d * 0.56)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
+      lines.push(arc);
       fill += `A${r1(d * 0.56)} ${r1(d * 0.56)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
     }
   });
   fill += "Z";
-  return { fill, edgeSegs, lines, loose };
+  return { fill, lines, puffs };
 }
 
 function svgInner(L: Layout): string {
@@ -125,9 +131,8 @@ function svgInner(L: Layout): string {
   const sheet = `M${sx + padR} ${st}H${sr - fold}L${sr} ${st + fold}V${sb}H${sx + padR}A${padR} ${padR} 0 0 1 ${sx} ${sb - padR}V${st + padR}A${padR} ${padR} 0 0 1 ${sx + padR} ${st}Z`;
   const ear = `M${sr - fold} ${st}L${sr} ${st + fold}H${r1(sr - fold * 0.72)}A${r1(fold * 0.28)} ${r1(fold * 0.28)} 0 0 1 ${sr - fold} ${r1(st + fold * 0.72)}Z`;
   const bubbles = L.bubbles.map(([x, y, r]) => `<circle class="bubble" cx="${x}" cy="${y}" r="${r}" />`).join("");
-  const segFills = cloud.edgeSegs.map((d) => `<path class="cloud-seg cloud-seg--edge" d="${d}" opacity="0.45" />`).join("");
-  const outlines = cloud.lines.map((s) => `<path class="cloud-line${s.edge ? " cloud-edge" : ""}" d="${s.d}"${s.edge ? ' opacity="0.35"' : ""} />`).join("");
-  const loose = cloud.loose.map((p) => `<circle class="loose-puff" cx="${p.x}" cy="${p.y}" r="${p.r}" opacity="0.5" />`).join("");
+  const puffEls = cloud.puffs.map((p) => `<circle class="cloud-puff" cx="${p.cx}" cy="${p.cy}" r="${p.r}" data-dx="${p.dx}" data-dy="${p.dy}" />`).join("");
+  const outlines = cloud.lines.map((d) => `<path class="cloud-line" d="${d}" />`).join("");
   const fly = letters.map((t) => {
     const still = t.stillHome
       ? ` opacity="0"`
@@ -142,24 +147,24 @@ function svgInner(L: Layout): string {
   const caretX = r1(last.hx + charW(last.ch) * L.fs * 0.55);
   return `<g class="sheet"><path class="sheet-body" d="${sheet}" /><path class="sheet-ear" d="${ear}" /></g>`
     + `<g class="bubbles">${bubbles}</g>`
-    + `<g class="cloud"><path class="cloud-fill" d="${cloud.fill}" />${segFills}${outlines}${loose}</g>`
+    + `<g class="cloud">${puffEls}<path class="cloud-fill" d="${cloud.fill}" />${outlines}</g>`
     + `<g class="letters">${fly}${home}</g>`
     + `<rect class="caret" x="${caretX}" y="${r1(last.hy - L.fs * 0.78)}" width="3" height="${r1(L.fs * 0.95)}" opacity="0" />`;
 }
 
 const wide: Layout = {
   id: "wide", vbW: 600, vbH: 520, fs: 30,
-  cloudCx: 330, cloudCy: 145, cloudW: 430, cloudH: 230,
-  sheetX: 285, sheetTop: 318, sheetRight: 600, sheetBottom: 565, fold: 38, padR: 20,
-  homeX: 332, homeTop: 372, escapeX: 118, escapeScale: 1,
-  bubbles: [[262, 295, 16], [235, 272, 11], [212, 252, 7]],
+  cloudCx: 330, cloudCy: 84, cloudW: 545, cloudH: 265,
+  sheetX: -10, sheetTop: 292, sheetRight: 600, sheetBottom: 715, fold: 54, padR: 20,
+  homeX: 42, homeTop: 350, escapeX: 118, escapeScale: 1,
+  bubbles: [[150, 232, 17], [118, 256, 11.5], [92, 274, 7.5]],
 };
 const phone: Layout = {
   id: "phone", vbW: 520, vbH: 640, fs: 32,
-  cloudCx: 255, cloudCy: 140, cloudW: 450, cloudH: 210,
-  sheetX: 55, sheetTop: 425, sheetRight: 520, sheetBottom: 665, fold: 40, padR: 22,
-  homeX: 100, homeTop: 485, escapeX: 64, escapeScale: 0.55,
-  bubbles: [[185, 340, 17], [150, 305, 12], [122, 278, 8]],
+  cloudCx: 255, cloudCy: 88, cloudW: 505, cloudH: 250,
+  sheetX: -5, sheetTop: 400, sheetRight: 545, sheetBottom: 800, fold: 48, padR: 22,
+  homeX: 47, homeTop: 458, escapeX: 84, escapeScale: 0.85,
+  bubbles: [[88, 228, 16], [62, 268, 11], [40, 302, 7]],
 };
 ---
 
