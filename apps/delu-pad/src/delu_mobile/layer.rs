@@ -1032,7 +1032,11 @@ impl Render for TouchLayer {
                     "he",
                 ));
             }
-            let mut slots = selection::bar_slots(self.format_open, self.link_open);
+            let attach_armed = self
+                .ws
+                .upgrade()
+                .is_some_and(|ws| !ws.read(cx).reader.reattach_pending.is_empty());
+            let mut slots = selection::bar_slots(self.format_open, self.link_open, attach_armed);
             if self.ed.read(cx).touch_selection_is_title_only() {
                 // Highlight and Note would do nothing on a title-only selection (they act
                 // on body blocks); do not offer dead controls. Copy, Copy all and Aa stay.

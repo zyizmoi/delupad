@@ -1710,17 +1710,32 @@ pub(super) fn detached_group(
                         .pt(px(3.))
                         .child(
                             Button::outline(SharedString::from(format!("reattach-{}", d.id)))
-                                .sized(ButtonSize::Xs)
+                                .sized(if crate::delu_mobile::touch_density() {
+                                    ButtonSize::Touch
+                                } else {
+                                    ButtonSize::Xs
+                                })
+                                .when(cfg!(test), |b| {
+                                    b.debug_selector(|| "detached-reattach".into())
+                                })
                                 .label("Re-attach to selection")
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let ids = r.clone();
-                                    let _ =
-                                        this.ws.update(cx, |w, cx| w.reader_reattach_all(&ids, cx));
+                                    let _ = this.ws.update(cx, |w, cx| {
+                                        w.reader_reattach_all(&ids, window, cx)
+                                    });
                                 })),
                         )
                         .child(
                             Button::outline(SharedString::from(format!("drop-{}", d.id)))
-                                .sized(ButtonSize::Xs)
+                                .sized(if crate::delu_mobile::touch_density() {
+                                    ButtonSize::Touch
+                                } else {
+                                    ButtonSize::Xs
+                                })
+                                .when(cfg!(test), |b| {
+                                    b.debug_selector(|| "detached-delete".into())
+                                })
                                 .label("Delete")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let ids = x.clone();
