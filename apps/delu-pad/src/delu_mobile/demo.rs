@@ -16,7 +16,7 @@ use gpui::{
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use super::gutter::{GlyphKind, GutterItem, glyph_gutter};
 use super::layer::{bar, bar_items};
-use super::selection::{bar_slots, bar_width};
+use super::selection::{bar_slots, fit};
 use super::sheet::{
     BottomSheet, Detent, DragPhase, Release, drag_strip, grab_handle, height, release,
 };
@@ -68,10 +68,14 @@ fn framed(h: f32, body: impl IntoElement) -> impl IntoElement {
 fn selection_stills() -> AnyElement {
     let one = |format_open: bool, w: f32| {
         let slots = bar_slots(format_open, false);
-        let bw = bar_width(&slots);
+        let (bw, tight) = fit(&slots, w);
         framed(
             64.,
-            bar(bar_items(&slots, noop()), ((w - bw) / 2.).max(8.), 8.),
+            bar(
+                bar_items(&slots, noop(), tight),
+                ((w - bw) / 2.).max(8.),
+                8.,
+            ),
         )
     };
     div()
