@@ -32,13 +32,24 @@ pub(crate) struct SelDrag {
     pub(crate) at: Point<Pixels>,
 }
 
-/// Where the selection's two ends are on screen (window coordinates, last frame).
+/// Where the selection's two ends are on screen (window coordinates, last frame). Either
+/// end may be missing: the layout cache holds only the rows last painted, so a selection
+/// taller than the viewport has its off-screen end uncached. The in-view end still gets
+/// its handle and the bar (see the touch layer), so lifting a finger after an edge drag
+/// does not strand the selection handle-less.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TouchGeometry {
-    /// Caret top-left of the first selected position and its line height.
-    pub(crate) start: (Point<Pixels>, Pixels),
-    /// Caret top-left of the last selected position and its line height.
-    pub(crate) end: (Point<Pixels>, Pixels),
+    /// Caret top-left of the first selected position and its line height, if on screen.
+    pub(crate) start: Option<(Point<Pixels>, Pixels)>,
+    /// Caret top-left of the last selected position and its line height, if on screen.
+    pub(crate) end: Option<(Point<Pixels>, Pixels)>,
+}
+
+impl TouchGeometry {
+    /// Whether either end is on screen.
+    pub(crate) fn any(&self) -> bool {
+        self.start.is_some() || self.end.is_some()
+    }
 }
 
 impl Editor {
@@ -242,7 +253,8 @@ impl Editor {
         cx.notify();
     }
 
-    /// The selection's ends on screen, when text is selected.
+    /// The selection's ends on screen, when text is selected and at least one end is in the
+    /// last painted layout (a taller-than-viewport selection reports the in-view end only).
     pub(crate) fn touch_geometry(&self) -> Option<TouchGeometry> {
         if self.core.sel.is_collapsed()
             || self.core.cell_sel.is_some()
@@ -264,10 +276,11 @@ impl Editor {
             };
             Some((origin, l.line_height))
         };
-        Some(TouchGeometry {
-            start: at(a, false)?,
-            end: at(b, true)?,
-        })
+        let geo = TouchGeometry {
+            start: at(a, false),
+            end: at(b, true),
+        };
+        geo.any().then_some(geo)
     }
 
     /// The text column's left and right edges in window coordinates (the layout's own

@@ -2252,3 +2252,87 @@ fn copy_all_copies_the_whole_note_and_leaves_everything_else_alone(cx: &mut Test
     assert_eq!(md_after, md_before, "the note itself is unchanged");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// A selection taller than the viewport (what an edge drag leaves behind): the off-screen
+/// end has no painted layout, but the in-view end keeps its handle and the bar, at both
+/// scroll extremes — lifting the finger after scrolling either way must not strand the
+/// selection with nothing to grab or copy with.
+#[gpui::test]
+fn handles_and_bar_stay_for_the_in_view_end_of_a_tall_selection(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &many_paras(60));
+    draw(cx, &ws, (390., 844.));
+    let blocks = text_blocks(&ws, cx);
+    let (first, _) = blocks.first().copied().expect("paragraphs");
+    let (last, last_len) = blocks.last().copied().expect("paragraphs");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection {
+                anchor: Pos::new(first, 0),
+                head: Pos::new(last, last_len),
+            };
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("hs").is_some(),
+        "at the top the start handle is in view"
+    );
+    let bar = cx
+        .debug_bounds("selection-bar")
+        .expect("the bar is drawn at the top even though the end is off-screen");
+    assert!(
+        bar.origin.x >= px(8.) - px(0.5)
+            && bar.right() <= px(390. - 8.) + px(0.5)
+            && bar.origin.y >= px(47.) - px(0.5),
+        "the bar stays inside the window: {bar:?}"
+    );
+    // To the bottom: now the end is in view and the start is not.
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(100_000.));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("he").is_some(),
+        "at the bottom the end handle is in view"
+    );
+    let bar = cx
+        .debug_bounds("selection-bar")
+        .expect("the bar is drawn at the bottom even though the start is off-screen");
+    assert!(
+        bar.origin.x >= px(8.) - px(0.5)
+            && bar.right() <= px(390. - 8.) + px(0.5)
+            && bar.bottom() <= px(844. - 8.) + px(0.5),
+        "the bar stays inside the window: {bar:?}"
+    );
+    // And back to the top: the start handle and bar return.
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(-100_000.));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("hs").is_some(),
+        "back at the top the start handle returns"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "back at the top the bar returns"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
