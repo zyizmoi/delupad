@@ -738,7 +738,10 @@ impl GraphCore {
             left_quote: quote_of(&left),
             right_title: title(&v.to),
             right_quote: quote_of(&right),
-            reason: v.reason.clone()?,
+            // A proposal whose reason line was dropped (internal passage names,
+            // owner 15 Dec 2026) still stands as a card — the line is gone, the
+            // relation and its quotes remain.
+            reason: v.reason.clone().unwrap_or_default(),
             model: v.model.clone().unwrap_or_default(),
             at: v.at,
             will_write: (left.clone(), key, target),

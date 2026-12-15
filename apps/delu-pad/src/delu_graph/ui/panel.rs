@@ -66,6 +66,11 @@ fn prose_weight() -> FontWeight {
 
 /// "This note" / "Theirs" over a serif quote (.who + .q).
 pub(crate) fn quote(who: &str, text: &str, lines: usize) -> Div {
+    // An old record may carry no passage (a hand-written relation, say): a label
+    // over nothing reads broken, so the whole block goes (owner, 15 Dec 2026).
+    if plain_evidence(text).trim().is_empty() {
+        return div();
+    }
     div()
         .flex()
         .flex_col()
@@ -1308,9 +1313,10 @@ impl Workspace {
             .debug_selector(move || slug.clone())
             .flex()
             .flex_col()
-            .p(px(12.))
+            .p(px(8.))
             .pt(px(10.))
-            .mb(px(4.))
+            .mb(px(8.))
+            .mx(px(-8.))
             .rounded(px(10.))
             .border_1()
             .border_color(c(Token::Rule2))
@@ -1345,28 +1351,32 @@ impl Workspace {
                     .text_color(c(Token::Ink))
                     .child(other),
             )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .mt(px(2.))
-                    .font_family(serif())
-                    .text_size(px(15.))
-                    .line_height(px(21.))
-                    .text_color(c(Token::Ink2))
-                    .line_clamp(3)
-                    .text_ellipsis()
-                    .child(plain_evidence(&their_q)),
-            )
-            .child(
-                div()
-                    .mt(px(8.))
-                    .text_size(px(13.))
-                    .line_height(px(18.))
-                    .text_color(c(Token::Ink))
-                    .child(p.reason.clone()),
-            )
+            .when(!plain_evidence(&their_q).trim().is_empty(), |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .mt(px(2.))
+                        .font_family(serif())
+                        .text_size(px(15.))
+                        .line_height(px(21.))
+                        .text_color(c(Token::Ink2))
+                        .line_clamp(3)
+                        .text_ellipsis()
+                        .child(plain_evidence(&their_q)),
+                )
+            })
+            .when(!p.reason.trim().is_empty(), |d| {
+                d.child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(c(Token::Ink))
+                        .child(p.reason.clone()),
+                )
+            })
             .child(
                 div()
                     .mt(px(10.))
@@ -1416,7 +1426,6 @@ impl Workspace {
             .gap(px(8.))
             .pt(px(14.))
             .pb(px(6.))
-            .px(px(8.))
             .text_size(px(12.))
             .font_weight(FontWeight(600.))
             .text_color(c(Token::Ink3))
@@ -1509,10 +1518,11 @@ impl Workspace {
                         .debug_selector(move || format!("gx-tension-row-{i}"))
                         .flex()
                         .flex_col()
-                        .p(px(12.))
+                        .p(px(8.))
                         .pt(px(9.))
                         .pb(px(10.))
-                        .mx(px(-4.))
+                        .mb(px(8.))
+                        .mx(px(-8.))
                         .rounded(px(10.))
                         .bg(c(Token::Well))
                         .cursor_pointer()
@@ -1543,7 +1553,11 @@ impl Workspace {
                                 ),
                         )
                         .child(quote("This note", &mine, 2))
-                        .child(div().h(px(6.)))
+                        .when(
+                            !plain_evidence(&mine).trim().is_empty()
+                                && !plain_evidence(&theirs).trim().is_empty(),
+                            |d| d.child(div().h(px(6.))),
+                        )
                         .child(quote("Theirs", &theirs, 2))
                         .on_click(cx.listener(move |w, _, window, cx| {
                             w.gx_pick_or_open(pick.clone(), window, cx)
@@ -1562,7 +1576,7 @@ impl Workspace {
         // written first (the live group, with its working states), then the similar
         // passages elsewhere in the library — no note twice across the two.
         if show(PanelFilter::Related) {
-            if let Some(near) = self.gx_live_group(me, window, cx) {
+            if let Some(near) = self.gx_live_group(me, window, cx, false) {
                 out.push(near);
             }
             let elsewhere = self.gx_elsewhere(me, cx);
@@ -1895,6 +1909,13 @@ impl Workspace {
                 );
             }
         }
+        // The working states (off, needs-download, indexing, failed...) go last,
+        // after every group, under All only — never between groups or against a card.
+        if filter == PanelFilter::All
+            && let Some(state) = self.gx_live_group(me, window, cx, true)
+        {
+            out.push(state);
+        }
         out
     }
 
@@ -1926,18 +1947,22 @@ impl Workspace {
         let el = gpui::ElementId::Name(SharedString::from(format!("{slug}-head")));
         let handle = crate::design::focus::handle(&el, window, cx);
         let focused = crate::design::focus::showing(&el, window, cx);
+        // Padding and border width never change with state (Hallmark: state is
+        // surface, never geometry): the picked card gains a surface and its
+        // actions, and its text stays exactly where it was (owner, 15 Dec 2026).
         let mut card = div()
             .id(SharedString::from(slug.clone()))
             .debug_selector(move || slug.clone())
             .flex()
             .flex_col()
             .p(px(8.))
+            .mx(px(-8.))
+            .mb(px(8.))
             .rounded(px(8.))
+            .border_1()
+            .border_color(gpui::hsla(0., 0., 0., 0.))
             .when(picked, |d| {
-                d.bg(c(Token::Raised))
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .p(px(10.))
+                d.bg(c(Token::Raised)).border_color(c(Token::Rule2))
             })
             .when(!picked && focused, |d| d.bg(c(Token::Paper3)))
             .when(!picked, |d| d.hover(|s| s.bg(c(Token::Paper3))))
@@ -2484,7 +2509,7 @@ impl Workspace {
             let (head, line) = match self.gx.panel_filter {
                 PanelFilter::Tensions => (
                     "No tensions in this note",
-                    "Pulls-against relations, confirmed or proposed, appear here.",
+                    "When another note disagrees with this one, it shows here.",
                 ),
                 PanelFilter::Related => (
                     "Nothing related yet",
@@ -2754,15 +2779,7 @@ impl Workspace {
                 ),
                 Phase::Loading => ("Reading your notes on this device".to_owned(), true, None),
                 Phase::Off => ("No library index yet".to_owned(), false, None),
-                Phase::Ready if !ai_on => (
-                    if meaning_on {
-                        "Relation checks off \u{b7} similar passages on this device".to_owned()
-                    } else {
-                        "Relation checks off".to_owned()
-                    },
-                    false,
-                    None,
-                ),
+                Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None),
                 Phase::Ready if st.held == "no provider ready" => (
                     "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
                         .to_owned(),
@@ -2784,12 +2801,22 @@ impl Workspace {
                 ),
                 Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, None),
                 Phase::Ready => {
-                    let when = if st.last_ms > 0 {
-                        format!(" \u{b7} updated {}", ago(st.last_ms))
+                    if search_missing {
+                        // "Up to date" alone would lie while the search model is
+                        // missing: say both, briefly (owner, 15 Dec 2026).
+                        (
+                            "Up to date \u{b7} search model not downloaded".to_owned(),
+                            false,
+                            None,
+                        )
                     } else {
-                        String::new()
-                    };
-                    (format!("Up to date{when}"), false, None)
+                        let when = if st.last_ms > 0 {
+                            format!(" \u{b7} updated {}", ago(st.last_ms))
+                        } else {
+                            String::new()
+                        };
+                        (format!("Up to date{when}"), false, None)
+                    }
                 }
             }
         };
@@ -2848,6 +2875,27 @@ impl Workspace {
                         .debug_selector(|| "gx-foot-retry".into())
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.graph.update(cx, |g, cx| g.retry_checks(cx));
+                        }))
+                        .into_any_element(),
+                );
+            }
+            None if turn_on => {
+                // Leads to the existing consent, never around it: while consent is
+                // held the sheet opens; only when no consent is needed does the
+                // preference itself turn on.
+                out.push(
+                    btn("gx-foot-turn-on", "Turn on")
+                        .h(px(22.))
+                        .px(px(8.))
+                        .text_size(px(11.))
+                        .flex_none()
+                        .debug_selector(|| "gx-foot-turn-on".into())
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            if crate::delu_consent::live_held(cx) {
+                                crate::delu_consent::review(cx);
+                            } else {
+                                w.set_pref(|p| p.graph.ai_relations = true, cx);
+                            }
                         }))
                         .into_any_element(),
                 );
@@ -3524,18 +3572,21 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// The "Near this paragraph" group (slice D): the live hits as passage cards
-    /// under their heading, or one of its working states (off, consent, downloading,
-    /// failed, indexing, needs-download) with no heading. Ready with no hits it is
-    /// `None` — no empty group, no heading. Under the Related chip only hits show.
+    /// The "Near this paragraph" hits (slice D), or — with `at_end` — the working
+    /// states (off, consent, downloading, failed, indexing, needs-download) with no
+    /// heading. The hits stand in their own place at the head of the similar list;
+    /// the states go last in the panel, after every group, with the normal gap
+    /// (owner, 15 Dec 2026: the needs-download block sat against the last card
+    /// between groups). Ready with no hits is `None` either way.
     pub(crate) fn gx_live_group(
         &mut self,
         me: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
+        at_end: bool,
     ) -> Option<AnyElement> {
         use crate::delu_sync::capability::meaning_search;
-        let hits: Vec<super::LiveHit> = self.gx_near_hits(me);
+        let hits: Vec<super::LiveHit> = self.gx_near_hits(me, cx);
         let state = live_state(
             meaning_search(self),
             crate::delu_sync::prefs::get().meaning_search,
@@ -3551,12 +3602,11 @@ impl Workspace {
             ),
         );
         // Ready and nothing near: no group at all — the panel's empty state (or the
-        // other groups) says it. A heading over nothing is the old bug. Under the
-        // Related chip only actual hits show; the working states (needs download,
-        // indexing, off) belong to All, where the panel explains itself.
-        let related_only =
-            self.view != crate::app::View::Graph && self.gx.panel_filter == PanelFilter::Related;
-        if state == LiveState::Empty || (related_only && state != LiveState::Hits) {
+        // other groups) says it. A heading over nothing is the old bug. Hits render
+        // in place (`at_end == false`); the working states render only at the end.
+        let show_hits = !at_end && state == LiveState::Hits;
+        let show_state = at_end && state != LiveState::Hits && state != LiveState::Empty;
+        if !show_hits && !show_state {
             return None;
         }
         // The heading stands only over actual hits; the working states (off,
@@ -3842,6 +3892,7 @@ impl Workspace {
                 .debug_selector(|| "gx-live-group".into())
                 .flex()
                 .flex_col()
+                .when(at_end, |d| d.pt(px(14.)))
                 .children(out)
                 .into_any_element(),
         )

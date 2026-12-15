@@ -22,7 +22,7 @@ use super::prefs::GraphPrefs;
 use crate::delu_reader::runtime::Sensed;
 
 /// Bumped when the rules, the schema or the layout change (it is part of the result cache key).
-pub(crate) const PROMPT_VERSION: u32 = 1;
+pub(crate) const PROMPT_VERSION: u32 = 2;
 /// Pairs one call checks.
 pub(crate) const MAX_PAIRS: usize = 5;
 /// Longest passage sent, in characters.
@@ -41,7 +41,7 @@ Hard rules:
 - For supports and expands_on set \"from\" to the passage that backs up or expands on the other (\"a\" or \"b\"). For the other relations set \"from\" to \"a\".
 - Prefer none to a weak relation. Related words are not a relation. Two notes on the same topic are not a relation unless one passage does something to the other.
 - quote_a and quote_b are copied word for word from passage a and passage b, at most 200 characters each. Do not paraphrase them, do not join separate sentences, do not add quotation marks.
-- reason is one line of at most 140 characters, in the voice of a margin note: a question or an observation about how the two passages relate. Never advice on wording, never a sentence the author could paste into a note, no Markdown, no wikilinks, no quotes copied from the passages.
+- reason is one line of at most 140 characters, in the voice of a margin note: a question or an observation about how the two passages relate. Never advice on wording, never a sentence the author could paste into a note, no Markdown, no wikilinks, no quotes copied from the passages. In the reason, call the first note \"this note\" and the second note by its title exactly as labelled in the pair; never call the passages a or b in the reason (only the from field uses a or b).
 - confidence is low, medium or high. Use low when unsure; low answers are dropped.
 - Answer with JSON only, matching the schema: one entry per pair, in order, with pair set to the pair's number.
 - No thinking out loud, no explanation outside the JSON.";
@@ -109,10 +109,15 @@ pub(crate) fn build_request(
 ) -> CompletionRequest {
     let mut tail = String::from("<pairs>\n");
     for (i, p) in pairs.iter().enumerate() {
+        // Labelled as the person sees them (owner, 15 Dec 2026): "this note" and the
+        // other note's title, never the internal a/b — those names reached the
+        // person verbatim in a reason line.
+        let other = escape(p.b.title_hint()).replace('"', "&quot;");
         tail.push_str(&format!(
-            "<pair n=\"{}\">\n<passage note=\"a\">{}</passage>\n<passage note=\"b\">{}</passage>\n</pair>\n",
+            "<pair n=\"{}\">\n<passage note=\"this note\">{}</passage>\n<passage note=\"{}\">{}</passage>\n</pair>\n",
             i + 1,
             escape(&p.passage_a),
+            other,
             escape(&p.passage_b)
         ));
     }
@@ -669,19 +674,25 @@ mod tests {
     }
 
     fn passages_of(tail: &str) -> Vec<(String, String)> {
+        // Labels are the person's words now ("this note", the other note's
+        // title), so parse the attribute generically.
         let mut out = Vec::new();
         let mut rest = tail;
-        while let Some(i) = rest.find("<passage note=\"a\">") {
-            let after = &rest[i + "<passage note=\"a\">".len()..];
-            let Some(end_a) = after.find("</passage>") else {
+        while let Some(i) = rest.find("<passage note=\"") {
+            let after = &rest[i + "<passage note=\"".len()..];
+            let Some(q) = after.find("\">") else { break };
+            let a_txt = &after[q + 2..];
+            let Some(end_a) = a_txt.find("</passage>") else {
                 break;
             };
-            let a = unescape(&after[..end_a]);
-            let after_a = &after[end_a..];
-            let Some(j) = after_a.find("<passage note=\"b\">") else {
+            let a = unescape(&a_txt[..end_a]);
+            let after_a = &a_txt[end_a..];
+            let Some(j) = after_a.find("<passage note=\"") else {
                 break;
             };
-            let b_start = &after_a[j + "<passage note=\"b\">".len()..];
+            let b_attr = &after_a[j + "<passage note=\"".len()..];
+            let Some(q2) = b_attr.find("\">") else { break };
+            let b_start = &b_attr[q2 + 2..];
             let Some(end_b) = b_start.find("</passage>") else {
                 break;
             };

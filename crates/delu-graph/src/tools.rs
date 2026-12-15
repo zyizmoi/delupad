@@ -449,6 +449,10 @@ pub fn check_relation(
     let Ok(reason) = Reason::new(&raw.reason) else {
         return Drop(Dropped::BadReason);
     };
+    // A reason still using the prompt's internal passage names ("make b's
+    // claim...") loses the line, not the card (owner, 15 Dec 2026): the grounded
+    // quotes and the relation stand on their own.
+    let reason = (!reason_has_internal_name(reason.as_str())).then_some(reason);
     // Idea-scoped checks (slice 5): when a note has ideas, each quote must fall inside
     // one idea's range; the containing ideas ride on the event as refs.
     let check_a = engine.idea_range_check(a, anchor_a.start, anchor_a.end, ta);
@@ -474,12 +478,14 @@ pub fn check_relation(
         (Some(rf), Some(rs)) => Some(format!("p:{:016x}{:016x}", rf.hash, rs.hash)),
         _ => None,
     };
-    let low = reason.as_str().to_lowercase();
-    if [&raw.quote_a, &raw.quote_b]
-        .iter()
-        .any(|q| low.contains(&q.trim().to_lowercase()) && q.trim().chars().count() > 12)
-    {
-        return Drop(Dropped::BadReason);
+    if let Some(r) = &reason {
+        let low = r.as_str().to_lowercase();
+        if [&raw.quote_a, &raw.quote_b]
+            .iter()
+            .any(|q| low.contains(&q.trim().to_lowercase()) && q.trim().chars().count() > 12)
+        {
+            return Drop(Dropped::BadReason);
+        }
     }
     let id = EdgeId::derive(ty, first.as_str(), second.as_str(), "");
     // Scoped pairs are decided by their own record: a dismissal made from the same
@@ -551,11 +557,36 @@ pub fn check_relation(
         evidence,
         by: Actor::Ai,
         model: Some(model.to_owned()),
-        reason: Some(reason),
+        reason,
         confidence: Weight::new(weight),
         basis: scoped_basis.unwrap_or_else(|| basis_of(ta, tb)),
         at: now,
     }))
+}
+
+/// Does a reason line still name the passages by the prompt's internal letters?
+/// `b` is never an English article, so it after a verb or `passage`/`note` is
+/// internal; `a` needs `passage a`/`note a`/`a's` (a plain article "a bus" is
+/// the person's own English and stays).
+pub(crate) fn reason_has_internal_name(s: &str) -> bool {
+    let low = s.to_lowercase();
+    let toks: Vec<&str> = low
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|t| !t.is_empty())
+        .collect();
+    toks.iter().enumerate().any(|(i, t)| {
+        let prev = toks.get(i.wrapping_sub(1)).copied();
+        let next = toks.get(i + 1).copied();
+        *t == "a's"
+            || *t == "b's"
+            || (*t == "b"
+                && matches!(
+                    prev,
+                    Some("passage" | "note" | "does" | "did" | "is" | "has" | "make" | "makes")
+                ))
+            || (*t == "a"
+                && (next == Some("s") || matches!(prev, Some("passage" | "note" | "from"))))
+    })
 }
 
 fn basis_of(a: &str, b: &str) -> String {

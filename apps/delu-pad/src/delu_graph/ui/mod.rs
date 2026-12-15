@@ -1187,13 +1187,19 @@ impl Workspace {
     }
 
     /// The near-this-paragraph hits for `me`, one per note (the best hit the
-    /// query returned for it): the similar list shows no note twice.
-    pub(crate) fn gx_near_hits(&self, me: &str) -> Vec<LiveHit> {
+    /// query returned for it): the similar list shows no note twice, and a note
+    /// with a related suggestion or relation never appears here too — the
+    /// suggestion wins and carries the passage (owner, 15 Dec 2026).
+    pub(crate) fn gx_near_hits(&self, me: &str, cx: &gpui::App) -> Vec<LiveHit> {
         if !self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
             return Vec::new();
         }
+        let taken = self.gx_related_entry_notes(me, cx);
         let mut out: Vec<LiveHit> = Vec::new();
         for hit in &self.gx.live_hits {
+            if taken.iter().any(|k| k == &hit.key) {
+                continue;
+            }
             if !out.iter().any(|h| h.key == hit.key) {
                 out.push(hit.clone());
             }
@@ -1206,8 +1212,12 @@ impl Workspace {
     /// out every note the near-this-paragraph list already shows, so the one
     /// similar list (near first, then elsewhere) never names a note twice.
     pub(crate) fn gx_elsewhere(&self, me: &str, cx: &gpui::App) -> Vec<delu_graph::Hop> {
+        // Only the near list's notes are left out (the one similar list never
+        // repeats a note). A related suggestion for the same note as an
+        // elsewhere passage is two groups, not one entry twice — the owner's
+        // case (near passage + backs-up) is handled in `gx_near_hits`.
         let near_keys: Vec<delu_graph::NoteKey> = self
-            .gx_near_hits(me)
+            .gx_near_hits(me, cx)
             .iter()
             .map(|h| h.key.clone())
             .collect();
@@ -1253,7 +1263,7 @@ impl Workspace {
             }
             add(panel_chip_of(*ty), hops.len(), &mut c);
         }
-        c.related += self.gx_near_hits(me).len() + self.gx_elsewhere(me, cx).len();
+        c.related += self.gx_near_hits(me, cx).len() + self.gx_elsewhere(me, cx).len();
         let props = self.gx_proposals_of(me, cx);
         c.proposed = props.len();
         for p in props.iter() {

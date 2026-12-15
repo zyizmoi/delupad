@@ -681,10 +681,22 @@ impl Decisions {
                 {
                     e.status = d.status;
                 }
-                if let Some(p) = &d.proposal
-                    && e.reason.is_none()
-                {
-                    e.reason.clone_from(&p.reason);
+                if let Some(p) = &d.proposal {
+                    if e.reason.is_none() {
+                        e.reason.clone_from(&p.reason);
+                    }
+                    // The edge may already exist from the frontmatter Confirm wrote
+                    // (authored, evidence-free): the proposal's quotes are the only
+                    // record of the passages, and losing them here left confirmed
+                    // cards with labels over nothing (owner, 15 Dec 2026).
+                    if e.evidence.is_empty() && !p.evidence.is_empty() {
+                        e.evidence.clone_from(&p.evidence);
+                        e.model.clone_from(&p.model);
+                        e.basis.clone_from(&p.basis);
+                        if e.weight == Weight::ZERO {
+                            e.weight = p.confidence;
+                        }
+                    }
                 }
                 continue;
             }

@@ -3264,6 +3264,88 @@ fn a_landed_result_redraws_the_open_panel(cx: &mut TestAppContext) {
     );
 }
 
+/// Suggest → Confirm → reload: both quotes survive (owner, 15 Dec 2026). The
+/// quotes vanished on Confirm because the frontmatter edge Confirm writes
+/// shadowed the proposal's evidence on the next build; the saved relation
+/// held them all along, and applying the decisions now carries them over.
+#[gpui::test]
+fn confirming_a_proposal_keeps_its_quotes_after_a_reload(cx: &mut TestAppContext) {
+    let (ws, cx) = open_panel_fixture(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let card = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_proposals_of(&me, cx)
+            .iter()
+            .find(|p| p.ty == delu_graph::EdgeType::PullsAgainst)
+            .expect("a proposed tension to confirm")
+            .clone()
+    });
+    assert!(
+        !card.left_quote.trim().is_empty() && !card.right_quote.trim().is_empty(),
+        "the suggestion carries both quotes: {card:?}"
+    );
+    let me = ws.read_with(cx, |w, _| w.reader.path.clone().expect("the open note"));
+    ws.update_in(cx, |w, window, cx| {
+        w.gx_confirm(&card, Some(&me), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    let quotes_now = |ws: &Entity<Workspace>, cx: &mut TestAppContext| {
+        ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            let conns = w.gx_connections(&me, cx);
+            let hop = conns
+                .iter()
+                .filter(|(ty, _)| *ty == delu_graph::EdgeType::PullsAgainst)
+                .flat_map(|(_, hops)| hops.iter())
+                .find(|h| h.edge.id == card.edge)
+                .expect("the confirmed tension stands");
+            crate::delu_graph::ui::panel::quotes_of(hop, &me)
+        })
+    };
+    let (mine, theirs) = quotes_now(&ws, cx);
+    assert!(
+        !mine.trim().is_empty() && !theirs.trim().is_empty(),
+        "both quotes stand right after Confirm: {mine:?} / {theirs:?}"
+    );
+    // Reload: a rebuild installs the graph again from the notes and the log
+    // (the frontmatter Confirm wrote now extracts an authored edge too).
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                cx,
+            );
+        });
+    });
+    for _ in 0..2000 {
+        plain_frame(cx);
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            w.gx_tensions_of(Some(&me), cx)
+                .iter()
+                .any(|h| h.edge.id == card.edge)
+        }) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    draw(cx, &ws, (1440., 900.));
+    let (mine, theirs) = quotes_now(&ws, cx);
+    assert!(
+        !mine.trim().is_empty() && !theirs.trim().is_empty(),
+        "both quotes survive the reload: {mine:?} / {theirs:?}"
+    );
+}
+
 /// The panel drags at its left edge and keeps the width; a double-click returns
 /// it to the default (owner, 15 Dec 2026).
 #[gpui::test]
