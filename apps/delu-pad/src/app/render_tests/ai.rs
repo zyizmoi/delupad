@@ -4035,22 +4035,31 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
                 !settled,
                 "{name} dark={dark}: Try again only when nothing is settled"
             );
+            // The custom address sits behind its toggle: the field and Use draw
+            // only while a custom address is in use (or the section was opened).
             assert!(
+                cx.debug_bounds("reader-local-custom-toggle").is_some(),
+                "{name} dark={dark}: the custom toggle draws"
+            );
+            assert_eq!(
                 cx.debug_bounds("reader-local-use").is_some(),
-                "{name} dark={dark}: the custom address control draws"
+                kind_now == LocalKind::Custom,
+                "{name} dark={dark}: the custom field draws only for a custom address"
             );
             assert!(
                 cx.debug_bounds("reader-test").is_none(),
                 "{name}: no fake Test button anywhere"
             );
-            assert_eq!(
-                cx.debug_bounds("reader-local-no-models").is_some(),
-                no_models,
-                "{name} dark={dark}: no-models line only when empty"
-            );
+            // No models line of its own: the status line carries it, and the model
+            // field stays hidden until a server with models answers.
             assert!(
+                cx.debug_bounds("reader-local-no-models").is_none(),
+                "{name} dark={dark}: no separate no-models line"
+            );
+            assert_eq!(
                 cx.debug_bounds("reader-model").is_some(),
-                "{name} dark={dark}: the model field draws"
+                settled && !no_models,
+                "{name} dark={dark}: the model field draws only with models to pick"
             );
         }
     }
