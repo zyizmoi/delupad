@@ -58,7 +58,7 @@ fn graph_onboarding_draws(cx: &mut TestAppContext) {
 /// The loose-notes row and list, which the empty test library never reaches through `gx_view`.
 struct Loose(gpui::Entity<Workspace>);
 impl Render for Loose {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use delu_graph::{GraphData, NoteKey};
         let mut g = GraphData::default();
         for i in 0..40 {
@@ -73,7 +73,10 @@ impl Render for Loose {
         let scene =
             super::scene::Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
         let (row, panel) = self.0.update(cx, |w, cx| {
-            (w.gx_loose_row(&scene, cx), w.gx_loose_panel(&scene, cx))
+            (
+                w.gx_loose_row(&scene, cx),
+                w.gx_loose_panel(&scene, window, cx),
+            )
         });
         div()
             .relative()
