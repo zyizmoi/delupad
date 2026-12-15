@@ -335,7 +335,7 @@ html:not(.js) .asks .notes > .note:not(:first-child) { display: none; }
 }
 .gx text { font: 600 var(--fs, 18px)/1 var(--font-body); letter-spacing: -0.01em; fill: var(--color-night-ink); }
 .gx .is-end text { font-size: calc(var(--fs, 18px) * 1.16); font-weight: 720; }
-.gx .gx__q { font: 400 calc(var(--fs, 18px) * 1.12)/1 var(--font-draft); letter-spacing: 0; fill: var(--color-night-ink-2); }
+.gx .gx__q { font: 400 min(calc(var(--fs, 18px) * 1.12), 20px) / 1 var(--font-draft); letter-spacing: 0; fill: var(--color-night-ink-2); }
 .gx .is-2 text { font-size: calc(var(--fs, 18px) * 1.06); }
 .gx__ln { fill: none; stroke: var(--color-night-ink-2); stroke-opacity: 0.5; stroke-width: 1.6; }
 .gx__ln--tag { stroke-dasharray: 2 6; stroke-linecap: round; stroke-opacity: 0.7; }
@@ -376,6 +376,7 @@ html:not(.js) .modes { display: none; }
 .graph__grid { transition: transform 0.45s var(--ease-out); }
 @media (min-width: 77.5em) and (min-height: 52em) {
   .graph__grid { grid-template-columns: 21rem minmax(0, 1fr); align-items: center; gap: 0 var(--space-l); width: min(100% - 2 * var(--gutter), 88rem); }
+  .graph.is-pinned { min-height: 100svh; }
   .graph.is-pinned .graph__grid { transform: translateY(-2rem); }
 }
 
@@ -555,8 +556,8 @@ html:not(.js) .modes { display: none; }
 @media (min-width: 60em) { .speed-slot { margin-top: 0; aspect-ratio: 600 / 520; } }
 .cloud-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; font-family: var(--font-draft); }
 .cloud-svg--wide { display: none; }
-.cloud-svg--wide .fly-letter, .cloud-svg--wide .home-letter { font-size: 30px; }
-.cloud-svg--phone .fly-letter, .cloud-svg--phone .home-letter { font-size: 32px; }
+.cloud-svg--wide .fly-letter, .cloud-svg--wide .home-letter { font-size: 56px; }
+.cloud-svg--phone .fly-letter, .cloud-svg--phone .home-letter { font-size: 50px; }
 @media (min-width: 60em) { .cloud-svg--wide { display: block; } .cloud-svg--phone { display: none; } }
 .speed-slot .sheet-body { fill: var(--color-raised); }
 .speed-slot .sheet-ear { fill: var(--color-rule-2); }
