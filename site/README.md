@@ -47,7 +47,7 @@ It must match what the app ships. Set it to match the build the site points at, 
 | --- | --- |
 | `src/pages/index.astro` | The page: hero, Meet Delu, Does it write for me?, Graph, the small app, Will it keep up?, Where do my notes live?, Where does it run? |
 | `src/components/Graph.astro` | The big Graph, drawn as SVG (wide and phone drawings, same tensions) |
-| `src/components/SpeedSlot.astro` | The empty picture slot in *Will it keep up?*, reserved at the picked picture's size (version 2: pad rising from the bottom edge) while that picture is refined apart |
+| `src/components/SpeedSlot.astro` | The thought cloud in *Will it keep up?* (version A, self-contained and swappable): cloud, dissolving right edge, flying letters and pad sheet, wide and phone compositions |
 | `src/components/Logo.astro` | The pad mark, face drawn in two paths (eyes, mouth) so it can peek |
 | `src/components/Glyph.astro` | The small mark each kind of question carries in the app |
 | `src/components/OsIcon.astro` | The platform marks in the beta table (Apple, Android and Linux from Simple Icons, CC0) |
@@ -72,7 +72,7 @@ The page uses no app captures. The draft and questions, the Graph and the small 
 - **Platforms.** The platform rows and sentence are constants in `src/config.ts`. Change them there only. The sentence is the table's caption for screen readers.
 - **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. The one pinned scene (the Graph) runs only in a window at least 60 rem wide and 52 rem tall.
 - **Tokens.** Colours are OKLCH custom properties. Type and space use a fluid (Utopia) scale from a 360 px phone to a 1440 px desktop.
-- **"Will it keep up?" is text only.** Its picture slot (`src/components/SpeedSlot.astro`) is empty but reserved at the picked picture's size (text left, pad rising from the bottom edge; below the text on a phone) until the refined picture lands in it.
+- **"Will it keep up?"** Its picture (`src/components/SpeedSlot.astro`, the thought cloud) sits on the right on wide screens and below the text on phones; swap it by replacing that one component and its timeline in `motion.ts`.
 
 ## Deploy (Cloudflare Workers with static assets, `cf` CLI)
 
