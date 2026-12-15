@@ -727,6 +727,13 @@ impl Bridge {
             .check_scoped(&self.ws, &vp, &scoped, now_ms())?)
     }
 
+    #[cfg_attr(
+        not(feature = "voice"),
+        allow(
+            dead_code,
+            reason = "only voice filing reads a filed range; unused without it"
+        )
+    )]
     /// Voice filing: reads blocks first..first + count of the note (spec §9). Allowed on battery,
     /// counted in the hourly cap, spaced 90 s from the last run.
     pub(crate) fn filed(

@@ -63,12 +63,16 @@ devtools = ["gpui/render-counts"]
 # `render-counts` counters, plus a fixed ring of per-frame costs (patch 0099), and the HUD's phases
 # as trace sections so a Perfetto capture names them (patch 0123).
 perf-hud = ["gpui/render-counts", "trace-slices"]
-# The phone dock's mic (src/delu_mobile/bottom_bar.rs, `DOCK_MIC`): the dev recipes that carry
-# the Perf HUD pass it, so voice capture stays testable on a phone in dev; the default (shipped)
-# graph and every release/CI build hide the dock mic. The top-bar mic is not gated by this.
-# TODO(owner): decide whether production ships the dock mic; flip this in the dev recipes (or
-# delete the bb-speak child) to settle it.
-dock-mic = []
+# Voice capture (`src/voice/`, `crates/delu-voice`): built but OFF in every shipped and dev
+# build (owner decision, 15 Dec 2026: "voice disabled everywhere"; the design stays in
+# docs/spec/specs/voice-capture.md and DESIGN.md section 11b). With the feature off there is
+# no Voice settings page, no "Speak a note" command or shortcut, no mic in the top bar, the
+# phone dock (the old `dock-mic` flag, folded in here) or the drawer, no Unfiled row, and no
+# `delu-voice` code in the binary. Saved voice preferences stay readable and round-trip
+# (`src/voice/prefs.rs` stays compiled in). No recipe passes this feature;
+# `cargo xtask guard no-voice` keeps it out of every graph and script. Bringing voice back
+# is this one flag plus the platform permission lines the guard names.
+voice = ["dep:delu-voice"]
 # Named sections for a frame's phases (vendor patch 0123): `gpui` opens them around the draw and
 # its phases, `gpui_renderer_wgpu` around acquire, scene, upload, encode, submit and present, and
 # `gpui_platform_android` installs ATrace as the sink, so Android's System Tracing records them as slices
@@ -151,7 +155,8 @@ delu-md.workspace = true
 # `testing` brings MemoryVault, the in-memory mirror of the library's Markdown.
 delu-ports = { workspace = true, features = ["testing"] }
 # Voice capture (src/voice/): the session, routing, placement and the verbatim splice, no UI.
-delu-voice.workspace = true
+# Optional: linked only by the `voice` feature above, which no recipe passes.
+delu-voice = { workspace = true, optional = true }
 futures.workspace = true
 # Sync and earlier-note search (src/delu_sync/): the pure parts build for the web too.
 delu-embed.workspace = true

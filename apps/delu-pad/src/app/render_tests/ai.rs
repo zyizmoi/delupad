@@ -2,6 +2,10 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
+#[cfg_attr(
+    not(feature = "voice"),
+    allow(unused_imports, reason = "WORDS serves only the voice filing tests")
+)]
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
     note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_words,
@@ -12,6 +16,7 @@ use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 /// Esc, 1 to 3 and Enter reach the voice card while the caret is in the note.
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn voice_card_keys_beat_the_editor(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -1711,6 +1716,7 @@ fn no_provider_ready_the_status_says_automatic_reads_are_paused(cx: &mut TestApp
 }
 
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -2051,6 +2057,7 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
 
 /// The Jev router sends through the gated HTTP client: nothing while held, nothing after Not now,
 /// one request after Turn on Delu, with the transcript in its body.
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn a_jev_route_waits_for_consent(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -2083,6 +2090,7 @@ fn a_jev_route_waits_for_consent(cx: &mut TestAppContext) {
     );
 }
 
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -2246,6 +2254,7 @@ fn the_sheet_confirms_once_for_whichever_provider_follows(cx: &mut TestAppContex
 /// the fake HTTP transport stay untouched. The table is the list of automatic triggers in
 /// `delu_consent.rs`; an explicit Check me or Argue back is covered by the tests above.
 #[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn every_automatic_path_after_not_now_sends_nothing(cx: &mut TestAppContext) {
     #[derive(Clone, Copy, Debug)]
@@ -2329,6 +2338,7 @@ fn every_automatic_path_after_not_now_sends_nothing(cx: &mut TestAppContext) {
     }
 }
 
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
