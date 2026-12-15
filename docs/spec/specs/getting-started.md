@@ -321,7 +321,17 @@ closed/open), one renderer.
   the flow from any screen but writes nothing, and spends that
   window's auto-offer (§5.1): a history step while loading or
   restoring a route can never consume the first run, and the next
-  launch offers the flow again (beta.2 QA 1). Nothing else writes
+  launch offers the flow again (beta.2 QA 1). The auto-offered
+  first-run card carries the same browser layer entry as a card
+  opened from Settings, at every width: the browser's Back off
+  that entry closes only the card, keeps the note's route and
+  leaves history clean (it never steps the note's own entry;
+  beta.2 recheck). Closing by Start writing, Skip on the last
+  screen, Esc or × removes the layer entry the same way, by the
+  app stepping back off it; Forward onto the leftover entry does
+  nothing, a reload with the card up adopts the entry already on
+  top instead of pushing another, and repeated opens reuse the
+  one entry. Nothing else writes
   it: Skip on screens 1–5, a Back close, a crash and a window
   close mid-flow all leave it false.
 - **Not resumable.** A mid-flow quit restarts at Welcome next launch.

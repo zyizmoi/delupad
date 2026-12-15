@@ -33,6 +33,44 @@ thread_local! {
     static EAT_UP: Cell<bool> = const { Cell::new(false) };
     /// The roving group (`Roving`) being laid out: its members check in (`member`).
     static GROUP: RefCell<Option<Group>> = const { RefCell::new(None) };
+    /// Painted bounds of controls that asked to report them (`control`/`member` with
+    /// `report`), by focus handle: a scroll container reads its focused control's box
+    /// here to scroll it into view. Entries for handles no longer drawn in the window
+    /// painting are dropped on each report, so the table holds at most one frame's
+    /// reporters.
+    static HANDLE_BOUNDS: RefCell<Vec<(FocusHandle, Bounds<Pixels>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// The last painted bounds a reporting control (`control`/`member` with `report`)
+/// left under its handle, if it is still drawn.
+pub fn bounds_of(handle: &FocusHandle) -> Option<Bounds<Pixels>> {
+    HANDLE_BOUNDS.with(|m| {
+        m.borrow()
+            .iter()
+            .find(|(h, _)| h == handle)
+            .map(|(_, b)| *b)
+    })
+}
+
+/// An overlay reporting its painted bounds under `handle`, for [`bounds_of`]. The
+/// parent must be positioned (`relative` or `absolute`).
+fn bounds_reporter(handle: FocusHandle) -> impl IntoElement {
+    canvas(
+        move |b, window, _| {
+            HANDLE_BOUNDS.with(|m| {
+                let mut m = m.borrow_mut();
+                m.retain(|(h, _)| h.is_rendered(window));
+                match m.iter_mut().find(|(h, _)| h == &handle) {
+                    Some((_, bounds)) => *bounds = b,
+                    None => m.push((handle.clone(), b)),
+                }
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// The keyboard moved the focus last: focused controls show their ring.
@@ -93,6 +131,7 @@ pub fn control(
     r: f32,
     bordered: bool,
     autofocus: bool,
+    report: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -109,6 +148,12 @@ pub fn control(
         .key_context("Button")
         // runs before the element's own focus-on-press (same element, later listener, bubble phase)
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+    if report {
+        let positioned = e.style().position.is_some();
+        e = e
+            .when(!positioned, |d| d.relative())
+            .child(bounds_reporter(h.clone()));
+    }
     if !shown {
         return e;
     }
@@ -429,6 +474,7 @@ pub struct Focusable {
     on: bool,
     off: bool,
     pick: Option<Pick>,
+    report: bool,
 }
 use super::base::element;
 element!(Focusable, parent);
@@ -440,9 +486,16 @@ pub fn focusable(e: Stateful<Div>, r: f32) -> Focusable {
         on: false,
         off: false,
         pick: None,
+        report: false,
     }
 }
 impl Focusable {
+    /// Report this control's painted bounds under its focus handle for
+    /// [`bounds_of`]: a scroll container scrolls the focused control into view.
+    pub fn report_bounds(mut self) -> Self {
+        self.report = true;
+        self
+    }
     /// The picked one of a `Roving` group (a radio that is on): its tab stop.
     pub fn picked(mut self, on: bool) -> Self {
         self.on = on;
@@ -464,7 +517,16 @@ impl Focusable {
 }
 impl RenderOnce for Focusable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        member(self.base, self.r, self.on, self.off, self.pick, window, cx)
+        member(
+            self.base,
+            self.r,
+            self.on,
+            self.off,
+            self.pick,
+            self.report,
+            window,
+            cx,
+        )
     }
 }
 
@@ -586,6 +648,7 @@ pub fn member(
     on: bool,
     off: bool,
     pick: Option<Pick>,
+    report: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -593,7 +656,7 @@ pub fn member(
         return if off {
             e
         } else {
-            control(e, r, false, false, window, cx)
+            control(e, r, false, false, report, window, cx)
         };
     };
     let Some(id) = e.interactivity().element_id.clone() else {
@@ -659,6 +722,12 @@ pub fn member(
             }
             cx.stop_propagation();
         });
+    if report {
+        let positioned = e.style().position.is_some();
+        e = e
+            .when(!positioned, |d| d.relative())
+            .child(bounds_reporter(h.clone()));
+    }
     if !shown {
         return e;
     }

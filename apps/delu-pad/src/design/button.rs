@@ -107,6 +107,7 @@ pub struct Button {
     autofocus: bool,
     kbd: Option<SharedString>,
     debug: Option<&'static str>,
+    report: bool,
 }
 element!(Button, parent);
 
@@ -128,6 +129,7 @@ impl Button {
             autofocus: false,
             kbd: None,
             debug: None,
+            report: false,
         }
     }
     pub fn primary(id: impl Into<ElementId>) -> Self {
@@ -212,6 +214,12 @@ impl Button {
         self.disabled = on;
         self
     }
+    /// Report this button's painted bounds under its focus handle for scroll-into-view
+    /// (`focus::bounds_of`): a scroll container scrolls the focused button into view.
+    pub fn report_bounds(mut self) -> Self {
+        self.report = true;
+        self
+    }
     /// Takes the focus when the dialog or popover around it opens (`focus::autofocus`): the
     /// primary button of a confirmation, so ↩ answers it as before and Tab goes on from there.
     pub fn autofocus(mut self) -> Self {
@@ -255,7 +263,13 @@ impl RenderOnce for Button {
             self.editor,
             self.has_popup,
         );
-        let (optical, autofocus, kbd, debug) = (self.optical, self.autofocus, self.kbd, self.debug);
+        let (optical, autofocus, kbd, debug, report) = (
+            self.optical,
+            self.autofocus,
+            self.kbd,
+            self.debug,
+            self.report,
+        );
         // a ghost's fills: `muted` (`muted/50` under the pointer in the dark); on a raised surface in the dark, a step up
         let (ghost_hover, ghost_on) = if self.on_wash {
             (color::background(), color::background())
@@ -345,7 +359,15 @@ impl RenderOnce for Button {
             let d = if disabled {
                 d
             } else {
-                super::focus::control(d, r, v == ButtonVariant::Outline, autofocus, window, cx)
+                super::focus::control(
+                    d,
+                    r,
+                    v == ButtonVariant::Outline,
+                    autofocus,
+                    report,
+                    window,
+                    cx,
+                )
             };
             d.when_some(icon_l, |d, n| {
                 d.child(if editor {
