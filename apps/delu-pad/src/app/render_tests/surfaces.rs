@@ -839,6 +839,9 @@ fn graph_sidebar_shortcut_is_shaped_in_the_key_faces(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 2) + gpui::point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(2)) + gpui::point(px(60.), px(6.));
     cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::none());
     let held = graph_hint_probe(cx, &ws, (1440., 900.));
     assert_eq!(

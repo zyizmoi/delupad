@@ -1371,6 +1371,9 @@ fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
     // Out to a real slot and back to the press point: home, and the release edits nothing.
     select_run(cx);
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(out, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert_eq!(
@@ -1414,6 +1417,9 @@ fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
     // The same drag to the real slot moves the run, and one undo restores it.
     select_run(cx);
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(out, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_up(out, gpui::MouseButton::Left, gpui::Modifiers::none());

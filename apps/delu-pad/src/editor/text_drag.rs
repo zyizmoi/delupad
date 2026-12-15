@@ -56,8 +56,18 @@ pub(crate) fn take_keyboard_dismissals() -> u32 {
     KBD_DISMISSALS.with(|n| n.replace(0))
 }
 
-/// How far the pointer moves before a press inside a selection becomes a drag.
+/// How far the pointer moves before a press inside a selection may lift it,
+/// once the hold below has elapsed.
 const ARM_PX: f32 = 3.;
+/// How long a press inside a selection must be held before moving lifts the
+/// run: Zed's `drag_and_drop_selection.delay` default (300 ms, enabled by
+/// default: zed-industries/zed `assets/settings/default.json`; commit
+/// 1569b662, #33928, made the delay configurable at the same 300 ms and
+/// added the ready cursor). AppKit's NSTextView holds the same rule behind
+/// `NSDragAndDropTextDelay` (0 there means immediate). A mouse drag begun
+/// sooner makes a new selection from the press instead. Touch is exempt:
+/// its long-press lift already waited.
+const ARM_DELAY: Duration = Duration::from_millis(300);
 /// The edge zone and speed of the page's autoscroll while dragging.
 const EDGE: f32 = 20.;
 const SPEED: f32 = 600.;
@@ -1309,6 +1319,9 @@ pub(super) struct TextDrag {
     /// The pinnable motion clock's start for this drag (the press): its deadline runs on that
     /// clock, not on real time.
     started: Instant,
+    /// The executor clock's press moment, for the hold `ARM_DELAY` runs on:
+    /// the real clock in the app, the test clock under `advance_clock`.
+    held_from: Instant,
     /// The page's text width when the run was armed. The speculative tables are valid only
     /// for that wrap; a width change drops them so stale per-unit deltas never paint the new one.
     pub(super) layout_width: f32,
@@ -1396,6 +1409,7 @@ impl TextDrag {
         TextDrag {
             source,
             started: motion::now(),
+            held_from: Instant::now(),
             layout_width: 0.,
             press,
             press_para,
@@ -2983,8 +2997,44 @@ impl Editor {
         drag.layout_width = self.layout.content;
         drag.window_size = window.bounds().size;
         drag.doc_generation = self.core.generation;
+        drag.held_from = cx.background_executor().now();
         self.text_drag = Some(drag);
         self.restart_blink(window, cx);
+        // One wake when the hold elapses, so the ready cursor (and a move
+        // that follows) sees the delay passed without the pointer moving.
+        let me = cx.entity();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(ARM_DELAY).await;
+            me.update(cx, |e, cx| {
+                if e.text_drag
+                    .as_ref()
+                    .is_some_and(|d| d.phase == Phase::Armed)
+                {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The cursor_style a held press asks for: `DragCopy` once the hold has
+    /// elapsed (Zed's ready affordance) and while the run is moving, the
+    /// ordinary text cursor before that.
+    pub(super) fn text_drag_cursor(&self, cx: &App) -> Option<CursorStyle> {
+        let d = self.text_drag.as_ref()?;
+        match d.phase {
+            Phase::Moving => Some(CursorStyle::DragCopy),
+            Phase::Armed
+                if cx
+                    .background_executor()
+                    .now()
+                    .saturating_duration_since(d.held_from)
+                    >= ARM_DELAY =>
+            {
+                Some(CursorStyle::DragCopy)
+            }
+            Phase::Armed => None,
+        }
     }
 
     pub(crate) fn text_drag_active(&self) -> bool {
@@ -3292,6 +3342,26 @@ impl Editor {
         if phase == Phase::Armed {
             let delta = at - press;
             if f32::from(delta.x).hypot(f32::from(delta.y)) < ARM_PX {
+                return;
+            }
+            let held = self.text_drag.as_ref().is_some_and(|d| {
+                cx.background_executor()
+                    .now()
+                    .saturating_duration_since(d.held_from)
+                    >= ARM_DELAY
+            });
+            if !held {
+                // Drag at once, before the hold: a new selection from the
+                // press, as Zed and NSTextView make it, never a lift. The
+                // press becomes the anchor and this drag extends from it,
+                // exactly as a press out of the selection would select.
+                self.text_drag = None;
+                self.margin_press = None;
+                if let Some((pos, _)) = self.pos_at(press) {
+                    self.set_caret(pos, false);
+                }
+                self.dragging = true;
+                self.drag_to(at, cx);
                 return;
             }
             self.lift_text_drag(at, window, cx);

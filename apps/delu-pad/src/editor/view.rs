@@ -4983,7 +4983,9 @@ impl Editor {
             self.link_press(pos);
         }
         // A press inside the selection arms a move: the selection stays, and
-        // moving past 3 px lifts it. A click without a move collapses on release.
+        // holding it 300 ms before moving lifts it (see `ARM_DELAY`); moving
+        // at once selects anew from the press. A click without a move
+        // collapses on release.
         if ev.click_count == 1 && !ev.modifiers.shift && self.can_arm_text_drag(pos) {
             self.arm_text_drag(pos, ev.position, window, cx);
             return cx.notify();
@@ -5018,7 +5020,10 @@ impl Editor {
         if self.core.equation_on_leave() {
             self.changed_preserving_viewport(window, cx);
         }
-        self.dragging = ev.click_count == 1;
+        // One click drags a new selection; two clicks (a word selected above)
+        // drag on extending it, never lifting it: the hold rule needs a
+        // fresh press inside an existing selection, not a double-click.
+        self.dragging = ev.click_count <= 2;
         // Beside the text column a drag selects blocks instead (the caret above is a click's).
         if self.dragging && !ev.modifiers.shift && self.beside_column(ev.position) {
             self.marquee = self.top_block_near(ev.position.y).map(|anchor| Marquee {
