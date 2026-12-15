@@ -44,6 +44,14 @@ pub enum RepairAction {
         /// The id to write.
         id: NoteId,
     },
+    /// Append a `Home` event to this log recording `path` as its home
+    /// (adoption, a settled duplicate, or a lone carrier re-homed).
+    RecordHome {
+        /// The log to append to.
+        log: NoteId,
+        /// The path recorded as home.
+        path: VaultPath,
+    },
     /// Remove the note's `delu-id:` line (it shares the id with the
     /// keeper; its cards, if any are its own, moved by quote first).
     StripDeluId {
@@ -107,11 +115,11 @@ fn move_mint(source: &NoteId, home: &VaultPath) -> NoteId {
 /// the library read successfully — the caller guarantees this).
 ///
 /// Rules, all by quoted text:
-/// - notes sharing one `delu-id:`: a unique holder of the log's quoted
-///   words keeps it; else the incumbent (the path that already had the
-///   id before any copy arrived); else the older file; else a copy name
-///   (`x copy`, `x copy 2`, `x (1)`, `x - Copy`) loses to its base name;
-///   else path order. The others lose the line.
+/// - notes sharing one `delu-id:`: the recorded home carrier keeps it,
+///   always; else a unique holder of the log's quoted words; else the
+///   older file; else a copy name (`x copy`, `x copy 2`, `x (1)`,
+///   `x - Copy`) loses to its base name; else path order. The others
+///   lose the line.
 /// - a held log: a card whose words live in exactly one other note moves
 ///   there (that note's own id, minted deterministically when it has
 ///   none); a card in several notes stays and is never attached through
@@ -122,17 +130,15 @@ fn move_mint(source: &NoteId, home: &VaultPath) -> NoteId {
 ///   one note; otherwise its single-home cards move out under their own
 ///   notes' ids and the rest stays in the orphan log, unattached.
 #[must_use]
-pub fn plan_repairs<S: std::hash::BuildHasher>(
-    notes: &[NoteSnapshot],
-    logs: &[LogSnapshot],
-    incumbents: &HashMap<NoteId, VaultPath, S>,
-) -> RepairPlan {
-    let mut ctx = PlanCtx::new(notes, incumbents);
+pub fn plan_repairs(notes: &[NoteSnapshot], logs: &[LogSnapshot]) -> RepairPlan {
+    let mut ctx = PlanCtx::new(notes);
     ctx.plan_duplicates(logs);
     for log in logs {
         if delu_md::is_safe_note_id(log.id.as_str()) {
-            let anns = delu_annot::fold(&delu_annot::parse_jsonl(&log.text).events);
-            ctx.plan_log(&log.id, &anns);
+            let events = delu_annot::parse_jsonl(&log.text).events;
+            let anns = delu_annot::fold(&events);
+            let home = delu_annot::home_path(&events).map(str::to_owned);
+            ctx.plan_log(&log.id, &anns, home.as_deref());
         }
     }
     ctx.finish()
@@ -149,26 +155,70 @@ fn is_copy_name(path: &VaultPath) -> bool {
         .strip_suffix(".md")
         .unwrap_or(path.as_str());
     let mut s = stem;
+    let mut paren_copy = false;
     if let Some(i) = s.rfind(" (")
         && s.ends_with(')')
         && !s[i + 2..s.len() - 1].is_empty()
         && s[i + 2..s.len() - 1].chars().all(|c| c.is_ascii_digit())
     {
+        // `x (1)` is itself a copy shape, with or without a word before it.
+        paren_copy = true;
         s = &s[..i];
+    }
+    if paren_copy {
+        return true;
+    }
+    if s.starts_with("Copy of ") {
+        return true;
     }
     let trimmed = s.trim_end_matches(|c: char| c.is_ascii_digit());
     let trimmed = trimmed.trim_end();
-    trimmed.ends_with(" copy") || trimmed.ends_with(" - Copy") || trimmed.ends_with(" - copy")
+    trimmed.ends_with(" copy")
+        || trimmed.ends_with(" Copy")
+        || trimmed.ends_with(" - Copy")
+        || trimmed.ends_with(" - copy")
 }
 
-/// Who keeps a duplicated id among `group` (all carrying it): a unique
-/// holder of every quoted word first (content evidence), then the
-/// incumbent path, then the older file, then a non-copy name, then path.
+/// Path equality for home matching: exact, then Unicode-normalised
+/// (macOS hands out decomposed names), then case-insensitive when the
+/// caller verified uniqueness.
+fn path_eq(a: &str, b: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    a == b || a.nfc().collect::<String>() == b.nfc().collect::<String>()
+}
+
+/// The group member at the recorded home `home`, if it is among them:
+/// exact/normalised match first, else a unique case-insensitive match.
+fn home_carrier<'a>(group: &[&'a NoteSnapshot], home: Option<&str>) -> Option<&'a NoteSnapshot> {
+    let home = home?;
+    group
+        .iter()
+        .find(|n| path_eq(n.path.as_str(), home))
+        .copied()
+        .or_else(|| {
+            let matches: Vec<&NoteSnapshot> = group
+                .iter()
+                .filter(|n| n.path.as_str().eq_ignore_ascii_case(home))
+                .copied()
+                .collect();
+            match matches.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            }
+        })
+}
+
+/// Who keeps a duplicated id among `group` (all carrying it): the
+/// recorded home carrier first, always; then a unique holder of every
+/// quoted word; then the older file; then a non-copy name; then path.
 fn dup_keeper<'a>(
     group: &[&'a NoteSnapshot],
     quotes: &[String],
-    incumbent: Option<&VaultPath>,
+    home: Option<&str>,
 ) -> &'a NoteSnapshot {
+    if let Some(n) = home_carrier(group, home) {
+        return n;
+    }
     let holders: Vec<&NoteSnapshot> = group
         .iter()
         .filter(|n| !quotes.is_empty() && quotes.iter().all(|q| n.text.contains(q.as_str())))
@@ -177,11 +227,6 @@ fn dup_keeper<'a>(
     if let [only] = holders.as_slice() {
         return only;
     }
-    if let Some(p) = incumbent
-        && let Some(n) = group.iter().find(|n| &n.path == p)
-    {
-        return n;
-    }
     group
         .iter()
         .min_by_key(|n| (n.modified, is_copy_name(&n.path), n.path.as_str()))
@@ -189,7 +234,7 @@ fn dup_keeper<'a>(
         .unwrap_or(group[0])
 }
 
-struct PlanCtx<'a, S> {
+struct PlanCtx<'a> {
     notes: &'a [NoteSnapshot],
     by_path: BTreeMap<&'a VaultPath, &'a NoteSnapshot>,
     cache: HashMap<String, Vec<VaultPath>>,
@@ -197,11 +242,11 @@ struct PlanCtx<'a, S> {
     stripped: Vec<VaultPath>,
     assigned: HashMap<VaultPath, NoteId>,
     actions: Vec<RepairAction>,
-    incumbents: &'a HashMap<NoteId, VaultPath, S>,
+    dup_ids: std::collections::HashSet<NoteId>,
 }
 
-impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
-    fn new(notes: &'a [NoteSnapshot], incumbents: &'a HashMap<NoteId, VaultPath, S>) -> Self {
+impl<'a> PlanCtx<'a> {
+    fn new(notes: &'a [NoteSnapshot]) -> Self {
         Self {
             by_path: notes.iter().map(|n| (&n.path, n)).collect(),
             notes,
@@ -210,7 +255,7 @@ impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
             stripped: Vec::new(),
             assigned: HashMap::new(),
             actions: Vec::new(),
-            incumbents,
+            dup_ids: std::collections::HashSet::new(),
         }
     }
 
@@ -270,17 +315,30 @@ impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
                 }
                 continue;
             }
-            let quotes: Vec<String> = logs
-                .iter()
-                .filter(|l| &l.id == id)
-                .flat_map(|l| delu_annot::parse_jsonl(&l.text).events)
-                .filter_map(|e| match e {
-                    delu_annot::Event::Created { annotation, .. } => Some(annotation.anchor.exact),
+            self.dup_ids.insert(id.clone());
+            let mut quotes: Vec<String> = Vec::new();
+            let mut recorded_home: Option<String> = None;
+            for l in logs.iter().filter(|l| &l.id == id) {
+                let events = delu_annot::parse_jsonl(&l.text).events;
+                if let Some(h) = delu_annot::home_path(&events) {
+                    recorded_home = Some(h.to_owned());
+                }
+                quotes.extend(events.into_iter().filter_map(|e| match e {
+                    delu_annot::Event::Created { annotation, .. }
+                        if !annotation.anchor.exact.is_empty() =>
+                    {
+                        Some(annotation.anchor.exact)
+                    }
                     _ => None,
-                })
-                .filter(|q| !q.is_empty())
-                .collect();
-            let keeper = dup_keeper(group, &quotes, self.incumbents.get(id));
+                }));
+            }
+            let keeper = dup_keeper(group, &quotes, recorded_home.as_deref());
+            if recorded_home.as_deref() != Some(keeper.path.as_str()) {
+                self.actions.push(RepairAction::RecordHome {
+                    log: id.clone(),
+                    path: keeper.path.clone(),
+                });
+            }
             self.keepers.insert(id.clone(), keeper.path.clone());
             for n in group {
                 if n.path != keeper.path && !delu_md::frontmatter_broken(&n.text) {
@@ -314,16 +372,45 @@ impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
     }
 
     fn reattach_action(&mut self, log: &NoteId, a: &Annotation, text: &str) {
-        // Detached and stale both mean "not attached, words may be back":
-        // either re-attaches onto the quote as it now sits.
-        if !matches!(a.state, State::Detached | State::Stale) {
-            return;
-        }
-        let Some(byte) = text.find(&a.anchor.exact) else {
-            return;
+        // Detached: re-attach onto the quote as it now sits.
+        // Stale: only the false shape (surrounding block unchanged, so
+        // the stored block hash still matches at exactly one occurrence)
+        // re-attaches to Open; a legitimately stale card keeps its state
+        // and hash.
+        let exact = &a.anchor.exact;
+        let occurrences: Vec<usize> = {
+            let mut v = Vec::new();
+            let mut from = 0;
+            while let Some(byte) = text[from..].find(exact.as_str()) {
+                let at = from + byte;
+                v.push(text[..at].chars().count());
+                from = at + exact.len().max(1);
+                if from >= text.len() {
+                    break;
+                }
+            }
+            v
         };
-        let start = text[..byte].chars().count();
-        let anchor = Anchor::from_range(text, start, start + a.anchor.exact.chars().count());
+        let pick: Option<usize> = match a.state {
+            State::Detached => occurrences.first().copied(),
+            State::Stale => {
+                let hits: Vec<usize> = match &a.anchor.block_hash {
+                    Some(stored) => occurrences
+                        .iter()
+                        .copied()
+                        .filter(|&pos| delu_annot::block_hash(text, pos) == *stored)
+                        .collect(),
+                    None => Vec::new(),
+                };
+                match hits.as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(start) = pick else { return };
+        let anchor = Anchor::from_range(text, start, start + exact.chars().count());
         self.actions.push(RepairAction::Reattach {
             log: log.clone(),
             id: a.id.clone(),
@@ -331,7 +418,7 @@ impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
         });
     }
 
-    fn plan_log(&mut self, id: &NoteId, anns: &[Annotation]) {
+    fn plan_log(&mut self, id: &NoteId, anns: &[Annotation], recorded_home: Option<&str>) {
         if anns.is_empty() {
             return;
         }
@@ -363,6 +450,20 @@ impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
                 path: k.clone(),
                 id: id.clone(),
             });
+            self.actions.push(RepairAction::RecordHome {
+                log: id.clone(),
+                path: k.clone(),
+            });
+        } else if let Some(h) = &holder
+            && !self.dup_ids.contains(id)
+            && !recorded_home.is_some_and(|hp| path_eq(hp, h.as_str()))
+        {
+            // A lone carrier whose log records a different (or no) home:
+            // it becomes the home, once.
+            self.actions.push(RepairAction::RecordHome {
+                log: id.clone(),
+                path: h.clone(),
+            });
         }
         let keeper: Option<VaultPath> = holder.clone().or_else(|| adopted.clone());
         // The keeper holds this log only as its holder or by adoption;
@@ -372,9 +473,28 @@ impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
             .as_ref()
             .and_then(|k| self.by_path.get(k))
             .map(|n| n.text.clone());
+        // The recorded home, still a carrier, keeps its cards where they
+        // are whatever their words now live in: Detached/Stale there is
+        // the person's own edit showing, never a move to a copy.
+        let keeper_is_home = keeper_holds_log
+            && keeper.as_ref().is_some_and(|k| {
+                recorded_home.is_some_and(|hp| {
+                    path_eq(hp, k.as_str()) || hp.eq_ignore_ascii_case(k.as_str())
+                })
+            });
         for a in anns {
             let exact = a.anchor.exact.as_str();
             if exact.is_empty() {
+                continue;
+            }
+            if keeper_is_home
+                && let Some(text) = &keeper_text
+                && text.contains(exact)
+            {
+                self.reattach_action(id, a, text);
+                continue;
+            }
+            if keeper_is_home {
                 continue;
             }
             if keeper_holds_log

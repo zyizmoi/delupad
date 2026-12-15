@@ -106,6 +106,12 @@ impl From<delu_core::Error> for BridgeError {
 type Ws = Workspace<SidecarVault, SysClock, UlidIds>;
 
 /// FNV-1a, to give a note without an id a stable one (so its sidecar is found again).
+/// Path equality for home matching: exact, then Unicode-normalised.
+fn path_eq(a: &str, b: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    a == b || a.nfc().collect::<String>() == b.nfc().collect::<String>()
+}
+
 fn fnv(s: &str) -> u128 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in s.bytes() {
@@ -175,10 +181,9 @@ pub(crate) struct Bridge {
     /// splice is queued for them meanwhile (the file line is the plan's
     /// to settle, by quote).
     stripped_dup: HashSet<String>,
-    /// Last known path per delu-id while ids are unique here (the live
-    /// incumbent a Finder copy must not displace; glue merges in the
-    /// graph's places.json across restarts).
-    id_incumbents: HashMap<NoteId, VaultPath>,
+    /// Recorded home path per delu-id (from the logs' Home events):
+    /// the one record of who had the id first.
+    home_by_id: HashMap<NoteId, String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -332,17 +337,14 @@ impl Bridge {
             repair_remembered: HashMap::new(),
             repair_planned: std::collections::HashSet::new(),
             stripped_dup: HashSet::new(),
-            id_incumbents: HashMap::new(),
+            home_by_id: HashMap::new(),
         };
         // Repairs are planned over the whole library off the window
         // thread (glue) and applied through `apply_repair_plan`; opening
         // shows the pre-repair state until the plan lands.
         bridge.queue_all_id_writes();
+        bridge.load_homes();
         bridge.strip_duplicate_carriers();
-        let unique_paths: Vec<VaultPath> = bridge.ws.notes().map(|n| n.path.clone()).collect();
-        for p in unique_paths {
-            bridge.register_incumbent(&p);
-        }
         Ok(bridge)
     }
 
@@ -388,6 +390,12 @@ impl Bridge {
                     }
                     self.file_ids.remove(&p);
                     self.id_writes.push((p, None));
+                    applied += 1;
+                }
+                delu_core::RepairAction::RecordHome { log, path } => {
+                    let _ = drive(self.ws.record_home(log, path));
+                    self.home_by_id
+                        .insert(log.clone(), path.as_str().to_owned());
                     applied += 1;
                 }
                 delu_core::RepairAction::MoveCard {
@@ -458,24 +466,32 @@ impl Bridge {
             .collect()
     }
 
-    /// Last known paths per delu-id (live incumbents).
-    pub(crate) fn id_incumbents(&self) -> &HashMap<NoteId, VaultPath> {
-        &self.id_incumbents
+    /// Reloads one log's recorded home from the vault memory.
+    fn refresh_home(&mut self, id: &NoteId) {
+        let home = self
+            .log_snapshots()
+            .iter()
+            .find(|l| &l.id == id)
+            .and_then(|l| {
+                delu_annot::home_path(&delu_annot::parse_jsonl(&l.text).events).map(str::to_owned)
+            });
+        match home {
+            Some(h) => {
+                self.home_by_id.insert(id.clone(), h);
+            }
+            None => {
+                self.home_by_id.remove(id);
+            }
+        }
     }
 
-    /// Registers `path` as the incumbent for its delu-id when that id is
-    /// unique in the mirror (a later copy never displaces it).
-    fn register_incumbent(&mut self, path: &VaultPath) {
-        let Some(note) = self.ws.note(path) else {
-            return;
-        };
-        let Some(id) = &note.id else { return };
-        if self.ws.duplicate_note_ids().iter().any(|(d, _)| d == id) {
-            return;
+    /// Loads every dial's recorded home (bridge open).
+    fn load_homes(&mut self) {
+        for l in self.log_snapshots() {
+            if let Some(h) = delu_annot::home_path(&delu_annot::parse_jsonl(&l.text).events) {
+                self.home_by_id.insert(l.id.clone(), h.to_owned());
+            }
         }
-        self.id_incumbents
-            .entry(id.clone())
-            .or_insert_with(|| path.clone());
     }
 
     /// Removes a duplicated delu-id from every carrier's mirror text:
@@ -485,8 +501,16 @@ impl Bridge {
     /// lines are the plan's to settle). Their session entries close;
     /// a run in flight for one is discarded at finish, never misfiled.
     fn strip_duplicate_carriers(&mut self) {
-        for (_id, paths) in self.ws.duplicate_note_ids() {
+        for (id, paths) in self.ws.duplicate_note_ids() {
+            let home = self.home_by_id.get(&id).cloned();
             for p in paths {
+                // The recorded home carrier keeps its mirror id; every
+                // other carrier counts as id-less until the plan.
+                if let Some(h) = &home
+                    && (path_eq(p.as_str(), h) || p.as_str().eq_ignore_ascii_case(h))
+                {
+                    continue;
+                }
                 // No re-anchor: an id line coming or going writes no log
                 // event and marks nothing stale.
                 if drive(self.ws.set_own_id_line(&p, None)).and_then(Result::ok) == Some(true) {
@@ -615,8 +639,7 @@ impl Bridge {
             })
             .collect();
         let logs = self.log_snapshots();
-        let incumbents = self.id_incumbents.clone();
-        let plan = delu_core::plan_repairs(&notes, &logs, &incumbents);
+        let plan = delu_core::plan_repairs(&notes, &logs);
         self.apply_repair_plan(&plan)?;
         Ok(())
     }
@@ -750,7 +773,9 @@ impl Bridge {
         .ok_or(BridgeError::NotReady)?
         .map_err(delu_core::Error::from)?;
         drive(self.ws.external_change(&vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)??;
-        self.register_incumbent(&vp);
+        if let Some(id) = self.ws.note(&vp).and_then(|n| n.id.clone()) {
+            self.refresh_home(&id);
+        }
         // A duplicated delu-id (a copy synced in): every carrier counts
         // as id-less in the mirror until the plan settles ownership.
         self.strip_duplicate_carriers();
@@ -994,6 +1019,12 @@ impl Bridge {
     pub(crate) fn rename(&mut self, from: &str, to: &str) -> Result<(), BridgeError> {
         let (f, t) = (Self::path(from)?, Self::path(to)?);
         drive(self.ws.rename_note(&f, &t)).ok_or(BridgeError::NotReady)??;
+        // The file is already saved under the new path (the store moved
+        // it): record the new home in the note's log, best-effort.
+        let _ = drive(self.ws.append_home(&t));
+        if let Some(id) = self.ws.note(&t).and_then(|n| n.id.clone()) {
+            self.home_by_id.insert(id, t.as_str().to_owned());
+        }
         self.session.rename_note(&f, &t);
         if let Some(ring) = self.history.remove(from) {
             self.history.insert(to.to_owned(), ring);
@@ -1297,6 +1328,14 @@ impl Bridge {
             .unwrap_or(run_path);
         self.persist_pending(&landed);
         self.queue_all_id_writes();
+        if let Some(id) = self
+            .ws
+            .note_by_id(&plan_id)
+            .and_then(|n| n.id.clone())
+            .or_else(|| out.created().first().map(|a| a.note_id.clone()))
+        {
+            self.refresh_home(&id);
+        }
         Ok(out)
     }
 
@@ -1456,6 +1495,9 @@ impl Bridge {
         ));
         let made = drive(self.ws.add_annotation(&vp, new)).ok_or(BridgeError::NotReady)??;
         self.queue_id_write(path);
+        if let Some(id) = self.ws.note(&vp).and_then(|n| n.id.clone()) {
+            self.refresh_home(&id);
+        }
         Ok(made)
     }
 
@@ -2049,10 +2091,11 @@ mod tests {
             )
             .unwrap(),
         );
-        // Both carriers count as id-less in the mirror until the plan
-        // settles ownership (no card shows from the shared log meanwhile).
+        // The recorded home carrier keeps its mirror id (and card) at
+        // open; the copy counts as id-less until the plan.
         assert!(b.ws.duplicate_note_ids().is_empty(), "stripped at open");
-        assert!(b.annotations("Cars.md").is_empty());
+        assert_eq!(b.annotations("Cars.md").len(), 1, "the home shows its card");
+        assert!(b.annotations("Cars copy.md").is_empty());
         let mut texts = vec![
             ("Cars.md".to_owned(), held.clone()),
             ("Cars copy.md".to_owned(), away),
@@ -2208,8 +2251,7 @@ mod tests {
                     modified: 0,
                 })
                 .collect();
-        let incumbents = b.id_incumbents.clone();
-        let plan = delu_core::plan_repairs(&notes_snap, &snapshots, &incumbents);
+        let plan = delu_core::plan_repairs(&notes_snap, &snapshots);
         b.remember_unsolved(std::slice::from_ref(&orphan), &snapshots, &plan);
 
         let inventory = |dir: &std::path::Path| -> Vec<(String, u64, u64)> {
@@ -2311,8 +2353,7 @@ mod tests {
                 modified: i as u64,
             })
             .collect();
-        let incumbents = b.id_incumbents.clone();
-        let plan = delu_core::plan_repairs(&notes_snap, &snapshots, &incumbents);
+        let plan = delu_core::plan_repairs(&notes_snap, &snapshots);
         b.apply_repair_plan(&plan).unwrap();
         b.remember_unsolved(&problems, &snapshots, &plan);
         for (path, id) in b.drain_id_writes() {
@@ -2566,8 +2607,7 @@ mod tests {
             modified: 100,
         })
         .collect();
-        let incumbents = b.id_incumbents.clone();
-        let plan = delu_core::plan_repairs(&notes_snap, &snapshots, &incumbents);
+        let plan = delu_core::plan_repairs(&notes_snap, &snapshots);
         b.apply_repair_plan(&plan).unwrap();
         let mut texts: Vec<(String, String)> = [
             "Inbox test three copy 2.md",
@@ -2609,6 +2649,62 @@ mod tests {
             text
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CHARACTERIZATION (known fault, addendum 7 question 2): moving an
+    /// annotated note to another top folder loses its comments today,
+    /// because the log lives in the old top's `.delu` and the new top's
+    /// bridge starts empty. This pins the loss so the fix (carry the log
+    /// with the note) is measured against it.
+    #[test]
+    fn moving_a_note_to_another_top_folder_loses_its_comments_today() {
+        let root_a = std::env::temp_dir().join(format!("delu-bridge-a-{}", uuid::Uuid::new_v4()));
+        let root_b = std::env::temp_dir().join(format!("delu-bridge-b-{}", uuid::Uuid::new_v4()));
+        let mut a = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(root_a.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        a.annotate_user(
+            "Cars.md",
+            Kind::Highlight,
+            "Everyone hates parking",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        let spliced = delu_md::frontmatter_set(
+            ESSAY,
+            "delu-id",
+            a.ws.note(&VaultPath::new("Cars.md").unwrap())
+                .unwrap()
+                .id
+                .as_ref()
+                .unwrap()
+                .as_str(),
+        );
+        assert_eq!(a.annotations("Cars.md").len(), 1);
+        drop(a);
+        // The note (with its delu-id line) now lives in the other top.
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), spliced.clone())],
+                Some(root_b.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &spliced).unwrap();
+        assert!(
+            b.annotations("Cars.md").is_empty(),
+            "today: comments stay behind in the old top's log (fault pinned)"
+        );
+        let _ = std::fs::remove_dir_all(&root_a);
+        let _ = std::fs::remove_dir_all(&root_b);
     }
 
     /// A minted id is queued for its file exactly once.

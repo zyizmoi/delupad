@@ -296,8 +296,59 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             at: now,
             annotation,
         };
-        self.append_events(&note_id, &[event]).await?;
+        // The first annotation of a note also records its home in the
+        // same append: one write, no extra per key press.
+        let mut events = Vec::new();
+        if self.load_events(&note_id).await?.is_empty() {
+            events.push(Event::Home {
+                event_id: self.event_id(),
+                at: now,
+                path: path.as_str().to_owned(),
+            });
+        }
+        events.push(event);
+        self.append_events(&note_id, &events).await?;
         Ok(id)
+    }
+
+    /// Appends a `Home` event recording `path` as the home of `log`
+    /// (repair application). Best-effort by contract of the caller: a
+    /// read-only library writes nothing and loses nothing (the next
+    /// plan re-records). Skipped when the last home already is `path`.
+    ///
+    /// # Errors
+    /// A port failure reading the log.
+    pub async fn record_home(&self, log: &NoteId, path: &VaultPath) -> Result<(), Error> {
+        let events = self.load_events(log).await?;
+        if delu_annot::home_path(&events) == Some(path.as_str()) {
+            return Ok(());
+        }
+        self.append_events(
+            log,
+            &[Event::Home {
+                event_id: self.event_id(),
+                at: self.clock.now_ms(),
+                path: path.as_str().to_owned(),
+            }],
+        )
+        .await
+    }
+
+    /// Records the current path of the note at `path` as its log's home
+    /// (called after the file itself was saved under that path, e.g. on
+    /// rename). No-op when the note has no id yet.
+    ///
+    /// # Errors
+    /// A port failure.
+    pub async fn append_home(&self, path: &VaultPath) -> Result<(), Error> {
+        let Some(id) = self
+            .note(path)
+            .and_then(|n| n.id.clone())
+            .or_else(|| self.index.unfiled(path).cloned())
+        else {
+            return Ok(());
+        };
+        self.record_home(&id, path).await
     }
 
     /// Appends a planned card move: `Created` (the annotation as folded,
