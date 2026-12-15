@@ -101,12 +101,12 @@ impl Workspace {
     pub(crate) fn topbar(
         &self,
         folder: &str,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let main = self.main_w(window);
         if let Some(sel) = &self.batch {
-            return self.batch_bar(folder, sel.len(), main, cx);
+            return self.batch_bar(folder, sel.len(), main, window, cx);
         }
         // the clip leaves room for a crumb's focus ring, in where it stood
         let ring = crate::design::focus::RING_REACH;
@@ -259,18 +259,38 @@ impl Workspace {
                     );
                 }))
         };
+        // The direct New note (⌘N itself, design-notes §11.3) beside the "+" menu,
+        // only with no sidebar beside the page -- beside it, the sidebar's labelled
+        // button is the entry -- and never on an empty folder, whose centred block
+        // owns the action. Like the other header icons it drops below the batch-bar
+        // width, where the breadcrumb wins the room.
+        let new_note = (main >= crate::delu_mobile::size_class::BATCH_BAR_MIN
+            && !crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open)
+            && !self.level_entries(Some(folder)).is_empty())
+        .then(|| {
+            self.new_note_compact(
+                "tb-new-note",
+                if crate::delu_mobile::touch_targets() {
+                    44.
+                } else {
+                    32.
+                },
+                cx,
+            )
+        });
         let right = div()
             .relative()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(crate::app::HEADER_ACTIONS_GAP))
+            .children(new_note)
             .child(primary)
             .children(display)
             .children(search)
             .child(more)
             .child(self.folder_page.track("tb-right"));
-        crate::trash::page_header_with(self, left, cx)
+        crate::trash::page_header_with(self, left, window, cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
             .child(crate::shell::chrome::close(self, "folder-close", cx))
@@ -278,7 +298,14 @@ impl Workspace {
     }
 
     /// 批量管理's row: 全选 and the count where the path was, the actions where the controls were.
-    fn batch_bar(&self, folder: &str, n: usize, main: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn batch_bar(
+        &self,
+        folder: &str,
+        n: usize,
+        main: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         use crate::sidebar::{BATCH_LIMIT, Check, checkbox};
         let ids: Vec<String> = self
             .level_entries(Some(folder))
@@ -386,7 +413,7 @@ impl Workspace {
                         cx.notify();
                     })),
             );
-        crate::trash::page_header_with(self, left, cx)
+        crate::trash::page_header_with(self, left, window, cx)
             .child(right)
             .into_any_element()
     }

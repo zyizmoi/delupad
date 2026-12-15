@@ -598,7 +598,8 @@ impl Workspace {
             )
         });
         let sel_name = format!("tr-{key}-{id}");
-        div()
+        let is_new_note = key == "new-note";
+        let row = div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
             .when(cfg!(any(test, feature = "debug-api")), |d| {
@@ -621,6 +622,11 @@ impl Workspace {
                 c(Token::Ink)
             } else {
                 c(Token::Ink2)
+            })
+            // The New note row is an action, not a page: ink at 600 at rest,
+            // never the selected fill (its gallery form, §11.3).
+            .when(key == "new-note", |d| {
+                d.text_color(c(Token::Ink)).font_weight(FontWeight(600.))
             })
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.)).child(
@@ -732,8 +738,23 @@ impl Workspace {
                         .child(n.to_string())
                 }),
             })
+            .children(
+                (key == "new-note" && crate::shortcuts::show_hints()).then(|| {
+                    crate::design::badge::key_hint_style(div())
+                        .flex_none()
+                        .text_color(c(Token::Ink3))
+                        .child(crate::shortcuts::hint("workspace::NewDoc", "⌘N"))
+                        .debug_selector(|| "sb-new-hint".into())
+                }),
+            )
             .children(more_btn)
             .children(press)
+            .when(key == "new-note", |d| {
+                d.tip(
+                    &self.new_note_tip(),
+                    Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
@@ -747,7 +768,7 @@ impl Workspace {
                     }
                 }),
             )
-            .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
+            .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
                 // A file the library cannot read opens its explanation, not a document
                 if let Some(path) = &refused_path {
                     w.mobile.drawer = false;
@@ -780,6 +801,10 @@ impl Workspace {
                         window.focus(&w.focus, cx);
                         cx.notify();
                     }
+                } else if key == "new-note" {
+                    w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
+                    w.new_note_from_button(ev.click_count(), window, cx);
                 } else if folder {
                     // The name opens the folder page (navigation spec §14 Q1); the drawer closes
                     // over it, as opening a note does. Its chevron is the fold.
@@ -801,8 +826,18 @@ impl Workspace {
                         w.open(&open_id, window, cx);
                     }
                 }
-            }))
-            .into_any_element()
+            }));
+        // The New note row is Tab reachable like the desktop sidebar's row (F4):
+        // the shared focus path's tab stop, ring and Enter/Space click, reporting
+        // its bounds so the keys can find it in the drawer. Its neighbours keep
+        // the keyboard path they have always had (the tree's own keys).
+        if is_new_note {
+            crate::design::focus::focusable(row, 6.)
+                .report_bounds()
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     /// The rows the pinned touch sidebar lists: the fixed quick rows (Today, Inbox,
@@ -1359,10 +1394,10 @@ impl Workspace {
                     .cursor_pointer()
                     .child(icon("pen-line", 16., c(Token::Paper)))
                     .child("New note")
-                    .on_click(cx.listener(|w, _, window, cx| {
+                    .on_click(cx.listener(|w, ev: &gpui::ClickEvent, window, cx| {
                         w.mobile.drawer = false;
                         w.mobile.notify_layer(cx);
-                        w.new_doc(window, cx)
+                        w.new_note_from_button(ev.click_count(), window, cx)
                     })),
             )
             .into_any_element()
@@ -1683,22 +1718,6 @@ impl Workspace {
                 }))
                 .child(
                     div()
-                        .id("sb-new")
-                        .debug_selector(|| "sb-new".into())
-                        .size(px(48.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .child(icon("pen-line", 20., c(Token::Ink2)))
-                        .on_click(cx.listener(|w, _, window, cx| {
-                            w.mobile.drawer = false;
-                            w.mobile.notify_layer(cx);
-                            w.new_doc(window, cx)
-                        })),
-                )
-                .child(
-                    div()
                         .id("sb-settings")
                         .debug_selector(|| "sb-settings".into())
                         .size(px(48.))
@@ -1729,6 +1748,29 @@ impl Workspace {
             // the header clears the traffic lights horizontally and drags the window
             .child(vault.title_bar())
             .child(search)
+            // The New note row under the search field (§11.3): the same quick-row
+            // component as Today and Graph, at this drawer's touch height. The
+            // compact phone drawer keeps the library footer's pill instead, so
+            // it never shows the button twice.
+            .children((!compact).then(|| {
+                div()
+                    .px(px(8.))
+                    .child(self.touch_row(
+                        "new-note",
+                        "new-note",
+                        crate::settings::tr("新建笔记", "New note").to_string(),
+                        None,
+                        Some(icon("pen-line", 18., c(Token::Ink)).into_any_element()),
+                        None,
+                        false,
+                        false,
+                        false,
+                        None,
+                        m,
+                        cx,
+                    ))
+                    .into_any_element()
+            }))
             .child(scroll)
             .child(foot)
             .into_any_element()
@@ -2390,7 +2432,7 @@ impl Workspace {
             )
     }
 
-    /// The phone's dock: search, the notes pill, Check me.
+    /// The phone's dock: search, the notes pill, the New note pen, Check me.
     pub(crate) fn phone_dock(
         &self,
         window: &mut Window,
@@ -2405,7 +2447,14 @@ impl Workspace {
             .reading()
             .then_some(self.reader.read_to.unwrap_or(1));
         let check_pressed = self.mobile.check_press.get() == Some(super::CheckSpot::Dock);
-        let (w1, w2, w3, w4, w5) = (ws.clone(), ws.clone(), ws.clone(), ws.clone(), ws);
+        let (w1, w2, w3, w4, w5, w6) = (
+            ws.clone(),
+            ws.clone(),
+            ws.clone(),
+            ws.clone(),
+            ws.clone(),
+            ws,
+        );
         let actions = BottomBarActions {
             search: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = &w1;
@@ -2414,6 +2463,12 @@ impl Workspace {
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w2.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
             }),
+            new_note: Rc::new(
+                move |window: &mut Window, cx: &mut App, click_count: usize| {
+                    let _ = w6.update(cx, |w, cx| w.new_note_from_button(click_count, window, cx));
+                },
+            ),
+            new_note_tip: self.new_note_tip(),
             check: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| {
                     w.dismiss_soft_keyboard(window, cx);

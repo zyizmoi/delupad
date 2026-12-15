@@ -74,23 +74,35 @@ fn remaining(deleted: u64, days: u64) -> String {
 pub(crate) fn page_header(
     ws: &Workspace,
     title: &'static str,
+    extra_right_w: f32,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_with(
+    let title_w =
+        crate::delu_shell::bar_text_w(window, crate::settings::text(title), 13., FontWeight(650.));
+    page_header_impl(
         ws,
         crate::shell::chrome::crumb_title_named(crate::settings::text(title), "trash-title"),
+        false,
+        true,
+        title_w,
+        extra_right_w,
+        window,
         cx,
     )
 }
 
 /// `page_header` with any title element (a folder page puts its breadcrumbs there). The caller
 /// styles it with [`crate::shell::chrome::crumb`]; everything to its left is the shared cluster.
+/// A folder page appends its own right-hand controls (its pen among them), so no New note
+/// button is added here for it.
 pub(crate) fn page_header_with(
     ws: &Workspace,
     title: impl IntoElement,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_impl(ws, title, false, cx)
+    page_header_impl(ws, title, false, false, 0., 0., window, cx)
 }
 
 /// `page_header_with` for a quick page (Today/Inbox/Pinned): on the phone its bar
@@ -99,19 +111,70 @@ pub(crate) fn page_header_with(
 pub(crate) fn quick_page_header_with(
     ws: &Workspace,
     title: impl IntoElement,
+    title_w: f32,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_impl(ws, title, true, cx)
+    page_header_impl(ws, title, true, true, title_w, 0., window, cx)
+}
+
+/// The shared left cluster's width as the header draws it (lead, toggle and
+/// arrow pair, and the gap before the title) -- the measure the ghost's room
+/// and Trash's staged fold both spend from.
+fn page_header_left_w() -> f32 {
+    use crate::shell::chrome;
+    f32::from(chrome::lead())
+        + chrome::leading_w(chrome::bar_owns_toggle(), true)
+        + f32::from(chrome::gap())
 }
 
 fn page_header_impl(
     ws: &Workspace,
     title: impl IntoElement,
     back: bool,
+    new_note: bool,
+    title_w: f32,
+    extra_right_w: f32,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
     use crate::shell::chrome::{self, Toggle};
     let phone = crate::delu_mobile::metrics::current().phone();
+    // The New note ghost at the right (design-notes §11.3): the same component as
+    // the document bar's, pen plus words while the pane has room for them, the
+    // pen alone when it hasn't -- only with no sidebar beside the page (beside
+    // it, the sidebar's row is the entry), never on the phone bar. `extra_right_w`
+    // is what the caller appends after it (Trash's own controls), measured whole.
+    let beside = crate::delu_mobile::sidebar_beside(ws.layout_seen, ws.sidebar_open);
+    let show_new = new_note && !phone && !beside;
+    let new_note_el = show_new.then(|| {
+        let touch = crate::delu_mobile::touch_targets();
+        let bh = if touch { 44. } else { 28. };
+        let pane_w = f32::from(window.viewport_size().width)
+            - if beside { ws.sidebar_w(window) } else { 0. };
+        let left_w = page_header_left_w();
+        let word = crate::delu_shell::bar_text_w(
+            window,
+            crate::settings::tr("新建笔记", "New note"),
+            if touch { 14.5 } else { 12.5 },
+            FontWeight(600.),
+        );
+        let gap = f32::from(chrome::gap());
+        // The spacer's own two gaps (title-to-spacer, spacer-to-button) stay
+        // fixed when the spacer collapses, so they are spent here too.
+        let room = pane_w
+            - left_w
+            - title_w
+            - extra_right_w
+            - f32::from(chrome::bar_pr())
+            - 2. * gap
+            - (bh + gap);
+        if room >= word + 42. + gap {
+            ws.new_note_top_labelled(bh, window, cx)
+        } else {
+            ws.new_note_compact("tb-new-note", bh, cx)
+        }
+    });
     // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
     // Beside a docked sidebar the sidebar's own header hands it over while the room moves, at the
     // same window position; at rest it draws the toggle itself when the sidebar is away.
@@ -145,6 +208,7 @@ fn page_header_impl(
         )
         .child(chrome::by(group_dx, title))
         .child(div().flex_1())
+        .children(new_note_el)
 }
 
 /// Centred empty-state illustration and caption.
@@ -203,11 +267,16 @@ impl Workspace {
         trash_location_name(parent, &self.front_top_name())
     }
 
-    pub(crate) fn render_trash(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_trash(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // 清空回收站: a labelled button, only when there is something to empty.
         let empty = (!self.trash.is_empty()).then(|| {
             Button::ghost("trash-empty")
                 .no_drag()
+                .debug_name("trash-empty")
                 .mr(px(8.))
                 .icon("bin")
                 .label(crate::settings::text("清空回收站"))
@@ -220,18 +289,77 @@ impl Workspace {
         // 自动删除: how long a page waits, a dropdown beside 清空回收站 (#410).
         let days = self.store.trash_days();
         let open = self.trash_days_menu;
+        // The fold (F7), widths derived from the Tool ghost's own parts
+        // (design/button.rs: padding 8, icon-side padding 6, gap 4, glyph 16,
+        // text at the geo size): full label (+38 with its margin), short label
+        // (same +38), then the chevron alone (38 with the empty label's gap).
+        // What is always kept beside it: the pen, search (28) and close
+        // (chrome::target()), and the empty button when there is trash.
+        let phone_pre = self.layout_seen == crate::delu_mobile::Layout::Compact;
+        let auto_full: String = crate::localized_count!(
+            days,
+            "{} 天后自动删除",
+            "Delete after {} day",
+            "Delete after {} days",
+            days
+        );
+        let auto_short: String = crate::localized_count!(days, "{} 天", "{} day", "{} days", days);
+        let text_sz = crate::design::geo().text;
+        let measure = |window: &mut Window, s: &str| {
+            crate::delu_shell::bar_text_w(window, s, text_sz, FontWeight(600.))
+        };
+        let (auto_label, auto_w) = if phone_pre {
+            (auto_full.clone(), measure(window, &auto_full) + 38.)
+        } else {
+            let gap = f32::from(crate::shell::chrome::gap());
+            let beside = crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open);
+            let pane_w = f32::from(window.viewport_size().width)
+                - if beside { self.sidebar_w(window) } else { 0. };
+            let title_w = crate::delu_shell::bar_text_w(
+                window,
+                crate::settings::text("Trash"),
+                13.,
+                FontWeight(650.),
+            );
+            let empty_w = if self.trash.is_empty() {
+                0.
+            } else {
+                measure(window, crate::settings::text("清空回收站")) + 42.
+            };
+            let search_w = 28.;
+            let close_w = crate::shell::chrome::target();
+            let right_gaps = (3. + if self.trash.is_empty() { 0. } else { 1. }) * gap;
+            let touch = crate::delu_mobile::touch_targets();
+            let bh = if touch { 44. } else { 28. };
+            let avail = pane_w
+                - page_header_left_w()
+                - title_w
+                - 2. * gap
+                - f32::from(crate::shell::chrome::bar_pr())
+                - (bh + gap)
+                - empty_w
+                - search_w
+                - close_w
+                - right_gaps;
+            let full_w = measure(window, &auto_full) + 38.;
+            let short_w = measure(window, &auto_short) + 38.;
+            if avail >= full_w {
+                (auto_full.clone(), full_w)
+            } else if avail >= short_w {
+                (auto_short.clone(), short_w)
+            } else {
+                (String::new(), 38.)
+            }
+        };
+        let auto_icon_only = auto_label.is_empty();
         let auto = Button::ghost("trash-days")
             .no_drag()
             .mr(px(4.))
             .has_popup()
             .selected(open)
-            .label(crate::localized_count!(
-                days,
-                "{} 天后自动删除",
-                "Delete after {} day",
-                "Delete after {} days",
-                days
-            ))
+            .debug_name("trash-auto")
+            .aria_label(auto_full.clone())
+            .label(auto_label)
             .icon_end("chevron-down")
             .relative()
             .child(self.folder_page.track("trash-days"))
@@ -251,6 +379,11 @@ impl Workspace {
                     cx.notify();
                 },
             )));
+        let auto = if auto_icon_only {
+            auto.tip(&auto_full, None)
+        } else {
+            auto
+        };
         // a phone has no room for the two labelled buttons in the header: they sit in a row below it
         let phone = self.layout_seen == crate::delu_mobile::Layout::Compact;
         let search = div()
@@ -272,9 +405,27 @@ impl Workspace {
             .debug_selector(|| "trash-days-box".into())
             .child(auto);
         let close = self.surface_close("trash-close", cx);
+        // What the header appends after the New note ghost (auto-delete in its
+        // chosen form, the empty button, search, close, and the gaps between
+        // them), measured from the same parts as the fold above: the ghost's
+        // label folds to the pen before any of these would crowd it.
+        let extra_right_w = if phone {
+            0.
+        } else {
+            let gap = f32::from(crate::shell::chrome::gap());
+            let empty_w = if self.trash.is_empty() {
+                0.
+            } else {
+                measure(window, crate::settings::text("清空回收站")) + 42.
+            };
+            let right_gaps = (3. + if self.trash.is_empty() { 0. } else { 1. }) * gap;
+            auto_w + empty_w + 28. + crate::shell::chrome::target() + right_gaps
+        };
         let (header, tools) = if phone {
             (
-                page_header(self, "Trash", cx).child(search).child(close),
+                page_header(self, "Trash", extra_right_w, window, cx)
+                    .child(search)
+                    .child(close),
                 Some(
                     div()
                         .id("trash-tools")
@@ -292,7 +443,7 @@ impl Workspace {
             )
         } else {
             (
-                page_header(self, "Trash", cx)
+                page_header(self, "Trash", extra_right_w, window, cx)
                     .child(auto)
                     .children(empty)
                     .child(search)

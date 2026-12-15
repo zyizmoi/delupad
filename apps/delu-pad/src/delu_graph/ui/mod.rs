@@ -935,6 +935,13 @@ impl Workspace {
         resolved
     }
 
+    /// Test only: pin the top-bar counts the memo serves (the width sweeps'
+    /// Proposed/Tensions mixes), as `set_touch_for_test` pins the pointer.
+    #[cfg(test)]
+    pub(crate) fn gx_force_counts(&self, counts: (usize, usize)) {
+        self.gx.memo.borrow_mut().counts = Some(counts);
+    }
+
     /// Proposals and tensions in the library (top bar counts), asked once per model change.
     pub(crate) fn gx_counts(&self, cx: &gpui::App) -> (usize, usize) {
         if let Some(c) = self.gx.memo.borrow().counts {

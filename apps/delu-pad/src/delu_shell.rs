@@ -174,11 +174,12 @@ fn c(t: Token) -> Hsla {
 }
 
 /// What the top bar can show beside the title when the pane is narrow (DESIGN.md 10b, navigation spec
-/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the Links button, the
-/// mic, the status words and the crumb's folder are granted what room is left, in
-/// that order, so the folder leaves first and the mic and Links go before the
-/// title is cut. The right-hand controls
-/// never move. Widths are measured in the frames (a headless render of
+/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the search icon is
+/// reserved next (it never leaves while the sidebar is closed), then the crumb's folder,
+/// the Links button and the mic, the palette field's upgrade, the New note label and last
+/// the status words -- so the words fold first, then the label, then the field to its icon,
+/// and the title is cut only after all of those. The right-hand controls never move.
+/// Widths are measured in the frames (a headless render of
 /// design/mockup-navigation.html, 4 Dec 2026), see the test below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BarPlan {
@@ -190,9 +191,15 @@ pub(crate) struct BarPlan {
     pub mic: bool,
     pub mic_label: bool,
     /// The palette trigger (empty-states §6): field form, else icon form; only with the
-    /// sidebar closed, and only from leftover room (asked last).
+    /// sidebar closed. The icon is reserved before anything optional (it never
+    /// leaves: a keyboard-less user's only way into search, owner), the field is
+    /// its upgrade from leftover room.
     pub palette_field: bool,
     pub palette_icon: bool,
+    /// The labelled New note button (pen + words) in the top bar: asked after the
+    /// palette trigger's field and before the status words, so the words fold
+    /// first and the label next, to the pen alone. The pen itself never leaves.
+    pub new_label: bool,
 }
 
 /// The widths of the optional right-hand controls, 0 where the bar has none to offer.
@@ -202,6 +209,9 @@ pub(crate) struct Extras {
     pub mic_label: f32,
     pub palette_field: f32,
     pub palette_icon: f32,
+    /// The labelled New note button's word and gap beyond its pen (the pen itself
+    /// is in the fixed right side, never folded).
+    pub new_label: f32,
 }
 
 /// The widest title the bar keeps whole before it takes anything else away.
@@ -296,10 +306,10 @@ pub(crate) fn links_w() -> f32 {
 }
 
 /// `room`: the pane minus everything that never leaves (left side, Check me, More, the counter,
-/// the gap) and the whole title. What is left goes by the design's order
-/// (design/navigation/desktop-medium.png): Links first, then the mic (its
-/// icon, then its word), the status words and last the folder; they leave in the reverse order, so
-/// Speak and Links are gone before the title is ever cut.
+/// the gap) and the whole title. What is left goes in [`bar_plan_for`]'s order: the search
+/// icon reserved, the folder, Links, the mic (its icon, then its word), the palette field's
+/// upgrade, the New note label, and the status words last; they leave in reverse, so the
+/// title is cut only after the words, the label and the field have folded.
 #[cfg(test)]
 pub(crate) fn bar_plan(
     room: f32,
@@ -320,7 +330,7 @@ pub(crate) fn bar_plan(
     reason = "each bar input is a measured layout fact"
 )]
 fn bar_plan_for(
-    room: f32,
+    mut room: f32,
     title_slack: f32,
     folder: f32,
     words_extra: f32,
@@ -335,32 +345,38 @@ fn bar_plan_for(
         }
         ok
     }
-    // The folder is asked first: it shows whenever it fits, the title giving up its slack
+    // The search icon never leaves while the sidebar is closed (owner,
+    // 2026-12-15): its width is in the fixed right side the caller measured
+    // (`room` here is already past it, and 0 beside the sidebar, where the
+    // sidebar's own field is the entry), so it is simply there; what the plan
+    // spends room on is its upgrade to the field form, asked below.
+    let search_icon = extras.palette_icon > 0.;
+    // The folder is asked next: it shows whenever it fits, the title giving up its slack
     // (what it holds beyond [`TITLE_FLOOR`]) before the folder goes (QA 45 item 1).
     let keep_folder = folder > 0. && room + title_slack.max(0.) >= folder;
-    let mut room = if keep_folder { room - folder } else { room };
+    if keep_folder {
+        room -= folder;
+    }
     let links;
     let (mic, mic_label);
-    // On the wide desktop the status words come before Links: the bar always
-    // says what Delu is doing, even where Links must fold (1024 with the
-    // sidebar open keeps "1 note · waiting" and drops Links).
-    let words;
     if mic_first {
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
-        words = take(&mut room, words_extra);
         links = links_w > 0. && take(&mut room, links_w);
     } else {
         links = links_w > 0. && take(&mut room, links_w);
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
-        words = take(&mut room, words_extra);
     }
-    // The palette trigger last: leftover room only, field form first, icon form when only
-    // that fits (widths are 0 beside the sidebar, where its field is the entry).
-    let palette_field = extras.palette_field > 0. && take(&mut room, extras.palette_field);
-    let palette_icon =
-        !palette_field && extras.palette_icon > 0. && take(&mut room, extras.palette_icon);
+    // The fold order from here (owner): the status words fold first, then the
+    // labelled New note to its pen, then the palette field to its icon -- so the
+    // asks run field upgrade, then the label, then the words last. (Before the
+    // mic left the bar, its spend ahead of the words folded them for free and
+    // the icon always fit; with it gone the words took the icon's room instead.)
+    let palette_field = search_icon && take(&mut room, extras.palette_field - extras.palette_icon);
+    let palette_icon = search_icon && !palette_field;
+    let new_label = extras.new_label > 0. && take(&mut room, extras.new_label);
+    let words = take(&mut room, words_extra);
     BarPlan {
         folder: keep_folder,
         links,
@@ -369,6 +385,7 @@ fn bar_plan_for(
         mic_label,
         palette_field,
         palette_icon,
+        new_label,
     }
 }
 
@@ -637,7 +654,7 @@ impl Workspace {
         let refused_path = refused.map(|f| f.path.clone());
         let is_refused = refused.is_some();
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
-        let special = matches!(key, "quick" | "graph" | "voice");
+        let special = matches!(key, "quick" | "graph" | "voice" | "new-note");
         let probe = crate::devtools::row_probe(label.clone());
         // 重命名: the label turns into the field, as the classic sidebar's row does
         let field = (!special)
@@ -820,6 +837,12 @@ impl Workspace {
                 cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
                     // no row menu: every action in it would touch the file's name or bytes
                     if is_refused {
+                        return;
+                    }
+                    // Rows with no entry behind them (the quick rows, Graph, New
+                    // note) have no menu to draw: setting the state would only
+                    // steal the keys and draw nothing, as the touch row guards.
+                    if !w.entries.iter().any(|e| e.id == menu_id) {
                         return;
                     }
                     w.row_menu = Some(RowMenu {
@@ -1147,6 +1170,161 @@ impl Workspace {
         self.set_pref(write, cx);
     }
 
+    /// Whether an empty folder's centred block (folders.rs `folder_empty_block`) is
+    /// showing: the top-bar pen stands down there (the centred block owns the
+    /// page's primary action), but the sidebar button stays -- a button the
+    /// owner relies on must not move or vanish.
+    pub(crate) fn empty_folder_showing(&self) -> bool {
+        self.view == View::Folder
+            && self
+                .level_entries(self.folder_current.as_deref())
+                .is_empty()
+    }
+
+    /// The folder ⌘N (`new_doc`/`creation_parent`) would create in, by its title:
+    /// None when it creates at the top level. The buttons name it, so a note made
+    /// from a note in a folder is never a surprise folder.
+    pub(crate) fn new_note_folder(&self) -> Option<String> {
+        let parent = self.creation_parent()?;
+        self.entries
+            .iter()
+            .find(|e| e.id == parent)
+            .map(|e| crate::settings::display_title(&e.title))
+    }
+
+    /// "New note", with its folder when ⌘N would not create at the top level.
+    pub(crate) fn new_note_tip(&self) -> String {
+        match self.new_note_folder() {
+            Some(f) => crate::localized_format!("新建笔记，位于{}", "New note in {}", f),
+            None => crate::settings::tr("新建笔记", "New note").to_string(),
+        }
+    }
+
+    /// The sidebar's New note row (design-notes §11.3): the first quick row under
+    /// the search field, built by the same `shell_row` component and grid as
+    /// Today, Inbox and Graph -- 28 high, radius 6, the same icon column -- but
+    /// an action, not a page: ink text at 600 with an ink pen, no border and no
+    /// fill at rest, and it never takes the selected fill. The folder ⌘N would
+    /// create in is in its tooltip ("New note in Essays"), never in the label.
+    /// It runs `new_doc`, the ⌘N action itself, so it creates where ⌘N does,
+    /// opens the note and puts the caret in its title, and it stays put on an
+    /// empty folder too, so no row ever moves. The shared focus path keeps it
+    /// Tab reachable with a visible ring.
+    pub(crate) fn new_note_row(
+        &self,
+        id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tip = self.new_note_tip();
+        let row = self
+            .shell_row(
+                "new-note",
+                "new-note",
+                crate::settings::tr("新建笔记", "New note").into(),
+                8.,
+                Some(glyph("pen-line", c(Token::Ink)).into_any_element()),
+                None,
+                false,
+                false,
+                None,
+                cx,
+            )
+            .debug_selector(move || id.into())
+            .text_color(c(Token::Ink))
+            .font_weight(FontWeight(600.))
+            .cursor_pointer()
+            .child(div().children(crate::shortcuts::show_hints().then(|| {
+                crate::design::badge::key_hint_style(div())
+                    .flex_none()
+                    .text_color(c(Token::Ink3))
+                    .child(crate::shortcuts::hint("workspace::NewDoc", "⌘N"))
+                    .debug_selector(|| "sb-new-note-hint".into())
+            })))
+            .tip(
+                &tip,
+                Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
+            )
+            .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                w.new_note_from_button(ev.click_count(), window, cx)
+            }));
+        // both names: `control` sets the single key-context slot to "Button";
+        // ours rides along so the row is identifiable (and tests can find it focused)
+        crate::design::focus::control(row, 6., false, false, false, window, cx)
+            .key_context("Button NewNoteRow")
+            .into_any_element()
+    }
+
+    /// The labelled top-bar New note button (pen + words) for a wide bar with the
+    /// sidebar closed (§11.3): the design's ghost button (28 high, 12.5/600, no
+    /// border and no fill at rest), shown only while the plan's leftover room
+    /// affords the words. Same `new_doc` action, tooltip and focus path as the
+    /// compact pen; Check me stays the bar's only filled button.
+    pub(crate) fn new_note_top_labelled(
+        &self,
+        bh: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let touch = crate::delu_mobile::touch_targets();
+        let tip = self.new_note_tip();
+        let btn = div()
+            .id("tb-new-note")
+            .debug_selector(|| "tb-new-note".into())
+            .no_drag()
+            .flex_none()
+            .whitespace_nowrap()
+            .h(px(bh))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(6.))
+            .hover(|s| s.bg(c(Token::Paper3)))
+            .text_color(c(Token::Ink))
+            .text_size(px(if touch { 14.5 } else { 12.5 }))
+            .font_weight(FontWeight(600.))
+            .cursor_pointer()
+            .tip(
+                &tip,
+                Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
+            )
+            .child(icon("pen-line", 16., c(Token::Ink2)))
+            .child(
+                div()
+                    .debug_selector(|| "tb-new-note-label".into())
+                    .child(crate::settings::tr("新建笔记", "New note")),
+            )
+            .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                w.new_note_from_button(ev.click_count(), window, cx)
+            }));
+        crate::design::focus::control(btn, 6., false, false, false, window, cx).into_any_element()
+    }
+
+    /// The compact New note button for a top bar with no sidebar beside it: the
+    /// pen glyph alone, its tooltip (with the folder ⌘N would use) and its shortcut.
+    /// Same `new_doc` action and shared focus path as [`Self::new_note_row`].
+    pub(crate) fn new_note_compact(
+        &self,
+        id: &'static str,
+        size_px: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tip = self.new_note_tip();
+        crate::ui::header_icon(id, "pen-line")
+            .debug_name(id)
+            .size(px(size_px))
+            .aria_label(tip.clone())
+            .tip(
+                &tip,
+                Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
+            )
+            .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                w.new_note_from_button(ev.click_count(), window, cx)
+            }))
+            .into_any_element()
+    }
+
     /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, footer.
     pub(crate) fn render_delu_sidebar(
         &mut self,
@@ -1272,6 +1450,7 @@ impl Workspace {
             .flex_col()
             .gap(px(1.))
             .px(px(8.))
+            .child(self.new_note_row("sb-new-note", window, cx))
             .child(self.quick_row(Quick::Today, None, cx))
             .child(self.quick_row(Quick::Inbox, (inbox_n > 0).then_some(inbox_n), cx))
             .child(self.quick_row(Quick::Pinned, None, cx));
@@ -1618,7 +1797,12 @@ impl Workspace {
     /// toggle, a 28 px title, how many notes, then one row a note — its page glyph,
     /// title, folder and when it was last written. The sidebar stays (this is not a
     /// full-page surface), so Back is the way out.
-    pub(crate) fn render_quick_page(&mut self, kind: Quick, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_quick_page(
+        &mut self,
+        kind: Quick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // the list is the model's, built when the library changed; build it now if nothing has
         let single = self.store.shown_tops().len() <= 1;
         self.sync_sidebar_model(single);
@@ -1628,7 +1812,8 @@ impl Workspace {
         let n = ids.len();
         let title =
             crate::shell::chrome::title(kind.title()).debug_selector(|| "page-title".into());
-        let header = crate::trash::quick_page_header_with(self, title, cx);
+        let title_w = bar_text_w(window, kind.title(), 13., FontWeight(650.));
+        let header = crate::trash::quick_page_header_with(self, title, title_w, window, cx);
         let intro = if n == 1 {
             "1 note".to_string()
         } else {
@@ -1696,7 +1881,9 @@ impl Workspace {
                         .debug_name("quick-empty-new")
                         .sized(crate::design::ButtonSize::Sm)
                         .label(crate::settings::tr("新建笔记", "New note"))
-                        .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx)))
+                        .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                            w.new_note_from_button(ev.click_count(), window, cx)
+                        }))
                 }))
                 .into_any_element()
         } else {
@@ -2018,7 +2205,7 @@ impl Workspace {
         &self,
         pane_w: f32,
         check_dy: f32,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let title = self
@@ -2145,8 +2332,26 @@ impl Workspace {
         } else {
             28.
         };
+        // The compact New note button stands in for the sidebar's row whenever
+        // no sidebar is beside the page (§11.3); like Check me its pen never
+        // leaves, so its width is part of the fixed right side the plan spends
+        // from. On an empty folder it stands down (the centred block owns the
+        // page there); the sidebar row stays.
+        let show_new = !compact
+            && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open)
+            && !self.empty_folder_showing();
+        let new_note_w = if show_new { bh + gap } else { 0. };
+        // The search icon joins the fixed right side too (owner, 2026-12-15): with
+        // the sidebar closed it never leaves, so its width is spent here, before
+        // the plan -- at 600 the plan's own room is already gone, and an icon
+        // charged to it would vanish exactly where it is needed most.
+        let show_palette =
+            !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open);
+        let palette_icon_w = if show_palette { bh + gap } else { 0. };
         // Check me, the counter and More never leave; phones keep the mic too (with `voice`)
         let right_base = if touch { 10. + 44. } else { 14. + 28. }
+            + new_note_w
+            + palette_icon_w
             + if reader {
                 check_w
                     + COUNTER_W
@@ -2188,10 +2393,23 @@ impl Workspace {
         };
         // The palette trigger (docs/spec/specs/empty-states.md §6): only with the sidebar
         // closed (beside the page, its field is the one labelled entry), never on the phone
-        // bar. The plan asks for it last, from leftover room only.
-        if !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open) {
+        // bar. Its icon's width is in the fixed right side above; the field is a
+        // leftover-room upgrade the plan asks for before the label and the words.
+        if show_palette {
             extras.palette_field = (if touch { 200. } else { 216. }) + gap;
             extras.palette_icon = bh + gap;
+        }
+        // The labelled New note's words beyond its pen (pen + gap + padding +
+        // word, measured): asked after the palette field and before the status
+        // words, so the words fold first and the label next.
+        if show_new {
+            let word = bar_text_w(
+                window,
+                crate::settings::tr("新建笔记", "New note"),
+                if touch { 14.5 } else { 12.5 },
+                FontWeight(600.),
+            );
+            extras.new_label = word + 42. + gap;
         }
         // At 1100 and up the title may give up its slack so the folder stays (QA 45 item 1).
         // Below that, and on touch layouts, the whole title still wins (QA 24 item 7).
@@ -2338,23 +2556,35 @@ impl Workspace {
         let palette_el: Option<AnyElement> = if plan.palette_field {
             Some(crate::folder_page::header::palette_trigger(cx))
         } else if plan.palette_icon {
+            // Tab reachable like its field form (F5): the shared focus path's tab
+            // stop and ring, reporting its bounds for the keys. It is the only
+            // pointer way into search with the sidebar closed, so a keyboard
+            // user must be able to land on it too.
             Some(
-                div()
-                    .id("palette-trigger-icon")
-                    .debug_selector(|| "palette-trigger-icon".into())
-                    .no_drag()
-                    .flex_none()
-                    .size(px(bh))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_color(ink3)
-                    .hover(|s| s.bg(c(Token::Paper3)))
-                    .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
-                    .child(glyph("dl-search", ink3))
-                    .into_any_element(),
+                crate::design::focus::focusable(
+                    div()
+                        .id("palette-trigger-icon")
+                        .debug_selector(|| "palette-trigger-icon".into())
+                        .no_drag()
+                        .flex_none()
+                        .size(px(bh))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .text_color(ink3)
+                        .hover(|s| s.bg(c(Token::Paper3)))
+                        .tip(
+                            crate::settings::tr("搜索或做任何事…", "Search or do anything…"),
+                            Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘K")),
+                        )
+                        .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
+                        .child(glyph("dl-search", ink3)),
+                    6.,
+                )
+                .report_bounds()
+                .into_any_element(),
             )
         } else {
             None
@@ -2641,6 +2871,13 @@ impl Workspace {
                         ),
                 )
             })
+            .children(show_new.then(|| {
+                if plan.new_label {
+                    self.new_note_top_labelled(bh, window, cx)
+                } else {
+                    self.new_note_compact("tb-new-note", bh, cx)
+                }
+            }))
             .when(self.current.is_some(), |d| {
                 d.child(
                     crate::ui::header_icon("doc-more", "dots")
@@ -3145,6 +3382,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                new_label: false,
             }
         );
         // desktop-note (pane 1190, left 86, "Reading notes", Links): everything
@@ -3167,6 +3405,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                new_label: false,
             }
         );
         // the folder is asked first (QA 45 item 1: it shows whenever it fits), then Links,
@@ -3190,6 +3429,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                new_label: false,
             }
         );
         // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") beside Links
@@ -3221,6 +3461,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                new_label: false,
             }
         );
         // tablet-portrait-note (pane 820, left 160, right with the counter; the cadence
@@ -3241,16 +3482,45 @@ mod tests {
         assert!((links_w() - 76.).abs() < 6.);
     }
 
-    /// On the wide desktop the status words outrank Links: at a tight room the
-    /// bar keeps "1 note · waiting" and drops Links, never the state word.
+    /// The owner's fold order (2026-12-15): the status words fold first, then
+    /// the labelled New note to its pen, then the palette field to its icon --
+    /// and the icon itself never leaves while the sidebar is closed: its width
+    /// is in the caller's fixed right side, so `room` here is already past it
+    /// and the icon shows at any room. The asks that remain run field upgrade
+    /// (188), label (110), words (90); each step's boundary is pinned below.
     #[test]
-    fn the_state_words_outrank_links_on_the_wide_desktop() {
+    fn the_status_words_fold_first_then_new_note_then_the_search_field() {
         use super::*;
-        let p = bar_plan_for(120., 0., 0., 55., 76., Extras::default(), true);
-        assert!(p.words, "the state word is kept");
-        assert!(!p.links, "Links folds first");
-        let p = bar_plan_for(200., 0., 0., 55., 76., Extras::default(), true);
-        assert!(p.words && p.links, "both fit with room to spare");
+        let links = links_w();
+        let extras = Extras {
+            palette_field: 226.,
+            palette_icon: 38.,
+            new_label: 110.,
+            ..Default::default()
+        };
+        let words = 90.;
+        // room for Links and the whole field, but not the label: the pen alone stays
+        let p = bar_plan(links + 226., 0., 0., words, links, extras);
+        assert!(
+            p.links && p.palette_field && !p.new_label && !p.words,
+            "{p:?}"
+        );
+        // each cumulative step, one pixel short and at the step
+        let p = bar_plan(0., 0., 0., words, 0., extras);
+        assert!(
+            p.palette_icon && !p.palette_field && !p.new_label && !p.words,
+            "{p:?}"
+        );
+        assert!(!bar_plan(187., 0., 0., words, 0., extras).palette_field);
+        assert!(bar_plan(188., 0., 0., words, 0., extras).palette_field);
+        assert!(!bar_plan(297., 0., 0., words, 0., extras).new_label);
+        let p = bar_plan(298., 0., 0., words, 0., extras);
+        assert!(p.new_label && !p.words, "{p:?}");
+        assert!(!bar_plan(387., 0., 0., words, 0., extras).words);
+        assert!(bar_plan(388., 0., 0., words, 0., extras).words);
+        // the icon survives even when the folder and Links would eat everything else
+        let p = bar_plan(0., 0., 1000., words, 500., extras);
+        assert!(p.palette_icon && !p.folder && !p.links && !p.words, "{p:?}");
     }
 
     /// QA 45 item 1: the folder is kept while it fits, the title giving up room first.
