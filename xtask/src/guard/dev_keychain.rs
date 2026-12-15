@@ -15,8 +15,11 @@
 //! sources must be in one of the three gated stores below, behind the session-only gate
 //! (`SESSION_ONLY_DEV` or `session_only`) earlier in the same file, and each gated store must
 //! still hold its open (a missing open means the guard proves nothing). Remove-data's
-//! keychain delete must sit behind the forced-memory switch, and both scripted runners
-//! (`tools/harness/run.py`, `tools/perf/idle_probe.py`) must set the switch themselves.
+//! keychain delete must sit behind the forced-memory switch. Every script that launches
+//! the app directly under `tools/`, `scripts/` or `cicd/` goes through the one shared
+//! launcher (`tools/app_launch.py`), which sets the switch itself, defaults to the debug
+//! binary, refuses a binary without the switch, and needs an explicit acknowledgement
+//! for a release one.
 
 use crate::util::{self, Report, git_files};
 use anyhow::Result;
@@ -120,24 +123,66 @@ pub fn run() -> Result<()> {
                 .to_string(),
         ),
     }
+    // Every direct app launch goes through the one shared launcher.
+    required(
+        &mut report,
+        "tools/app_launch.py",
+        "DELU_IN_MEMORY_SECRETS",
+        "the shared launcher does not set the forced-memory switch",
+    );
+    required(
+        &mut report,
+        "tools/app_launch.py",
+        "has no in-memory secrets switch",
+        "the shared launcher does not refuse a binary without the switch",
+    );
     required(
         &mut report,
         "tools/harness/run.py",
-        "'DELU_IN_MEMORY_SECRETS': '1'",
-        "the harness runner does not set the forced-memory switch itself",
+        "app_launch",
+        "the harness runner does not launch through the shared launcher",
     );
     required(
         &mut report,
         "tools/perf/idle_probe.py",
-        "DELU_IN_MEMORY_SECRETS='1'",
-        "the idle probe does not set the forced-memory switch itself",
+        "app_launch",
+        "the idle probe does not launch through the shared launcher",
     );
+    for file in git_files(false, &["tools", "scripts", "cicd"])? {
+        if file == "tools/app_launch.py"
+            || !["py", "sh", "yaml", "yml"]
+                .into_iter()
+                .any(|ext| file.ends_with(ext))
+        {
+            continue;
+        }
+        let source = util::read(&file)?;
+        if launches_app_directly(&source) && !source.contains("app_launch") {
+            report.bad(format!(
+                "{file}: launches the app directly; route it through tools/app_launch.py \
+                 (switch set, debug default, release needs an explicit acknowledgement)"
+            ));
+        }
+    }
     report.finish("debug and scripted runs never open the system keychain")
+}
+
+/// Textual shape of starting the app binary oneself (as opposed to driving
+/// `run.py`/`idle_probe.py`, which launch through the shared helper).
+fn launches_app_directly(source: &str) -> bool {
+    [
+        "subprocess.run(binary",
+        "Popen(binary",
+        "Popen([binary",
+        "Popen([str(binary)",
+    ]
+    .iter()
+    .any(|p| source.contains(p))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{before, gated};
+    use super::{before, gated, launches_app_directly};
 
     #[test]
     fn an_open_behind_the_gate_passes() {
@@ -161,6 +206,18 @@ mod tests {
     #[test]
     fn an_open_behind_session_only_passes() {
         assert!(gated("if !session_only() {\n NativeSecretStore::open(s) }"));
+    }
+
+    #[test]
+    fn direct_launches_are_recognised() {
+        assert!(launches_app_directly("subprocess.run(binary, env=env)"));
+        assert!(launches_app_directly(
+            "Popen([str(binary), '-ApplePersistenceIgnoreState'])"
+        ));
+        assert!(!launches_app_directly(
+            "subprocess.run([sys.executable, run_py])"
+        ));
+        assert!(!launches_app_directly("client_for(&config)"));
     }
 
     #[test]

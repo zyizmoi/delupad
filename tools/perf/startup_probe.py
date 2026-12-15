@@ -23,7 +23,7 @@ Modes:
         This is the ordinary relaunch of a library the app has seen.
 
 macOS only (the window helper is Objective-C, as in idle_probe). Example:
-    python3 tools/perf/startup_probe.py --binary target/release/delu-pad --mode cold
+    python3 tools/perf/startup_probe.py --binary target/release/delu-pad --mode cold --release
 """
 import argparse
 import json
@@ -38,9 +38,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import idle_probe  # noqa: E402  (same-directory probe: fixture, windows, wait_for)
 
+sys.path.insert(0, str(HERE.parent))
+from app_launch import app_env, resolve_binary  # noqa: E402
+
 
 def launch_once(binary, library, paths, helper, work):
-    env = dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1')
+    env = app_env(dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1'))
     for key in ('DELU_FOLDERS', 'FDL_SCRIPT', 'FDL_FRAMES', 'FDL_NOBLINK', 'FDL_ANIMATE'):
         env.pop(key, None)
     start = time.monotonic()
@@ -59,13 +62,15 @@ def launch_once(binary, library, paths, helper, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
+    parser.add_argument('--release', action='store_true',
+                        help='acknowledge a release binary (a named speed measurement)')
     parser.add_argument('--mode', choices=['cold', 'warm'], required=True)
     parser.add_argument('--runs', type=int, default=1,
                         help='measured launches in this invocation (hyperfine wants 1)')
     args = parser.parse_args()
     if sys.platform != 'darwin':
         parser.error('Requires macOS (the idle_window helper)')
-    args.binary = args.binary.resolve(strict=True)
+    args.binary = resolve_binary(args.binary, allow_release=args.release)
     with tempfile.TemporaryDirectory(prefix='delu-startup-') as temp:
         root = Path(temp)
         helper = root / 'windows'
