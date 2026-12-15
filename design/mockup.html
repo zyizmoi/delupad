@@ -178,6 +178,8 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
 .vault .logo .mk,.lib-head .logo .mk{display:block;width:100%;height:100%;margin:0}
 .vault svg{margin-left:auto;color:var(--ink-3)}
 .sb-search{display:flex;align-items:center;gap:8px;margin:0 12px 8px;height:30px;padding:0 6px 0 8px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--paper);color:var(--ink-3)}
+.sb-new{display:flex;align-items:center;gap:8px;margin:0 12px 8px;height:34px;padding:0 10px;border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--raised);color:var(--ink);font-weight:650}
+.sb-new .kbd{margin-left:auto}
 .sb-search .kbd{margin-left:auto}
 .sb-list{padding:0 8px;display:grid;gap:1px}
 .sb-item{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:var(--r-sm);color:var(--ink-2);white-space:nowrap;overflow:hidden}
@@ -450,6 +452,7 @@ body.shot-mode .pair{padding:0}
 <symbol id="i-logo-s" viewBox="28 28 200 200"><path fill="#ede94e" d="M74 28 H156 L228 100 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M156 28 L228 100 H174 A18 18 0 0 1 156 82 Z"/><path fill="#292807" d="M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><g transform="translate(12 12) scale(1.5000) translate(-8.0 -8.0)"><circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2 13.5 13.5"/></g></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><g transform="translate(12 12) scale(1.5000) translate(-8.0 -8.0)"><path d="M8 3.5v9M3.5 8h9"/></g></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="M13 21h8" /><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></g></symbol>
 <symbol id="i-sidebar" viewBox="0 0 24 24"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><rect width="18" height="18" x="3" y="3" rx="2" />
   <path d="M9 3v18" /></g></symbol>
 <symbol id="i-chev-r" viewBox="0 0 24 24"><g transform="translate(12 12) scale(1.5000) translate(-8.0 -8.0)"><path d="m6 3.5 4.5 4.5L6 12.5"/></g></symbol>
@@ -522,6 +525,7 @@ body.shot-mode .pair{padding:0}
 <nav class="sb" aria-label="Notes">
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
   <div class="vault"><span class="logo"><svg class="mk" aria-hidden="true"><use href="#i-logo-s"/></svg></span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="sb-new" role="button"><svg class="i " aria-hidden="true"><use href="#i-pen"/></svg><span>New note · in Essays</span><span class="kbd">⌘N</span></div>
   <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
   <ul class="sb-list">
     <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
@@ -634,6 +638,7 @@ body.shot-mode .pair{padding:0}
 <nav class="sb" aria-label="Notes">
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
   <div class="vault"><span class="logo"><svg class="mk" aria-hidden="true"><use href="#i-logo-s"/></svg></span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="sb-new" role="button"><svg class="i " aria-hidden="true"><use href="#i-pen"/></svg><span>New note · in Essays</span><span class="kbd">⌘N</span></div>
   <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
   <ul class="sb-list">
     <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>
@@ -1013,6 +1018,7 @@ body.shot-mode .pair{padding:0}
 <nav class="sb" aria-label="Notes">
   <div class="sb-top"><span class="wc"><i></i><i></i><i></i></span><svg class="i " aria-hidden="true"><use href="#i-sidebar"/></svg></div>
   <div class="vault"><span class="logo"><svg class="mk" aria-hidden="true"><use href="#i-logo-s"/></svg></span>Field Notes<svg class="i " aria-hidden="true"><use href="#i-chev-d"/></svg></div>
+  <div class="sb-new" role="button"><svg class="i " aria-hidden="true"><use href="#i-pen"/></svg><span>New note · in Essays</span><span class="kbd">⌘N</span></div>
   <div class="sb-search"><svg class="i " aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to…</span><span class="kbd">⌘K</span></div>
   <ul class="sb-list">
     <li class="sb-item"><svg class="i " aria-hidden="true"><use href="#i-today"/></svg><span class="t">Today</span></li>

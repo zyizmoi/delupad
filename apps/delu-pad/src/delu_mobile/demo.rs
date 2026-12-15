@@ -148,6 +148,8 @@ fn bottom_bar_stills() -> AnyElement {
     let n = || BottomBarActions {
         search: Rc::new(|_, _| {}),
         notes: Rc::new(|_, _| {}),
+        new_note: Rc::new(|_, _| {}),
+        new_note_tip: "New note".to_string(),
         check: Rc::new(|_, _| {}),
         speak: Rc::new(|_, _, _| {}),
         speak_up: Rc::new(|_, _| {}),

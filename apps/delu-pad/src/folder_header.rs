@@ -259,12 +259,32 @@ impl Workspace {
                     );
                 }))
         };
+        // The direct New note (⌘N itself, design-notes §11.3) beside the "+" menu,
+        // only with no sidebar beside the page -- beside it, the sidebar's labelled
+        // button is the entry -- and never on an empty folder, whose centred block
+        // owns the action. Like the other header icons it drops below the batch-bar
+        // width, where the breadcrumb wins the room.
+        let new_note = (main >= crate::delu_mobile::size_class::BATCH_BAR_MIN
+            && !crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open)
+            && !self.level_entries(Some(folder)).is_empty())
+        .then(|| {
+            self.new_note_compact(
+                "tb-new-note",
+                if crate::delu_mobile::touch_targets() {
+                    44.
+                } else {
+                    32.
+                },
+                cx,
+            )
+        });
         let right = div()
             .relative()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(crate::app::HEADER_ACTIONS_GAP))
+            .children(new_note)
             .child(primary)
             .children(display)
             .children(search)

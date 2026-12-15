@@ -37,6 +37,8 @@ mod merge_recovery;
 
 mod navigation;
 
+mod new_note;
+
 mod overlap_marks;
 
 mod palette;
