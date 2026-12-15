@@ -3113,8 +3113,35 @@ impl Workspace {
         ids.get(id).cloned()
     }
 
+    /// Splices the mirror's queued note ids into the real files (a minted
+    /// id, a migrated legacy log's id, a duplicate repair loser's removal):
+    /// the file's frontmatter is the durable identity, the mirror only
+    /// proposes. Best-effort and silent on the status line — a failure is
+    /// logged; the annotation log still holds the cards.
+    pub(crate) fn reader_drain_id_writes(&mut self) {
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        for (path, id) in b.drain_id_writes() {
+            let Some(entry) = self
+                .entries
+                .iter()
+                .find(|e| reader_path(e) == path)
+                .map(|e| e.id.clone())
+            else {
+                continue;
+            };
+            if let Err(e) = self.store.with(Some(&entry), |s| {
+                s.set_note_id(&entry, id.as_deref()).map(|_| ())
+            }) {
+                crate::logging::write(&format!("Could not set the note id in {path}: {e:#}"));
+            }
+        }
+    }
+
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
     pub(crate) fn reader_refresh(&mut self, cx: &mut Context<Self>) {
+        self.reader_drain_id_writes();
         self.mobile_check_sync(cx);
         // The panel belongs to `doc`. A refresh arriving for any other note
         // (a late result, the editor just swapped out) must not rebuild it

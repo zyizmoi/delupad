@@ -133,6 +133,16 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         }
     }
 
+    /// A note ID's current annotations, whichever note carries the ID (none when no note
+    /// does). The caller (a bridge adopting a legacy log whose file has no `id:` yet)
+    /// finds the owner by the quotes in these anchors.
+    ///
+    /// # Errors
+    /// A port failure.
+    pub async fn annotations_by_id(&self, id: &NoteId) -> Result<Vec<Annotation>, Error> {
+        Ok(delu_annot::fold(&self.load_events(id).await?))
+    }
+
     /// Appends events to a note's log (one JSON line each).
     ///
     /// When the log does not end in a newline (a write torn by a crash, or a newline trimmed by

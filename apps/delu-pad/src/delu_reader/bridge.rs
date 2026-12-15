@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use delu_ai::{CompletionResponse, EnvState, LlmError, ReaderSettings};
-use delu_annot::{Annotation, AnnotationId, Kind, State};
+use delu_annot::{Annotation, AnnotationId, Kind, NoteId, State};
 use delu_core::Workspace;
-use delu_ports::{VaultPath, ulid};
+use delu_ports::VaultPath;
 use delu_reader::{
     BlockRef, PendingRun, ReaderError, ReaderSession, ReplyOutcome, RunOutcome, SharedLlm,
 };
@@ -115,12 +115,10 @@ fn fnv(s: &str) -> u128 {
     u128::from(h)
 }
 
-/// `md` with a frontmatter `id` if it has none: derived from the path, mirror only.
-pub(crate) fn with_id(md: &str, path: &str) -> String {
-    match delu_md::frontmatter_get(md, "id") {
-        Some(_) => md.to_owned(),
-        None => delu_md::frontmatter_set(md, "id", &ulid(0, fnv(path))),
-    }
+/// `md` with this fixed frontmatter id (tests building a mirror text by hand).
+#[cfg(test)]
+pub(crate) fn with_id(md: &str, _path: &str) -> String {
+    delu_md::frontmatter_set(md, "id", "testnote")
 }
 
 /// The reader for one library: workspace, session, and the text last mirrored per note.
@@ -156,6 +154,15 @@ pub(crate) struct Bridge {
     /// consent — a fingerprint, never a key) to be sent: set by the app when
     /// the choice is known. `None` (tests) matches any stamp.
     pending_stamp: Option<String>,
+    /// Mirror id assignments the real files do not carry yet, for the app to
+    /// splice into their frontmatter (`drain_id_writes`): `(path, id)`, or
+    /// `(path, None)` to remove a duplicate's `id:` line. The mirror never
+    /// writes a real note; the app does this through the store.
+    id_writes: Vec<(String, Option<String>)>,
+    /// The `id:` each note's file carried at its last sync, by path. A
+    /// mirror id with no file line (minted, adopted, migrated) is queued
+    /// above; a file line the mirror dropped (duplicate repair) likewise.
+    file_ids: HashMap<String, String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -267,10 +274,14 @@ impl Bridge {
         settings: ReaderSettings,
     ) -> Result<Self, BridgeError> {
         let vault = SidecarVault::new(root);
+        let mut file_ids: HashMap<String, String> = HashMap::new();
         for (p, md) in notes {
             vault
-                .put_note(p, &with_id(md, p))
+                .put_note(p, md)
                 .map_err(|_| BridgeError::Path(p.clone()))?;
+            if let Some(id) = delu_md::frontmatter_get(md, "id") {
+                file_ids.insert(p.clone(), id.to_owned());
+            }
         }
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds))
             .ok_or(BridgeError::NotReady)??;
@@ -289,7 +300,7 @@ impl Bridge {
             HoldFlag::new(),
         );
         let session = ReaderSession::new(unbuilt.client, unbuilt.model, settings);
-        Ok(Self {
+        let mut bridge = Self {
             ws,
             session,
             vault,
@@ -300,7 +311,152 @@ impl Bridge {
             pending_restored: HashSet::new(),
             pending_saved: HashMap::new(),
             pending_stamp: None,
-        })
+            id_writes: Vec::new(),
+            file_ids,
+        };
+        bridge.adopt_legacy_ids()?;
+        bridge.repair_duplicates()?;
+        bridge.queue_all_id_writes();
+        Ok(bridge)
+    }
+
+    /// Adopts annotation logs no note's file carries an id for (libraries
+    /// written before ids were spliced into files, where the id was a hash
+    /// of a transient path): the note holding every quoted text takes the
+    /// log's id — in the mirror now, and in its file through
+    /// [`drain_id_writes`]. A log no note holds stays orphaned, untouched.
+    fn adopt_legacy_ids(&mut self) -> Result<(), BridgeError> {
+        let prefix = VaultPath::new(".delu/annotations").map_err(|_| BridgeError::NotReady)?;
+        let listed = drive(delu_ports::Vault::list(&self.vault, prefix.as_str()))
+            .ok_or(BridgeError::NotReady)?
+            .map_err(delu_core::Error::from)?;
+        let claimed: HashSet<String> = self
+            .ws
+            .notes()
+            .filter_map(|n| n.id.as_ref().map(|i| i.as_str().to_owned()))
+            .collect();
+        for log in listed {
+            let Some(stem) = log
+                .as_str()
+                .strip_prefix(".delu/annotations/")
+                .and_then(|s| s.strip_suffix(".jsonl"))
+            else {
+                continue;
+            };
+            if claimed.contains(stem) {
+                continue;
+            }
+            let id = NoteId::new(stem);
+            let anns = drive(self.ws.annotations_by_id(&id)).ok_or(BridgeError::NotReady)??;
+            let quotes: Vec<&str> = anns
+                .iter()
+                .map(|a| a.anchor.exact.as_str())
+                .filter(|q| !q.is_empty())
+                .collect();
+            if quotes.is_empty() {
+                continue;
+            }
+            let owners: Vec<VaultPath> = self
+                .ws
+                .notes()
+                .filter(|n| n.id.is_none())
+                .filter(|n| {
+                    self.ws
+                        .text(&n.path)
+                        .is_some_and(|t| quotes.iter().all(|q| t.contains(q)))
+                })
+                .map(|n| n.path.clone())
+                .collect();
+            let Some(owner) = self.oldest_path(&owners) else {
+                continue;
+            };
+            let Some(text) = self.ws.text(&owner).map(str::to_owned) else {
+                continue;
+            };
+            let new = delu_md::frontmatter_set(&text, "id", id.as_str());
+            drive(delu_ports::Vault::write(
+                &self.vault,
+                &owner,
+                new.as_bytes(),
+            ))
+            .ok_or(BridgeError::NotReady)?
+            .map_err(delu_core::Error::from)?;
+            drive(self.ws.external_change(&owner, new.as_bytes()))
+                .ok_or(BridgeError::NotReady)??;
+            self.queue_id_write(owner.as_str());
+        }
+        Ok(())
+    }
+
+    /// The oldest of `paths` by vault modification time (path order breaks
+    /// ties, as the notes come sorted): who keeps a contested id.
+    fn oldest_path(&self, paths: &[VaultPath]) -> Option<VaultPath> {
+        let mut best: Option<VaultPath> = None;
+        let mut stamp = i64::MAX;
+        for p in paths {
+            let at = drive(delu_ports::Vault::stat(&self.vault, p))
+                .and_then(Result::ok)
+                .map_or(i64::MAX, |m| m.modified_ms);
+            if best.is_none() || at < stamp {
+                best = Some(p.clone());
+                stamp = at;
+            }
+        }
+        best
+    }
+
+    /// One repair pass over the mirror (see
+    /// [`Workspace::repair_duplicate_note_ids`]), queued for the real files.
+    fn repair_duplicates(&mut self) -> Result<(), BridgeError> {
+        let changed = drive(self.ws.repair_duplicate_note_ids()).ok_or(BridgeError::NotReady)??;
+        for (path, _) in changed {
+            self.queue_id_write(path.as_str());
+        }
+        Ok(())
+    }
+
+    /// Queues the splice `path`'s file needs when its mirror id and the id
+    /// its file carried at the last sync disagree by presence (minted or
+    /// adopted in the mirror, or dropped by duplicate repair). A file line
+    /// the author wrote (any value) is never rewritten.
+    fn queue_id_write(&mut self, path: &str) {
+        let Ok(vp) = Self::path(path) else { return };
+        let cur = self.ws.note(&vp).and_then(|n| n.id.clone());
+        let queued = match (self.file_ids.get(path), &cur) {
+            (None, Some(id)) => Some(Some(id.as_str().to_owned())),
+            (Some(_), None) => Some(None),
+            _ => None,
+        };
+        if let Some(q) = queued {
+            match &q {
+                Some(id) => {
+                    self.file_ids.insert(path.to_owned(), id.clone());
+                }
+                None => {
+                    self.file_ids.remove(path);
+                }
+            }
+            self.id_writes.push((path.to_owned(), q));
+        }
+    }
+
+    fn queue_all_id_writes(&mut self) {
+        let paths: Vec<String> = self
+            .ws
+            .notes()
+            .map(|n| n.path.as_str().to_owned())
+            .collect();
+        for p in &paths {
+            self.queue_id_write(p);
+        }
+    }
+
+    /// The id splices the real files still need: `(path, Some(id))` to set
+    /// the frontmatter `id:`, `(path, None)` to remove it (a duplicate
+    /// repair loser). The app applies them through the store; each is
+    /// queued once.
+    pub(crate) fn drain_id_writes(&mut self) -> Vec<(String, Option<String>)> {
+        std::mem::take(&mut self.id_writes)
     }
 
     /// Sets what a restored pending read must match to be sent (see the field).
@@ -319,19 +475,39 @@ impl Bridge {
         VaultPath::new(p).map_err(|_| BridgeError::Path(p.to_owned()))
     }
 
-    /// Makes the mirror's text of `path` equal `md` (keeping the note id) and tells the reader
-    /// what changed. Returns false when nothing differed.
+    /// Makes the mirror's text of `path` equal `md` and tells the reader what
+    /// changed. Returns false when nothing differed. The file is the truth
+    /// for identity: `md`'s own `id:` when it has one; the mirror entry's
+    /// id when `md` has none and the entry is still live (the editor
+    /// dropped the frontmatter — the entry leaves with its note on a
+    /// rename or a removal, so a freed path has no entry to keep from);
+    /// a rename the bridge did not hear, adopted by exact text. A new note
+    /// at a freed path therefore inherits nothing — no id, no annotations,
+    /// no pending reads.
     pub(crate) fn sync_note(&mut self, path: &str, md: &str) -> Result<bool, BridgeError> {
         let vp = Self::path(path)?;
-        let wanted = match self
-            .ws
-            .text(&vp)
-            .and_then(|t| delu_md::frontmatter_get(t, "id"))
-        {
-            Some(id) if delu_md::frontmatter_get(md, "id").is_none() => {
-                delu_md::frontmatter_set(md, "id", &id)
+        let file_id = delu_md::frontmatter_get(md, "id");
+        match &file_id {
+            Some(id) => {
+                self.file_ids.insert(path.to_owned(), id.clone());
             }
-            _ => with_id(md, path),
+            None => {
+                self.file_ids.remove(path);
+            }
+        }
+        let wanted = if file_id.is_some() {
+            md.to_owned()
+        } else {
+            let sans = delu_md::frontmatter_remove(md, "id");
+            let kept = self
+                .ws
+                .text(&vp)
+                .and_then(|t| delu_md::frontmatter_get(t, "id"));
+            let id = kept.or_else(|| self.adopt_id_for(&sans, &vp));
+            match id {
+                Some(id) => delu_md::frontmatter_set(md, "id", &id),
+                None => md.to_owned(),
+            }
         };
         if self.ws.text(&vp) == Some(wanted.as_str()) {
             self.session.open_note(&self.ws, &vp)?;
@@ -339,6 +515,7 @@ impl Bridge {
             if self.repaired.insert(path.to_owned()) {
                 self.repair_front_quotes(path, &vp);
             }
+            self.queue_id_write(path);
             return Ok(false);
         }
         let known = self.ws.text(&vp).is_some();
@@ -365,7 +542,37 @@ impl Bridge {
         }
         self.restore_pending(path);
         self.persist_pending(path);
+        self.queue_id_write(path);
         Ok(true)
+    }
+
+    /// The id of the one other mirror note whose text is exactly `sans`
+    /// (the text without an `id:` line) — a rename the bridge did not hear
+    /// about, before its files carried ids. `None` when none or several
+    /// match (an identical copy is a duplicate for the repair to settle,
+    /// not a rename to adopt blindly).
+    fn adopt_id_for(&self, sans: &str, at: &VaultPath) -> Option<String> {
+        let mut found: Option<String> = None;
+        for n in self.ws.notes() {
+            if &n.path == at {
+                continue;
+            }
+            let Some(id) = &n.id else { continue };
+            let Some(text) = self.ws.text(&n.path) else {
+                continue;
+            };
+            if delu_md::frontmatter_remove(text, "id") != sans {
+                continue;
+            }
+            if found.as_deref() == Some(id.as_str()) {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = Some(id.as_str().to_owned());
+        }
+        found
     }
 
     /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, three
@@ -579,8 +786,20 @@ impl Bridge {
     pub(crate) fn rename(&mut self, from: &str, to: &str) -> Result<(), BridgeError> {
         let (f, t) = (Self::path(from)?, Self::path(to)?);
         drive(self.ws.rename_note(&f, &t)).ok_or(BridgeError::NotReady)??;
+        self.session.rename_note(&f, &t);
         if let Some(ring) = self.history.remove(from) {
             self.history.insert(to.to_owned(), ring);
+        }
+        if self.repaired.remove(from) {
+            self.repaired.insert(to.to_owned());
+        }
+        if let Some(id) = self.file_ids.remove(from) {
+            self.file_ids.insert(to.to_owned(), id);
+        }
+        for (p, _) in &mut self.id_writes {
+            if p == from {
+                *p = to.to_owned();
+            }
         }
         Ok(())
     }
@@ -851,10 +1070,25 @@ impl Bridge {
         result: Result<CompletionResponse, LlmError>,
     ) -> Result<RunOutcome, BridgeError> {
         let now = now_ms();
-        let path = run.path().as_str().to_owned();
+        let run_path = run.path().as_str().to_owned();
+        let plan_id = NoteId::new(run.plan().note_id.as_str());
         let out = drive(self.session.finish(&mut self.ws, run, result, now))
             .ok_or(BridgeError::NotReady)??;
-        self.persist_pending(&path);
+        // The note may have been renamed while the call was out: persist
+        // pending reads under the note it landed on now.
+        let landed = out
+            .created()
+            .first()
+            .and_then(|a| self.ws.note_by_id(&a.note_id))
+            .map(|n| n.path.as_str().to_owned())
+            .or_else(|| {
+                self.ws
+                    .note_by_id(&plan_id)
+                    .map(|n| n.path.as_str().to_owned())
+            })
+            .unwrap_or(run_path);
+        self.persist_pending(&landed);
+        self.queue_all_id_writes();
         Ok(out)
     }
 
@@ -868,6 +1102,9 @@ impl Bridge {
         let now = now_ms();
         let made = drive(self.session.finish_card(&mut self.ws, run, card, now))
             .ok_or(BridgeError::NotReady)??;
+        if !made.is_empty() {
+            self.queue_all_id_writes();
+        }
         Ok(made.len())
     }
 
@@ -905,9 +1142,19 @@ impl Bridge {
         (out, keys)
     }
 
+    /// The note a source id names: by frontmatter id, or — for a note that
+    /// has none yet, whose earlier blocks are keyed by path — by that path.
+    fn source_note(&self, id: &delu_annot::NoteId) -> Option<&delu_core::NoteMeta> {
+        self.ws.note_by_id(id).or_else(|| {
+            VaultPath::new(id.as_str())
+                .ok()
+                .and_then(|p| self.ws.note(&p))
+        })
+    }
+
     /// The title of a note and its date ("14 Mar", from the frontmatter `created`), from its id.
     pub(crate) fn note_title(&self, id: &delu_annot::NoteId) -> Option<(String, Option<String>)> {
-        let n = self.ws.note_by_id(id)?;
+        let n = self.source_note(id)?;
         Some((n.title.clone(), self.created_short(n.path.as_str())))
     }
 
@@ -929,7 +1176,7 @@ impl Bridge {
 
     /// The mirror path of the note with this id (an earlier note a contradiction quotes).
     pub(crate) fn note_path(&self, id: &delu_annot::NoteId) -> Option<String> {
-        self.ws.note_by_id(id).map(|n| n.path.to_string())
+        self.source_note(id).map(|n| n.path.to_string())
     }
 
     /// Fair point, Dismiss, Pin or Keep here.
@@ -999,7 +1246,9 @@ impl Bridge {
             context(before, true),
             context(after, false),
         ));
-        Ok(drive(self.ws.add_annotation(&vp, new)).ok_or(BridgeError::NotReady)??)
+        let made = drive(self.ws.add_annotation(&vp, new)).ok_or(BridgeError::NotReady)??;
+        self.queue_id_write(path);
+        Ok(made)
     }
 
     /// Deletes an annotation of the author's choosing (a highlight, a note, a detached one).
@@ -1111,15 +1360,29 @@ impl Bridge {
         // The note's pending-read sidecar goes with it (ids and hashes only,
         // never text, so a leftover would be inert; deleting keeps the
         // folder honest and stops a recreated note inheriting stale hashes).
+        // Unless the id now lives at another path — a rename the watcher
+        // reported as a remove plus a create: the sidecar is that note's.
         let id = self.pending_id(path);
-        if let Some((_, file)) = self.pending_file(path) {
-            let _ = drive(delu_ports::Vault::remove(&self.vault, &file));
-        }
-        if let Some(id) = &id {
-            self.pending_saved.remove(id);
-            self.pending_restored.remove(id);
+        let id_elsewhere = id.as_ref().is_some_and(|s| {
+            self.ws
+                .note_by_id(&NoteId::new(s))
+                .is_some_and(|n| n.path != vp)
+        });
+        if !id_elsewhere {
+            if let Some((_, file)) = self.pending_file(path) {
+                let _ = drive(delu_ports::Vault::remove(&self.vault, &file));
+            }
+            if let Some(id) = &id {
+                self.pending_saved.remove(id);
+                self.pending_restored.remove(id);
+            }
         }
         self.ws.external_remove(&vp);
+        self.session.close_note(&vp);
+        self.history.remove(path);
+        self.repaired.remove(path);
+        self.file_ids.remove(path);
+        self.id_writes.retain(|(p, _)| p != path);
         Ok(())
     }
 
@@ -1319,8 +1582,8 @@ mod tests {
         assert!(!holds_hash("Hi", 0, 5, text_hash("Hello")));
     }
 
-    /// X03-03: a note without an id gets one derived from this hash, so its sidecar is found again
-    /// on the next launch. The known FNV-1a 64 vectors pin the algorithm against a silent change.
+    /// The text hash behind the anchor history is FNV-1a 64. The known vectors pin the
+    /// algorithm against a silent change (a changed hash would orphan every saved anchor).
     #[test]
     fn the_id_hash_is_fnv1a_64() {
         assert_eq!(fnv(""), 0xcbf2_9ce4_8422_2325);
@@ -1356,18 +1619,277 @@ mod tests {
     #[test]
     fn sync_keeps_the_note_id_and_reports_change() {
         let mut b = bridge();
+        // Mint the id the way a stored card does; the file carries it from
+        // then on, and syncing that text keeps it.
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
         let id = delu_md::frontmatter_get(
             b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
             "id",
         )
         .unwrap();
+        let with_id_text = delu_md::frontmatter_set(ESSAY, "id", &id);
+        assert!(!b.sync_note("Cars.md", &with_id_text).unwrap());
+        // The same text without its id line (the editor dropped the
+        // frontmatter) keeps the id too.
         assert!(!b.sync_note("Cars.md", ESSAY).unwrap());
         assert!(
-            b.sync_note("Cars.md", &format!("{ESSAY}\nMore.\n"))
+            b.sync_note("Cars.md", &format!("{with_id_text}\nMore.\n"))
                 .unwrap()
         );
         let t = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap();
         assert_eq!(delu_md::frontmatter_get(t, "id").unwrap(), id);
+    }
+
+    /// The leak (beta.3): a blank note is born at `Untitled.md`, gets a card there, and is
+    /// renamed when its title is typed. The next blank note is born at `Untitled.md` again:
+    /// it must inherit nothing from the renamed note.
+    #[test]
+    fn a_note_made_at_a_freed_untitled_path_inherits_no_card() {
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Untitled.md".into(), ESSAY.into())],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let run = b.check_me("Untitled.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        assert!(!b.annotations("Untitled.md").is_empty());
+        // The title is typed: the file is renamed and the editor syncs it there.
+        b.rename("Untitled.md", "Inbox cmd title.md").unwrap();
+        b.sync_note("Inbox cmd title.md", ESSAY).unwrap();
+        assert_eq!(
+            b.annotations("Inbox cmd title.md").len(),
+            1,
+            "the card follows its note through the rename"
+        );
+        // A new blank note takes the freed path, with other words in it.
+        b.sync_note(
+            "Untitled.md",
+            "# Graph cmd title\n\nTrams should run on their own lanes in every town, so the matter is settled for good.\n",
+        )
+        .unwrap();
+        assert!(
+            b.annotations("Untitled.md").is_empty(),
+            "a new note at a freed path inherits no card: {:?}",
+            b.annotations("Untitled.md")
+                .iter()
+                .map(|a| a.anchor.exact.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// The card followed the rename only in memory (its id came from the transient
+    /// `Untitled.md` path): after a reopen the note is at its titled path, and its
+    /// card must still be found.
+    #[test]
+    fn a_renamed_notes_card_is_found_again_after_a_reopen() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &[("Untitled.md".into(), ESSAY.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            let run = b.check_me("Untitled.md").unwrap();
+            let client = b.client();
+            let result = drive(run.call(&*client)).unwrap();
+            b.finish(run, result).unwrap();
+            b.rename("Untitled.md", "Inbox cmd title.md").unwrap();
+            b.sync_note("Inbox cmd title.md", ESSAY).unwrap();
+            assert_eq!(b.annotations("Inbox cmd title.md").len(), 1);
+        }
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Inbox cmd title.md".into(), ESSAY.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Inbox cmd title.md", ESSAY).unwrap();
+        assert_eq!(
+            b.annotations("Inbox cmd title.md").len(),
+            1,
+            "the card is found again after a reopen"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A check that finishes after its note was renamed lands on the
+    /// renamed note; the old path holds nothing.
+    #[test]
+    fn a_check_finishing_after_a_rename_lands_on_the_renamed_note() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.rename("Cars.md", "Autos.md").unwrap();
+        b.sync_note("Autos.md", ESSAY).unwrap();
+        let out = b.finish(run, result).unwrap();
+        assert!(!out.created().is_empty(), "the card lands somewhere");
+        assert_eq!(b.annotations("Autos.md").len(), out.created().len());
+        assert!(b.annotations("Cars.md").is_empty());
+        // The minted id is queued for the renamed file, not the old path.
+        let writes = b.drain_id_writes();
+        assert!(
+            writes.iter().any(|(p, id)| p == "Autos.md" && id.is_some()),
+            "{writes:?}"
+        );
+    }
+
+    /// A check whose note was deleted while it ran is dropped: nothing is
+    /// stored, and a new note at the freed path starts clean.
+    #[test]
+    fn a_check_finishing_after_a_delete_writes_nothing() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.remove_note("Cars.md").unwrap();
+        let out = b.finish(run, result).unwrap();
+        assert!(out.created().is_empty());
+        b.sync_note("Cars.md", ESSAY).unwrap();
+        assert!(
+            b.annotations("Cars.md").is_empty(),
+            "no late write brings the old note's card back"
+        );
+    }
+
+    /// Two files carrying one frontmatter id (a Finder copy): opening the
+    /// library repairs them — the holder of the quoted text keeps the id,
+    /// the copy's id line is queued for removal, and each shows only its
+    /// own annotations.
+    #[test]
+    fn opening_repairs_two_files_with_one_id() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let id = {
+            let mut b = with_mock(
+                Bridge::open(
+                    &[("Cars.md".into(), ESSAY.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            let run = b.check_me("Cars.md").unwrap();
+            let client = b.client();
+            let result = drive(run.call(&*client)).unwrap();
+            b.finish(run, result).unwrap();
+            delu_md::frontmatter_get(
+                b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+                "id",
+            )
+            .unwrap()
+        };
+        // A Finder copy of the note, edited away from the card's quote,
+        // carrying the same frontmatter id.
+        let held = delu_md::frontmatter_set(ESSAY, "id", &id);
+        let away = held.replace("Everyone hates parking", "Nobody here says anything");
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), held), ("Cars copy.md".into(), away)],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        assert!(b.ws.duplicate_note_ids().is_empty(), "repaired at open");
+        assert_eq!(
+            b.annotations("Cars.md").len(),
+            1,
+            "the holder keeps its card"
+        );
+        assert!(b.annotations("Cars copy.md").is_empty());
+        let writes = b.drain_id_writes();
+        assert!(
+            writes.contains(&("Cars copy.md".to_owned(), None)),
+            "the copy's id line is queued for removal: {writes:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A minted id is queued for its file exactly once.
+    #[test]
+    fn a_minted_id_is_queued_for_its_file_once() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        let writes = b.drain_id_writes();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(writes[0].0, "Cars.md");
+        let id = writes[0].1.clone().expect("a minted id");
+        assert_eq!(
+            delu_md::frontmatter_get(
+                b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+                "id"
+            )
+            .unwrap(),
+            id
+        );
+        // Syncing again (the file now carries it) queues nothing more.
+        b.sync_note("Cars.md", &delu_md::frontmatter_set(ESSAY, "id", &id))
+            .unwrap();
+        assert!(b.drain_id_writes().is_empty());
+    }
+
+    /// Trash and restore: the note leaves the mirror, then the same file
+    /// (id in its frontmatter) comes back — its cards come with it, and a
+    /// different note at the same path while it was gone got none of them.
+    #[test]
+    fn a_restored_note_gets_its_cards_back() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        let with_id_text =
+            b.ws.text(&VaultPath::new("Cars.md").unwrap())
+                .unwrap()
+                .to_owned();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        b.remove_note("Cars.md").unwrap();
+        assert!(b.annotations("Cars.md").is_empty());
+        b.sync_note("Cars.md", &with_id_text).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1, "restored with its card");
+    }
+
+    /// A rename outside the app (the watcher reports a create at the new
+    /// path, the removal after): for a file without an id yet the mirror
+    /// adopts by exact text, and the removal of the old path afterwards
+    /// does not take the adopted note's cards with it.
+    #[test]
+    fn a_rename_outside_the_app_is_adopted_by_its_text() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        b.sync_note("Autos.md", ESSAY).unwrap();
+        assert_eq!(
+            b.annotations("Autos.md").len(),
+            1,
+            "adopted at the new path"
+        );
+        b.remove_note("Cars.md").unwrap();
+        assert_eq!(
+            b.annotations("Autos.md").len(),
+            1,
+            "the old path's removal keeps the renamed note's cards"
+        );
+        assert!(b.annotations("Cars.md").is_empty());
     }
 
     #[test]
@@ -1455,9 +1977,13 @@ mod tests {
         assert_eq!(anns.len(), 2);
         assert!(anns.iter().all(|a| a.author == delu_annot::Author::User));
         assert_eq!(anns.iter().find(|a| a.id == n).unwrap().body, "Not me.");
-        // the text only gained nothing: the mirror already had its id
+        // the text gained only the minted id line (queued for the file):
+        // not one author word changed
         assert_eq!(
-            b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+            delu_md::frontmatter_remove(
+                b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+                "id"
+            ),
             before
         );
         b.edit("Cars.md", &n, "Actually yes.").unwrap();
