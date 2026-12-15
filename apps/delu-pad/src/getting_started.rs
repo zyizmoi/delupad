@@ -1777,7 +1777,7 @@ fn paint_gs_graph(
 
 /// A sample page's prose face and sizes from the active document theme (as the editor and
 /// Settings' sample draw them).
-fn prose_face() -> (SharedString, f32, f32) {
+pub(crate) fn prose_face() -> (SharedString, f32, f32) {
     let st = crate::themes::active();
     (
         crate::themes::doc_font_in(st, "page.font").into(),
@@ -1903,9 +1903,12 @@ pub(crate) fn phrase_rects(
             .iter()
             .flat_map(|r| r.glyphs.iter().map(|g| f32::from(g.position.x)))
             .collect();
+        // A wrap boundary's glyph_ix is already the next visual row's first
+        // glyph (GPUI's own slicing): +1 would shift every later row's rect
+        // left by its first glyph's advance.
         let mut starts: Vec<usize> = vec![0];
         for b in line.wrap_boundaries() {
-            starts.push(b.glyph_ix + 1);
+            starts.push(b.glyph_ix);
         }
         for (li, &gs) in starts.iter().enumerate() {
             let ge = starts.get(li + 1).copied().unwrap_or(glyphs.len());

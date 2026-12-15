@@ -1998,41 +1998,77 @@ fn phrase_rects_stay_inside_the_text_box_under_the_phrase(cx: &mut TestAppContex
                 "one rect per wrapped line, in order at w={w} size={size}: {rects:?}"
             );
         }
-        // The first rect starts at "if": just past the shaped prefix width
-        // (a trailing space measures ±8px either way it is shaped).
-        let prefix_w = cx.update(|window, _| {
+        // Both ends within 1px of the shaped glyph edges: the first rect at
+        // the left edge of "i", the last at the right edge of "t". Expected
+        // edges are read straight off an independent shaping of the same
+        // text (row starts are the wrap boundaries' own glyphs).
+        let (expect_left, expect_right) = cx.update(|window, _| {
             let font = gpui::font(gpui::SharedString::from("Georgia"));
-            let seg = &text[..start];
-            f32::from(
-                window
-                    .text_system()
-                    .shape_line(
-                        gpui::SharedString::from(seg.to_owned()),
-                        gpui::px(size),
-                        &[gpui::TextRun {
-                            len: seg.len(),
-                            font,
-                            color: gpui::black(),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
-                        None,
-                    )
-                    .width,
-            )
+            let run = gpui::TextRun {
+                len: text.len(),
+                font,
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let lines = window
+                .text_system()
+                .shape_text(
+                    gpui::SharedString::from(text.to_owned()),
+                    gpui::px(size),
+                    &[run],
+                    Some(gpui::px(w)),
+                    None,
+                )
+                .unwrap();
+            let edge = |byte: usize, lines: &[gpui::WrappedLine]| -> f32 {
+                for line in lines {
+                    let glyphs: Vec<_> = line.runs().iter().flat_map(|r| r.glyphs.iter()).collect();
+                    let mut starts: Vec<usize> = vec![0];
+                    for b in line.wrap_boundaries() {
+                        starts.push(b.glyph_ix);
+                    }
+                    for &gs in &starts {
+                        let base = glyphs.get(gs).map_or(0., |g| f32::from(g.position.x));
+                        let row_end = starts
+                            .iter()
+                            .copied()
+                            .filter(|&s| s > gs)
+                            .min()
+                            .unwrap_or(glyphs.len());
+                        let row_bytes: Vec<usize> =
+                            (gs..row_end).map(|i| glyphs[i].index).collect();
+                        if row_bytes.is_empty() {
+                            continue;
+                        }
+                        let lo = *row_bytes.first().unwrap();
+                        let hi = *row_bytes.last().unwrap();
+                        if byte >= lo && byte <= hi {
+                            let gx = glyphs
+                                .iter()
+                                .find(|g| g.index >= byte)
+                                .map_or(0., |g| f32::from(g.position.x));
+                            return 10. + (gx - base);
+                        }
+                    }
+                }
+                0.
+            };
+            (edge(range.start, &lines), edge(range.end, &lines))
         });
         let first = rects[0];
-        // Only where the phrase begins on the first line is the prefix a
-        // plain offset from the box's left edge.
-        if f32::from(first.top()) < 20. + size * 1.45 {
-            let expect = 10. + prefix_w;
-            assert!(
-                (f32::from(first.left()) - expect).abs() <= 8.,
-                "first rect starts at if at w={w} size={size}: left {} vs prefix end {expect}",
-                f32::from(first.left())
-            );
-        }
+        let last = rects[rects.len() - 1];
+        assert!(
+            (f32::from(first.left()) - expect_left).abs() <= 1.,
+            "first rect starts at the i edge at w={w} size={size}: left {} vs {expect_left}",
+            f32::from(first.left())
+        );
+        assert!(
+            (f32::from(last.right()) - expect_right).abs() <= 1.,
+            "last rect ends at the t edge at w={w} size={size}: right {} vs {expect_right}",
+            f32::from(last.right())
+        );
     }
 }
 
