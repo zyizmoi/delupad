@@ -1491,6 +1491,15 @@ impl Workspace {
                 self.reader_evaluate(cx);
             }
             Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Ok(false)) => {
+                // The mirror already held this text, but the sync's repair
+                // pass may have changed annotation states, and the panel
+                // classification follows the editor text at every refresh:
+                // refresh here too, so a lost quote is listed on this sync
+                // instead of waiting for the next trigger (a save or a
+                // reopen).
+                self.reader_refresh(cx);
+            }
             _ => {}
         }
     }
@@ -3702,6 +3711,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.reader_stash_reply(cx);
+        if self.reader.editing.as_deref() == Some(id) {
+            // Already editing this note: the words in the field are newer
+            // than the card's stored body, so keep them and just take the
+            // keys back (⌘⇧K on the same note must not replace them,
+            // PO-FINDINGS item 59).
+            let f = self.reader.note_field.focus_handle(cx);
+            window.focus(&f, cx);
+            window.request_virtual_keyboard();
+            return;
+        }
+        // Another note is being written: its half-typed words are kept in
+        // their own note before the field is replaced with these.
+        if self.reader_submit_editing(cx) {
+            self.reader_refresh(cx);
+        }
         self.reader.editing = Some(id.to_owned());
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = None;

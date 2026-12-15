@@ -243,6 +243,7 @@ impl Render for MarginView {
                 (calm, replying.is_some()),
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
+                (detached.clone(), detached_open),
                 window,
                 cx,
             );
@@ -275,8 +276,13 @@ impl Render for MarginView {
         } else {
             HashMap::new()
         };
-        // the detached box follows the last card in the margin's flow, never over one
-        let foot = detached_top(&tops, &wants);
+        // the detached box follows the last card in the margin's flow, never over one;
+        // past the pane's bottom edge it would be clipped out of sight entirely, leaving
+        // a lost note of the author's with no way back on screen, so its resting place
+        // stops at the pane's bottom instead (the cards down there are off-screen anyway).
+        let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
+        let foot = detached_top(&tops, &wants)
+            .min((pane_h - detached_box_h(detached_open, detached.len())).max(14.));
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
@@ -687,6 +693,7 @@ impl MarginView {
             std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>,
             i64,
         ),
+        (detached, detached_open): (Vec<super::state::Detached>, bool),
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -819,6 +826,7 @@ impl MarginView {
                     .child(glyph_gutter(&items, width, pick)),
             )
             .children(layer.map(|l| l.el))
+            .children(detached_el)
             .into_any_element()
     }
 }
@@ -1598,6 +1606,8 @@ fn detached_section(
         );
     let mut sec = div()
         .id("detached")
+        // tests: the Detached list is drawn (the phone gutter shape included)
+        .when(cfg!(test), |d| d.debug_selector(|| "detached-list".into()))
         .absolute()
         .top(px(top))
         .left(px(base))

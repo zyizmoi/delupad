@@ -452,6 +452,19 @@ pub fn bind_keys(cx: &mut App) {
     crate::nav_history::bind_keys(cx);
 }
 
+/// The deadline of a quit waiting, bounded, for a running file task: the
+/// first busy press sets it; a retry after it proceeds regardless.
+#[derive(Default)]
+struct QuitDeadline(Option<Instant>);
+
+impl gpui::Global for QuitDeadline {}
+
+/// How long quitting waits for a file task that is already running (an
+/// import finishing its last files): long enough for honest work, short
+/// enough that ⌘Q never feels refused. Past the bound quitting proceeds
+/// and the note flush in the app-quit hook is the last word.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
 /// 退出: the open document is saved first; when that fails its dialog asks
 /// (重试 / 放弃修改) and quits afterwards. Call it outside any window update
 /// (`cx.defer`): a window on the update stack cannot be asked to save.
@@ -980,6 +993,13 @@ pub struct Workspace {
     pub(crate) graph_undo_pending: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
+    /// The `edits` count at which this window last agreed to close or quit
+    /// (its note saved for that press): the platform's own close check
+    /// afterwards honours the agreement instead of deciding again, so a
+    /// second save check seconds later cannot cancel a quit the first
+    /// press already settled. Any edit since (the count moves) or a note
+    /// being typed breaks it.
+    pub(crate) close_agreed_at: Option<u64>,
     /// A3 "The save pulse": when the pear breath along the status hairline
     /// started, and the last one, so a burst of writes pulses once per 2 s.
     pub(crate) save_pulse: Option<Instant>,
@@ -1388,7 +1408,17 @@ impl Workspace {
             this.update(cx, |w, cx| {
                 w.cancel_shortcut_recording(cx);
                 w.flush_view_state(cx);
-                let saved = w.save_before(cx, |w, window, cx| {
+                // A close this window already agreed to (⌘Q, ⌘W, the menu):
+                // its note was saved at that press and nothing has been
+                // edited or typed since, so this check must not re-decide
+                // it. (The VM report: the first ⌘Q saved the half-typed
+                // comment, this second check cancelled the quit, and only
+                // a second press quit.)
+                if w.close_agreed_at == Some(w.edits) && !w.unsaved && w.reader.editing.is_none() {
+                    w.drop_blank_quick_note(cx);
+                    return true;
+                }
+                let saved = w.save_for_close(cx, |w, window, cx| {
                     w.drop_blank_quick_note(cx);
                     window.remove_window()
                 });
@@ -1596,6 +1626,7 @@ impl Workspace {
             unsaved: false,
             graph_undo_pending: false,
             edits: 0,
+            close_agreed_at: None,
             save_pulse: None,
             last_save_pulse: None,
             autosave: None,
@@ -2877,7 +2908,7 @@ impl Workspace {
             return;
         }
         crate::quick_note::persist(cx);
-        if self.save_before(cx, |w, window, cx| {
+        if self.save_for_close(cx, |w, window, cx| {
             w.drop_blank_quick_note(cx);
             window.remove_window()
         }) {
@@ -4368,6 +4399,30 @@ impl Workspace {
             return false;
         }
         if self.flush(cx) {
+            return true;
+        }
+        self.after_save = Some(Box::new(then));
+        self.confirm = Some(Confirm::SaveFailed);
+        cx.notify();
+        false
+    }
+
+    /// Save the open document for a close or a quit: like `save_before`,
+    /// but a running file task does not refuse it. The quit route already
+    /// waited for such a task, bounded (`quit`); a window close asked of
+    /// the platform synchronously (the red button, a Dock quit) cannot
+    /// wait asynchronously, and refusing made the first press do nothing
+    /// but toast. A failed save still asks (重试 / 放弃修改) and runs
+    /// `then` after either. Success records the agreement
+    /// (`close_agreed_at`) so the platform's own close check afterwards
+    /// does not decide the same press a second time.
+    pub(crate) fn save_for_close(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> bool {
+        if self.flush(cx) {
+            self.close_agreed_at = Some(self.edits);
             return true;
         }
         self.after_save = Some(Box::new(then));
