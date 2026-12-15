@@ -1927,6 +1927,49 @@ fn phrase_rects(
 }
 
 impl Workspace {
+    /// Keyboard scroll-into-view for the card body: when Tab (or a programmatic
+    /// focus) lands on a control below the scroll fold (screen 1's folder picker
+    /// at 360×640), move the `gs-scroll` offset the least amount that shows it.
+    /// Bounds come from last frame's reporters; the footer is pinned outside the
+    /// scroll area and never registers, so it is never scrolled for.
+    fn gs_scroll_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.getting_started.open {
+            return;
+        }
+        // Only controls that opted into bounds reporting (`report_bounds`) have a
+        // box here; the pinned footer never reports, so it is never scrolled for.
+        let Some(focused) = window.focused(cx) else {
+            return;
+        };
+        let Some(b) = crate::design::focus::bounds_of(&focused) else {
+            return;
+        };
+        let scroll = crate::design::scroll::handle("gs-scroll");
+        let vp = scroll.bounds();
+        if f32::from(vp.size.height) <= 0. {
+            return;
+        }
+        let off = scroll.offset();
+        let mut y = f32::from(off.y);
+        // A box taller than the fold aligns its top; a control box moves the
+        // least amount that shows it whole.
+        if b.size.height > vp.size.height {
+            y += f32::from(vp.top() - b.top());
+        } else if b.bottom() > vp.bottom() {
+            y -= f32::from(b.bottom() - vp.bottom());
+        } else if b.top() < vp.top() {
+            y += f32::from(vp.top() - b.top());
+        } else {
+            return;
+        }
+        let max = f32::from(scroll.max_offset().y).max(0.);
+        y = y.clamp(-max, 0.);
+        if (y - f32::from(off.y)).abs() > 0.5 {
+            scroll.set_offset(gpui::point(px(0.), px(y)));
+            cx.notify();
+        }
+    }
+
     /// The deferred layer (priority 11: under the consent sheet at 12). The scrim takes the
     /// click; the card is centred on desktop and medium widths and a bottom sheet on a
     /// phone. Leaving keeps the last screen drawn, inert, for its exit fade.
@@ -3427,6 +3470,7 @@ impl Workspace {
                     .gap(px(10.))
                     .child(
                         crate::settings::switch("gs-similar", on)
+                            .report_bounds()
                             .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
                     )
                     .child(
