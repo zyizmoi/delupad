@@ -967,6 +967,10 @@ pub struct Workspace {
     pub(crate) _esc_intercept: gpui::Subscription,
     pub(crate) focus: FocusHandle,
     pub(crate) save_task: Option<Task<()>>,
+    /// Busy-pause recovery copies by note id: (copy path, the workspace edit
+    /// count the copy holds). One per note, replaced at each busy pause;
+    /// discarded once a save holding at least that many edits lands.
+    pub(crate) pause_copies: std::collections::HashMap<String, (std::path::PathBuf, u64)>,
     /// Writes 最近打开 and 阅读位置 once switching documents stops (#324).
     view_state_task: Option<Task<()>>,
     /// When the oldest edit not yet on disk was made: a save waits for a
@@ -1585,6 +1589,7 @@ impl Workspace {
             import_apps: None,
             focus: cx.focus_handle(),
             save_task: None,
+            pause_copies: std::collections::HashMap::new(),
             view_state_task: None,
             dirty_since: None,
             unsaved: false,
@@ -4206,30 +4211,26 @@ impl Workspace {
         if cx.try_global::<DataRemoved>().is_none() {
             if !self.store.file_task_busy() && !self.tree_writes_pending() {
                 self.flush(cx);
-            } else {
-                let recovery = self
-                    .unsaved
-                    .then(|| {
-                        let ed = self.editor.as_ref()?;
-                        let doc = &ed.read(cx).core.doc;
-                        let written = match self.current.as_deref() {
-                            Some(id) => self.store.recover_later_for(id, doc),
-                            None => self.store.recover_later(doc),
-                        };
-                        match written {
-                            Ok(path) => Some(path),
-                            Err(error) => {
-                                crate::logging::write(&format!(
-                                    "Could not preserve unsaved note: {error:#}"
-                                ));
-                                None
-                            }
+            } else if self.unsaved {
+                // One copy per note, replaced at each busy pause and tracked
+                // by the edit count it holds: a later normal save holding at
+                // least that text discards it (see `discard_pause_copies`),
+                // so returning and typing, or pausing busy twice, never
+                // leaves an older copy to resurrect as a second note.
+                if let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) {
+                    let doc = &ed.read(cx).core.doc;
+                    match self.store.recover_later_for(&id, doc) {
+                        Ok(path) => {
+                            self.pause_copies.insert(id, (path, self.edits));
                         }
-                    })
-                    .flatten();
-                if self.unsaved {
-                    self.spawn_landed_flush(window, recovery, cx);
+                        Err(error) => {
+                            crate::logging::write(&format!(
+                                "Could not preserve unsaved note: {error:#}"
+                            ));
+                        }
+                    }
                 }
+                self.spawn_landed_flush(window, cx);
             }
             #[cfg(not(target_family = "wasm"))]
             self.dsync_background_flush(cx);
@@ -4239,16 +4240,9 @@ impl Workspace {
     /// After a busy pause: wait for the batch (and queued tree writes) to
     /// end, then flush on the window thread. Re-checks after every wake,
     /// so a new batch starting in between re-arms the wait instead of
-    /// queueing its save behind the new lock. On a successful flush the
-    /// recovery copy written at pause is discarded: the saved file
-    /// supersedes it, and keeping it would resurrect a duplicate
-    /// “(recovered copy)” at the next open.
-    fn spawn_landed_flush(
-        &mut self,
-        window: &mut Window,
-        recovery: Option<std::path::PathBuf>,
-        cx: &mut Context<Self>,
-    ) {
+    /// queueing its save behind the new lock. The flush discards the
+    /// tracked pause copies it supersedes (`discard_pause_copies`).
+    fn spawn_landed_flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 Self::tree_writes_landed(&this, cx).await;
@@ -4256,10 +4250,7 @@ impl Workspace {
                     if w.store.file_task_busy() || w.tree_writes_pending() {
                         return false;
                     }
-                    let saved = w.flush_inner(cx);
-                    if saved && let Some(path) = &recovery {
-                        let _ = delu_doc::vfs::remove_file(path);
-                    }
+                    w.flush_inner(cx);
                     true
                 });
                 if landed.unwrap_or(true) {
@@ -4267,6 +4258,20 @@ impl Workspace {
                 }
             }
         }));
+    }
+
+    /// Discard note `id`'s busy-pause recovery copy once a save holding at
+    /// least the edits it holds has landed: the saved file supersedes the
+    /// copy, and keeping it would resurrect a duplicate “(recovered
+    /// copy)” note at the next open. Copies holding newer edits stay.
+    pub(crate) fn discard_pause_copies(&mut self, id: &str, landed_edits: u64) {
+        if let Some((path, edits)) = self.pause_copies.get(id)
+            && *edits <= landed_edits
+        {
+            let path = path.clone();
+            self.pause_copies.remove(id);
+            let _ = delu_doc::vfs::remove_file(&path);
+        }
     }
 
     /// The save itself. The on-save reader trigger (F10) does not live here: it fires
@@ -4326,6 +4331,10 @@ impl Workspace {
             return true;
         }
         if !self.unsaved {
+            if let Some(id) = self.current.clone() {
+                let edits = self.edits;
+                self.discard_pause_copies(&id, edits);
+            }
             return true;
         }
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
@@ -4344,12 +4353,14 @@ impl Workspace {
             doc.doc_links(),
             delu_doc::markdown::wiki_links(doc),
         );
+        let landed_edits = self.edits;
         match self
             .store
             .with(Some(&id), |s| s.save_editor_naming_later(&id, doc))
         {
             Ok((meta, name_due)) => {
-                self.saved_ok(id, Some(ed), meta, name_due, parts, true, cx);
+                self.saved_ok(id.clone(), Some(ed), meta, name_due, parts, true, cx);
+                self.discard_pause_copies(&id, landed_edits);
             }
             Err(e) => {
                 // H1: the file changed outside while this note was open. Merge

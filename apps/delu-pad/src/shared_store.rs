@@ -846,7 +846,7 @@ impl SharedStore {
         reason = "A05-06's caller in check_folders is B23's side, landing separately"
     )]
     pub fn recover_later_for(&self, id: &str, doc: &Document) -> Result<PathBuf> {
-        self.on_res(id, |s| s.recover_later(doc))
+        self.on_res(id, |s| s.recover_later_for(id, doc))
             .or_else(|_| self.recover_later(doc))
     }
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
