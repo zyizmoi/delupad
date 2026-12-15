@@ -1589,6 +1589,7 @@ version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "delu-annot",
  "delu-md",
  "delu-sync",
  "dhat",
