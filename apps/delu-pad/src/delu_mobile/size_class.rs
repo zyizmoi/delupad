@@ -25,10 +25,6 @@ pub(crate) const HYSTERESIS: f32 = 20.;
 /// A folder page's batch bar stacks under this content width. Not a screen class: it is the
 /// room the bar needs for its two halves, measured in the page pane.
 pub(crate) const BATCH_BAR_MIN: f32 = 640.;
-/// The page pane the Graph's full desktop bar needs (find, layout, scope and the tabs). Below
-/// it the bar uses its compact set instead: the controls, not a screen class, decide.
-pub(crate) const GRAPH_BAR_MIN: f32 = 1060.;
-
 /// The layout of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[non_exhaustive]

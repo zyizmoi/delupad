@@ -240,7 +240,7 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 
 | Part | Size | Surface | Notes |
 |---|---|---|---|
-| Sidebar | 248 wide (`theme::SIDEBAR_WIDTH`) | `--paper-2`, right hairline `--rule` | Library name, search field, then the fixed quick rows — Today, Inbox with its count, Pinned, Graph — each opening its list page in the main pane (nothing expands in the sidebar, so no row moves), Notes tree, footer in mono 11. Rows 28 high, radius 6, 1 px apart. |
+| Sidebar | 248 wide (`theme::SIDEBAR_WIDTH`) | `--paper-2`, right hairline `--rule` | Library name, search field, then the fixed quick rows — New note (the ⌘N action row: ink 600 with its pen, no fill at rest, never the selected fill; its tooltip names the folder ⌘N would create in), Today, Inbox with its count, Pinned, Graph — the pages opening their list in the main pane (nothing expands in the sidebar, so no row moves), Notes tree, footer in mono 11. Rows 28 high, radius 6, 1 px apart. |
 | Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: Back and Forward (§10b), then folder › title. Right: reader status, *Check me*, more. |
 | Block handle gutter | 64 | `--paper` | "+" and grip show on hover or on the caret's block. |
 | Page measure | 620 | `--paper` | Never shrinks for chrome. |
