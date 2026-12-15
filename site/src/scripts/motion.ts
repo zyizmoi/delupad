@@ -105,7 +105,6 @@ if (graphFig) {
 }
 
 if (motionOn) {
-  window.clearTimeout(window.__motionGuard);
   const mm = gsap.matchMedia();
 
   // The pad peeks at each new question (asks.ts says when), if it is on screen.
@@ -116,8 +115,11 @@ if (motionOn) {
 
   mm.add(
     {
+      // Exact partition: `other` is the complement of `wide`, so every window size runs
+      // exactly one branch. (The old 59.99em cap left 60em to 77.5em tall windows with
+      // no scene at all and the CSS starting states stuck hidden.)
       wide: "(min-width: 77.5em) and (min-height: 52em)",
-      other: "(max-width: 59.99em), (max-height: 51.99em)",
+      other: "(max-width: 77.49em), (max-height: 51.99em)",
     },
     (context) => {
       const wide = Boolean(context.conditions?.wide);
@@ -402,6 +404,10 @@ if (motionOn) {
           onEnter: () => peekPad(footHome),
         });
       }
+
+      // Scenes are set up: the 4 second guard in Base.astro can stand down. If setup
+      // throws before here, or no condition ever matches, it still fires and unhides.
+      window.clearTimeout(window.__motionGuard);
     },
   );
 
