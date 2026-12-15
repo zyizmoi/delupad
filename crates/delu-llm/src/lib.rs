@@ -91,12 +91,39 @@ pub struct RigClient {
     auth: Auth,
     timeout: Duration,
     local_timeout: Duration,
+    /// Endpoints (provider + base) that refused a structured-output schema
+    /// this session: their calls go without it from the first try.
+    no_schema: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl Default for RigClient {
     fn default() -> Self {
         Self::new(Auth::default())
     }
+}
+
+/// Whether an error reads as the server refusing the structured-output
+/// schema itself: a refusal naming the schema field. A bare 400 (context
+/// length, a bad parameter) is a refusal of the request as a whole and
+/// never qualifies.
+fn schema_refused(e: &LlmError) -> bool {
+    match e {
+        LlmError::SchemaRefused => true,
+        LlmError::Unsupported(m) => {
+            let m = m.to_lowercase();
+            m.contains("response_format") || m.contains("json_schema")
+        }
+        _ => false,
+    }
+}
+
+/// Whether a failed call may be asked once more without the schema: the
+/// request actually sent carried one, the provider is a local server
+/// (Ollama, LM Studio, a typed loopback address) and the refusal named
+/// the schema field. A cloud request is never sent a second time for
+/// this, and a bare request is never resent identically.
+fn schema_retry(req: &CompletionRequest, sent_with_schema: bool, e: &LlmError) -> bool {
+    sent_with_schema && req.model.provider.is_local() && schema_refused(e)
 }
 
 impl RigClient {
@@ -111,6 +138,39 @@ impl RigClient {
             auth,
             timeout,
             local_timeout,
+            no_schema: std::sync::Arc::default(),
+        }
+    }
+
+    /// Shares the schema-refusal memory (one `Configured` client = one
+    /// session): an address that refused the schema once is not offered it
+    /// again.
+    #[must_use]
+    pub fn with_schema_memory(
+        mut self,
+        memory: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    ) -> Self {
+        self.no_schema = memory;
+        self
+    }
+
+    fn schema_key(&self, req: &CompletionRequest) -> String {
+        format!(
+            "{:?}|{}",
+            req.model.provider,
+            self.auth.base_url.as_deref().unwrap_or("")
+        )
+    }
+
+    fn schema_remembered(&self, req: &CompletionRequest) -> bool {
+        self.no_schema
+            .lock()
+            .is_ok_and(|s| s.contains(&self.schema_key(req)))
+    }
+
+    fn remember_no_schema(&self, req: &CompletionRequest) {
+        if let Ok(mut s) = self.no_schema.lock() {
+            s.insert(self.schema_key(req));
         }
     }
 
@@ -132,9 +192,34 @@ impl LlmClient for RigClient {
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
         Box::pin(async move {
             let first = req.clone();
+            // This local endpoint refused a schema before: do not offer it again.
+            let req = if first.json_schema.is_some()
+                && first.model.provider.is_local()
+                && self.schema_remembered(&first)
+            {
+                let mut bare = first.clone();
+                bare.json_schema = None;
+                bare
+            } else {
+                first.clone()
+            };
+            let sent_with_schema = req.json_schema.is_some();
             match self.send(&req).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, truncated_usage)) => {
+                    // A local server refused the structured-output schema
+                    // itself: ask once more without it and remember for this
+                    // address, so the next call goes straight. Cloud kinds
+                    // and generic 400s never take this path.
+                    if schema_retry(&first, sent_with_schema, &e) {
+                        self.remember_no_schema(&first);
+                        let mut bare = first.clone();
+                        bare.json_schema = None;
+                        return match self.send(&bare).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _)) => Err(e),
+                        };
+                    }
                     // The provider refused the model itself (the free promo id withdrawn):
                     // retry this one call on the shipped model. The reply names the fallback
                     // (`CompletionResponse::model`), so the card meta line, the spend ledger
@@ -181,9 +266,15 @@ impl LlmClient for RigClient {
 
     fn complete_stream<'a>(
         &'a self,
-        req: CompletionRequest,
+        mut req: CompletionRequest,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if req.json_schema.is_some()
+            && req.model.provider.is_local()
+            && self.schema_remembered(&req)
+        {
+            req.json_schema = None;
+        }
         self.stream(&req, sink)
     }
 }
@@ -252,6 +343,21 @@ impl RigClient {
             match self.attempt_stream(&req, sink).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, emitted, text_emitted, truncated_usage)) => {
+                    // A local server refused the schema before anything was
+                    // emitted: ask once more without it (nothing to replay)
+                    // and remember for this address, as in `complete`.
+                    if emitted == 0
+                        && text_emitted == 0
+                        && schema_retry(&req, req.json_schema.is_some(), &e)
+                    {
+                        self.remember_no_schema(&req);
+                        let mut bare = req.clone();
+                        bare.json_schema = None;
+                        return match self.attempt_stream(&bare, sink).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _, _, _)) => Err(e),
+                        };
+                    }
                     if unavailable
                         && emitted == 0
                         && let Some(fallback) = fallback_request(&req)
@@ -762,6 +868,7 @@ mod tests {
             auth,
             timeout,
             local_timeout,
+            no_schema: std::sync::Arc::default(),
         }
     }
 
@@ -775,6 +882,162 @@ mod tests {
             "rules",
             vec![Message::text(Role::User, "hi")],
         )
+    }
+
+    /// The schema-less retry is local-only, schema-named only, and only
+    /// when the schema was actually sent: every cloud kind with a 400 (or
+    /// even a schema-named refusal) is never sent a second time for this.
+    #[test]
+    fn schema_retry_never_fires_for_cloud_or_generic_refusals() {
+        use delu_ai::{LlmError, ProviderKind};
+        let cloud = [
+            ProviderKind::Anthropic,
+            ProviderKind::OpenAi,
+            ProviderKind::OpenAiChatGpt,
+            ProviderKind::Google,
+            ProviderKind::OpenRouter,
+            ProviderKind::OpenCode,
+            ProviderKind::OpenCodeGo,
+            ProviderKind::VercelAiGateway,
+            ProviderKind::OpenAiCompatible {
+                base_url: "https://api.example.com/v1".into(),
+            },
+        ];
+        let refused = [
+            LlmError::SchemaRefused,
+            LlmError::ProviderRefused { status: 400 },
+            LlmError::Unsupported("response_format unsupported".into()),
+        ];
+        for kind in &cloud {
+            let mut req = local_req();
+            req.model.provider = kind.clone();
+            for e in &refused {
+                assert!(!super::schema_retry(&req, true, e), "{kind:?} with {e:?}");
+            }
+        }
+        let local = [
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+            ProviderKind::OpenAiCompatible {
+                base_url: "http://127.0.0.1:1234/v1".into(),
+            },
+        ];
+        for kind in local {
+            let mut req = local_req();
+            req.model.provider = kind.clone();
+            assert!(
+                super::schema_retry(&req, true, &LlmError::SchemaRefused),
+                "{kind:?}"
+            );
+            assert!(
+                !super::schema_retry(&req, true, &LlmError::ProviderRefused { status: 400 }),
+                "a bare 400 is not a schema refusal: {kind:?}"
+            );
+            assert!(
+                !super::schema_retry(&req, false, &LlmError::SchemaRefused),
+                "never resend a bare request identically: {kind:?}"
+            );
+        }
+    }
+
+    /// A typed loopback server that refuses `response_format` on the
+    /// streaming path: the streamed call retries once without it while
+    /// nothing was emitted, remembers the address, and the next streamed
+    /// call goes straight without it.
+    #[tokio::test]
+    async fn a_streamed_schema_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{LlmClient, Message, ModelRef, ProviderKind, Role};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                seen.lock().expect("bodies").push(request.clone());
+                if request.contains("response_format") {
+                    let payload = r#"{"error":{"message":"response_format is not supported"}}"#;
+                    let head = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(payload.as_bytes()).await;
+                } else {
+                    let body = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\ndata: [DONE]\n\n";
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(body.as_bytes()).await;
+                }
+                let _ = sock.flush().await;
+            }
+        });
+        let client = local_client(
+            root.clone(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+        let shaped = |client: &super::RigClient| {
+            let mut req = CompletionRequest::new(
+                ModelRef {
+                    provider: ProviderKind::OpenAiCompatible {
+                        base_url: root.clone(),
+                    },
+                    model: "test-model".into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            );
+            req.json_schema = Some(serde_json::json!({"type": "object"}));
+            let _ = client;
+            req
+        };
+        let mut sink = |_: delu_ai::StreamEvent| {};
+        let first = client.complete_stream(shaped(&client), &mut sink).await;
+        let _ = first.expect("streamed retry answers");
+        let second = client.complete_stream(shaped(&client), &mut sink).await;
+        let _ = second.expect("remembered streamed call answers");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("response_format"), "first offered it");
+        assert!(!bodies[1].contains("response_format"), "retry without it");
+        assert!(!bodies[2].contains("response_format"), "remembered");
     }
 
     #[tokio::test]

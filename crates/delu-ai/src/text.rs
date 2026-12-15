@@ -104,6 +104,27 @@ fn quote_stream(s: &str) -> Vec<(char, usize, usize)> {
     out
 }
 
+/// How often `needle` stands in `hay` under the tolerant matching of
+/// [`find_quote`] (markup skipped, quotes/dashes folded): the exact count
+/// when higher, else the tolerant window count.
+pub(crate) fn quote_occurrences(hay: &str, needle: &str) -> usize {
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return 0;
+    }
+    let exact = hay.match_indices(needle).count();
+    let n: Vec<char> = quote_stream(needle).into_iter().map(|t| t.0).collect();
+    let h = quote_stream(hay);
+    if n.is_empty() || n.len() > h.len() {
+        return exact;
+    }
+    let tolerant = h
+        .windows(n.len())
+        .filter(|w| w.iter().zip(&n).all(|(a, b)| a.0 == *b))
+        .count();
+    exact.max(tolerant)
+}
+
 /// A quote too short to tell its occurrences apart: under about twelve
 /// characters or three words. Repeated short quotes never mark a place.
 pub(crate) fn short_quote(needle: &str) -> bool {

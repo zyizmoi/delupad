@@ -2472,14 +2472,13 @@ fn opening_the_drawer_mid_handle_drag_ends_the_drag(cx: &mut TestAppContext) {
         scroll_top(&ws, cx) - before > px(40.),
         "the drag is edge-scrolling before the drawer opens"
     );
-    // The drawer opens (second finger / book button) while the first is still down.
-    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
     let at_open_scroll = scroll_top(&ws, cx);
     let at_open_sel = selected_text(&ws, cx);
-    // The held finger lifts behind the drawer; its Ended reaches no layer listener.
-    cx.simulate_event(touch_ev(41, gpui::TouchPhase::Ended, target));
+    // The drawer opens (second finger / book button) while the first is still
+    // down. Frames drawn now, finger still held at the edge, must not scroll:
+    // capturing the scroll position only after these frames (as before) let a
+    // stranded drag scroll inside them and pass unnoticed.
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     for _ in 0..8 {
         draw(cx, &ws, (390., 844.));
     }
@@ -2492,6 +2491,16 @@ fn opening_the_drawer_mid_handle_drag_ends_the_drag(cx: &mut TestAppContext) {
         selected_text(&ws, cx),
         at_open_sel,
         "opening the drawer stops the selection growing behind it"
+    );
+    // The held finger lifts behind the drawer; its Ended reaches no layer listener.
+    cx.simulate_event(touch_ev(41, gpui::TouchPhase::Ended, target));
+    for _ in 0..8 {
+        draw(cx, &ws, (390., 844.));
+    }
+    assert_eq!(
+        scroll_top(&ws, cx),
+        at_open_scroll,
+        "the lift behind the drawer changes nothing"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

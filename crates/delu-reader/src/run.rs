@@ -134,22 +134,28 @@ pub(crate) fn estimate_tokens(req: &CompletionRequest) -> usize {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum RunOutcome {
-    /// The run was applied and stored these annotations.
-    Created(Vec<Annotation>),
+    /// The run was applied and stored these annotations, plus the per-rule
+    /// drop counts for the cards the reply lost on the way (empty when
+    /// nothing dropped).
+    Created {
+        /// The stored annotations.
+        cards: Vec<Annotation>,
+        /// Drop counts by reason (see `delu_ai::DropReason`).
+        drops: delu_ai::DropCounts,
+    },
     /// The run was applied but stored nothing: the model flagged nothing
     /// (`validated` is 0), or every card that passed the checks was already
     /// on the note (`validated` counts them; `unlocated` counts the ones
-    /// that could not be anchored and `raw_dropped` the reply cards the
-    /// checks dropped before that). A manual Check me can say which of the
+    /// that could not be anchored and `drops` the cards every rule dropped,
+    /// by reason). A manual Check me can say which of the
     /// two it was; an automatic run stays silent either way.
     Empty {
         /// How many cards passed the checks (0 when the model flagged nothing).
         validated: usize,
         /// Of the validated cards, how many could not be anchored in the note.
         unlocated: usize,
-        /// Reply cards the checks dropped before validation (0 when the
-        /// whole reply was unreadable; that is `NothingUsable` instead).
-        raw_dropped: usize,
+        /// Cards the checks dropped, by rule (see `delu_ai::DropReason`).
+        drops: delu_ai::DropCounts,
     },
     /// A reviewed block changed while the model was answering; nothing was stored.
     Discarded,
@@ -167,8 +173,8 @@ pub enum RunOutcome {
         /// Validated cards that could not be anchored anywhere in the note
         /// (0 when the reply itself was unreadable).
         unlocated: usize,
-        /// Reply cards the checks dropped before validation.
-        raw_dropped: usize,
+        /// Cards dropped, by rule (see `delu_ai::DropCounts`).
+        drops: delu_ai::DropCounts,
     },
 }
 
@@ -176,7 +182,7 @@ impl RunOutcome {
     /// The annotations created, empty for a discarded or empty run.
     pub fn created(&self) -> &[Annotation] {
         match self {
-            Self::Created(a) => a,
+            Self::Created { cards, .. } => cards,
             Self::Empty { .. } | Self::Discarded | Self::TooLong | Self::NothingUsable { .. } => {
                 &[]
             }

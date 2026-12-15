@@ -33,6 +33,14 @@ pub type SharedLlm<L> = std::rc::Rc<L>;
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
 
+/// A local model pays time, not money, per token: 1024 cut a four-card
+/// reply in the middle of its last item (922 tokens for three short cards
+/// in one capture), so local runs get 2048; the schema bounds the item
+/// count and lengths, and a cut reply keeps the items that arrived whole.
+fn output_tokens(local: bool, thinking: delu_ai::Thinking) -> u32 {
+    (if local { 2048 } else { MAX_TOKENS }) + delu_ai::thinking_headroom(thinking)
+}
+
 /// Where reading has reached in the synced note text: the block holding the
 /// frontier and a char offset in its text. Display only; never read state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +121,21 @@ fn locate_validated<V: Vault, C: Clock, I: IdGen>(
             Some(first)
         })
         .collect()
+}
+
+/// Merges two drop-count lists by reason key, sorted for a stable log line.
+fn merge_drop_counts(
+    mut base: delu_ai::DropCounts,
+    extra: &std::collections::BTreeMap<&'static str, usize>,
+) -> delu_ai::DropCounts {
+    for (key, n) in extra {
+        match base.iter_mut().find(|(k, _)| k == key) {
+            Some((_, c)) => *c += n,
+            None => base.push((key, *n)),
+        }
+    }
+    base.sort_by_key(|(k, _)| *k);
+    base
 }
 
 /// Settles an unreadable local reply against the one-retry rule: blocks
@@ -1280,7 +1303,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 language: None,
                 max_per_block,
                 max_per_run,
-                max_tokens: MAX_TOKENS + delu_ai::thinking_headroom(thinking),
+                max_tokens: output_tokens(model.provider.is_local(), thinking),
                 note: snapshot.clone(),
                 earlier: earlier_blocks.clone(),
                 review: review.to_vec(),
@@ -1410,20 +1433,9 @@ impl<L: LlmClient> ReaderSession<L> {
             st.streaming = None;
             return Ok(RunOutcome::TooLong);
         }
-        // Reply cards before the checks, for the drop log: a lenient recount
-        // (fences cost the count, never the run).
-        let raw_cards = result
-            .as_ref()
-            .ok()
-            .and_then(|r| delu_ai::extract_json(&r.text).ok())
-            .and_then(|v| {
-                v.get("annotations")
-                    .and_then(serde_json::Value::as_array)
-                    .map(Vec::len)
-            })
-            .unwrap_or(0);
+        let validate_drops: delu_ai::DropCounts;
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
-            try_process_response(
+            delu_ai::try_process_response_counted(
                 &run.plan,
                 &r.text,
                 &run.snapshot,
@@ -1433,10 +1445,12 @@ impl<L: LlmClient> ReaderSession<L> {
             )
             .map_err(ReaderError::from)
         }) {
-            Ok(v) => v
-                .into_iter()
-                .filter(|a| run.within_scope(a))
-                .collect::<Vec<delu_ai::ValidatedAnnotation>>(),
+            Ok((v, drops)) => {
+                validate_drops = drops;
+                v.into_iter()
+                    .filter(|a| run.within_scope(a))
+                    .collect::<Vec<delu_ai::ValidatedAnnotation>>()
+            }
             Err(e) => {
                 // A local model whose answer cannot be read (broken JSON, a reply cut
                 // off at the cap) is not read-and-empty: the blocks stay unchecked
@@ -1450,7 +1464,7 @@ impl<L: LlmClient> ReaderSession<L> {
                     st.streaming = None;
                     return Ok(RunOutcome::NothingUsable {
                         unlocated: 0,
-                        raw_dropped: 0,
+                        drops: Vec::new(),
                     });
                 }
                 st.engine.run_failed(run_id);
@@ -1477,7 +1491,7 @@ impl<L: LlmClient> ReaderSession<L> {
             st.streaming = None;
             return Ok(RunOutcome::NothingUsable {
                 unlocated,
-                raw_dropped: raw_cards.saturating_sub(unlocated),
+                drops: validate_drops.clone(),
             });
         }
         let completed = st.engine.run_completed(run_id);
@@ -1518,7 +1532,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 &validated,
                 budget,
                 per_block,
-                raw_cards.saturating_sub(validated.len()),
+                validate_drops.clone(),
             )
             .await;
         if let Some(candidate) = frontier_to_set
@@ -1585,10 +1599,10 @@ impl<L: LlmClient> ReaderSession<L> {
             return Ok(Vec::new());
         }
         let made = match self
-            .store(ws, &path, run, &validated, 1, per_block.clone(), 0)
+            .store(ws, &path, run, &validated, 1, per_block.clone(), Vec::new())
             .await?
         {
-            RunOutcome::Created(v) => v,
+            RunOutcome::Created { cards: v, .. } => v,
             _ => Vec::new(),
         };
         if let Some(v) = validated.first().filter(|_| !made.is_empty())
@@ -1630,7 +1644,7 @@ impl<L: LlmClient> ReaderSession<L> {
         validated: &[delu_ai::ValidatedAnnotation],
         budget: usize,
         mut per_block: BTreeMap<delu_ai::BlockId, usize>,
-        raw_dropped: usize,
+        drops: delu_ai::DropCounts,
     ) -> Result<RunOutcome, ReaderError> {
         let allowed: std::collections::BTreeSet<delu_ai::BlockId> =
             run.plan.blocks.iter().map(|b| b.block_id.clone()).collect();
@@ -1657,7 +1671,7 @@ impl<L: LlmClient> ReaderSession<L> {
             return Ok(RunOutcome::Empty {
                 validated: validated.len(),
                 unlocated: validated.len(),
-                raw_dropped,
+                drops,
             });
         }
         // Minting the note id rewrites the frontmatter, which moves every offset: do it once,
@@ -1710,22 +1724,30 @@ impl<L: LlmClient> ReaderSession<L> {
         }
         let mut quoted: std::collections::BTreeSet<String> = existing.into_iter().collect();
         let unlocated = located.iter().filter(|r| r.is_none()).count();
-        for (va, range) in validated.iter().zip(located) {
+        let mut extra: std::collections::BTreeMap<&'static str, usize> =
+            std::collections::BTreeMap::new();
+        let located_count = located.len();
+        for (idx, (va, range)) in validated.iter().zip(located).enumerate() {
             if made.len() >= budget {
+                *extra.entry("cap").or_insert(0) += located_count - idx;
                 break;
             }
             let Some(range) = range else { continue };
             if per_block.get(&va.block_id).copied().unwrap_or(0) >= run.plan.max_per_block {
+                *extra.entry("cap").or_insert(0) += 1;
                 continue;
             }
             if !quoted.insert(va.quote.trim().to_owned()) {
+                *extra.entry("duplicate").or_insert(0) += 1;
                 continue;
             }
             let slot = block_at(&text, &blocks, range.0).map(|b| (to_kind(va.kind), b));
             if slot.is_some_and(|s| held.contains(&s)) {
+                *extra.entry("duplicate").or_insert(0) += 1;
                 continue;
             }
             if meanings.as_mut().is_some_and(|m| m.is_repeat(&va.quote)) {
+                *extra.entry("duplicate").or_insert(0) += 1;
                 continue;
             }
             held.extend(slot);
@@ -1748,14 +1770,18 @@ impl<L: LlmClient> ReaderSession<L> {
             .iter()
             .filter_map(|id| stored.iter().find(|a| &a.id == id).cloned())
             .collect();
+        let drops = merge_drop_counts(drops, &extra);
         if created.is_empty() {
             return Ok(RunOutcome::Empty {
                 validated: validated.len(),
                 unlocated,
-                raw_dropped,
+                drops,
             });
         }
-        Ok(RunOutcome::Created(created))
+        Ok(RunOutcome::Created {
+            cards: created,
+            drops,
+        })
     }
 
     /// The mock's own stale notes go first: one made by an earlier version of the mock, still open and
@@ -2401,7 +2427,7 @@ mod tests {
                 .check_me(&ws, &path, &[BlockRef::Index(2)], 0)
                 .unwrap();
             match session.run(&mut ws, run, 1_000).await.unwrap() {
-                RunOutcome::Created(cards) => assert_eq!(cards.len(), 1),
+                RunOutcome::Created { cards, .. } => assert_eq!(cards.len(), 1),
                 other => panic!("the card must land: {other:?}"),
             }
         });
@@ -2440,11 +2466,15 @@ mod tests {
                 RunOutcome::Empty {
                     validated,
                     unlocated,
-                    raw_dropped,
+                    drops,
                 } => {
                     assert_eq!(validated, 0);
                     assert_eq!(unlocated, 0);
-                    assert_eq!(raw_dropped, 1, "the dropped card is counted");
+                    assert_eq!(
+                        drops,
+                        vec![("quote_not_found", 1)],
+                        "the dropped card is counted by reason"
+                    );
                 }
                 other => panic!("expected counted Empty: {other:?}"),
             }
@@ -2470,7 +2500,7 @@ mod tests {
                 )
                 .unwrap();
             match session.run(&mut ws, run, 1_000).await.unwrap() {
-                RunOutcome::Created(cards) => {
+                RunOutcome::Created { cards, .. } => {
                     assert_eq!(cards.len(), 3, "three cards land: {cards:?}");
                     let text = ws.text(&path).unwrap();
                     for card in &cards {

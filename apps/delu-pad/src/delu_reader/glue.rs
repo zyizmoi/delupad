@@ -2442,16 +2442,12 @@ impl Workspace {
                     Ok(delu_reader::RunOutcome::Empty {
                         validated,
                         unlocated,
-                        raw_dropped,
+                        drops,
                     }) => {
+                        let raw_dropped: usize = drops.iter().map(|(_, n)| n).sum();
                         if validated > 0 || raw_dropped > 0 {
                             super::decide::log_drops(
-                                "critique",
-                                model,
-                                raw_dropped,
-                                validated,
-                                unlocated,
-                                0,
+                                "critique", model, validated, unlocated, 0, &drops,
                             );
                         }
                         if manual && validated == 0 && raw_dropped > 0 {
@@ -2478,18 +2474,10 @@ impl Workspace {
                                 .into(),
                         );
                     }
-                    Ok(delu_reader::RunOutcome::NothingUsable {
-                        unlocated,
-                        raw_dropped,
-                    }) => {
-                        if unlocated > 0 || raw_dropped > 0 {
+                    Ok(delu_reader::RunOutcome::NothingUsable { unlocated, drops }) => {
+                        if unlocated > 0 || !drops.is_empty() {
                             super::decide::log_drops(
-                                "critique",
-                                model,
-                                raw_dropped,
-                                unlocated,
-                                unlocated,
-                                0,
+                                "critique", model, unlocated, unlocated, 0, &drops,
                             );
                         }
                         settled_calm = true;
@@ -2502,6 +2490,18 @@ impl Workspace {
                                     crate::settings::prefs().reader.provider.is_local(),
                                 )
                                 .into(),
+                            );
+                        }
+                    }
+                    Ok(delu_reader::RunOutcome::Created { cards, drops }) => {
+                        if !drops.is_empty() {
+                            super::decide::log_drops(
+                                "critique",
+                                model,
+                                cards.len(),
+                                0,
+                                cards.len(),
+                                &drops,
                             );
                         }
                     }
@@ -3203,6 +3203,11 @@ impl Workspace {
             return self.reader_toggle_margin(window, cx);
         }
         self.dismiss_soft_keyboard(window, cx);
+        // Item 41: with no comments there is no sheet to show: say so instead of
+        // a tap that visibly does nothing.
+        if self.reader.live().count() == 0 && self.reader.selected.is_none() {
+            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing here yet", cx);
+        }
     }
 
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {

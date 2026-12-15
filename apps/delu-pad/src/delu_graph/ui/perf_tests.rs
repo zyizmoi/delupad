@@ -153,6 +153,46 @@ fn frame_cost_for_500_notes_and_1000_lines() {
     assert!(frame_us < 200_000. && tess_us < 400_000.);
 }
 
+/// Round 5: the per-filter counts built with the scene match a brute-force
+/// scan of the built edges, for every filter.
+#[test]
+fn filter_counts_match_a_brute_force_scan() {
+    use super::scene::Filter as F;
+    let s = grid_scene(500);
+    for f in F::ALL {
+        let brute = s
+            .edges
+            .iter()
+            .flat_map(|e| &e.rels)
+            .filter(|(ty, _, _)| F::of(*ty) == f)
+            .count();
+        assert_eq!(s.filter_counts[f as usize], brute, "filter {f:?}");
+    }
+}
+
+/// The proof bench for round 5, on the largest grid (2,000 notes): answering
+/// every chip count (the row's 24 lookups) from the built histogram.
+#[test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn chip_counts_on_2000_notes() {
+    use super::scene::Filter;
+    let s = grid_scene(2000);
+    let lookups_us = avg_us(1000, || {
+        for _ in 0..3 {
+            for f in Filter::ALL {
+                std::hint::black_box(s.filter_counts[f as usize]);
+            }
+        }
+    });
+    println!(
+        "graph perf [{} notes, {} edges]: 24 chip-count lookups {lookups_us:.2} us (was 24 full edge scans)",
+        s.nodes.len(),
+        s.edges.len()
+    );
+    assert!(s.filter_counts[Filter::Links as usize] > 0);
+    assert!(lookups_us < 100., "{lookups_us} us for 24 lookups");
+}
+
 /// The structural gate behind the ignored wall-clock benches: at a close zoom
 /// over a 2,000-note scene the frame keeps only the visible subset (a small
 /// fraction of the nodes and lines), so a culling regression fails a normal
@@ -237,6 +277,7 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
         c.input = Some(Input {
             scene,
             selected: None,
+            centre_selected: false,
             depth: 1,
             mask: ALL_ON,
             show_all: false,
@@ -847,6 +888,7 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
         c.input = Some(Input {
             scene: Rc::new(grid_scene(500)),
             selected: None,
+            centre_selected: false,
             depth: 1,
             mask: ALL_ON,
             show_all: false,
