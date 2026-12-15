@@ -89,16 +89,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        // the full desktop bar (find, layout, scope, tabs) needs GRAPH_BAR_MIN; a narrower pane
-        // (a docked sidebar, or a tablet) gets the compact set below. Density still comes from
-        // the pointer, not this measurement.
-        // The wide form gains the New note pen at its right end (28 wide, the bar
-        // height, plus the right cluster's 6 gap), so the switch point counts
-        // both: at the bare minimum the pen pushed the close button out of the
-        // window (F7, 1060-1081 wide).
-        let wide_bar = crate::delu_mobile::metrics::current().docked()
-            && !crate::delu_mobile::touch_targets()
-            && pane_w >= crate::delu_mobile::size_class::GRAPH_BAR_MIN + 28. + 6.;
+        // The wide form is used only when every part drawn in it fits the pane
+        // (measured below, from the parts list itself -- F8; a fixed minimum
+        // kept being forgotten whenever a part was added). A narrower pane (a
+        // docked sidebar, or a tablet) gets the compact set below. Density
+        // still comes from the pointer, not this measurement.
+        let wide_candidate =
+            crate::delu_mobile::metrics::current().docked() && !crate::delu_mobile::touch_targets();
         // The New note pen at the right (design-notes §11.3): a crowded bar, so
         // the pen alone -- only with no sidebar beside the page, as everywhere.
         let show_pen = self.layout_seen != crate::delu_mobile::Layout::Compact
@@ -171,49 +168,286 @@ impl Workspace {
         };
         let scope_open = self.gx.scope.open;
         let scope_rec = self.gx.scope.bounds.clone();
-        let scope = div()
-            .id("gx-scope")
-            .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
-            .relative()
-            .cursor_pointer()
-            .when(scope_open, |d| d.bg(c(Token::Paper3)))
-            .hover(|s| s.bg(c(Token::Paper3)))
-            .no_drag()
-            .h(px(28.))
-            .px(px(10.))
-            .flex()
-            .flex_none()
-            .when(pane_w < 1060., |d| d.flex_shrink(1.).min_w_0())
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(Token::Rule2))
-            .bg(c(Token::Raised))
-            .text_size(px(12.5))
-            .font_weight(FontWeight(600.))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(self.gx.scope.scope.label()),
-            )
-            .child(icon("dl-chev-d", 16., c(Token::Ink3)))
-            .child(
-                canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            // a second press closes it (the outside-press dismissal leaves this button alone)
-            .on_click(cx.listener(|w, _, _, cx| {
-                w.gx.scope.open = !w.gx.scope.open;
-                cx.notify();
-            }));
+        // Built per form (wide parts / compact bar): the same element, drawn once either way.
+        let make_scope = |cx: &mut Context<Self>| {
+            let scope_rec = scope_rec.clone();
+            div()
+                .id("gx-scope")
+                .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
+                .relative()
+                .cursor_pointer()
+                .when(scope_open, |d| d.bg(c(Token::Paper3)))
+                .hover(|s| s.bg(c(Token::Paper3)))
+                .no_drag()
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .flex_none()
+                .when(pane_w < 1060., |d| d.flex_shrink(1.).min_w_0())
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(c(Token::Rule2))
+                .bg(c(Token::Raised))
+                .text_size(px(12.5))
+                .font_weight(FontWeight(600.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(self.gx.scope.scope.label()),
+                )
+                .child(icon("dl-chev-d", 16., c(Token::Ink3)))
+                .child(
+                    canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+                // a second press closes it (the outside-press dismissal leaves this button alone)
+                .on_click(cx.listener(|w, _, _, cx| {
+                    w.gx.scope.open = !w.gx.scope.open;
+                    cx.notify();
+                }))
+        };
         // the first segment goes back to the graph, as Esc does
         let table = mode == Mode::Table;
         let layout_class = crate::delu_mobile::metrics::current();
+        // The wide bar's parts, built once: each entry carries the width its
+        // element actually takes (measured from the same strings and metrics
+        // the element is drawn with), so the sum below -- the wide/compact
+        // switch -- can never forget a part (F8: three fixed-minimum bugs).
+        let layout = div()
+            .flex()
+            .flex_none()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Paper2))
+            .child(
+                div()
+                    .id("lay-links")
+                    .no_drag()
+                    .h(px(22.))
+                    .px(px(9.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .text_size(px(12.))
+                    .when(!table, |d| {
+                        d.bg(c(Token::Raised)).font_weight(FontWeight(650.))
+                    })
+                    .when(table, |d| {
+                        d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
+                    })
+                    .child("Links")
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
+            )
+            .child(
+                div()
+                    .id("gx-meaning")
+                    .debug_selector(|| "gx-meaning-reason".into())
+                    .h(px(22.))
+                    .px(px(9.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight(550.))
+                    .text_color(c(Token::Ink3))
+                    .child("Meaning"),
+            )
+            .child(
+                div()
+                    .id("lay-table")
+                    .no_drag()
+                    .h(px(22.))
+                    .px(px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .rounded(px(4.))
+                    .text_size(px(12.))
+                    .when(table, |d| {
+                        d.bg(c(Token::Raised)).font_weight(FontWeight(650.))
+                    })
+                    .when(!table, |d| {
+                        d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
+                    })
+                    .child(icon("dl-table", 14., c(Token::Ink2)))
+                    .child("Table")
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
+            );
+        let find_field = self.gx.find_field.clone();
+        let find = div()
+            .id("gx-find")
+            .no_drag()
+            .w(px(220.))
+            .h(px(28.))
+            .pl(px(8.))
+            .pr(px(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(c(if find_on { Token::Focus } else { Token::Rule3 }))
+            .bg(c(Token::Paper))
+            .text_size(px(12.5))
+            .text_color(c(Token::Ink3))
+            .child(icon("dl-search", 16., c(Token::Ink3)));
+        let find = match find_field {
+            Some(f) => {
+                // a press anywhere on the pill puts the caret in the field
+                let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+                find.cursor_text()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&h, cx))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(f))
+            }
+            None => find.child("Find a note"),
+        }
+        .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))));
+        let back = |cx: &mut Context<Self>| {
+            div()
+                .id("gx-crumb-graph")
+                .no_drag()
+                .px(px(4.))
+                .mx(px(-4.))
+                .rounded(px(4.))
+                .text_color(c(Token::Ink3))
+                .cursor_pointer()
+                .hover(|s| s.bg(c(Token::Paper3)).text_color(c(Token::Ink)))
+                .child("Graph")
+                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)))
+        };
+        let text_w =
+            |s: &str, size: f32, w: FontWeight| crate::delu_shell::bar_text_w(window, s, size, w);
+        let (crumb_w, crumb) = match mode {
+            Mode::Graph | Mode::Table => (
+                text_w("Graph", 13., FontWeight(650.)),
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight(650.))
+                    .child("Graph")
+                    .into_any_element(),
+            ),
+            Mode::Tensions | Mode::Proposed => {
+                let label = if mode == Mode::Tensions {
+                    "Tensions"
+                } else {
+                    "Proposed"
+                };
+                // back's px(4) padding and mx(-4) margin cancel; its text is 13 regular.
+                let w = text_w("Graph", 13., FontWeight(400.))
+                    + 8.
+                    + 16.
+                    + 8.
+                    + text_w(label, 13., FontWeight(650.));
+                (
+                    w,
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .text_size(px(13.))
+                        .child(back(cx))
+                        .child(icon("dl-chev-r", 16., c(Token::Ink3)))
+                        .child(div().font_weight(FontWeight(650.)).child(label))
+                        .into_any_element(),
+                )
+            }
+        };
+        let toggle = crate::shell::chrome::bar_owns_toggle()
+            .then_some(crate::shell::chrome::Toggle::Library);
+        let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
+        let leading = crate::shell::chrome::leading(self, toggle, true, true, group_dx, cx);
+        // Part widths, from the parts above: the switch tampers with none of them.
+        let num_w = |s: &str| {
+            // `num` draws mono 11.5 (advance 0.6em); the max keeps the sum honest.
+            text_w(s, 11.5, FontWeight::MEDIUM).max(s.chars().count() as f32 * 6.9)
+        };
+        let tchip_w = |label: &str, count: &str| {
+            2. + 6. + 10. + 20. + 6. + text_w(label, 12.5, FontWeight(600.)) + 6. + num_w(count)
+        };
+        let seg_w = |t: &str| 18. + text_w(t, 12., FontWeight(650.));
+        let layout_w = 2.
+            + 4.
+            + seg_w("Links")
+            + 2.
+            + seg_w("Meaning")
+            + 2.
+            + 18.
+            + 14.
+            + 5.
+            + text_w("Table", 12., FontWeight(650.));
+        let scope_label = self.gx.scope.scope.label();
+        let scope_w = 2. + 20. + text_w(&scope_label, 12.5, FontWeight(600.)) + 6. + 16.;
+        let mut parts: Vec<(f32, AnyElement)> = Vec::new();
+        if wide_candidate {
+            parts.push((
+                crate::shell::chrome::leading_w(toggle.is_some(), true),
+                crate::shell::chrome::by(group_dx, leading).into_any_element(),
+            ));
+            parts.push((
+                crumb_w,
+                crate::shell::chrome::by(group_dx, crumb).into_any_element(),
+            ));
+            if !self.gx_touch_phone() {
+                parts.push((scope_w, make_scope(cx).into_any_element()));
+            }
+            parts.push((220., find.into_any_element()));
+            parts.push((layout_w, layout.into_any_element()));
+            parts.push((0., div().flex_1().into_any_element()));
+            if props > 0 {
+                parts.push((
+                    tchip_w("Proposed", &props.to_string()),
+                    tchip(
+                        "tb-props",
+                        "Proposed",
+                        props.to_string(),
+                        true,
+                        mode == Mode::Proposed,
+                        false,
+                        Mode::Proposed,
+                        cx,
+                    )
+                    .into_any_element(),
+                ));
+            }
+            parts.push((
+                tchip_w("Tensions", &tens_text),
+                tchip(
+                    "tb-tens",
+                    "Tensions",
+                    tens_text.clone(),
+                    true,
+                    mode == Mode::Tensions,
+                    true,
+                    Mode::Tensions,
+                    cx,
+                )
+                .into_any_element(),
+            ));
+            if show_pen {
+                parts.push((28., self.new_note_compact("tb-new-note", 28., cx)));
+            }
+            parts.push((28., icon_btn("gx-more", "dots").into_any_element()));
+            parts.push((6., div().w(px(6.)).flex_none().into_any_element()));
+            parts.push((
+                crate::shell::chrome::target(),
+                self.surface_close("graph-close", cx),
+            ));
+        }
+        let wide_needed = f32::from(crate::shell::chrome::lead())
+            + f32::from(crate::shell::chrome::bar_pr())
+            + parts.iter().map(|(w, _)| *w).sum::<f32>()
+            + 10. * parts.len().saturating_sub(1) as f32;
+        let wide_bar = wide_candidate && pane_w >= wide_needed;
         if !wide_bar {
             let phone = layout_class.phone();
             // The bar carries the toggle while a docked sidebar's room moves, at the lights'
