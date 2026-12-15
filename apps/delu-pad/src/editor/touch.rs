@@ -10,6 +10,28 @@ use super::view::Editor;
 use crate::editor::core::{self, Pos};
 use crate::model::BlockId;
 
+/// What a selection drag driven by the touch layer is doing: dragging one handle (`true` =
+/// the earlier end's handle) or extending by words after a long press. Held so
+/// `text_autoscroll` can keep scrolling (and keep extending) while the finger rests still
+/// near an edge. Mouse handle drags from the layer arm the same state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelDragKind {
+    /// A handle drag; the bool is the dragged handle's end at the gesture's start.
+    Handle(bool),
+    /// A long-press drag extending the selection by words.
+    Extend,
+}
+
+/// A touch layer selection drag in flight: its kind and the finger's last aim point
+/// (window coordinates; for a handle, the aim already offset onto its line by the layer).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SelDrag {
+    /// Handle or word-extend.
+    pub(crate) kind: SelDragKind,
+    /// The finger's last position.
+    pub(crate) at: Point<Pixels>,
+}
+
 /// Where the selection's two ends are on screen (window coordinates, last frame).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TouchGeometry {
@@ -105,6 +127,8 @@ impl Editor {
             return false;
         }
         window.focus(&self.focus, cx);
+        // A fresh word selection: no earlier drag is still running.
+        self.sel_drag = None;
         self.core.clear_block_sel();
         self.set_caret(Pos::new(pos.block, r.start), false);
         self.core.sel.head = Pos::new(pos.block, r.end);
@@ -115,16 +139,43 @@ impl Editor {
         true
     }
 
+    /// `pos` clamped to its block's end when `p` is below the block (or its start when
+    /// above): a finger dragged past the text — over the top bar, the keyboard, or the
+    /// note's last line at any x — means the document's end there, as Android's selection
+    /// does, not the nearest line's start. Only the touch drags clamp; the mouse drag's
+    /// hit test is unchanged.
+    fn touch_clamped_end(&self, p: Point<Pixels>, pos: Pos) -> Pos {
+        let cache = self.cache.borrow();
+        if let Some(l) = cache.get(&pos.block) {
+            if p.y > l.bounds.bottom() {
+                let end = self.core.len_of(pos.block);
+                return Pos::new(pos.block, end);
+            }
+            if p.y < l.bounds.top() {
+                return Pos::new(pos.block, 0);
+            }
+        }
+        pos
+    }
+
     /// Drags one end of the selection to `p`. `start` is the earlier end's handle. The other end stays.
+    /// Arms the autoscroll drag (`text_autoscroll`): while the finger rests near an edge the
+    /// page keeps scrolling and this keeps being re-applied under it, even if `pos_at` has
+    /// nothing for this point yet (a finger over the top bar still scrolls the page up).
     pub(crate) fn touch_drag_edge(
         &mut self,
         start: bool,
         p: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        self.sel_drag = Some(SelDrag {
+            kind: SelDragKind::Handle(start),
+            at: p,
+        });
         let Some((pos, _)) = self.pos_at(p) else {
             return;
         };
+        let pos = self.touch_clamped_end(p, pos);
         let (a, b) = self.core.ordered();
         let fixed = if start { b } else { a };
         self.core.sel.anchor = fixed;
@@ -135,10 +186,23 @@ impl Editor {
 
     /// Long press then drag extends the word selection to `p`. The head lands on a word edge,
     /// a whole word at a time, as Android does; a cross-block move keeps the exact position.
+    /// Arms the autoscroll drag like [`Self::touch_drag_edge`].
     pub(crate) fn touch_extend_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
+        self.sel_drag = Some(SelDrag {
+            kind: SelDragKind::Extend,
+            at: p,
+        });
         let Some((pos, _)) = self.pos_at(p) else {
             return;
         };
+        // Past the block's top or bottom the extension runs to the document's end there
+        // (a whole word edge by construction), not to the nearest line's start.
+        let past = self.touch_clamped_end(p, pos);
+        if past != pos {
+            self.core.sel.head = past;
+            cx.notify();
+            return;
+        }
         let anchor = self.core.sel.anchor;
         let head = if pos.block == anchor.block {
             if let Some(text) = self.core.text_of(pos.block).map(|t| &t.text) {
@@ -157,6 +221,18 @@ impl Editor {
         };
         self.core.sel.head = head;
         cx.notify();
+    }
+
+    /// The touch layer's selection drag ended (finger lifted or cancelled, mouse up): disarm
+    /// the autoscroll so no further frame is asked for. A no-op when nothing was armed, so
+    /// window-level release listeners can call it unconditionally.
+    pub(crate) fn touch_sel_drag_end(&mut self, cx: &mut Context<Self>) {
+        let was = self.sel_drag.take();
+        self.drag_scrolled = None;
+        self.drag_active = None;
+        if was.is_some() {
+            cx.notify();
+        }
     }
 
     /// Collapses the selection to a caret at its end.

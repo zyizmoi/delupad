@@ -4,10 +4,10 @@
 
 use super::{
     HOME_CASES, WRAP_LINE, block_with_text, body_text, caret_point, clear_selection, draw,
-    drawer_swipe, glyph_map, home_note, open_files, open_with_text, painted_glyphs_at,
-    phone_jitter_setup, phone_long_press_title_word, phone_long_press_word, phone_selection,
-    phone_touch, plain_frame, quotes_of, select_text, select_words, selected_text, text_block,
-    text_drag_active, wrap_probe,
+    drawer_swipe, glyph_map, home_note, note_markdown, open_files, open_with_text,
+    painted_glyphs_at, phone_jitter_setup, phone_long_press_title_word, phone_long_press_word,
+    phone_selection, phone_touch, plain_frame, quotes_of, scroll_top, select_text, select_words,
+    selected_text, text_block, text_blocks, text_drag_active, wrap_probe,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
@@ -1698,8 +1698,9 @@ fn a_handle_drag_to_a_wrap_leaves_the_end_knob_at_the_selections_end(cx: &mut Te
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// The phone's selection bar is the design's four actions, kept inside the window with the same
-/// margin on both sides; no action is left off screen behind the right edge.
+/// The phone's selection bar is the design's five actions (Highlight · Note · Copy · Copy all ·
+/// Aa), kept inside the window with the same margin on both sides; no action is left off screen
+/// behind the right edge.
 #[gpui::test]
 fn the_phone_selection_bar_fits_the_window(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
@@ -1817,5 +1818,437 @@ fn phone_touch_selection_paints_its_fill(cx: &mut TestAppContext) {
         predicted_position: None,
         force: None,
     });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A note of `n` one-line-ish paragraphs, for handle-drag autoscroll tests.
+fn many_paras(n: usize) -> String {
+    let mut t = String::from("# N\n\n");
+    for i in 0..n {
+        t.push_str(&format!("paragraph {i} has a few words to fill a line\n\n"));
+    }
+    t
+}
+
+fn knob_centre(cx: &mut VisualTestContext, id: &'static str) -> gpui::Point<gpui::Pixels> {
+    let b = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} is drawn"));
+    point(b.left() + b.size.width / 2., b.top() + b.size.height / 2.)
+}
+
+fn touch_ev(
+    id: u64,
+    phase: gpui::TouchPhase,
+    position: gpui::Point<gpui::Pixels>,
+) -> gpui::TouchEvent {
+    gpui::TouchEvent {
+        id: gpui::TouchId(id),
+        phase,
+        position,
+        predicted_position: None,
+        force: None,
+    }
+}
+
+fn viewport_bottom(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> gpui::Pixels {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .viewport_bounds()
+            .bottom()
+    })
+}
+
+fn viewport_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> gpui::Pixels {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .viewport_bounds()
+            .top()
+    })
+}
+
+/// Draws with the finger held still until `done` reads the selection, bounded so a broken
+/// autoscroll fails the assert instead of hanging the test.
+fn draw_until(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    done: impl Fn(&str) -> bool,
+) -> bool {
+    for _ in 0..160 {
+        draw(cx, ws, (390., 844.));
+        if done(&selected_text(ws, cx)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A handle held at the bottom edge scrolls the page down and the selection keeps extending
+/// under the still finger; lifting the finger stops both.
+#[gpui::test]
+fn a_handle_held_at_the_bottom_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &many_paras(60));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 9);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let he = knob_centre(cx, "he");
+    let bottom = viewport_bottom(&ws, cx);
+    let x = caret_point(&ws, cx, block, 0).x;
+    let target = point(x, bottom - px(10.));
+    let before = scroll_top(&ws, cx);
+    cx.simulate_event(touch_ev(31, gpui::TouchPhase::Started, he));
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(touch_ev(31, gpui::TouchPhase::Moved, target));
+    draw(cx, &ws, (390., 844.));
+    // No more touch events: the finger rests at the edge and the page must keep scrolling.
+    // (The aim already maps to the bottom visible row, so the selection reaching paragraph 2
+    // is instant; the scroll delta over still-finger frames is the autoscroll proof.)
+    let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 2 has"));
+    for _ in 0..300 {
+        if scroll_top(&ws, cx) - before > px(80.) {
+            break;
+        }
+        draw(cx, &ws, (390., 844.));
+    }
+    let scrolled = scroll_top(&ws, cx) - before;
+    cx.simulate_event(touch_ev(31, gpui::TouchPhase::Ended, target));
+    draw(cx, &ws, (390., 844.));
+    let stopped_at = scroll_top(&ws, cx);
+    let selected_at_stop = selected_text(&ws, cx);
+    for _ in 0..8 {
+        draw(cx, &ws, (390., 844.));
+    }
+    assert!(
+        reached,
+        "the selection extended past paragraph 2 under a still finger"
+    );
+    assert!(scrolled > px(40.), "the page scrolled down: {scrolled:?}");
+    assert_eq!(
+        scroll_top(&ws, cx),
+        stopped_at,
+        "lifting the finger stops the scrolling"
+    );
+    assert_eq!(
+        selected_text(&ws, cx),
+        selected_at_stop,
+        "lifting the finger stops the extension"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The mirror at the top edge: the start handle held at the top scrolls up and the
+/// selection grows upward under a still finger.
+#[gpui::test]
+fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &many_paras(60));
+    draw(cx, &ws, (390., 844.));
+    // To the end of the note, then select a word in its last paragraph.
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(100_000.));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = scroll_top(&ws, cx);
+    let (last_block, _) = *text_blocks(&ws, cx).last().expect("paragraphs");
+    select_text(&ws, cx, last_block, 0, 9);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let hs = knob_centre(cx, "hs");
+    let top = viewport_top(&ws, cx);
+    let x = caret_point(&ws, cx, last_block, 0).x;
+    let target = point(x, top + px(10.));
+    cx.simulate_event(touch_ev(32, gpui::TouchPhase::Started, hs));
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(touch_ev(32, gpui::TouchPhase::Moved, target));
+    draw(cx, &ws, (390., 844.));
+    let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 58 has"));
+    for _ in 0..300 {
+        if before - scroll_top(&ws, cx) > px(80.) {
+            break;
+        }
+        draw(cx, &ws, (390., 844.));
+    }
+    let scrolled_up = before - scroll_top(&ws, cx);
+    cx.simulate_event(touch_ev(32, gpui::TouchPhase::Ended, target));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        reached,
+        "the selection grew up into paragraph 58 under a still finger"
+    );
+    assert!(
+        scrolled_up > px(30.),
+        "the page scrolled up: {scrolled_up:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Held at the bottom edge long enough, the selection reaches the note's last word and then
+/// everything stops, finger still down: no more scrolling, no more extending.
+#[gpui::test]
+fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &many_paras(40));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 9);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let he = knob_centre(cx, "he");
+    let bottom = viewport_bottom(&ws, cx);
+    let x = caret_point(&ws, cx, block, 0).x;
+    let target = point(x, bottom - px(10.));
+    cx.simulate_event(touch_ev(33, gpui::TouchPhase::Started, he));
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(touch_ev(33, gpui::TouchPhase::Moved, target));
+    draw(cx, &ws, (390., 844.));
+    let last_text = "paragraph 39 has a few words to fill a line";
+    let mut reached = false;
+    for _ in 0..400 {
+        draw(cx, &ws, (390., 844.));
+        if selected_text(&ws, cx).ends_with(last_text) {
+            reached = true;
+            break;
+        }
+    }
+    // The selection reaches the end (clamped) before the page finishes scrolling to its
+    // max; with the finger still at the edge both must then stand still.
+    let mut at_end_scroll = scroll_top(&ws, cx);
+    let mut still_for = 0;
+    for _ in 0..400 {
+        draw(cx, &ws, (390., 844.));
+        let now = scroll_top(&ws, cx);
+        if now == at_end_scroll {
+            still_for += 1;
+            if still_for >= 15 {
+                break;
+            }
+        } else {
+            at_end_scroll = now;
+            still_for = 0;
+        }
+    }
+    let at_end_sel = selected_text(&ws, cx);
+    // The finger is still at the edge: nothing may move any more.
+    for _ in 0..12 {
+        draw(cx, &ws, (390., 844.));
+    }
+    cx.simulate_event(touch_ev(33, gpui::TouchPhase::Ended, target));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        reached,
+        "the selection reached the last paragraph's last word"
+    );
+    assert_eq!(
+        scroll_top(&ws, cx),
+        at_end_scroll,
+        "at the note's end the page stops scrolling"
+    );
+    assert_eq!(
+        selected_text(&ws, cx),
+        at_end_sel,
+        "at the note's end the selection stops extending"
+    );
+    // And the page did not scroll into the void past the content: its offset stays within
+    // the estimated travel the page itself reports (the held finger above would otherwise
+    // keep growing the raw offset, `scroll_by` having no clamp of its own).
+    let (offset, content, view) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .estimated_scroll_metrics()
+    });
+    assert!(
+        offset <= (content - view).max(px(0.)) + px(2.),
+        "no overscroll past the content: offset={offset:?} content={content:?} view={view:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The long-press drag that extends by words has the same edge scrolling: held at the
+/// bottom edge with a still finger, it keeps extending word by word as the page scrolls.
+#[gpui::test]
+fn a_long_press_extend_held_at_the_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &many_paras(60));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 5) + point(px(2.), px(6.));
+    let bottom = viewport_bottom(&ws, cx);
+    let x = caret_point(&ws, cx, block, 0).x;
+    let target = point(x, bottom - px(10.));
+    let before = scroll_top(&ws, cx);
+    cx.simulate_event(touch_ev(34, gpui::TouchPhase::Started, press));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(touch_ev(34, gpui::TouchPhase::Moved, target));
+    draw(cx, &ws, (390., 844.));
+    let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 2 has"));
+    let scrolled = scroll_top(&ws, cx) - before;
+    cx.simulate_event(touch_ev(34, gpui::TouchPhase::Ended, target));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        reached,
+        "the long-press selection extended under a still finger"
+    );
+    assert!(scrolled > px(40.), "the page scrolled down: {scrolled:?}");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// With the keyboard up, the visible bottom is the keyboard's top, not the window's: a
+/// finger 120 px above the keyboard rests (no zone), a finger over the keyboard scrolls.
+#[gpui::test]
+fn handle_autoscroll_uses_the_keyboard_inset_not_the_window_edge(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, &many_paras(60));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 9);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let he = knob_centre(cx, "he");
+    let x = caret_point(&ws, cx, block, 0).x;
+    let visible_bottom = 844. - 320.;
+    let rest = point(x, px(visible_bottom - 120.));
+    cx.simulate_event(touch_ev(35, gpui::TouchPhase::Started, he));
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(touch_ev(35, gpui::TouchPhase::Moved, rest));
+    draw(cx, &ws, (390., 844.));
+    let rested = scroll_top(&ws, cx);
+    for _ in 0..10 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let still = scroll_top(&ws, cx) == rested;
+    let over_keyboard = point(x, px(visible_bottom + 40.));
+    cx.simulate_event(touch_ev(35, gpui::TouchPhase::Moved, over_keyboard));
+    draw(cx, &ws, (390., 844.));
+    let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 1 has"));
+    let scrolled = scroll_top(&ws, cx) - rested;
+    cx.simulate_event(touch_ev(35, gpui::TouchPhase::Ended, over_keyboard));
+    draw(cx, &ws, (390., 844.));
+    crate::delu_mobile::set_keyboard(0.);
+    assert!(
+        still,
+        "120 px above the keyboard is outside the zone: no scrolling"
+    );
+    assert!(reached, "over the keyboard the selection keeps extending");
+    assert!(
+        scrolled > px(30.),
+        "over the keyboard (past the visible bottom) the page scrolls: {scrolled:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Copy all on the closed bar: one tap copies the whole note (title excluded, as Copy with
+/// everything selected excludes it) in Copy's formats, and leaves the selection, the scroll
+/// position and the note itself alone.
+#[gpui::test]
+fn copy_all_copies_the_whole_note_and_leaves_everything_else_alone(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nFirst para quota here.\n\nSecond para follows.\n",
+    );
+    select_words(&ws, cx, "quota");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    // The contract: exactly what Copy produces with everything selected (⌘A escalated to the
+    // document, then copied). In this Markdown note the "# Parking" line is the first block,
+    // so that copy includes it; in a docxml note the title sits outside the blocks and that
+    // copy excludes it. Copy all matches either way, by construction.
+    let (expected_text, expected_blocks) = ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, _| {
+            let whole: Vec<_> = e.core.doc.blocks.iter().map(|b| b.id).collect();
+            for _ in 0..6 {
+                e.core.select_all();
+                if e.core.block_sel_ids() == whole {
+                    break;
+                }
+            }
+            e.core.copied().expect("everything selected copies")
+        })
+    });
+    let expected_xml = crate::docxml::serialize(&crate::model::Document {
+        blocks: expected_blocks.clone(),
+        ..Default::default()
+    });
+    // Back to the small selection Copy all must not disturb.
+    select_words(&ws, cx, "quota");
+    draw(cx, &ws, (390., 844.));
+    let copy_all = cx
+        .debug_bounds("selbar-copy-all")
+        .expect("Copy all on the closed bar");
+    let scroll_before = scroll_top(&ws, cx);
+    let md_before = ws.read_with(cx, note_markdown);
+    cx.simulate_click(copy_all.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let item = cx
+        .read_from_clipboard()
+        .expect("Copy all wrote the clipboard");
+    let s = item
+        .entries()
+        .iter()
+        .find_map(|e| match e {
+            gpui::ClipboardEntry::String(s) => Some(s),
+            _ => None,
+        })
+        .expect("a text flavour");
+    assert_eq!(
+        s.text().as_str(),
+        expected_text.as_str(),
+        "Copy all's text is Copy-with-everything-selected's text"
+    );
+    assert!(
+        expected_text.starts_with("Parking\n"),
+        "in this Markdown note the title line is the first block, so that copy includes it: {expected_text:?}"
+    );
+    let xml = s
+        .metadata_json::<String>()
+        .expect("the DocxXML flavour Copy carries");
+    assert_eq!(
+        xml, expected_xml,
+        "Copy all's DocxXML is that copy's DocxXML"
+    );
+    let html = s.html.clone().expect("the HTML flavour Copy carries");
+    assert!(
+        html.contains("First para quota here.") && html.contains("Second para follows."),
+        "html carries every block: {html}"
+    );
+    assert_eq!(
+        selected_text(&ws, cx),
+        "quota",
+        "the selection is left alone"
+    );
+    assert_eq!(
+        scroll_top(&ws, cx),
+        scroll_before,
+        "the scroll position is left alone"
+    );
+    let md_after = ws.read_with(cx, note_markdown);
+    assert_eq!(md_after, md_before, "the note itself is unchanged");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

@@ -1841,6 +1841,26 @@ impl Core {
         Some((strip_clash_tokens(&text), blocks))
     }
 
+    /// What Copy all copies: the whole note exactly as ⌘C copies it with
+    /// everything selected (the ⌘A whole-document block selection, whose
+    /// plain text is the document's blocks plainly read). The title field
+    /// is never read: a title held outside the blocks (a docxml `<title>`)
+    /// stays out, exactly as in that copy, while a title that is also a
+    /// block (a Markdown note's `# Title` line) rides along in both.
+    /// `None` when the note has no blocks. The selection is not read or changed.
+    pub fn copied_all(&self) -> Option<(String, Vec<Block>)> {
+        if self.doc.blocks.is_empty() {
+            return None;
+        }
+        let blocks = self.doc.blocks.clone();
+        let text = Document {
+            blocks: blocks.clone(),
+            ..Default::default()
+        }
+        .plain_text();
+        Some((strip_clash_tokens(&text), blocks))
+    }
+
     /// The plain text of one selection (blocks joined with `\n`).
     fn selection_text(&self, sel: Selection) -> String {
         let us = self.units();
@@ -11322,6 +11342,35 @@ mod tests {
         assert_eq!(c.block_sel_ids(), vec![callout]);
         c.select_all();
         assert_eq!(c.block_sel_ids(), vec![x, callout]);
+    }
+
+    /// Copy all is ⌘C with everything selected: the ⌘A whole-document block
+    /// selection's text and blocks, title not included, whatever the current
+    /// selection is (and the current selection is left alone).
+    #[test]
+    fn copied_all_is_copy_with_everything_selected_without_the_title() {
+        let mut c = doc("<title>Head</title><p>x</p><callout><p>ab</p></callout>");
+        let (x, ab) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(ab, 1));
+        let sel_before = c.sel;
+        let (text, blocks) = c.copied_all().expect("blocks to copy");
+        assert_eq!(c.sel, sel_before, "copy all does not move the selection");
+        assert_eq!(text, "x\nab", "the whole note's plain text, no title");
+        assert_eq!(blocks, c.doc.blocks, "every block, as stored");
+        // The same payload ⌘C produces once ⌘A has escalated to the document.
+        let whole = vec![x, c.doc.blocks[1].id];
+        for _ in 0..4 {
+            c.select_all();
+            if c.block_sel_ids() == whole {
+                break;
+            }
+        }
+        assert_eq!(c.block_sel_ids(), whole, "⌘A reached the whole document");
+        assert_eq!(
+            c.copied(),
+            Some((text, blocks)),
+            "selecting everything then copying gives the copy-all payload"
+        );
     }
 
     #[test]

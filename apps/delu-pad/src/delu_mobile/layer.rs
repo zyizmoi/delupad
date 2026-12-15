@@ -13,7 +13,7 @@ use gpui::{
     TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, div, point, px,
 };
 
-use super::selection::{self, BarItem, BarSlot};
+use super::selection::{self, BarItem, BarSlot, BarTight};
 use super::toolbar::{self, ToolKey, ToolbarMode};
 use super::{Env, InputMode};
 use crate::app::Workspace;
@@ -381,6 +381,14 @@ impl TouchLayer {
             BarItem::Highlight => self.highlight(false, window, cx),
             BarItem::Note => self.highlight(true, window, cx),
             BarItem::Copy => window.dispatch_action(Box::new(k::Copy), cx),
+            BarItem::CopyAll => {
+                // The whole note, whatever is selected; the selection and scroll stay put
+                // (copy_all touches neither, and confirms exactly as Copy does: silently).
+                let ed = self.ed.clone();
+                ed.update(cx, |e, cx| {
+                    e.copy_all(cx);
+                });
+            }
             BarItem::Cut => window.dispatch_action(Box::new(k::Cut), cx),
             BarItem::Paste => window.dispatch_action(Box::new(k::Paste), cx),
             BarItem::Bold => window.dispatch_action(Box::new(k::Bold), cx),
@@ -525,7 +533,7 @@ pub(crate) fn bar_item(
     item: BarItem,
     press: &Rc<dyn Fn(BarItem, &mut Window, &mut App)>,
     n: usize,
-    tight: bool,
+    tight: BarTight,
 ) -> AnyElement {
     let p = press.clone();
     let mut d = div()
@@ -544,6 +552,7 @@ pub(crate) fn bar_item(
         BarItem::Highlight => "selbar-highlight",
         BarItem::Note => "selbar-note",
         BarItem::Copy => "selbar-copy",
+        BarItem::CopyAll => "selbar-copy-all",
         BarItem::Cut => "selbar-cut",
         BarItem::Paste => "selbar-paste",
         BarItem::Bold => "selbar-bold",
@@ -557,7 +566,7 @@ pub(crate) fn bar_item(
     d = d.debug_selector(move || name.to_owned());
     d = match item {
         BarItem::Highlight => d
-            .px(px(if tight { 10. } else { 11. }))
+            .px(px(if tight == BarTight::Roomy { 11. } else { 12. }))
             .child(
                 div()
                     .size(px(24.))
@@ -572,38 +581,60 @@ pub(crate) fn bar_item(
                         delu::color(Token::HlInk),
                     )),
             )
-            .children((!tight).then_some("Highlight")),
-        BarItem::Note => d.px(px(11.)).child(ico("note-bubble")).child("Note"),
+            .children((tight == BarTight::Roomy).then_some("Highlight")),
+        BarItem::Note => {
+            if tight == BarTight::Minimum {
+                d.w(px(selection::MINIMUM_NOTE_W)).child(ico("note-bubble"))
+            } else {
+                d.px(px(11.)).child(ico("note-bubble")).child("Note")
+            }
+        }
         BarItem::Copy => d.px(px(11.)).child("Copy"),
+        BarItem::CopyAll => d.px(px(11.)).child("Copy all"),
         BarItem::Cut => d.px(px(11.)).child("Cut"),
         BarItem::Paste => d.px(px(11.)).child("Paste"),
         BarItem::Bold => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(if tight == BarTight::Roomy {
+                44.
+            } else {
+                selection::TIGHT_ICON_W
+            }))
             .font_weight(gpui::FontWeight::BOLD)
             .text_size(px(17.))
             .child("B"),
         BarItem::Italic => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(if tight == BarTight::Roomy {
+                44.
+            } else {
+                selection::TIGHT_ICON_W
+            }))
             .font_family(crate::theme::PROSE_FONT)
             .italic()
             .text_size(px(19.))
             .child("I"),
         BarItem::LinkStep => {
-            if tight {
-                d.w(px(selection::TIGHT_ICON_W)).child(ico("link-chain"))
-            } else {
+            if tight == BarTight::Roomy {
                 d.px(px(11.)).child("Link")
+            } else {
+                d.w(px(selection::TIGHT_ICON_W)).child(ico("link-chain"))
             }
         }
         BarItem::LinkNote => d.px(px(11.)).child("Link to a note"),
         BarItem::LinkWeb => d.px(px(11.)).child("Link to a website"),
         BarItem::Aa => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(match tight {
+                BarTight::Roomy => 44.,
+                _ => selection::TIGHT_AA_W,
+            }))
             .font_weight(gpui::FontWeight::BOLD)
             .text_size(px(16.))
             .child("Aa"),
         BarItem::Back => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(if tight == BarTight::Roomy {
+                44.
+            } else {
+                selection::TIGHT_ICON_W
+            }))
             .child(ico("chevron-left")),
     };
     d.into_any_element()
@@ -646,12 +677,13 @@ pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
 pub(crate) fn bar_items(
     slots: &[BarSlot],
     press: Rc<dyn Fn(BarItem, &mut Window, &mut App)>,
+    tight: BarTight,
 ) -> Vec<AnyElement> {
     slots
         .iter()
         .enumerate()
         .map(|(n, s)| match s {
-            BarSlot::Item(i) => bar_item(*i, &press, n, false),
+            BarSlot::Item(i) => bar_item(*i, &press, n, tight),
             BarSlot::Sep => div()
                 .flex_none()
                 .w(px(1.))
@@ -781,6 +813,9 @@ impl Render for TouchLayer {
                                         } else {
                                             ed.cancel_text_drag(window, cx);
                                         }
+                                    } else {
+                                        // The word-extend drag ended: stop its autoscroll.
+                                        ed.touch_sel_drag_end(cx);
                                     }
                                 });
                             }
@@ -877,6 +912,10 @@ impl Render for TouchLayer {
                                             }
                                         });
                                         cx.notify();
+                                    } else {
+                                        // A handle drag ended: stop its autoscroll.
+                                        let ed = l.ed.clone();
+                                        ed.update(cx, |ed, cx| ed.touch_sel_drag_end(cx));
                                     }
                                 });
                             }
@@ -916,7 +955,11 @@ impl Render for TouchLayer {
                     let tt = t.clone();
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                         if phase.bubble() && !tt.read(cx).drawer_open(cx) {
-                            tt.update(cx, |l, _| l.drag = None);
+                            tt.update(cx, |l, cx| {
+                                l.drag = None;
+                                let ed = l.ed.clone();
+                                ed.update(cx, |ed, cx| ed.touch_sel_drag_end(cx));
+                            });
                         }
                     });
                 },
