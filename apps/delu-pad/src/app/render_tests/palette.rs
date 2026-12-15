@@ -108,6 +108,45 @@ fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppCo
     );
 }
 
+/// Item 46: typing an exact page name ("Today", "Inbox") puts that page's
+/// command first, ahead of loosely matching notes Enter would otherwise open.
+#[gpui::test]
+fn an_exact_page_name_comes_first_in_the_palette(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let files = [
+        (
+            "October".to_owned(),
+            "# October\n\ntoday we walked the harbour\n".to_owned(),
+        ),
+        (
+            "Inbox thoughts".to_owned(),
+            "# Inbox thoughts\n\nsomewhere to start\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1440., 900.));
+    for (q, title) in [("Today", "Go to Today"), ("Inbox", "Go to Inbox")] {
+        ws.update_in(cx, |w, window, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text(q, cx));
+        });
+        let rows = ws.read_with(cx, |w, cx| w.palette_rows(cx).to_vec());
+        assert!(
+            matches!(&rows[0], Row::Command(c) if COMMANDS[*c].title == title),
+            "{q}: first row is {title}: {:?}",
+            rows.iter()
+                .map(|r| match r {
+                    Row::Command(c) => COMMANDS[*c].title,
+                    Row::Note(i) => "note",
+                    Row::Folder(_) => "folder",
+                    Row::Tag(_) => "tag",
+                })
+                .collect::<Vec<_>>()
+        );
+        ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    }
+}
+
 /// UX slice 3 (H): "Find in note" runs the note's own find (the Cmd the ⋯ menu and ⌘F use).
 #[gpui::test]
 fn find_in_note_runs_from_the_palette(cx: &mut TestAppContext) {

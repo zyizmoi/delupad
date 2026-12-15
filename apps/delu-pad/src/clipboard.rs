@@ -54,6 +54,21 @@ pub fn clipboard_html(item: Option<&gpui::ClipboardItem>) -> Option<String> {
     Some(delu_doc::clip_html::cf_html_page(html)).filter(|h| !h.trim().is_empty())
 }
 
+/// Item 43: Android's clipboard binder refuses parcels over about 1 MB, and
+/// GPUI's write then fails silently (the old clipboard stays). Our copy carries
+/// the text plus its HTML and DocxXML together, so Android copies are refused
+/// past this much text, with a message instead of a silent no-op.
+pub(crate) const COPY_LIMIT: Option<usize> = if cfg!(target_os = "android") {
+    Some(512_000)
+} else {
+    None
+};
+
+/// True when a copy of `len` bytes of text is over the platform limit above.
+pub(crate) fn copy_too_long(len: usize, limit: Option<usize>) -> bool {
+    limit.is_some_and(|max| len > max)
+}
+
 /// Our copy for the clipboard: the text, the blocks as DocxXML for pasting
 /// back here and as HTML for Word, browsers and online documents (Feishu
 /// pastes the HTML): CF_HTML on Windows, a page elsewhere (`public.html`,
@@ -87,4 +102,19 @@ pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> g
     };
     let entries = vec![gpui::ClipboardEntry::String(s.with_html(html))];
     gpui::ClipboardItem { entries }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_too_long;
+
+    /// Item 43: over the limit refuses, at or under it copies, and platforms
+    /// without the binder limit never refuse by size.
+    #[test]
+    fn oversized_copies_are_refused_only_past_the_limit() {
+        assert!(copy_too_long(512_001, Some(512_000)));
+        assert!(!copy_too_long(512_000, Some(512_000)));
+        assert!(!copy_too_long(0, Some(512_000)));
+        assert!(!copy_too_long(100_000_000, None));
+    }
 }
