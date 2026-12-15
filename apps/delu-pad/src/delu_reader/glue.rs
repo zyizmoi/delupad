@@ -531,6 +531,7 @@ impl Workspace {
             .reader
             .live()
             .map(|c| (c.id.clone(), c.block))
+            .chain(self.reader.detached.iter().map(|d| (d.id.clone(), None)))
             .collect();
         if ids.is_empty() {
             return;

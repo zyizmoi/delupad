@@ -4,8 +4,8 @@
 
 use super::settings::draw_until_view;
 use super::{
-    assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run, glyph_rects,
-    hold_a_phone_run, open_files, open_with_note, open_with_text, open_with_two_notes,
+    a_card, assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run,
+    glyph_rects, hold_a_phone_run, open_files, open_with_note, open_with_text, open_with_two_notes,
     painted_glyphs_at, plain_frame, quotes_of, select_across, select_text, select_words, shape_of,
     text_block, text_blocks, text_drag_active, text_drag_deadline_snaps, text_drag_escape_settles,
     v4_cross_accept_move, v4_hold_cross,
@@ -1022,6 +1022,156 @@ fn text_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppCo
 /// mid-word ("Extending the z") dragged later in the same paragraph,
 /// timers parked (autosave and the reader sync run), then the toast's
 /// Undo. One undo must give the exact text back.
+#[gpui::test]
+fn text_drag_mid_word_drop_undoes_exactly_after_timers(cx: &mut TestAppContext) {
+    let para = "Stockholm and London show that a central zone cuts traffic quickly. Extending the zone is harder, but the same logic applies: a fee that is clear and predictable works better than a patchwork of exemptions.";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{para}\n"));
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    let run_at = para.find("Extending").expect("the run");
+    let run_end = run_at + "Extending the z".len();
+    select_text(&ws, cx, block, run_at, run_end);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, run_at + 2) + point(px(2.), px(6.));
+    let same_at = para.find("same").expect("the target word");
+    let target = caret_point(&ws, cx, block, same_at) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    // The real app's timers between drop and Undo: the reader sync (350 ms)
+    // and the autosave (500 ms) both land before the toast is clicked.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    let moved = body_text(&ws, cx, block);
+    assert_ne!(moved, para, "the run moved: {moved:?}");
+    let bounds = cx.debug_bounds("toaster").expect("the toast stack is up");
+    let undo_at = point(
+        bounds.right() - px(26.),
+        bounds.top() + (bounds.bottom() - bounds.top()) / 2.,
+    );
+    cx.simulate_mouse_down(undo_at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(undo_at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        para,
+        "toast Undo (real click) restores"
+    );
+    // Redo with Cmd+Shift+Z, then Cmd+Z again: the keyboard path must agree.
+    cx.simulate_keystrokes("cmd-shift-z");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Cmd+Shift+Z redoes the move exactly"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1200., 800.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        para,
+        "one toast Undo after the timers gives the exact text back"
+    );
+}
+
+/// Cmd+Z after a drag move, pressed while the margin (not the page) holds
+/// the keys: the note's undo must still get it. The Workspace capture that
+/// routes ⌘Z to the folders' file history must not steal it from the open
+/// document's margin.
+#[gpui::test]
+fn cmd_z_after_a_move_reaches_the_editor_from_the_margin(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &super::long_note());
+    draw(cx, &ws, (1440., 900.));
+    let (block, len) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let run_at = before.find("cities keep").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "cities keep".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, run_at + 2) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_ne!(body_text(&ws, cx, block), before, "the run moved");
+    // A card picked in the margin takes the keys there (its A/D/P/R keys
+    // live in the margin), then Cmd+Z.
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Cmd+Z from the margin undoes the move in the note"
+    );
+}
+
+/// A drag that starts inside a commented phrase must not open its card
+/// (on a narrow window that is the sheet, opening under the dragging
+/// finger): only a click or tap without movement opens it.
+#[gpui::test]
+fn a_drag_from_a_commented_phrase_does_not_open_it_but_a_click_does(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &super::long_note());
+    draw(cx, &ws, (1440., 900.));
+    let card = a_card(&ws, cx);
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .map(|c| c.quote.clone())
+            .expect("the card's quote")
+    });
+    let block = block_with_text(&ws, cx, &quote);
+    let text = body_text(&ws, cx, block);
+    let at = text.find(&quote).expect("the quote in its block");
+    ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(2.), px(6.));
+    let far_at = (at + quote.len() + 30).min(text.len().saturating_sub(1));
+    let far = caret_point(&ws, cx, block, far_at) + point(px(2.), px(6.));
+    // A drag starting in the phrase, extending the selection.
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        Some(card.clone()),
+        "the drag did not open the card it started in"
+    );
+    // A click without movement in the phrase opens it.
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        Some(card),
+        "the click opened it"
+    );
+}
+
 #[gpui::test]
 fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");

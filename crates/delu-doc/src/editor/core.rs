@@ -13545,6 +13545,160 @@ mod tests {
         assert_eq!(&target[range], "beta");
     }
 
+    /// The tester's Congestion case: a selection ending mid-word, dropped
+    /// later in the same paragraph. One undo must give the exact text back
+    /// and redo the exact moved text, through both the keyboard move and
+    /// the drag's stored frame.
+    #[test]
+    fn undo_after_a_mid_word_move_is_exact() {
+        let para = "Stockholm and London show that a central zone cuts traffic quickly. Extending the zone is harder, but the same logic applies: a fee that is clear and predictable works better than a patchwork of exemptions.";
+        let run_at = para.find("Extending").expect("the run");
+        let run_end = run_at + "Extending the z".len();
+        let targets = [
+            para.find("same").expect("same"),
+            para.find("logic").expect("logic") - 1,
+            para.find("applies").expect("applies") + 2,
+            para.find("exemptions").expect("exemptions"),
+            0,
+        ];
+        for (case, to) in targets.iter().enumerate() {
+            for use_frame in [false, true] {
+                let mut c = doc(&format!("<title>T</title><p>{para}</p>"));
+                let a = id(&c, 1);
+                let source = (Pos::new(a, run_at), Pos::new(a, run_end));
+                let dest = Pos::new(a, *to);
+                let before_doc = c.doc.clone();
+                let moved = if use_frame {
+                    let frame = c.plan_move_frame(source, dest).expect("the frame");
+                    c.commit_move_frame(&frame)
+                } else {
+                    c.move_range(source, dest)
+                };
+                assert!(moved.is_some(), "case {case} frame={use_frame}: refused");
+                let moved_doc = c.doc.clone();
+                let moved_sel = c.sel;
+                assert!(c.undo(), "case {case} frame={use_frame}: undo refused");
+                assert_eq!(
+                    c.doc, before_doc,
+                    "case {case} frame={use_frame}: undo text"
+                );
+                assert!(c.redo(), "case {case} frame={use_frame}: redo refused");
+                assert_eq!(c.doc, moved_doc, "case {case} frame={use_frame}: redo text");
+                assert_eq!(
+                    c.sel, moved_sel,
+                    "case {case} frame={use_frame}: redo caret"
+                );
+                assert!(
+                    c.undo(),
+                    "case {case} frame={use_frame}: second undo refused"
+                );
+                assert_eq!(
+                    c.doc, before_doc,
+                    "case {case} frame={use_frame}: second undo text"
+                );
+            }
+        }
+    }
+
+    /// Property sweep: every accepted move, through every path (the
+    /// keyboard move, the multi-block inline move and the drag's stored
+    /// frame), undoes to the exact document and redoes to the exact moved
+    /// one — random texts (marks, a link, emoji, a list), random sources
+    /// (mid-word, over punctuation) and random drops (inside the source,
+    /// at its edges, anywhere else).
+    #[test]
+    fn move_undo_redo_property_sweep() {
+        let samples = [
+            "<title>T</title><p>alpha beta gamma delta epsilon zeta</p><p>one two, three! four? five: six; seven.</p><p>last para here now</p>",
+            "<title>T</title><p>bold <b>bold words</b> and <i>italic</i> plus <a href=\"https://x.test\">a link</a> end</p><p>emoji \u{1f600} works fine here too ok</p>",
+            "<title>T</title><ul><li>first item here</li><li>second <b>bold</b> item</li></ul><p>after the list goes on</p>",
+            "<title>T</title><p>one</p><p>two</p><p>three</p><p>four</p><p>five</p>",
+        ];
+        let mut rng = 0x1234_5678_9ABC_DEF0u64;
+        let mut next = move || {
+            rng = rng
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (rng >> 33) as usize
+        };
+        fn boundary(c: &Core, b: BlockId, n: &mut dyn FnMut() -> usize) -> usize {
+            let text = c.text_of(b).map(|t| t.text.clone()).unwrap_or_default();
+            let offs: Vec<usize> = text
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(text.len()))
+                .collect();
+            offs[n() % offs.len()]
+        }
+        let mut accepted = 0usize;
+        for case in 0..4000 {
+            let xml = samples[next() % samples.len()];
+            let base = doc(xml);
+            let units: Vec<BlockId> = base
+                .units()
+                .into_iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .map(|u| u.id)
+                .collect();
+            if units.len() < 2 {
+                continue;
+            }
+            let sb = units[next() % units.len()];
+            let eb = units[next() % units.len()];
+            let tb = units[next() % units.len()];
+            let (a, b) = if units.iter().position(|u| *u == sb).unwrap()
+                <= units.iter().position(|u| *u == eb).unwrap()
+            {
+                (sb, eb)
+            } else {
+                (eb, sb)
+            };
+            let (so, eo) = (boundary(&base, a, &mut next), boundary(&base, b, &mut next));
+            let (s, e) = if a == b {
+                (so.min(eo), so.max(eo))
+            } else {
+                (so, eo)
+            };
+            let source = (Pos::new(a, s), Pos::new(b, e));
+            let dest = Pos::new(tb, boundary(&base, tb, &mut next));
+            let path = next() % 3;
+            let mut c = Core::new(base.doc.clone());
+            let before = c.doc.clone();
+            let moved = match path {
+                0 => c.move_range(source, dest),
+                1 => c.move_range_inline(source, dest),
+                _ => match c.plan_move_frame(source, dest) {
+                    Some(f) => c.commit_move_frame(&f),
+                    None => None,
+                },
+            };
+            let Some(_) = moved else { continue };
+            accepted += 1;
+            let moved_doc = c.doc.clone();
+            let moved_sel = c.sel;
+            assert!(
+                c.undo(),
+                "case {case} path{path} {xml:?} {source:?}->{dest:?}: undo refused"
+            );
+            assert_eq!(
+                c.doc, before,
+                "case {case} path{path} {xml:?} {source:?}->{dest:?}: UNDO MISMATCH"
+            );
+            assert!(c.redo(), "case {case} path{path}: redo refused");
+            assert_eq!(
+                c.doc, moved_doc,
+                "case {case} path{path} {xml:?} {source:?}->{dest:?}: REDO MISMATCH"
+            );
+            assert_eq!(c.sel, moved_sel, "case {case} path{path}: redo sel");
+            assert!(c.undo(), "case {case} path{path}: undo2 refused");
+            assert_eq!(c.doc, before, "case {case} path{path}: UNDO2 MISMATCH");
+        }
+        assert!(
+            accepted > 200,
+            "the sweep accepted too few moves: {accepted}"
+        );
+    }
+
     /// Slice 4 step 3: a mark the run leaves closes up around its surviving
     /// bytes, and keeps them in one range.
     #[test]
