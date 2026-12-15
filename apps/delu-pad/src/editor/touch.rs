@@ -255,11 +255,10 @@ impl Editor {
 
     /// The selection's ends on screen, when text is selected and at least one end is in the
     /// last painted layout (a taller-than-viewport selection reports the in-view end only).
+    /// A head in the title counts: dragging the start handle to the top of the note lands
+    /// there, and the handle and bar must come back when the finger lifts, title or not.
     pub(crate) fn touch_geometry(&self) -> Option<TouchGeometry> {
-        if self.core.sel.is_collapsed()
-            || self.core.cell_sel.is_some()
-            || self.core.sel.head.block == core::TITLE
-        {
+        if self.core.sel.is_collapsed() || self.core.cell_sel.is_some() {
             return None;
         }
         let (a, b) = self.core.ordered();

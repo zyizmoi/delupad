@@ -2334,5 +2334,27 @@ fn handles_and_bar_stay_for_the_in_view_end_of_a_tall_selection(cx: &mut TestApp
         cx.debug_bounds("selection-bar").is_some(),
         "back at the top the bar returns"
     );
+    // Head in the title (a start-handle drag that reached the top of the note): the title
+    // end is in view, so its handle and the bar show there too.
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection {
+                anchor: Pos::new(last, last_len),
+                head: Pos::new(crate::editor::core::TITLE, 1),
+            };
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("hs").is_some(),
+        "a selection headed in the title shows its start handle at the title"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "a selection headed in the title shows the bar"
+    );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
