@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delupad: Delu AI, Connections and Graph as one thing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · component: settings page, panel, graph chips · genre: editorial
+ * theme: Delu tokens (DESIGN.md wins) · spec: docs/spec/specs/ai-connections.md
+ * states: default · hover · focus · active · disabled · loading · error · success
+ */
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --well:oklch(95% 0.010 85); --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
+  --focus:oklch(21% 0.012 70);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --contra:oklch(54% 0.18 330); --contra-tint:oklch(95% 0.03 330); --contra-ink:oklch(40% 0.14 330);
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
+  --focus:oklch(88% 0.16 108);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --contra:oklch(76% 0.13 330); --contra-tint:oklch(24% 0.04 330); --contra-ink:oklch(84% 0.09 330);
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:clip}
+p,h1,h2,h3,h4,figure,ul{margin:0;padding:0} ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.board{max-width:1240px;margin:0 auto;padding:var(--s7) var(--s5) var(--s8)}
+.board-head{padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:44px;line-height:1;letter-spacing:-0.03em;overflow-wrap:anywhere}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .1em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:19px;line-height:1.45;color:var(--ink-2);max-width:62ch;margin-top:var(--s4)}
+.shot{margin-top:var(--s8)}
+.shot>figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15;overflow-wrap:anywhere}
+.shot .cap{color:var(--ink-2);font-size:15px}
+.figcap{display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline;margin-bottom:var(--s3);flex-wrap:wrap}
+.figcap h3{font-size:17px;font-weight:700}
+.tag{font-family:var(--font-mono);font-size:10.5px;background:var(--paper-3);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px 7px;color:var(--ink-2);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:4px 12px;border-radius:var(--r-sm);font-weight:650;font-size:12.5px;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink)}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.seg{display:inline-flex;background:var(--paper-2);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px;gap:2px;flex-wrap:wrap}
+.seg button{padding:5px 11px;border:0;border-radius:4px;font-size:12.5px;font-weight:550;color:var(--ink-2);min-height:26px;background:transparent}
+.seg button.on{background:var(--raised);color:var(--ink);font-weight:650;box-shadow:var(--shadow-note)}
+.switch{width:30px;height:18px;border-radius:var(--r-pill);background:var(--paper);border:1px solid var(--rule-3);position:relative;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:1px;left:1px;width:14px;height:14px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-3)}
+.switch.on{background:var(--ink)}.switch.on::after{transform:translateX(12px);background:var(--paper)}
+.switch.held{opacity:.45}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-family:var(--font-mono);font-size:12.5px;overflow:hidden}
+.stepper button{width:28px;height:26px;display:grid;place-items:center;color:var(--ink-2)}
+.stepper .val{min-width:52px;text-align:center}
+.chipfold{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;background:var(--paper-3);color:var(--ink-2);border:1px solid var(--rule-2);border-radius:var(--r-pill);padding:3px 10px;min-height:26px}
+.win{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden}
+.winbar{display:flex;align-items:center;gap:var(--s3);height:44px;padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2)}
+.winbar .crumb{font-size:13px;color:var(--ink-3);font-family:var(--font-mono)}
+.winbar .crumb b{color:var(--ink);font-weight:600}
+.setbody{display:grid;grid-template-columns:216px minmax(0,1fr)}
+.nav{border-right:1px solid var(--rule);background:var(--paper-2);padding:var(--s3) var(--s2);font-size:13px}
+.nav .back{color:var(--ink-3);padding:6px 10px;font-family:var(--font-mono);font-size:12px}
+.nav .it{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-radius:var(--r-sm);color:var(--ink-2)}
+.nav .it.sel{background:var(--paper-3);color:var(--ink);font-weight:650}
+.page{padding:var(--s5) var(--s6) var(--s6);min-width:0}
+.page h2{font-size:28px;font-weight:750;letter-spacing:-0.025em}
+.intro{color:var(--ink-2);font-size:14.5px;margin-top:6px;max-width:52ch}
+.cols{display:grid;grid-template-columns:300px minmax(0,1fr);gap:48px;margin-top:var(--s5)}
+.grp{margin-bottom:26px}
+.grp-t{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s3);font-size:12.5px;font-weight:650;color:var(--ink-3);border-bottom:1px solid var(--rule);padding-bottom:6px;margin-bottom:2px}
+.sign{font-family:var(--font-mono);font-size:11px;font-weight:500;color:var(--ink-3);white-space:nowrap}
+.row{display:flex;align-items:center;gap:16px;padding:9px 0;border-bottom:1px solid var(--rule);min-height:44px}
+.row .tx{min-width:0;flex:1}
+.row .lb{font-size:13px;color:var(--ink)}
+.row .hp{font-size:12px;color:var(--ink-3);line-height:1.45;margin-top:2px}
+.row .ctl{flex:none;display:flex;align-items:center;gap:8px}
+.row.held .lb,.row.held .hp{color:var(--ink-4)}
+.prov{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:var(--r-sm);min-height:36px}
+.prov .tile{width:28px;height:28px;flex:none;border-radius:var(--r-sm);border:1px solid var(--rule-2);display:grid;place-items:center;font-weight:700;font-size:13px;background:var(--paper-2)}
+.prov .nm{font-size:13.5px;font-weight:650}
+.prov .st{font-size:12px;color:var(--ink-3)}
+.prov.sel{background:var(--paper-3)}
+.prov.sel .tile{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.check{color:var(--ink);font-weight:700}
+.keyfield{border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-family:var(--font-mono);font-size:12.5px;padding:8px 10px;min-height:34px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.privline{font-size:12.5px;color:var(--ink-2);line-height:1.5;margin-top:18px}
+.sample{margin:6px 0 8px 0;font-size:13px;color:var(--ink-2)}
+.sample .prose{font-family:var(--font-prose);font-size:15.5px;color:var(--ink-2)}
+.sample .dash-u{border-bottom:2px dashed var(--contra)}
+.sample .q{font-weight:600;color:var(--ink)}
+.ldash{display:inline-block;width:44px;border-top:2px dashed var(--ink-4);vertical-align:middle;margin-right:8px}
+.ldot{display:inline-block;width:44px;border-top:2px dotted var(--rule-3);vertical-align:middle;margin-right:8px}
+.lplum{display:inline-block;width:44px;border-top:3px double var(--contra);vertical-align:middle;margin-right:8px}
+.lsol{display:inline-block;width:44px;border-top:1.5px solid var(--ink-3);vertical-align:middle;margin-right:8px}
+.state{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);margin-top:10px;display:flex;gap:8px;align-items:center}
+.state .dot{width:6px;height:6px;border-radius:50%;background:var(--ink-4);flex:none}
+.notice{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper-2);padding:12px 14px;font-size:13px;color:var(--ink-2);margin-top:16px;line-height:1.5}
+.more{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink-2);padding:8px 0}
+.phone{width:390px;max-width:100%;margin:0 auto;border:1px solid var(--rule-2);border-radius:22px;background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden}
+.phone .pbar{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border-bottom:1px solid var(--rule);background:var(--paper-2);font-size:14px}
+.phone .pbody{padding:16px 18px 20px}
+.phone .row{min-height:48px;padding:10px 0}
+.phone h2{font-size:24px;font-weight:750;letter-spacing:-0.02em}
+.phone .seg{flex-direction:column;width:100%}
+.phone .seg button{min-height:42px;width:100%}
+.phone .switch{width:44px;height:26px}
+.phone .switch::after{width:22px;height:22px}
+.phone .switch.on::after{transform:translateX(18px)}
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:var(--s4)}
+.minip{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);padding:14px 16px;min-height:170px}
+.minip h3{font-size:14px;font-weight:700;margin-bottom:8px}
+.minip p{font-size:12.5px;color:var(--ink-2);line-height:1.5}
+.minip .st{margin-top:10px}
+.two{display:grid;grid-template-columns:340px minmax(0,1fr);gap:var(--s5);align-items:start}
+.panel{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);overflow:hidden}
+.panel .ph{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 14px;border-bottom:1px solid var(--rule);font-size:14px;font-weight:700}
+.panel .ph .cnt{font-family:var(--font-mono);font-size:12px;color:var(--ink-3);font-weight:500}
+.panel .grp2{padding:10px 14px 2px;font-size:12px;font-weight:650;color:var(--ink-3)}
+.tcard{margin:8px 14px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--well);padding:10px 12px}
+.tcard .tt{font-size:13px;font-weight:650}
+.tcard .orow{display:flex;gap:10px;align-items:flex-start;margin-top:8px;font-size:12.5px}
+.tcard .src{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:8px}
+.prow{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:13px;border-bottom:1px solid var(--rule)}
+.prow .rel{color:var(--ink-3);font-size:12px}
+.panel .pf{display:flex;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--rule);font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.gwrap{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);overflow:hidden}
+.ghead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:44px;padding:6px 14px;border-bottom:1px solid var(--rule);font-size:13px;font-weight:700}
+.fchip{display:inline-flex;align-items:center;gap:7px;min-height:24px;padding:2px 10px;border-radius:var(--r-pill);border:1px solid var(--rule-2);background:var(--paper-3);font-size:12px;font-weight:550;white-space:nowrap;flex:none}
+.minip .sign{white-space:normal}
+.fchip.off{background:var(--paper);color:var(--ink-3);border-color:var(--rule-2)}
+.fchip .sw{width:22px;border-top-width:2px;border-top-style:solid}
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:var(--s5)}
+.bacol{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);padding:18px 20px}
+.bacol h3{font-size:16px;font-weight:750;margin-bottom:4px}
+.bacol .big{font-size:34px;font-weight:800;letter-spacing:-0.02em;margin:10px 0 2px}
+.bacol p{font-size:13px;color:var(--ink-2);line-height:1.55}
+.bacol ul{margin-top:10px;font-size:13px;color:var(--ink-2);line-height:1.7}
+.rec{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper-2);padding:12px 16px;font-size:14px;color:var(--ink-2);margin-top:var(--s4);line-height:1.55}
+@media (max-width:900px){.cols,.ba,.two,.shot>figcaption{grid-template-columns:1fr}.setbody{grid-template-columns:1fr}.nav{display:none}.page{padding:18px}}
+</style>
+</head>
+<body>
+<div class="board">
+  <header class="board-head">
+    <div class="wordmark">Delu AI, <mark>Connections</mark> and Graph as one thing</div>
+    <p class="lede">One settings page, one word per idea, one status. Left of each provider-backed row sits its sign, To your provider. Left of each device row sits its sign, On this device. Spec: docs/spec/specs/ai-connections.md.</p>
+  </header>
+
+  <!-- F1 recommended -->
+  <figure class="shot" id="f1">
+    <figcaption><h2>Recommended page, desktop 1440</h2><p class="cap">One page, Delu AI. Connect on the left. What Delu does for you, then what stays on this device, on the right. Eight visible controls besides the provider list. Recommended over F2 because the same order stacks unchanged on a phone.</p></figcaption>
+    <figure>
+      <div class="figcap"><h3>F1 · Delu AI, one page</h3><span class="tag">1440 · light · recommended</span></div>
+      <div class="win">
+        <div class="winbar"><span class="crumb">Settings › <b>Delu AI</b></span><span class="tag" style="margin-left:auto">‹ Back to note</span></div>
+        <div class="setbody">
+          <nav class="nav">
+            <div class="back">‹ Back to note</div>
+            <div class="it">General</div><div class="it">Appearance</div>
+            <div class="it sel">Delu AI</div><div class="it">Voice</div>
+            <div class="it">Shortcuts</div><div class="it">About</div>
+          </nav>
+          <div class="page">
+            <h2>Delu AI</h2>
+            <p class="intro">Delupad asks questions about your writing. It never writes for you.</p>
+            <div class="state"><span class="dot"></span><span>Connected · OpenAI · $0.0021 of $1.00 today</span></div>
+            <div class="cols">
+              <div>
+                <div class="grp-t"><span>Connect</span></div>
+                <div class="prov"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="st">Sign in with your ChatGPT plan</span></span></div>
+                <div class="prov sel"><span class="tile">O</span><span><span class="nm">OpenAI</span><br><span class="st">gpt-6.1-mini</span></span><span class="check" style="margin-left:auto">✓</span></div>
+                <div class="prov"><span class="tile">A</span><span><span class="nm">Anthropic</span><br><span class="st">Add key</span></span></div>
+                <div class="prov"><span class="tile">Z</span><span><span class="nm">OpenCode Zen</span><br><span class="st">Add key</span></span></div>
+                <div class="prov"><span class="tile">G</span><span><span class="nm">OpenCode Go</span><br><span class="st">Add key</span></span></div>
+                <div style="margin-top:14px;font-size:12.5px;font-weight:650;color:var(--ink-3)">OpenAI API key</div>
+                <div class="keyfield"><span>sk-…3f9a</span><span class="tag">Works</span></div>
+                <p class="privline">Delu sends the paragraphs it reads, and up to five short passages from earlier notes when it looks for pulls against. It goes to OpenAI (api.openai.com).</p>
+              </div>
+              <div>
+                <div class="grp">
+                  <div class="grp-t"><span>What Delu does for you</span><span class="sign">To api.openai.com</span></div>
+                  <div style="padding:9px 0;border-bottom:1px solid var(--rule)">
+                    <div class="lb" style="font-size:13px">Ask questions as I write</div>
+                    <div class="sample"><span class="prose">The rent rises <span class="dash-u">because landlords can</span>.</span> <span class="q">Who carries the cost?</span></div>
+                    <div class="hp" style="font-size:12px;color:var(--ink-3);margin-bottom:8px">When it reads. One choice covers questions and how notes relate.</div>
+                    <span class="seg"><button>After each paragraph</button><button class="on">Every 5 minutes</button><button>Only when I ask</button></span>
+                  </div>
+                  <div class="row"><div class="tx"><div class="lb">Also check on manual saves</div></div><div class="ctl"><button class="switch" aria-label="Also check on manual saves"></button></div></div>
+                  <div class="row">
+                    <div class="tx"><div class="lb">Find how notes relate</div>
+                      <div class="sample"><span class="ldash"></span>Pulls against · suggested, not yet confirmed <span class="btn" style="margin-left:8px">Confirm</span></div>
+                      <div class="hp">Suggest how notes relate. Delu proposes backs up, expands on, pulls against or same question, for pairs that already mean something similar. You confirm. Nothing is added until you do.</div></div>
+                    <div class="ctl"><button class="switch" aria-label="Suggest how notes relate"></button></div>
+                  </div>
+                  <div class="row"><div class="tx"><div class="lb">Daily limit</div><div class="hp">$0.0021 of $1.00 today · 4 runs · cache hit 82%</div></div>
+                    <div class="ctl"><span class="stepper"><button>−</button><span class="val">$1.00</span><button>+</button></span></div></div>
+                </div>
+                <div class="grp">
+                  <div class="grp-t"><span>What stays on this device</span><span class="sign">On this device · no network</span></div>
+                  <div class="row"><div class="tx"><div class="lb" style="font-weight:650">Find notes about the same thing</div><div class="hp">Notes that mean something similar, and questions you asked twice. Ready. Matched passages can go with a Delu read to api.openai.com.</div></div><div class="ctl"><button class="switch on" aria-label="Find notes about the same thing"></button></div></div>
+                  <div class="row"><div class="tx"><div class="lb">Similar</div><div class="hp"><span class="ldot"></span>A dotted line on the Graph, and a group in Connections.</div></div><div class="ctl"><button class="switch on" aria-label="Similar"></button></div></div>
+                  <div class="row"><div class="tx"><div class="lb">Same question</div><div class="hp"><span class="lsol"></span>Sentences ending in ?, compared by meaning.</div></div><div class="ctl"><button class="switch on" aria-label="Same question"></button></div></div>
+                  <div class="row"><div class="tx"><div class="lb">Folders left out</div><div class="hp">These notes still join by links. They are left out here.</div></div><div class="ctl"><span class="chipfold">Journal <span class="x">×</span></span><span class="btn">Add folder</span></div></div>
+                  <div class="sample" style="margin-top:12px"><span class="ldot"></span>Similar &nbsp; <span class="lsol"></span>Same question &nbsp; <span class="lplum"></span>Pulls against &nbsp; <span class="ldash"></span>Suggested, not yet confirmed</div>
+                </div>
+                <div class="more">More <span style="color:var(--ink-3)">▾</span> <span class="sign" style="margin-left:auto">kinds · battery · what leaves this device</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </figure>
+  </figure>
+
+  <!-- F2 rejected -->
+  <figure class="shot" id="f2">
+    <figcaption><h2>Second structure, desktop 1440</h2><p class="cap">Two columns of cards: what Delu does on the left, what stays on this device on the right. Rejected with reasons in the spec §4.2: it collapses worse at 390 and crowds Connect at desktop widths. Shown so the cost of the choice is visible.</p></figcaption>
+    <figure>
+      <div class="figcap"><h3>F2 · Two columns (rejected)</h3><span class="tag">1440 · light · rejected</span></div>
+      <div class="win">
+        <div class="winbar"><span class="crumb">Settings › <b>Delu AI</b></span></div>
+        <div class="page">
+          <h2>Delu AI</h2>
+          <p class="intro">Delupad asks questions about your writing. It never writes for you.</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:24px">
+            <div>
+              <div class="grp-t"><span>What Delu does for you</span><span class="sign">To your provider</span></div>
+              <div class="row"><div class="tx"><div class="lb">Ask questions as I write</div><div class="hp">After each paragraph · Every 5 minutes · Only when I ask</div></div></div>
+              <div class="row"><div class="tx"><div class="lb">Suggest how notes relate</div><div class="hp">Off until you turn it on.</div></div><div class="ctl"><button class="switch"></button></div></div>
+              <div class="row"><div class="tx"><div class="lb">Daily limit</div></div><div class="ctl"><span class="stepper"><button>−</button><span class="val">$1.00</span><button>+</button></span></div></div>
+            </div>
+            <div>
+              <div class="grp-t"><span>What stays on this device</span><span class="sign">On this device</span></div>
+              <div class="row"><div class="tx"><div class="lb">Find notes about the same thing</div></div><div class="ctl"><button class="switch on"></button></div></div>
+              <div class="row"><div class="tx"><div class="lb">Similar · Same question</div><div class="hp">Two switches, one under the other.</div></div></div>
+              <div class="row"><div class="tx"><div class="lb">Folders left out</div></div><div class="ctl"><span class="chipfold">Journal ×</span></div></div>
+            </div>
+          </div>
+          <p style="font-size:12.5px;color:var(--ink-3);margin-top:16px">Connect sits above both columns. On a phone this becomes provider work, device work, provider work again.</p>
+        </div>
+      </div>
+    </figure>
+  </figure>
+
+  <!-- F3 phone -->
+  <figure class="shot" id="f3">
+    <figcaption><h2>Chosen page, phone 390</h2><p class="cap">Same words, same order, stacked. 48 px rows. The segmented cadence stacks full width, as today. The provider list is two by two above.</p></figcaption>
+    <figure>
+      <div class="figcap"><h3>F3 · Delu AI on a phone</h3><span class="tag">390 · light</span></div>
+      <div class="phone">
+        <div class="pbar"><span>‹ Settings</span><b>Delu AI</b></div>
+        <div class="pbody">
+          <h2>Delu AI</h2>
+          <p class="intro">Delupad asks questions about your writing. It never writes for you.</p>
+          <div class="grp-t" style="margin-top:20px"><span>Connect</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+            <div class="prov"><span class="tile">C</span><span class="nm">ChatGPT</span></div>
+            <div class="prov sel"><span class="tile">O</span><span class="nm">OpenAI</span></div>
+            <div class="prov"><span class="tile">A</span><span class="nm">Anthropic</span></div>
+            <div class="prov"><span class="tile">Z</span><span class="nm">OpenCode Zen</span></div>
+          </div>
+          <div class="grp-t" style="margin-top:22px"><span>What Delu does for you</span><span class="sign">To your provider</span></div>
+          <div class="row"><div class="tx"><div class="lb">Ask questions as I write</div><div class="hp">When it reads</div></div></div>
+          <div class="seg" style="margin:8px 0"><button>After each paragraph</button><button class="on">Every 5 minutes</button><button>Only when I ask</button></div>
+          <div class="row"><div class="tx"><div class="lb">Find how notes relate</div><div class="hp">Suggest how notes relate. Off until you turn it on.</div></div><div class="ctl"><button class="switch"></button></div></div>
+          <div class="row"><div class="tx"><div class="lb">Daily limit</div><div class="hp">$0.0021 of $1.00 today</div></div><div class="ctl"><span class="stepper"><button>−</button><span class="val">$1.00</span><button>+</button></span></div></div>
+          <div class="grp-t" style="margin-top:22px"><span>What stays on this device</span><span class="sign">On this device</span></div>
+          <div class="row"><div class="tx"><div class="lb">Find notes about the same thing</div><div class="hp">Ready. Search runs on this device.</div></div><div class="ctl"><button class="switch on"></button></div></div>
+          <div class="row"><div class="tx"><div class="lb">Similar</div></div><div class="ctl"><button class="switch on"></button></div></div>
+          <div class="row"><div class="tx"><div class="lb">Same question</div></div><div class="ctl"><button class="switch on"></button></div></div>
+        </div>
+      </div>
+    </figure>
+  </figure>
+
+  <!-- F4 states -->
+  <figure class="shot" id="f4">
+    <figcaption><h2>States, five at once</h2><p class="cap">Nothing connected still works on this device. Stopped names the limit. All off says so in one line. The model download waits for its tap in every state.</p></figcaption>
+    <figure>
+      <div class="figcap"><h3>F4 · Nothing connected · Connected · Not downloaded · Stopped · All off</h3><span class="tag">states</span></div>
+      <div class="states">
+        <div class="minip"><h3>Nothing connected</h3><p>Nothing is connected. Questions and suggestions are off. Notes about the same thing still work on this device.</p><div class="st"><span class="sign">Similar on · To your provider off</span></div></div>
+        <div class="minip"><h3>Connected</h3><p>OpenAI connected. <span class="check">✓</span> Works · gpt-6.1-mini</p><div class="st"><span class="sign">To api.openai.com · $0.0021 of $1.00</span></div></div>
+        <div class="minip"><h3>Model not downloaded</h3><p>Find notes about the same thing is on. The search model is not here yet.</p><p style="margin-top:8px"><span class="btn btn-primary">Download (30 MB, once)</span></p><div class="st"><span class="sign">Then it stays on this device</span></div></div>
+        <div class="minip"><h3>Stopped at the limit</h3><p>Stopped. Daily limit reached. Delu reads again tomorrow, or when you press Check me.</p><div class="st"><span class="sign">To api.openai.com · Try again</span></div></div>
+        <div class="minip"><h3>All off</h3><p>Questions off. Suggestions off. Notes about the same thing off. Delu sends nothing and searches nothing by meaning.</p><div class="st"><span class="sign">Links still work</span></div></div>
+      </div>
+    </figure>
+  </figure>
+
+  <!-- F5 panel + graph -->
+  <figure class="shot" id="f5">
+    <figcaption><h2>Connections panel and Graph, one place</h2><p class="cap">List and map share one filter set and one status wording. Suggested sits at the head of the list in both. Pulls against is the one word for the margin note, the panel group and the plum line.</p></figcaption>
+    <figure>
+      <div class="figcap"><h3>F5 · Connections (list) and Graph (map)</h3><span class="tag">shared filters</span></div>
+      <div class="two">
+        <div class="panel">
+          <div class="ph">Connections <span class="cnt">12</span><span class="seg" style="margin-left:auto"><button class="on">List</button><button>Graph</button></span></div>
+          <div class="grp2">Suggested · by Delu · 1</div>
+          <div class="prow"><span class="ldash"></span><span>Parking reform <span class="rel">pulls against · suggested, not yet confirmed</span></span></div>
+          <div class="grp2">Pulls against</div>
+          <div class="tcard">
+            <div class="tt">≠ Some people just see better</div>
+            <div class="orow"><span style="font-family:var(--font-prose)">Talent is a rumour the confident tell.</span></div>
+            <div class="orow"><span style="font-family:var(--font-prose)">Talent shows in the work, not the talk.</span></div>
+            <div class="src">found while reading · Flat hunt · 14 Mar</div>
+          </div>
+          <div class="grp2">Similar · Same question · Links</div>
+          <div class="prow"><span class="ldot"></span><span>Shoup, The High Cost of Free Parking</span></div>
+          <div class="prow"><span class="lsol"></span><span>Who pays for parking? asked twice</span></div>
+          <div class="pf"><span class="dot" style="width:6px;height:6px;border-radius:50%;background:var(--ink-4)"></span><span>Waiting · pairs wait for you to turn on how notes relate · To your provider</span></div>
+        </div>
+        <div class="gwrap">
+          <div class="ghead"><span>Graph</span>
+            <span class="fchip"><span class="sw" style="border-top-color:var(--rule-3)"></span>Links</span>
+            <span class="fchip"><span class="sw" style="border-top:2px dotted var(--rule-3)"></span>Similar</span>
+            <span class="fchip"><span class="sw" style="border-top-color:var(--ink-3)"></span>Same question</span>
+            <span class="fchip off"><span class="sw" style="border-top:3px double var(--contra)"></span>Pulls against</span>
+          </div>
+          <svg viewBox="0 0 720 340" width="100%" role="img" aria-label="Graph map with notes, a dotted similar line and one plum pulls against line" style="display:block;background:var(--paper)">
+            <line x1="150" y1="110" x2="330" y2="80" stroke="var(--rule-2)"/>
+            <line x1="150" y1="110" x2="430" y2="210" stroke="var(--rule-3)" stroke-dasharray="1 5" stroke-width="2"/>
+            <line x1="330" y1="80" x2="560" y2="150" stroke="var(--contra)" stroke-width="4"/>
+            <line x1="430" y1="210" x2="560" y2="150" stroke="var(--ink-3)"/>
+            <circle cx="150" cy="110" r="10" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+            <circle cx="330" cy="80" r="7" fill="var(--ink-3)"/>
+            <circle cx="430" cy="210" r="6" fill="var(--ink-3)"/>
+            <circle cx="560" cy="150" r="6" fill="var(--ink-3)"/>
+            <text x="150" y="140" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">This note</text>
+            <text x="330" y="68" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">Shoup</text>
+            <text x="430" y="238" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">Flat hunt</text>
+            <text x="560" y="138" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">Talent rumour</text>
+            <text x="445" y="108" font-size="11" fill="var(--contra-ink)" font-family="var(--font-mono)">≠ pulls against</text>
+          </svg>
+          <div class="pf" style="display:flex;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--rule);font-family:var(--font-mono);font-size:11px;color:var(--ink-3)"><span>2,014 notes · 41 areas · Same filters in list and map · 2 types off in both</span></div>
+        </div>
+      </div>
+    </figure>
+  </figure>
+
+  <!-- F6 before after -->
+  <figure class="shot" id="f6">
+    <figcaption><h2>Before and after, counted</h2><p class="cap">Counts from the spec §1 inventory. Words count user-visible labels and help lines on the two pages, repeated prerequisites included.</p></figcaption>
+    <figure>
+      <div class="figcap"><h3>F6 · Before · After</h3><span class="tag">controls · words</span></div>
+      <div class="ba">
+        <div class="bacol">
+          <h3>Before</h3><p>Two pages. Delu AI, and Connections and graph. One switch hidden in More on the other page.</p>
+          <div class="big">24 controls · 2 pages</div>
+          <ul>
+            <li>About 410 words of labels, help and repeated warnings</li>
+            <li>16 names for near things (Tensions, Contradicts, Proposed, earlier-note search, Pairs compared…)</li>
+            <li>4 status dialects: bar, panel footer, graph strip, settings state line</li>
+            <li>2 limits for one spend: pairs per hour, plus the daily cap</li>
+          </ul>
+        </div>
+        <div class="bacol">
+          <h3>After</h3><p>One page, Delu AI. Device work signed On this device. Provider work signed To your provider.</p>
+          <div class="big">8 controls · 1 page</div>
+          <ul>
+            <li>About 190 words. Each price and privacy fact said once.</li>
+            <li>One word per idea (§2 table). Pulls against everywhere.</li>
+            <li>One status: waiting, reading, nothing new, stopped.</li>
+            <li>One limit: today against the daily limit.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="rec"><b>Recommendation.</b> Ship F1 with slices 1 to 3 first (words, page, consent scopes). The five questions for the owner are in spec §12. Nothing here changes a file format, a price, or what Delu may send.</div>
+    </figure>
+  </figure>
+</div>
+<script>
+(function(){
+  var q=new URLSearchParams(location.search);
+  var theme=q.get('theme'); if(theme==='dark'||theme==='light') document.documentElement.dataset.theme=theme;
+  var shot=q.get('shot');
+  if(shot){ document.querySelectorAll('.shot').forEach(function(f){ f.style.display = (f.id===shot?'':'none'); });
+    var h=document.querySelector('.board-head'); if(h) h.style.display='none'; }
+  var t=q.get('t'); if(t===null && !shot){document.body.insertAdjacentHTML('beforeend','<div style="position:fixed;right:16px;bottom:16px"><button class="btn" onclick="document.documentElement.dataset.theme=document.documentElement.dataset.theme===\'dark\'?\'light\':\'dark\'">Toggle dark</button></div>');}
+})();
+</script>
+</body>
+</html>
