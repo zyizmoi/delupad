@@ -642,7 +642,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 **Gestures.** Every gesture has a visible control that does the same thing. No edge swipes. Swipe right on an open note is Fair point, left is Dismiss with undo; it commits past 96 px or 35 % of the width. Long press is 500 ms with 8 px slop. Pinch is used only on the Graph canvas and the local graph. Full table: [design-notes §11.6](design/design-notes.md).
 
-**Selection by touch.** The app draws its own selection (neutral `--sel`), two handles in the caret colour, and a selection bar (48 high, radius 14, pop shadow) 22 px above the selection. Order: **Highlight**, **Note**, Copy, then the rest.
+**Selection by touch.** The app draws its own selection (neutral `--sel`), two handles in the caret colour, and a selection bar (48 high, radius 14, pop shadow) 22 px above the selection. Order: **Highlight**, **Note**, Copy, Copy all, then the rest. Copy all copies the whole note in Copy's formats, identical to Copy with everything selected (a Markdown note's `# Title` line is its first block, so it rides along there too), and leaves the selection where it was. At 360 px wide the bar holds Copy all by showing Highlight's pear tile without its word; every target stays 48.
 
 **Safe areas.** The app draws edge to edge. `--paper` (or `--paper-2` in the library) runs under the system bars. Controls and text stay inside the insets. Bottom bars add the bottom inset below their content (34 on a phone with a home indicator, 20 on a tablet). In landscape, side insets are added to the page padding. Rotation is a resize: the caret block, open note and scroll position are kept.
 

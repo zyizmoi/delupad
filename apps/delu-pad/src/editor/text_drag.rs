@@ -2964,6 +2964,9 @@ impl Editor {
         self.core.clear_block_sel();
         self.goal_x = None;
         self.dragging = false;
+        // The run is lifting: a handle drag that was armed on this press hands over to the
+        // text drag's own autoscroll.
+        self.sel_drag = None;
         self.marquee = None;
         self.gap_press = None;
         let sel = self.core.sel;
