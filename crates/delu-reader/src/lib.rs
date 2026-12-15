@@ -35,7 +35,9 @@ mod semantic;
 mod session;
 
 pub use blocks::BlockRef;
-pub use error::{ReaderError, friendly_llm};
+pub use error::{
+    FailureAction, PlainFailure, ReaderError, friendly_llm, plain_llm_failure, quota_reset_ms,
+};
 pub use run::{PendingRun, RunOutcome};
 pub use session::{
     PendingReply, ReadFrontier, ReaderSession, ReplyOutcome, ScopeWindow, SharedLlm,

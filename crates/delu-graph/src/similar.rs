@@ -27,6 +27,15 @@ pub struct SimilarConfig {
     pub per_note_cap: usize,
     /// Lowest raw cosine for an edge.
     pub min_cosine: f32,
+    /// Lowest raw cosine for a passage query (`query_passages`, the panel's
+    /// near-this-paragraph hits). Higher than the edge floor on purpose: a
+    /// short query's vector sits near the middle of the space, so unrelated
+    /// passages reach 0.4 raw cosine easily (measured on the static model,
+    /// 15 Dec 2026: "The bus is ours." scored 0.51 against a bus passage and
+    /// at most 0.23 against unrelated ones, while other short queries put
+    /// unrelated passages at 0.39-0.44). At 0.50 the matches that remain are
+    /// the near ones (0.51-0.71 measured); showing nothing beats noise.
+    pub passage_min_cosine: f32,
     /// How many top principal components to remove.
     pub pcs_removed: usize,
     /// Seed for the power iteration that finds them.
@@ -41,6 +50,7 @@ impl Default for SimilarConfig {
             k: 10,
             per_note_cap: 5,
             min_cosine: 0.4,
+            passage_min_cosine: 0.5,
             pcs_removed: 2,
             seed: 0x5EED_1DEA,
             ignore_folders: vec!["Journal".to_owned()],
@@ -735,7 +745,8 @@ pub struct SimilarPassage {
     pub block: u32,
     /// Byte range of the block in that note's text.
     pub bytes: Range<usize>,
-    /// Cosine of the query and the block, at or above the config's `min_cosine`.
+    /// Cosine of the query and the block, at or above the config's
+    /// `passage_min_cosine`.
     pub score: f32,
 }
 
@@ -1563,7 +1574,7 @@ impl SimilarityIndex {
         let mut want = k.saturating_mul(4).min(total);
         loop {
             // Orphaned rows and the excluded note's rows never enter the
-            // scan, and scores below the floor are pruned inside it, so
+            // scan, and scores below the passage floor are pruned inside it, so
             // every candidate is a potential hit.
             self.blocks.top_k_query_owned_into(
                 q_row,
@@ -1571,7 +1582,7 @@ impl SimilarityIndex {
                 want,
                 &self.block_owner,
                 excluded,
-                self.cfg.min_cosine,
+                self.cfg.passage_min_cosine,
                 candidates,
             );
             let mut out: Vec<SimilarPassage> = Vec::with_capacity(k.min(candidates.len()));
@@ -1851,7 +1862,7 @@ mod query_passage_tests {
     #[test]
     fn query_passages_ranks_excludes_and_floors() {
         let (_, _, index, emb) = fixture();
-        let cfg_floor = index.cfg.min_cosine;
+        let cfg_floor = index.cfg.passage_min_cosine;
         let hits = index.query_passages(&emb, &key("a.md"), A_PASSAGE, 5);
         assert_eq!(
             hits.first().map(|h| h.key.as_str()),
@@ -1865,7 +1876,7 @@ mod query_passage_tests {
         );
         assert!(
             hits.iter().all(|h| h.score >= cfg_floor),
-            "nothing below min_cosine survives"
+            "nothing below passage_min_cosine survives"
         );
         assert!(
             hits.iter().all(|h| h.key.as_str() != "a.md"),

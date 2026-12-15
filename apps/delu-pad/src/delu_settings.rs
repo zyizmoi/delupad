@@ -414,12 +414,33 @@ impl Provider {
         let kind = self
             .kind()
             .or_else(|| self.proxy_for().and_then(|p| p.kind()));
-        if let Some(kind) = kind {
-            for model in delu_ai::bundled_catalogue(&kind) {
+        if let Some(kind) = &kind {
+            for model in delu_ai::bundled_catalogue(kind) {
                 push(&model.id);
             }
         }
         out.truncate(24);
+        // The free models a provider offers stay pickable, cap or no catalogue:
+        // the Go feed runs past 24 ids (truncating `muse-ember-1.1-free` out
+        // made the one no-paid-call model unreachable), the bundled snapshot
+        // does not list it, and dev-proxy rows never fetch the live list
+        // (`reader_fetch_models` returns early for them) — so without this the
+        // free model cannot be picked at all in the web QA build (owner, 15 Dec
+        // 2026). Both providers always offer these models (the OpenCode picker
+        // rows put the free pair first for the same reason).
+        let keep: &[&str] = match &kind {
+            Some(delu_ai::ProviderKind::OpenCodeGo) => &[delu_ai::GO_BUILTIN_KEY_MODEL],
+            Some(delu_ai::ProviderKind::OpenCode) => &[
+                delu_ai::OPENCODE_DEFAULT_MODEL,
+                delu_ai::OPENCODE_FREE_FLASH_MODEL,
+            ],
+            _ => &[],
+        };
+        for id in keep {
+            if !out.iter().any(|x| x == id) {
+                out.push((*id).to_owned());
+            }
+        }
         if !saved.is_empty() && !out.iter().any(|x| x == saved) {
             out.push(saved.to_owned());
         }
@@ -6085,6 +6106,39 @@ mod tests {
         }
         assert!(Provider::listed(true).all(Provider::available));
         assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
+    }
+
+    /// The menu cap must not truncate the free model away: on OpenCode Go the
+    /// live feed runs past 24 ids, and `muse-ember-1.1-free` sat beyond the cut,
+    /// unpickable (owner QA, 15 Dec 2026).
+    #[test]
+    fn the_free_model_survives_the_menu_cap() {
+        // Past the cap, in the live feed...
+        let mut live: Vec<String> = (0..30).map(|i| format!("some-model-{i}")).collect();
+        live.push("muse-ember-1.1-free".to_owned());
+        // ...absent from it entirely (the bundled snapshot has no such entry,
+        // and dev-proxy rows never fetch the live list)...
+        let absent: Vec<String> = (0..30).map(|i| format!("some-model-{i}")).collect();
+        for feed in [&live, &absent] {
+            let list = Provider::OpenCodeGo.effective_models(Some(feed), "");
+            assert!(
+                list.iter().any(|m| m == "muse-ember-1.1-free"),
+                "the free Go model stays pickable: {list:?}"
+            );
+            let list = Provider::OpenCode.effective_models(Some(feed), "");
+            assert!(
+                list.iter().any(|m| m == "muse-ember-1.1-free"),
+                "and on OpenCode: {list:?}"
+            );
+        }
+        #[cfg(feature = "dev-proxy")]
+        assert!(
+            Provider::ProxyOpenCodeGo
+                .effective_models(None, "")
+                .iter()
+                .any(|m| m == "muse-ember-1.1-free"),
+            "and through the dev proxy row, with no live fetch at all"
+        );
     }
 
     #[test]

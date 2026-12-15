@@ -66,14 +66,14 @@ impl Mode {
     }
 }
 
-/// What the Connections panel's filter chips keep on screen (slice B): one list, group
-/// headings, and only the matching group under a chip other than All. `Live` is slice
-/// D's Similar while you write group; until it lands the chip shows its (empty) slot.
+/// What the Connections panel's filter chips keep on screen: one list, group
+/// headings, and only the matching group under a chip other than All. The
+/// while-you-write passages ("Near this paragraph") are Related items, not a
+/// chip of their own (gallery redesign, 15 Dec 2026).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PanelFilter {
     #[default]
     All,
-    Live,
     Tensions,
     Related,
     Links,
@@ -84,7 +84,6 @@ impl PanelFilter {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::Live => "Similar while you write",
             Self::Tensions => "Tensions",
             Self::Related => "Related",
             Self::Links => "Links",
@@ -114,14 +113,14 @@ pub(crate) fn panel_chip_of(ty: delu_graph::EdgeType) -> PanelFilter {
 
 /// How many panel items each chip holds for one note. An item is one row or card
 /// the panel lists: a confirmed relation hop, a proposal card, a shared-tag chip,
-/// a linked-here line, or a live hit for the current paragraph. `all` is the sum
-/// of the chips (All is exactly their union, with no item in two chips), and the
-/// header, the chips, the top bar's Links button and the Graph's side panel all
-/// read these figures, so they cannot disagree.
+/// a linked-here line, a near-this-paragraph hit, or an elsewhere similar passage
+/// (one per note across the two similar lists). `all` is the sum of the chips
+/// (All is exactly their union, with no item in two chips), and the header, the
+/// chips, the top bar's Links button and the Graph's side panel all read these
+/// figures, so they cannot disagree.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct PanelCounts {
     pub all: usize,
-    pub live: usize,
     pub tensions: usize,
     pub related: usize,
     pub links: usize,
@@ -134,7 +133,6 @@ impl PanelCounts {
     pub(crate) fn of(self, filter: PanelFilter) -> usize {
         match filter {
             PanelFilter::All => self.all,
-            PanelFilter::Live => self.live,
             PanelFilter::Tensions => self.tensions,
             PanelFilter::Related => self.related,
             PanelFilter::Links => self.links,
@@ -1188,6 +1186,55 @@ impl Workspace {
         v
     }
 
+    /// The near-this-paragraph hits for `me`, one per note (the best hit the
+    /// query returned for it): the similar list shows no note twice.
+    pub(crate) fn gx_near_hits(&self, me: &str) -> Vec<LiveHit> {
+        if !self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
+            return Vec::new();
+        }
+        let mut out: Vec<LiveHit> = Vec::new();
+        for hit in &self.gx.live_hits {
+            if !out.iter().any(|h| h.key == hit.key) {
+                out.push(hit.clone());
+            }
+        }
+        out
+    }
+
+    /// The similar passages elsewhere in the library: the confirmed Similar
+    /// hops of `me`, one per other note (its first, best-ranked hop), leaving
+    /// out every note the near-this-paragraph list already shows, so the one
+    /// similar list (near first, then elsewhere) never names a note twice.
+    pub(crate) fn gx_elsewhere(&self, me: &str, cx: &gpui::App) -> Vec<delu_graph::Hop> {
+        let near_keys: Vec<delu_graph::NoteKey> = self
+            .gx_near_hits(me)
+            .iter()
+            .map(|h| h.key.clone())
+            .collect();
+        let mut out: Vec<delu_graph::Hop> = Vec::new();
+        for (ty, hops) in self.gx_connections(me, cx).iter() {
+            if *ty != delu_graph::EdgeType::SimilarTo {
+                continue;
+            }
+            for h in hops {
+                if h.edge.status == delu_graph::Status::Proposed {
+                    continue;
+                }
+                let Some(key) = h.other.note() else {
+                    continue;
+                };
+                if near_keys.iter().any(|k| k == key) {
+                    continue;
+                }
+                if out.iter().any(|o| o.other.note().is_some_and(|k| k == key)) {
+                    continue;
+                }
+                out.push(h.clone());
+            }
+        }
+        out
+    }
+
     /// How many panel items each chip holds for `me` (see [`PanelCounts`]): the one
     /// function the header, the chips, the top bar's Links button and the Graph's
     /// side panel read, so every count on screen is the same count.
@@ -1200,8 +1247,13 @@ impl Workspace {
             _ => {}
         };
         for (ty, hops) in self.gx_connections(me, cx).iter() {
+            if *ty == delu_graph::EdgeType::SimilarTo {
+                // Counted as rendered below: one elsewhere card per note.
+                continue;
+            }
             add(panel_chip_of(*ty), hops.len(), &mut c);
         }
+        c.related += self.gx_near_hits(me).len() + self.gx_elsewhere(me, cx).len();
         let props = self.gx_proposals_of(me, cx);
         c.proposed = props.len();
         for p in props.iter() {
@@ -1224,12 +1276,7 @@ impl Workspace {
                 })
                 .count();
         }
-        c.live = if self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
-            self.gx.live_hits.len()
-        } else {
-            0
-        };
-        c.all = c.live + c.tensions + c.related + c.links;
+        c.all = c.tensions + c.related + c.links;
         c
     }
 

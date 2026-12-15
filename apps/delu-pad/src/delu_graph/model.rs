@@ -122,7 +122,9 @@ pub(crate) struct GraphStatus {
     pub(crate) spent_micro: u64,
     pub(crate) cap_micro: u64,
     pub(crate) layout_hot: bool,
-    pub(crate) error: Option<String>,
+    /// The last failed relation check, in plain words ([`delu_reader::PlainFailure`]):
+    /// what the UI shows. The raw provider error goes to the call log only.
+    pub(crate) error: Option<delu_reader::PlainFailure>,
     /// A relation check is with the provider right now.
     pub(crate) checking: bool,
     /// A provider is connected for relation checks (the footer says which parts go where).
@@ -192,7 +194,7 @@ pub(crate) struct GraphModel {
     layout_unsaved: bool,
     /// A layout runs that the screen waits for: the scene on screen stays until it is done (a tidy shows its way).
     layout_holds_scene: bool,
-    error: Option<String>,
+    error: Option<delu_reader::PlainFailure>,
     /// When the installed graph or the last check landed, Unix ms (0: not yet): the panel footer's
     /// "checked … ago" reads it, and only a real landing moves it.
     last_ms: i64,
@@ -1192,7 +1194,26 @@ impl GraphModel {
                         o.proposed
                     }
                     Some(Err(e)) => {
-                        self.error = Some(e);
+                        // The reply's raw text (and the schema complaint inside it) goes
+                        // to the log; the status carries the one plain line.
+                        if !test_double {
+                            crate::delu_reader::decide::log_call(
+                                crate::delu_reader::decide::Call {
+                                    at_ms: now,
+                                    task: "relation_check",
+                                    model: model.model.clone(),
+                                    ms,
+                                    first_card_ms: None,
+                                    usage: resp.usage,
+                                    cost_micro: 0,
+                                    error: Some(e.clone()),
+                                },
+                            );
+                        }
+                        self.error = Some(delu_reader::plain_llm_failure(
+                            &LlmError::InvalidResponse(String::new()),
+                            now,
+                        ));
                         self.check_scope.clear();
                         self.library_pass = false;
                         0
@@ -1220,7 +1241,9 @@ impl GraphModel {
             }
             Err(e) => {
                 // One failed call is not retried by itself; the next change asks again.
-                self.error = Some(e.to_string());
+                // The raw error is already in the call log (finish_check logs it before
+                // this match); the status carries only the plain line.
+                self.error = Some(delu_reader::plain_llm_failure(&e, now));
                 self.check_scope.clear();
                 self.library_pass = false;
                 cx.emit(GraphEvent::Changed);
