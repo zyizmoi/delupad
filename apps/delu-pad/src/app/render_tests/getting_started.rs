@@ -3497,3 +3497,146 @@ fn meet_delu_zen_detail_scrolls_into_view(cx: &mut TestAppContext) {
     assert_detail_in_view(cx, "OpenCode Zen", (900., 700.));
     crate::design::motion::set_test_level(None);
 }
+
+/// A provider tile fully inside the card body (below the pinned title,
+/// above the pinned footer).
+fn tile_in_view(cx: &mut VisualTestContext, name: &'static str) -> bool {
+    let (Some(next), Some(title), Some(tile)) = (
+        cx.debug_bounds("gs-next"),
+        cx.debug_bounds("gs-title"),
+        cx.debug_bounds(name),
+    ) else {
+        return false;
+    };
+    f32::from(tile.top()) >= f32::from(title.bottom()) - 1.
+        && f32::from(tile.bottom()) <= f32::from(next.top()) + 1.
+}
+
+/// Real wheel events over the card body reach every provider at 900x700 and
+/// at the smallest phone size (the VM's synthetic wheel moved nothing; the
+/// app's own scroll path is this one).
+#[gpui::test]
+fn step5_wheel_reaches_on_this_computer_at_low_sizes(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(900., 700.), (360., 640.)] {
+        reset_connect_pick(&ws, cx);
+        open_flow(&ws, cx, 4);
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let card = card(cx);
+        let at = gpui::point(
+            card.origin.x + card.size.width / 2.,
+            card.origin.y + px(150.),
+        );
+        for _ in 0..16 {
+            if tile_in_view(cx, "On this computer") {
+                break;
+            }
+            // Wheel down is a negative delta in GPUI's convention.
+            wheel(cx, at, -240.);
+            plain_frame(cx);
+        }
+        assert!(
+            tile_in_view(cx, "On this computer"),
+            "wheel brought On this computer into view at {w}x{h}"
+        );
+        if (w, h) == (360., 640.) {
+            let off = crate::design::scroll::handle("gs-scroll").offset();
+            assert!(
+                f32::from(off.y) < -0.5,
+                "the body actually scrolled at {w}x{h}"
+            );
+        }
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+/// At 900x700 the shrunk sample leaves only a short scroll (was ~200px of
+/// overflow before the shrink; nothing picked, so no detail is open).
+#[gpui::test]
+fn step5_low_window_sample_leaves_short_scroll_at_900x700(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    // The harness text metrics wrap the sample card's body wider than the
+    // app's own fonts do, so assert the overflow the shrink leaves (the
+    // pictures at this size are the fit proof in the real font), every row
+    // reachable by wheel (previous test) and found-first below.
+    let max = crate::design::scroll::handle("gs-scroll").max_offset();
+    assert!(
+        f32::from(max.y) <= 75.,
+        "low-window sample leaves at most a short scroll at 900x700 (max {max:?})"
+    );
+    assert!(
+        tile_in_view(cx, "ChatGPT") && tile_in_view(cx, "OpenAI"),
+        "the first row is in view at 900x700"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Tab to the tiles, arrows to the last row: the focused row scrolls into
+/// view at 900x700 (the VM's Tab pictures never moved the list).
+#[gpui::test]
+fn step5_tab_arrows_scroll_focused_row_into_view(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    focus_primary(cx);
+    tab_n(cx, 4);
+    for _ in 0..5 {
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        draw(cx, &ws, (900., 700.));
+    }
+    assert!(
+        tile_in_view(cx, "On this computer"),
+        "the focused last row scrolled into view at 900x700"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.open
+            && w.getting_started.step == 4),
+        "arrows stayed on Meet Delu"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// A server on this computer that answered puts its row first in the tour.
+#[gpui::test]
+fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "fake-model:latest".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let local = cx.debug_bounds("On this computer").expect("the local tile");
+    let chat = cx.debug_bounds("ChatGPT").expect("the ChatGPT tile");
+    assert!(
+        f32::from(local.top()) <= f32::from(chat.top()) + 1.
+            && f32::from(local.left()) < f32::from(chat.left()),
+        "found local row first: local {local:?} chatgpt {chat:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}

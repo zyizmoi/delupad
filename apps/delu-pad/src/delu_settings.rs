@@ -4312,6 +4312,16 @@ impl Workspace {
         if td() {
             order.sort_by_key(|q| matches!(q, Provider::NotConnected) || q.is_dev_proxy());
         }
+        // A server on this computer that answered comes first in the tour:
+        // it is the row this screen exists to offer, and in a short window
+        // it must not wait below the fold behind rows nobody asked for.
+        if cx.global::<ReaderUi>().local_found.is_some()
+            && let Some(at) = order.iter().position(|q| *q == Provider::OnThisComputer)
+            && at > 0
+        {
+            let found = order.remove(at);
+            order.insert(0, found);
+        }
         let picked = effective_provider(&prefs);
         // One search, one state: showing the chosen local row opens the same
         // discovery the Settings page opens, first run included (the due
@@ -4351,7 +4361,10 @@ impl Workspace {
                 tile
             };
             out.push(tile.into_any_element());
-            if q == picked && picked != Provider::NotConnected {
+            if q == picked
+                && picked != Provider::NotConnected
+                && let Some(detail_el) = self.gs_connect_detail(window, cx)
+            {
                 let detail = div()
                     .id("reader-gs-detail")
                     .debug_selector(|| "reader-gs-detail".into())
@@ -4359,12 +4372,9 @@ impl Workspace {
                     .pt(px(10.))
                     .pb(px(6.))
                     .child(
-                        crate::design::motion::arrive(
-                            format!("gs-ai-detail-{q:?}"),
-                            self.gs_connect_detail(window, cx),
-                        )
-                        .from(0., 0.)
-                        .over(crate::design::motion::SHORT),
+                        crate::design::motion::arrive(format!("gs-ai-detail-{q:?}"), detail_el)
+                            .from(0., 0.)
+                            .over(crate::design::motion::SHORT),
                     )
                     .into_any_element();
                 let detail = if live {
@@ -4410,10 +4420,23 @@ impl Workspace {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
         let p = effective_provider(&prefs);
+        // The bare local detail is empty while looking and with one found
+        // model (the tile already says so): no detail row at all then, so
+        // the picked tile neither stretches alone on its row nor leaves a
+        // gap under it.
+        if p == Provider::OnThisComputer {
+            let ui = cx.global::<ReaderUi>();
+            let models = ui.local_found.as_ref().map_or(0, |f| f.models.len());
+            if (ui.local_found.is_some() && models == 1)
+                || (ui.local_found.is_none() && ui.local_probe == LocalProbe::Probing)
+            {
+                return None;
+            }
+        }
         let (secrets, editing, check, looks_like, store_failed, removing, field) = {
             let ui = cx.global::<ReaderUi>();
             (
@@ -4426,7 +4449,7 @@ impl Workspace {
                 ui.field.clone(),
             )
         };
-        self.key_field(
+        Some(self.key_field(
             p,
             &prefs,
             &secrets,
@@ -4439,7 +4462,7 @@ impl Workspace {
             window,
             cx,
             true,
-        )
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
