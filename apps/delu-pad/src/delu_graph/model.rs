@@ -340,6 +340,7 @@ impl GraphModel {
         self.layout_shape = core.read_state("layout-shape.txt").trim().parse().ok();
         self.kept = self.layout_shape.map(|s| (s, self.saved.clone()));
         self.checked = Checked::parse(&core.read_state("checked.txt"));
+        self.last_ms = core.read_state("lastcheck.txt").trim().parse().unwrap_or(0);
         self.usage = UsageLedger::parse(&core.read_state("usage.jsonl"));
         self.core = Some(core);
         self.phase = Phase::Loading;
@@ -1428,6 +1429,14 @@ impl GraphModel {
     /// slice 1). The canvas drops them on its next draw.
     pub(crate) fn take_excerpt_drops(&mut self) -> Vec<String> {
         self.excerpt_drops.drain().collect()
+    }
+
+    /// Sources this note and another both cite, one row per source.
+    pub(crate) fn shared_cites(&self, path: &str) -> Vec<crate::delu_graph::core::SharedCite> {
+        self.core
+            .as_ref()
+            .map(|c| c.shared_cites(path))
+            .unwrap_or_default()
     }
 
     /// Connections of a note, grouped by relation (backs up, expands on, pulls against, same question, ...).

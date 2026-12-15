@@ -3216,6 +3216,286 @@ fn links_group_lists_one_entry_per_linking_note(cx: &mut TestAppContext) {
     );
 }
 
+/// Review High: two notes citing the same source and nothing else still show
+/// it — one "Both cite …" row under Related, counted — and the cites row never
+/// hides a near passage from the same note.
+#[gpui::test]
+fn shared_citations_stand_under_related_and_never_hide_a_near_hit(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let url = "https://example.com/parking-paper";
+    let files = vec![
+        (
+            "Parking".to_owned(),
+            format!("# Parking\n\nQuotas everywhere {url}.\n"),
+        ),
+        (
+            "Other".to_owned(),
+            format!("# Other\n\nThe study at {url} settles it.\n"),
+        ),
+    ];
+    let (ws, cx) = open_link_panel(cx, &files, "Parking");
+    let (counts, cites) = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        (w.gx_panel_counts(&me, cx), w.gx_cites(&me, cx).clone())
+    });
+    assert_eq!(cites.len(), 1, "one shared source");
+    assert_eq!(counts.related, 1, "the cite row counts: {counts:?}");
+    assert_eq!(counts.all, 1, "and nowhere else: {counts:?}");
+    let row = format!("ci-{}", cites[0].source);
+    let b = bounds_of(cx, &row).expect("the Both cite row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let picked = ws.read_with(cx, |w, _| w.gx.expanded.as_ref().map(|p| p.row.clone()));
+    assert_eq!(
+        picked,
+        Some(crate::delu_graph::ui::ExpandedRow::Edge {
+            edge: cites[0].edge.clone(),
+            other: cites[0].other.as_str().to_owned(),
+        }),
+        "the cites row is clickable like every other row"
+    );
+    // A near hit from the same note stands beside it, never hidden by it.
+    let (note, other) = ws.read_with(cx, |w, _| {
+        let note = w.reader.path.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel != note)
+            .map(|e| e.meta.rel.clone())
+            .expect("a second note");
+        (note, other)
+    });
+    let query = "Quotas everywhere https://example.com/parking-paper.";
+    ws.update(cx, |w, cx| {
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: note.clone(),
+            block: 0,
+            hash: delu_graph::content_hash(query),
+            text: query.to_owned(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = vec![LiveHit {
+            key: delu_graph::NoteKey::new(&other).expect("a note key"),
+            block: 1,
+            bytes: 0..10,
+            score: 0.9,
+            quote: "The study settles it.".to_owned(),
+            hit_text: "The study settles it.".to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash(query),
+            cut: false,
+        }];
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-hit-0").is_some(),
+        "the near card shows"
+    );
+    assert!(
+        bounds_of(cx, &row).is_some(),
+        "the cites row still shows beside it"
+    );
+    let counts = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_panel_counts(&me, cx)
+    });
+    assert_eq!(counts.related, 2, "cite row + near card: {counts:?}");
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Review Medium: keyboard focus stays on the card it was on when a result
+/// lands above it — the ring follows the card's identity, not its list index.
+#[gpui::test]
+fn focus_stays_on_the_card_when_a_result_lands_above_it(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let files: Vec<(String, String)> = ["Parking", "Alpha", "Beta", "Gamma"]
+        .iter()
+        .map(|t| (t.to_string(), format!("# {t}\n\n{t} text about quotas.\n")))
+        .collect();
+    let (ws, cx) = open_link_panel(cx, &files, "Parking");
+    let hit = |rel: &str, text: &str| LiveHit {
+        key: delu_graph::NoteKey::new(rel).expect("a note key"),
+        block: 1,
+        bytes: 0..10,
+        score: 0.9,
+        quote: text.to_owned(),
+        hit_text: text.to_owned(),
+        query_note: delu_graph::NoteKey::new("Parking").expect("a note key"),
+        query_hash: 0,
+        cut: false,
+    };
+    let (me, alpha, beta, gamma) = ws.read_with(cx, |w, _| {
+        let rel = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.meta.rel.clone())
+                .expect("the note")
+        };
+        (
+            w.reader.path.clone().expect("the open note"),
+            rel("Alpha"),
+            rel("Beta"),
+            rel("Gamma"),
+        )
+    });
+    ws.update(cx, |w, cx| {
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: me.clone(),
+            block: 0,
+            hash: 0,
+            text: "quotas".to_owned(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = vec![
+            hit(&alpha, "Alpha text about quotas."),
+            hit(&beta, "Beta text about quotas."),
+        ];
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let picked_note = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            w.gx.expanded.as_ref().map(|p| match &p.row {
+                crate::delu_graph::ui::ExpandedRow::Live { note, .. } => note.clone(),
+                other => format!("{other:?}"),
+            })
+        })
+    };
+    // Tab to Beta's card (the reviewer's flow): Enter probes the focused card,
+    // Escape unpicks a wrong one, and the filter/panel are restored after each
+    // probe so a button the probe activated cannot hide the cards.
+    let mut tabbed_to_beta = false;
+    for _ in 0..40 {
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        if picked_note(&ws, cx).as_deref() == Some(beta.as_str()) {
+            tabbed_to_beta = true;
+            break;
+        }
+        ws.update(cx, |w, cx| {
+            w.gx.panel_filter = crate::delu_graph::ui::PanelFilter::All;
+            w.gx.note_connections = true;
+            cx.notify();
+        });
+        if ws.read_with(cx, |w, _| w.gx.expanded.is_some()) {
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            draw(cx, &ws, (1440., 900.));
+        }
+    }
+    assert!(tabbed_to_beta, "tabbing reached Beta's card");
+    // A better hit lands above Beta: the pick (and its actions) stay on Beta,
+    // and so does the focus ring — Enter must still act on Beta's card.
+    ws.update(cx, |w, cx| {
+        w.gx.live_hits
+            .insert(0, hit(&gamma, "Gamma text about quotas."));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        picked_note(&ws, cx).as_deref(),
+        Some(beta.as_str()),
+        "the picked card is still Beta after the landing"
+    );
+    // Unpick (focus stays on the card), then Enter: it must pick Beta again,
+    // the card that held focus — not whichever card now sits at its old index.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        picked_note(&ws, cx),
+        None,
+        "Escape unpicked without moving focus"
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        picked_note(&ws, cx).as_deref(),
+        Some(beta.as_str()),
+        "Enter picked Beta, the card that held focus"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Review Medium: "Up to date" is true — pending rechecks say so, and a running
+/// check comes before an old error in the footer.
+#[gpui::test]
+fn the_footer_says_checking_before_an_old_error_and_pending_first(cx: &mut TestAppContext) {
+    let (ws, cx) = open_panel_fixture(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let pending = ws.read_with(cx, |w, cx| w.graph.read(cx).status().pending_recheck);
+    assert!(pending, "no current-version check has landed yet");
+    ws.update(cx, |w, cx| {
+        w.graph
+            .update(cx, |g, _| g.set_footer_state_for_test(true, true));
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-foot-dot").is_some(),
+        "checking shows its working dot"
+    );
+    assert!(
+        cx.debug_bounds("gx-foot-retry").is_none(),
+        "no Try again while a check runs"
+    );
+    ws.update(cx, |w, cx| {
+        w.graph
+            .update(cx, |g, _| g.set_footer_state_for_test(true, false));
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-foot-retry").is_some(),
+        "the old error returns when nothing is checking"
+    );
+}
+
+/// Review Low: another note's panel starts at the top, not mid-list.
+#[gpui::test]
+fn another_note_starts_its_panel_at_the_top(cx: &mut TestAppContext) {
+    let (ws, cx) = open_panel_fixture(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.gx.scroll.set_offset(point(px(0.), px(-300.)));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let other_id = ws.read_with(cx, |w, _| {
+        let cur = w.current.clone();
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) != cur.as_ref())
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&other_id, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let y = ws.read_with(cx, |w, _| f32::from(w.gx.scroll.offset().y));
+    assert_eq!(y, 0., "the other note's panel starts at the top");
+}
+
 /// Filters tell the truth (owner, 15 Dec 2026): every item sits under its chip,
 /// proposed or confirmed; All is exactly their union; the header, the chips and
 /// the top bar's chip read one count function and agree.

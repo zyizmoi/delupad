@@ -1031,6 +1031,36 @@ mod tests {
         let (proposed, cards) = run("Does a bus depot make the walk viable?");
         assert_eq!(proposed, 1);
         assert_eq!(cards[0].reason, "Does a bus depot make the walk viable?");
+        // Review Low possessives: the person's own English keeps its line.
+        let (proposed, cards) = run("Does vitamin a's evidence settle plan b's second step?");
+        assert_eq!(proposed, 1);
+        assert_eq!(
+            cards[0].reason,
+            "Does vitamin a's evidence settle plan b's second step?"
+        );
+        let (proposed, cards) = run("Does a support b here?");
+        assert_eq!(proposed, 1);
+        assert!(
+            cards[0].reason.trim().is_empty(),
+            "internal a/b lose the line"
+        );
+        let (proposed, cards) = run("Either a or b, the claim stands.");
+        assert_eq!(proposed, 1);
+        assert!(
+            cards[0].reason.trim().is_empty(),
+            "\"a or b\" loses the line"
+        );
+    }
+
+    #[test]
+    fn checked_current_version_tracks_the_prompt_bump() {
+        let mut c = Checked::parse("abc123:model:1\n");
+        assert!(
+            !c.has_current_version(),
+            "v1 keys are all stale after the bump"
+        );
+        c.add(Checked::key(7, 9, "model"));
+        assert!(c.has_current_version(), "a current-version key landed");
     }
 
     /// A reply that omits the pair (`none` skipped by the model, or no entry at
