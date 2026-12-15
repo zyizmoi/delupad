@@ -135,8 +135,8 @@ impl Workspace {
         // the gated check after a reload reads the same answer as desktop's
         // keychain cache.
         cx.spawn(async move |this, cx| {
-            let seeded = this.update(cx, |w, _cx| {
-                let secrets = w.dsync_secrets_arc();
+            let seeded = this.update(cx, |w, cx| {
+                let secrets = w.dsync_secrets_arc(cx);
                 let origin = crate::delu_sync::prefs::get().delu_server_origin();
                 let known = super::dsync::host_of(&origin)
                     .is_some_and(|host| w.sync.native.delu_creation_saved.contains(&host));
