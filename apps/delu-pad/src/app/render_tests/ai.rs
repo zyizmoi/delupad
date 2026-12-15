@@ -4961,7 +4961,9 @@ fn the_notes_pill_opens_the_detached_sheet_alone_on_a_phone(cx: &mut TestAppCont
         group.top() >= sheet.top() && group.bottom() <= sheet.bottom() + px(0.5),
         "the list sits inside the sheet: {group:?} in {sheet:?}"
     );
-    ws.update(cx, |w, cx| w.reader_close_detached_sheet(cx));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
+    });
     assert!(
         ws.read_with(cx, |w, _| !w.reader.detached_sheet),
         "and its × shuts it"
@@ -5360,7 +5362,9 @@ fn a_highlight_and_its_comment_detach_as_one_entry(cx: &mut TestAppContext) {
     // Re-attach acts on both: select living words and re-attach the entry.
     select_words(&ws, cx, "ferry town");
     let ids = item.all_ids().to_vec();
-    ws.update(cx, |w, cx| w.reader_reattach_all(&ids, cx));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_reattach_all(&ids, window, cx));
+    });
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
     assert!(

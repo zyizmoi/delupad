@@ -94,6 +94,7 @@ pub(crate) fn phone_bottom_bar(
     reading: Option<usize>,
     word: &str,
     detached: usize,
+    pill_focus: Option<&gpui::FocusHandle>,
     safe_bottom: f32,
     width: f32,
     check_dy: f32,
@@ -197,6 +198,7 @@ pub(crate) fn phone_bottom_bar(
                 .text_color(delu::color(Token::Ink))
                 .whitespace_nowrap()
                 .cursor_pointer()
+                .when_some(pill_focus, |d, f| d.track_focus(f))
                 .on_click(move |_, w, cx| n(w, cx))
                 .when(width >= TIGHT_BELOW, |d| {
                     d.child(

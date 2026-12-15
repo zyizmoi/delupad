@@ -410,6 +410,11 @@ impl TouchLayer {
                     self.format_open = false;
                 }
             }
+            BarItem::AttachHere => {
+                if let Some(ws) = self.ws.upgrade() {
+                    let _ = ws.update(cx, |w, cx| w.reader_attach_pending(cx));
+                }
+            }
         }
         if !matches!(
             item,
@@ -562,6 +567,7 @@ pub(crate) fn bar_item(
         BarItem::LinkWeb => "selbar-link-web",
         BarItem::Aa => "selbar-aa",
         BarItem::Back => "selbar-back",
+        BarItem::AttachHere => "selbar-attach-here",
     };
     d = d.debug_selector(move || name.to_owned());
     d = match item {
@@ -636,6 +642,7 @@ pub(crate) fn bar_item(
                 selection::TIGHT_ICON_W
             }))
             .child(ico("chevron-left")),
+        BarItem::AttachHere => d.px(px(11.)).child("Attach here"),
     };
     d.into_any_element()
 }

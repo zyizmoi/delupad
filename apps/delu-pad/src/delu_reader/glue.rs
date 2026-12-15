@@ -788,6 +788,7 @@ impl Workspace {
         self.reader.cards.clear();
         self.reader.detached.clear();
         self.reader.detached_sheet = false;
+        self.reader.reattach_pending.clear();
         self.reader.highlights.clear();
         self.reader.read_to = None;
         self.reader.selected = None;
@@ -3094,15 +3095,24 @@ impl Workspace {
             self.reader_select(Some(first), window, cx);
         } else if !self.reader.detached.is_empty() {
             self.reader.detached_sheet = true;
+            // The keys go where Esc and the margin keys are heard, as a
+            // card opened by selecting it puts them there.
+            window.focus(&self.reader.focus, cx);
             self.reader_notify_margin(cx);
             cx.notify();
         }
     }
 
-    /// Shuts the phone's Detached-only comments sheet.
-    pub(crate) fn reader_close_detached_sheet(&mut self, cx: &mut Context<Self>) {
+    /// Shuts the phone's Detached-only comments sheet: the keys return to
+    /// the pill that opened it.
+    pub(crate) fn reader_close_detached_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.reader.detached_sheet = false;
         self.reader_notify_margin(cx);
+        window.focus(&self.reader.notes_pill_focus, cx);
         cx.notify();
     }
 
@@ -3930,8 +3940,55 @@ impl Workspace {
         }
     }
 
+    /// Attach the armed Detached notes (`reattach_pending`, chosen on a
+    /// phone) to the text now selected. False when nothing is armed or
+    /// nothing is selected.
+    pub(crate) fn reader_attach_pending(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.reader.reattach_pending.is_empty() {
+            return false;
+        }
+        if self
+            .reader_selection(cx)
+            .iter()
+            .all(|(_, r, _)| r.is_empty())
+        {
+            return false;
+        }
+        let ids = std::mem::take(&mut self.reader.reattach_pending);
+        for id in &ids {
+            self.reader_reattach(id, cx);
+        }
+        true
+    }
+
     /// Re-attach every note a Detached entry stands for onto the selection.
-    pub(crate) fn reader_reattach_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
+    /// On a phone with nothing selected the sheet covers the writing, so
+    /// the words cannot be picked under it: the sheet lets go instead,
+    /// armed (`reattach_pending`), and the selection bar's Attach here
+    /// finishes the attach once the words are chosen.
+    pub(crate) fn reader_reattach_all(
+        &mut self,
+        ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let compact = self.layout_seen == crate::delu_mobile::Layout::Compact;
+        let no_selection = self
+            .reader_selection(cx)
+            .iter()
+            .all(|(_, r, _)| r.is_empty());
+        if compact && no_selection && !ids.is_empty() {
+            self.reader.reattach_pending = ids.to_vec();
+            self.reader.detached_sheet = false;
+            if self.reader.selected.is_some() {
+                self.reader_select(None, window, cx);
+            } else {
+                self.reader_focus_editor(window, cx);
+            }
+            self.show_toast("Select the words it belongs to", cx);
+            cx.notify();
+            return;
+        }
         for id in ids {
             self.reader_reattach(id, cx);
         }

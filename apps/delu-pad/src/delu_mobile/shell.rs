@@ -2489,6 +2489,7 @@ impl Workspace {
             reading,
             &bare.word,
             self.reader.detached.len(),
+            Some(&self.reader.notes_pill_focus),
             safe,
             super::env(cx).size.0,
             self.shell.check_hop(window),

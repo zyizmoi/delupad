@@ -245,6 +245,7 @@ impl Render for MarginView {
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
                 (detached.clone(), detached_open, detached_sheet),
+                focus.clone(),
                 window,
                 cx,
             );
@@ -330,12 +331,20 @@ impl Render for MarginView {
                 }
                 let Some(ws) = this.ws.upgrade() else { return };
                 let id = ws.read(cx).reader.selected.clone();
-                let Some(id) = id else { return };
                 // typing in a note or reply field is not a command
                 if ws.read(cx).reader.editing.is_some() || ws.read(cx).reader.replying.is_some() {
                     return;
                 }
                 let key = ev.keystroke.key.as_str();
+                let Some(id) = id else {
+                    // No card open: the Detached-only sheet (the pill put the
+                    // keys here) still hears its Esc.
+                    if key == "escape" && ws.read(cx).reader.detached_sheet {
+                        ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
+                        cx.stop_propagation();
+                    }
+                    return;
+                };
                 // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
                 if ws
                     .read(cx)
@@ -695,6 +704,7 @@ impl MarginView {
             i64,
         ),
         (detached, detached_open, detached_sheet): (Vec<super::state::Detached>, bool, bool),
+        focus: gpui::FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -827,6 +837,9 @@ impl MarginView {
             .absolute()
             .inset_0()
             .overflow_hidden()
+            // the margin's keys (Esc above all) hang off this focus on the
+            // phone shapes too, as they do on the desktop column
+            .track_focus(&focus)
             .child(
                 div()
                     .absolute()
@@ -1699,7 +1712,7 @@ pub(super) fn detached_group(
                             Button::outline(SharedString::from(format!("reattach-{}", d.id)))
                                 .sized(ButtonSize::Xs)
                                 .label("Re-attach to selection")
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     let ids = r.clone();
                                     let _ =
                                         this.ws.update(cx, |w, cx| w.reader_reattach_all(&ids, cx));
