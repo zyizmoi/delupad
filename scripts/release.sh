@@ -15,6 +15,9 @@
 # builds never set it: the updater stays off until Developer ID signing exists (owner
 # decision, 14 Dec 2026; `cargo xtask guard no-updater` proves beta/release keep it out).
 set -euo pipefail
+# Packaging preview switches must never ride into a release: unset them here, before any
+# queue re-exec, so make-dmg.sh always lays out and check-dmg.sh always gates.
+unset DMG_PLAIN DMG_BG_TIFF DMG_EXPECT_BG_TIFF
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The whole build (dist cargo, signing, packaging, notarization and the optional Android builds) is
 # one queued heavy task (docs/development/build-queue.md), like the web and Android builds: queuing
@@ -316,6 +319,9 @@ PYTHON
 fi
 codesign --verify --strict --verbose=2 "$dmg"
 hdiutil verify "$dmg"
+# The installer window must carry its layout (.DS_Store, background, icon positions), never a
+# plain image: refuse to publish a disk image people would see undecorated.
+platforms/macos/check-dmg.sh "$dmg" || { echo "$dmg: the installer window layout check failed; refusing to publish it" >&2; exit 1; }
 # Mounted read-only, the copy inside must still pass the strict signature check.
 mount=$(mktemp -d)
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
