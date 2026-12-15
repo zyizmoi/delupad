@@ -237,6 +237,7 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
         c.input = Some(Input {
             scene,
             selected: None,
+            centre_selected: false,
             depth: 1,
             mask: ALL_ON,
             show_all: false,
@@ -847,6 +848,7 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
         c.input = Some(Input {
             scene: Rc::new(grid_scene(500)),
             selected: None,
+            centre_selected: false,
             depth: 1,
             mask: ALL_ON,
             show_all: false,
