@@ -189,10 +189,11 @@ What each preview shows, and why no more words are needed:
    the sample makes no call and reads no library.
 4. **How it looks.** §4.
 5. **Meet Delu.** The sample page with the app's own Check me button
-   (sans, as shipped) and its question card beside it: your words
-   carry a pear fill, Delu's question hangs on a dashed underline
-   with its card — kind label, one question, and the three action
-   chips (Fair point, Dismiss, Argue back) drawn as they ship.
+   (sans, as shipped) and its question card beside it: one dashed
+   mark, on exactly the words the card asks about, Delu's question
+   hanging under it with its card — kind label, one question, and
+   the action chips as they ship (Fair point and Dismiss answer in
+   the sample; Argue back is drawn as plain sample text).
    Tapping Fair point in the sample ticks and closes the card, still
    inside the sample. Typeface tells you who is speaking (DESIGN.md
    §1): the question is sans, your text serif, even here. Below the
@@ -242,7 +243,8 @@ Deliberately left in Settings, with the reason each stays out:
 
 Tutorial material cut the same way, from the joyride deck and the
 welcome notes: the selection/highlight gesture (folded into the
-Meet Delu sample on screen 5 — fill is yours, underline is Delu's —
+Meet Delu sample on screen 5 — one dashed underline, Delu's mark, on
+the words its card asks about —
 and taught again by the selection bar itself in context); search, the palette and the
 Graph's deeper views — the typed-relation catalogue, Tensions and
 Proposed, paths (screen 3 now shows the Graph itself, notes, ideas
@@ -336,10 +338,10 @@ switch (§5.4).
   replacing the joyride's "Take the tour" row and command. Reopening
   never clears `getting_started_seen`; closing a reopened flow by any
   route simply closes it.
-  With a provider already connected, reopen skips the Meet Delu
-  screen: the walk passes screen 3 (Graph and the similar-notes
-  switch — always shown) and screen 4, and Continue from screen 4
-  finishes (§5.5, owner decision 13 Dec 2026). Anyone who closed
+  With a provider already connected, reopen still walks every shown
+  screen including Meet Delu (screen 5): there is no connected-skip.
+  The last screen draws its sample and the Connected line in place
+  of the rows (§5.5). Anyone who closed
   the flow halfway in an older build resumes or restarts at the
   first shown screen on reopen — no stored mid-flow step survives,
   so nobody can land on a wrong screen.
@@ -458,8 +460,8 @@ way to mark agreement, and the screen promises none.
   offers Try again in place. Turning it off is "not now": there is
   no Not now button, and leaving the screen writes no preference.
 - **The picture follows the switch.** Off draws the hand links
-  only. On adds a dotted Similar line and a solid Question line
-  between the parent note and the two other notes; while the download
+  only. On adds one dotted Similar line (parent note to Rent
+  control); while the download
   lands, their opacity is its percent. The legend under the picture
   names only the lines that are on screen: "linked by hand" once the
   `@` pick is made, "shared tag" while the tag line is drawn, and
@@ -534,13 +536,12 @@ needs no key, and neither does a model running on this computer.
   arrive with OpenCode Go already connected (built-in key, no
   field, `delu-ai-settings.md` §4.3). On web the screen shows
   OpenAI and Anthropic, never ChatGPT or an OpenCode row.
-- **Reopen.** Starting at screen 1 (§5.2), the flow passes through
-  this screen with the current connection preselected — unless a
-  provider is already connected, when reopen skips this screen
-  entirely (screens 3 and 4 are always shown, then finish; owner
-  decision 13 Dec 2026). The
-  same skip applies on a first run that already has a connection (a library
-  opened with a key saved), harmlessly.
+- **Reopen.** Starting at screen 2 (§5.2), the flow passes through
+  this screen with the current connection preselected. There is no
+  connected-skip: with a provider already connected the screen
+  still shows, drawing its sample and the Connected line in place
+  of the rows. The same holds on a first run that already has a
+  connection (a library opened with a key saved).
   The flow never removes a saved key or sign-in; disconnecting stays in
   Settings › Delu AI.
 
@@ -575,7 +576,7 @@ needs no key, and neither does a model running on this computer.
 - **Keyboard.** The card holds focus in a `focus::Scope` (the consent
   pattern): Tab order is close, Back, primary — and, on screen 5,
   the connect rows and their open control, and on screen 4 the
-  segmented groups and switch, each in reading order — with focus
+  segmented groups, the Page thumbs and switch, each in reading order — with focus
   landing on the primary control at open, so Enter advances unaided
   (on screen 5, Enter on a row picks it and opens its control; Enter
   on Continue advances). Screen 3's canvas has no stop of its own:
@@ -687,9 +688,9 @@ tour; the consent and selection-bar suites must stay green untouched.
    command and Settings row open at screen 2 (Start typing, the
    folder screen being first-run only) with stored values
    selected and the eyebrow counting only the screens shown
-   ("1 of 4"); with a provider already connected, the walk
-   passes screens 3 and 4 and Continue from screen 4 finishes
-   (the Meet Delu screen is skipped, §5.5);
+   ("1 of 4"); with a provider already connected, the walk still
+   passes screen 5, which shows the sample and the Connected line
+   and no rows (§5.5);
    closing early leaves `getting_started_seen` true.
 7. `consent_hides_the_flow_and_it_resumes_on_the_same_screen` —
    opening the consent sheet mid-flow draws no card; closing it
@@ -766,10 +767,22 @@ tour; the consent and selection-bar suites must stay green untouched.
     and 1 when the model is ready.
 22. `getting_started_graph_labels_never_touch_a_line_disc_or_label` —
     pure, over the desktop and phone samples at the scales the flow
-    draws (desktop from a 600 px card down, phone from 360 px up):
+    draws (desktop from a 600 px card down, phone from 320 px up):
     every label box, halo included, stays on the canvas and clears
     every line, every disc and every other label; discs are tested
     settled and at the settle's start.
+23. `typed_key_discarded_on_escape`, `..._on_close`,
+    `..._on_system_back`, `..._when_paste_saves` and
+    `..._on_row_switch` — a typed, unsaved key is discarded on every
+    leaving route and after a Paste save (the clipboard key is the
+    saved one): the shared field is empty and the editing face closed
+    afterwards, so nothing reappears in Settings or saves under
+    another provider. Esc and close write `seen`; system Back does
+    not. (Review round 1, M1.)
+24. `page_thumbs_pick_by_keyboard` — Tab reaches the Page group on
+    screen 4, Right picks the next bundled theme through the same
+    roving machinery as the connect rows, and the flow does not
+    advance. (Review round 1, M2.)
 
 Scoped checks per slice: `cargo clippy -p delu-pad --all-targets --
 -D warnings`, `cargo test -p delu-pad getting_started`, plus the
@@ -845,13 +858,13 @@ was updated first and is the shape to build.
   After a folder is added the line names the new folder in the past
   tense.
 - It must be clear, in plain English, that an existing folder should
-  hold Markdown notes: the helper line ("Pick the folder that holds
-  your Markdown (.md) notes. Delupad opens it where it is. Nothing
-  is copied." — on a beta first run: "Delupad creates the notes
-  folder when you continue. Or pick a folder that already holds your
-  Markdown (.md) notes; it opens where it is and nothing is
-  copied.") and the picker's own message ("Choose a folder with
-  Markdown (.md) notes") both say so.
+  hold Markdown notes. The shipped helper line under the buttons
+  stays shorter ("Delupad creates it when you continue, or opens a
+  folder you pick; nothing is copied." — after a library exists:
+  "Delupad opens a folder you pick where it is; nothing is
+  copied."); that the folder should hold Markdown notes is said by
+  the picker's own message ("Choose a folder with Markdown (.md)
+  notes") when the person picks — later than the helper, by design.
 - If the picked existing folder has no `.md` files in its top two
   levels (looked at cheaply, first match wins, hidden folders
   skipped), the card says "No Markdown notes in this folder yet" and
@@ -935,7 +948,7 @@ the before/after comparison the owner asked for.
 | Direction (Continue vs Back) | The incoming slide's sign follows travel (`dir_dx` ±4 px), but the outgoing screen never moves, and 4 px against a 100 px height snap is imperceptible | Continue and Back feel identical; nothing passes anything |
 | Durations and easing | Exit (120 ms, ease-in) and enter (160 ms, ease-out) start at the same instant and end 40 ms apart | No sequence: the incoming screen should arrive as the outgoing one clears, not race it and finish after it has gone |
 | Dots and buttons | The footer gets its own arrival slide (`gs-screen-footer-{step}-{seq}` through the same `screen_arrive`), the active dot pops on `--spring-pop`, and the Back button is **inserted** into the row from screen 2 on (`if step > 0`) | The chrome slides sideways on every step, the dot jumps, and Begin → Continue shifts Skip and the primary control left as Back appears |
-| Back to the Graph (screen 4) | `since` is restamped on every `next`/`back`, and the discs' settle is keyed on `since` | The preview restarts its settle on every entry, including returns by Back — going back should land on the settled picture (§9: Back does not replay) |
+| Back to the Graph (screen 3) | `since` is restamped on every `next`/`back`, and the discs' settle is keyed on `since` | The preview restarts its settle on every entry, including returns by Back — going back should land on the settled picture (§9: Back does not replay) |
 | Phone sheet | Same maths; the sheet's top edge jumps with the content height | Growth reads as a jump, not a rise from the bottom edge |
 | The mockup hero | `show()` swaps `.on`; `.gstep.on` animates 240 ms fade + `translateY(4px)` downward, always, with the same height snap | The board shows the same disease in miniature; the prototype in §12.2 is the fix, played |
 
@@ -956,7 +969,7 @@ plus one axis, enter slower than exit, nothing interactive longer than
 | Incoming screen | Starts at 40 ms, ends at 240 ms (`--dur-medium` total): opacity 0 → 1 on `ease-out`, `translateX` ±8 px → 0 along the direction of travel. The 40 ms head start is the outgoing screen clearing first | 40–160 ms (`--dur-short` total), opacity only | Simply there |
 | Card / sheet height | Morphs old → new over the same 240 ms on `ease-move`, content clipped while it moves. Desktop grows about its centre; the phone sheet grows upward from the bottom edge. Outgoing is painted **under** incoming (today's order is reversed) | Morphs over 160 ms on `ease-out` | Final height at the press (test 10's rule, extended to height) |
 | Footer: dots, Skip, Back, primary | **Does not move.** The active dot's colour crossfades over `--dur-short` (no pop). The primary label swaps at the press (a label is never slid, §9 Navigation). The Back slot is reserved on every screen — invisible and inert on screen 1 — so the row's geometry never changes; §1's "Back (absent on screen 1)" becomes "slot reserved, not shown" on approval | Same, still | Same; the colour swap is instant |
-| Graph settle (screen 4) | Plays once per flow opening, on first entry only, keyed to a first-entry stamp (`--spring-pop` discs as today); a Back return paints the settled canvas | Settled on arrival (as today) | Settled on arrival |
+| Graph settle (screen 3) | Plays once per flow opening, on first entry only, keyed to a first-entry stamp (`--spring-pop` discs as today); a Back return paints the settled canvas | Settled on arrival (as today) | Settled on arrival |
 
 Direction is one rule: forward (Begin, Continue, Skip) exits left and
 enters from the right; Back mirrors it. Interruption retargets: a press
@@ -1029,5 +1042,5 @@ rapid presses still land on the correct screen. The whole-flow arrival
   the tokens, the three levels, input-first, and the phone sheet's own
   "content changes in place" precedent — departed from in one place only:
   authored onboarding screens morph the sheet's height, where user-note
-  tabs still change height at once, because these six heights are a
+  tabs still change height at once, because these five heights are a
   designed sequence, not user content.

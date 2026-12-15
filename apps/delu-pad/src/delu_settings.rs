@@ -2869,7 +2869,7 @@ fn provider_tile_copy(
             }
             (None, LocalProbe::Probing) => "Looking for a server\u{2026}".into(),
             (None, LocalProbe::NotFound) => "No server found".into(),
-            (None, _) => "Server on this computer".into(),
+            (None, _) => "Ollama or LM Studio".into(),
         },
         Provider::ChatGpt if signed_in => {
             if on {
@@ -3749,6 +3749,27 @@ impl Workspace {
         block.into_any_element()
     }
 
+    /// Test probe: (editing, field text) of the shared key field.
+    #[cfg(test)]
+    pub(crate) fn reader_typed_key_state(cx: &App) -> (bool, String) {
+        match cx.try_global::<ReaderUi>() {
+            Some(ui) => (ui.editing, ui.field.read(cx).text.clone()),
+            None => (false, String::new()),
+        }
+    }
+
+    /// Discards a typed-but-unsaved key: the shared field emptied and the
+    /// editing face closed, the same clear the field's own Cancel runs. The
+    /// Getting started leaving routes call it, so a key typed on Meet Delu
+    /// never reappears in Settings (or saves to another provider) later.
+    pub(crate) fn clear_reader_typed_key(cx: &mut App) {
+        if let Some(ui) = cx.try_global::<ReaderUi>() {
+            let field = ui.field.clone();
+            field.update(cx, |f, cx| f.set_text("", cx));
+            cx.global_mut::<ReaderUi>().editing = false;
+        }
+    }
+
     pub(crate) fn provider_row(
         &self,
         q: Provider,
@@ -3794,6 +3815,11 @@ impl Workspace {
         let t = td();
         let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
         let on_pick = cx.listener(move |w, _, _, cx| {
+            // A typed-but-unsaved key belongs to the row it was typed for:
+            // switching rows discards it with the editing face, never leaving
+            // it visible (or saveable) under another provider.
+            let field = cx.global::<ReaderUi>().field.clone();
+            field.update(cx, |f, cx| f.set_text("", cx));
             let ui = cx.global_mut::<ReaderUi>();
             ui.model_open = false;
             ui.editing = false;
@@ -4758,6 +4784,11 @@ impl Workspace {
                                 crate::delu_consent::key_saved(w, cx);
                                 w.reader_apply_prefs(cx);
                                 {
+                                    // The typed text dies with the save: the
+                                    // clipboard key was saved, not this one,
+                                    // and neither may linger in view state.
+                                    let field = cx.global::<ReaderUi>().field.clone();
+                                    field.update(cx, |f, cx| f.set_text("", cx));
                                     let ui = cx.global_mut::<ReaderUi>();
                                     ui.editing = false;
                                     ui.store_failed = false;

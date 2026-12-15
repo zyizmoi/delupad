@@ -574,7 +574,14 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     open_flow(&ws, cx, 0);
-    for (w, h) in [(1440., 900.), (1440., 800.), (1024., 768.), (390., 844.)] {
+    for (w, h) in [
+        (1440., 900.),
+        (1440., 800.),
+        (1024., 768.),
+        (900., 800.),
+        (390., 844.),
+        (320., 700.),
+    ] {
         draw(cx, &ws, (w, h));
         let card = card(cx);
         assert!(
@@ -584,7 +591,12 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
                 && card.bottom() <= px(h),
             "the card ends inside the {w}x{h} window: {card:?}"
         );
-        if w >= 1000. {
+        if (600.0..1000.).contains(&w) {
+            assert!(
+                card.size.width <= px(641.),
+                "the medium card stays centred and narrow at {w}x{h}: {card:?}"
+            );
+        } else if w >= 1000. {
             assert!(
                 card.origin.y >= px(44.) && card.bottom() <= px(h - 28.),
                 "clear of top bar and status strip at {w}: {card:?}"
@@ -663,8 +675,11 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
         "the card clears the status strip at 1440x800: {card800:?}"
     );
     let next = cx.debug_bounds("gs-next").expect("Start writing");
-    let last_row = cx
-        .debug_bounds("OpenCode Go")
+    // The last row in gs_connect_list order (On this computer where it runs):
+    // rows below OpenCode Go must fit too, not hide in the scroll fold.
+    let last_row = ["On this computer", "OpenCode Go"]
+        .iter()
+        .find_map(|n| cx.debug_bounds(n))
         .expect("the last connect row");
     assert!(
         last_row.bottom() <= next.origin.y,
@@ -1918,8 +1933,8 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     crate::design::motion::set_test_level(None);
 }
 
-/// Connects OpenAI on the AI screen by pasting the sample key (spec §8 test 12's path).
-fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
+/// Opens OpenAI's key control in place on the AI screen.
+fn ai_step_open_openai(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
     click(cx, "OpenAI");
     draw(cx, ws, (1440., 900.));
     assert!(
@@ -1930,11 +1945,21 @@ fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestCon
         cx.debug_bounds("reader-test").is_none(),
         "no Test key on the AI screen"
     );
+}
+
+/// Pastes the sample key into the open OpenAI control (spec §8 test 12's path).
+fn ai_step_paste_now(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
         "sk-sample-0000000001".to_string(),
     ));
     click(cx, "reader-paste");
     draw(cx, ws, (1440., 900.));
+}
+
+/// Connects OpenAI on the AI screen by pasting the sample key.
+fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
+    ai_step_open_openai(ws, cx);
+    ai_step_paste_now(ws, cx);
 }
 
 /// Spec §8.12: picking OpenAI on the last screen (Meet Delu) and pasting the
@@ -1946,8 +1971,17 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     open_flow(&ws, cx, 4);
     draw(cx, &ws, (1360., 900.));
-    ai_step_paste_openai_key(&ws, cx);
+    ai_step_open_openai(&ws, cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-sample-0000000001".to_string(),
+    ));
+    click(cx, "reader-paste");
+    // The fake bridge goes in right after the paste click, before anything
+    // parks: any reader call the save path made would land on it (spec §5.5;
+    // the key check itself rides models_http, a failing double under test).
     let (mock, http) = fake_bridge_http(&ws, cx);
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
         crate::delu_settings::Provider::OpenAi,
@@ -1970,7 +2004,11 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
         "a saved key leaves no Paste control on this screen"
     );
     assert_eq!(mock.calls(), 0, "connecting made no AI call");
-    assert!(http.seen().is_empty(), "connecting sent nothing over HTTP");
+    assert!(
+        http.seen().is_empty(),
+        "connecting sent nothing over the bridge HTTP (the key check rides \
+         models_http, a failing double under test, and sent no note text)"
+    );
     assert!(!consent_open(&ws, cx), "no consent sheet over the flow");
     click(cx, "gs-next");
     draw(cx, &ws, (1360., 900.));
@@ -2065,8 +2103,13 @@ fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     open_flow(&ws, cx, 4);
     draw(cx, &ws, (1360., 900.));
-    ai_step_paste_openai_key(&ws, cx);
+    ai_step_open_openai(&ws, cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-sample-0000000001".to_string(),
+    ));
+    click(cx, "reader-paste");
     let (mock, http) = fake_bridge_http(&ws, cx);
+    cx.run_until_parked();
     click(cx, "gs-next");
     draw(cx, &ws, (1360., 900.));
     assert!(
@@ -2074,12 +2117,17 @@ fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
         "the flow finished"
     );
     assert!(seen(), "finishing wrote seen");
+    let before = http.seen().len();
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
     assert!(consent_open(&ws, cx), "Check me opens the consent sheet");
     assert_eq!(mock.calls(), 0, "nothing was sent while held");
-    assert!(http.seen().is_empty(), "nothing left the device while held");
+    assert_eq!(
+        http.seen().len(),
+        before,
+        "nothing left the device while held (the flow's own key check is before)"
+    );
 }
 
 /// Settings › General › Open (Getting started) fires gs_reopen on click: the

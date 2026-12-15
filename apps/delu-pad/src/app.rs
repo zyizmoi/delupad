@@ -965,6 +965,10 @@ pub struct Workspace {
     pub(crate) esc_press: u64,
     pub(crate) spent_press: Option<u64>,
     pub(crate) _esc_intercept: gpui::Subscription,
+    /// Getting started's keys, intercepted before action dispatch so Escape
+    /// in its key field leaves the flow instead of cancelling the field
+    /// (gs_key decides what is taken; stopping here is what "taken" means).
+    pub(crate) _gs_intercept: gpui::Subscription,
     pub(crate) focus: FocusHandle,
     pub(crate) save_task: Option<Task<()>>,
     /// Writes 最近打开 and 阅读位置 once switching documents stops (#324).
@@ -1159,6 +1163,20 @@ impl Workspace {
                 w.update(cx, |w, _cx| {
                     w.esc_press = w.esc_press.wrapping_add(1);
                 });
+            }
+        });
+        let gs_weak = cx.entity().downgrade();
+        let gs_intercept = cx.intercept_keystrokes(move |event, window, cx| {
+            let k = &event.keystroke;
+            if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
+                return;
+            }
+            if let Some(w) = gs_weak.upgrade() {
+                let key = k.key.clone();
+                let handled = w.update(cx, |w, cx| w.gs_key(&key, window, cx));
+                if handled {
+                    cx.stop_propagation();
+                }
             }
         });
         let frame = if !quick {
@@ -1582,6 +1600,7 @@ impl Workspace {
             esc_press: 0,
             spent_press: None,
             _esc_intercept: esc_intercept,
+            _gs_intercept: gs_intercept,
             folded_tops: Default::default(),
             expanded: HashSet::new(),
             show_all_folders: HashSet::new(),
@@ -6173,16 +6192,9 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                // Getting started's keys (consent above it, handled just above).
-                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
-                    && w.gs_key(k.key.as_str(), window, cx)
-                {
-                    if k.key == "escape" {
-                        w.esc_spend();
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
+                // Getting started's keys are taken by its keystroke interceptor
+                // (registered in build_window), before action dispatch; consent
+                // above still wins through gs_key's own shown check.
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.voice_key(k.key.as_str(), window, cx)
                 {

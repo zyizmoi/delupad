@@ -1572,6 +1572,25 @@ fn swatch(bg: gpui::Hsla, line: gpui::Hsla, block: gpui::Hsla) -> Div {
 
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
+    switch_inner(id, on, None)
+}
+
+/// As [`switch`], with the switch's name for assistive technology: the words
+/// sit in a sibling div, so without this the focusable track is announced
+/// as an unlabelled switch.
+pub(crate) fn switch_labeled(
+    id: impl Into<ElementId>,
+    on: bool,
+    label: impl Into<SharedString>,
+) -> crate::design::focus::Focusable {
+    switch_inner(id, on, Some(label.into()))
+}
+
+fn switch_inner(
+    id: impl Into<ElementId>,
+    on: bool,
+    label: Option<SharedString>,
+) -> crate::design::focus::Focusable {
     let id = id.into();
     // The element's own id, as a debug selector too: `__delu.hit(x, y)` can say that a tap at the
     // switch's painted box reaches it (QA 57 could not tell a missing hit box from a missed tap).
@@ -1581,6 +1600,7 @@ pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus
         div()
             .id(id.clone())
             .debug_selector(move || selector_id.to_string())
+            .when(label.is_some(), |d| d.aria_label(label.unwrap()))
             .flex_none()
             .flex()
             .items_center()
