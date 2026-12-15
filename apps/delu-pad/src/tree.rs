@@ -507,6 +507,37 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Item 37: the Move dialog's New folder: make a folder (in the chosen
+    /// destination, else at the top level), keep the dialog open, and choose
+    /// the new folder as the destination.
+    pub(crate) fn move_new_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(parent) = self.move_dlg.as_ref().map(|d| d.target.clone().flatten()) else {
+            return;
+        };
+        let file_before = self.store.track_file_changes();
+        match self.store.create_folder(
+            crate::settings::tr("未命名文件夹", "Untitled folder"),
+            parent.as_deref(),
+        ) {
+            Ok(id) => {
+                self.entries.set(self.store.list());
+                self.sort();
+                if let Some(p) = &parent {
+                    self.expanded.insert(p.clone());
+                }
+                if let Some(d) = self.move_dlg.as_mut() {
+                    if let Some(p) = &parent {
+                        d.expanded.insert(p.clone());
+                    }
+                    d.target = Some(Some(id));
+                }
+            }
+            Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx),
+        }
+        self.remember_files(file_before, crate::settings::tr("新建文件夹", "New folder"));
+        cx.notify();
+    }
+
     fn close_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.move_dlg = None;
         // The keys back to the window, not the page: ⌘Z right away undoes the move (`capture_file_history`).
@@ -699,26 +730,10 @@ impl Workspace {
             .flex_col()
             .bg(Theme::bg_overlay())
             .rounded_l(px(9.))
-            .child(search)
-            .children(from.clone().map(|name| {
-                div()
-                    .mx(px(8.))
-                    .h(px(row_h))
-                    .pl(px(10.))
-                    .pr(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(9.))
-                    .bg(Theme::fill_hover_strong())
-                    .child(icon("folder", 15., Theme::icon()))
-                    .child(
-                        div()
-                            .ml(px(8.))
-                            .text_size(px(theme::ui_font()))
-                            .line_height(px(theme::ui_font() + 7.))
-                            .child(ui_text(name)),
-                    )
-            }));
+            // Item 37: no source pill here: the dialog title already says
+            // "Move from X to", and the pill listed the source folder a second
+            // time beside its own row in the tree.
+            .child(search);
 
         let row = |key: String, selected: bool| {
             div()
@@ -941,6 +956,15 @@ impl Workspace {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
+                    .child(
+                        // Item 37: a folder can be made here, then chosen as the
+                        // destination without leaving the dialog.
+                        Button::ghost("move-new-folder")
+                            .label(crate::settings::tr("新建文件夹", "New folder"))
+                            .when(compact, |d| d.h(px(48.)))
+                            .debug_name("move-new-folder")
+                            .on_click(cx.listener(|w, _, _, cx| w.move_new_folder(cx))),
+                    )
                     .child(
                         Button::outline("move-cancel")
                             .label(crate::settings::text("取消"))
