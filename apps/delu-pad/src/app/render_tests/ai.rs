@@ -4019,6 +4019,9 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
                     cx,
                 );
             });
+            // Try again draws only with nothing settled to show: not found, or a
+            // found server with no models yet. A found server with models hides it.
+            let settled = found_now.as_ref().is_some_and(|f| !f.models.is_empty());
             cx.update(|_, app| {
                 crate::delu_settings::seed_local_probe(app, found_now);
             });
@@ -4027,9 +4030,10 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
                 .debug_bounds("reader-local-status")
                 .unwrap_or_else(|| panic!("{name} dark={dark}: the probe status draws"));
             assert!(status.size.width > px(0.), "{name}: status has room");
-            assert!(
+            assert_eq!(
                 cx.debug_bounds("reader-local-retry").is_some(),
-                "{name} dark={dark}: Try again draws"
+                !settled,
+                "{name} dark={dark}: Try again only when nothing is settled"
             );
             assert!(
                 cx.debug_bounds("reader-local-use").is_some(),

@@ -425,9 +425,17 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
     // OpenCode Go caches prefixes by itself (its models list a cache-read price and no write
     // price), and rig has no cache option mapping for it ("`cache` is not supported ... send it
     // through additional_params"): send no breakpoints, and keep the session key for affinity.
+    // A server on this computer is the same: rig's Ollama builder rejects the `cache` option
+    // outright ("Ollama has no prompt cache retention"), which failed every app read before
+    // any HTTP call, and local servers bill no cache reads to mark. Ollama's warmth is
+    // keep_alive, written by the body rewrite below.
     if matches!(
         req.model.provider,
-        ProviderKind::OpenCodeGo | ProviderKind::OpenCode
+        ProviderKind::OpenCodeGo
+            | ProviderKind::OpenCode
+            | ProviderKind::Ollama
+            | ProviderKind::LmStudio
+            | ProviderKind::OpenAiCompatible { .. }
     ) {
         points.clear();
         breakpoints.clear();
@@ -696,6 +704,21 @@ mod tests {
         ] {
             let planned = request(&req(p.clone()), false).unwrap();
             assert_eq!(!planned.rewrite.is_noop(), expect, "{p}");
+        }
+        // A local server gets no cache marks and no cache option: rig's Ollama
+        // builder rejects `cache` before any HTTP call.
+        for p in [
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+            ProviderKind::OpenAiCompatible {
+                base_url: "http://127.0.0.1:8080/v1".into(),
+            },
+        ] {
+            let planned = request(&req(p.clone()), false).unwrap();
+            assert!(
+                planned.request.cache_points.is_empty(),
+                "no cache marks for {p}"
+            );
         }
     }
 
