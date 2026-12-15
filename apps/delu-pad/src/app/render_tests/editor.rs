@@ -1540,6 +1540,52 @@ fn writing_surface_an_inferred_mark_ends_on_space_and_shrinks_on_backspace(
     assert_eq!(marked, None, "the mark is gone once the word commits");
 }
 
+/// Round-7 review blocker 2, editor level (the seed-22 shape): typing `s`
+/// into "zzz juniper" at caret 3 marks the word-so-far; the following space
+/// diffs one place late (the existing space is consumed by the prefix), so
+/// it lands as a plain replace after the mark and the mark survives; the
+/// next letter's whole-word `replace_and_mark` carries the machine range
+/// (5..5). The editor must apply that range, not its stale live mark —
+/// replacing the mark gave "c  juniper" and ate the typed word.
+#[gpui::test]
+fn a_machine_range_wins_over_a_stale_live_mark(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nzzz juniper\n");
+    draw(cx, &ws, (1360., 900.));
+    let block = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx).core.units().last().expect("the body").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, 3));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(0..3), "zzzs", Some(4..4), window, cx);
+            e.replace_text_in_range(Some(5..5), " ", window, cx);
+            e.replace_and_mark_text_in_range(Some(5..5), "c", Some(1..1), window, cx);
+        });
+    });
+    let (text, marked, caret) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        (
+            e.core
+                .text_of(block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            e.marked.clone(),
+            e.core.sel.head.offset,
+        )
+    });
+    assert_eq!(text, "zzzs c juniper", "the machine range lands: {text:?}");
+    assert_eq!(marked, Some((block, 5..6)), "the mark follows the range");
+    assert_eq!(caret, 6, "the caret sits after the applied letter");
+}
+
 /// Gboard's autocorrect arrives as deleteSurroundingText + commitText; when the two
 /// deliveries coalesce (recorded on the Pixel 7, 15 Dec 2026) the diff against the
 /// uncorrected word lands inside the marked word: "tommorow" -> "tomorrow " diffs to
