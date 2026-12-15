@@ -5025,7 +5025,6 @@ impl Editor {
         // fresh press inside an existing selection, not a double-click.
         self.dragging = ev.click_count <= 2;
         // Beside the text column a drag selects blocks instead (the caret above is a click's).
-        if self.dragging && !ev.modifiers.shift && self.beside_column(ev.position) {
         if ev.click_count == 1
             && self.dragging
             && !ev.modifiers.shift
