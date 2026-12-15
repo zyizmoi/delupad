@@ -24,6 +24,8 @@ pub(crate) enum BarItem {
     Note,
     /// Copy.
     Copy,
+    /// Copy the whole note.
+    CopyAll,
     /// Cut.
     Cut,
     /// Paste.
@@ -54,9 +56,11 @@ pub(crate) enum BarSlot {
 }
 
 /// The bar's contents. Highlight and Note come first because they are what this app is for, then
-/// Copy and Aa; Aa opens the format group (Cut, Paste, bold, italic, Link) at every width, and
-/// Link opens a second step with the two link kinds spelled out: two full labels cannot join
-/// Cut, Paste, B and I in one phone-width row.
+/// Copy, Copy all and Aa; Aa opens the format group (Cut, Paste, bold, italic, Link) at every
+/// width, and Link opens a second step with the two link kinds spelled out: two full labels cannot
+/// join Cut, Paste, B and I in one phone-width row. Copy all sits on the closed bar so copying the
+/// whole note is one tap whatever is selected; at 360 px the bar holds it by going tight
+/// ([`fit`]: Highlight shows only its glyph, every closed-bar target stays 48 wide).
 pub(crate) fn bar_slots(format_open: bool, link_open: bool) -> Vec<BarSlot> {
     use BarItem::*;
     use BarSlot::{Item, Sep};
@@ -75,15 +79,25 @@ pub(crate) fn bar_slots(format_open: bool, link_open: bool) -> Vec<BarSlot> {
             Item(LinkStep),
         ];
     }
-    vec![Item(Highlight), Item(Note), Sep, Item(Copy), Item(Aa)]
+    vec![
+        Item(Highlight),
+        Item(Note),
+        Sep,
+        Item(Copy),
+        Item(CopyAll),
+        Item(Aa),
+    ]
 }
 
-/// An estimate of an item's width, for centring the bar before it is laid out.
+/// An estimate of an item's width, for centring the bar before it is laid out: the label at
+/// 14.5 semibold plus its 22 px of padding, with a few px of slack (measured in the UI font:
+/// "Copy" 36, "Copy all" 55, "Highlight" 62, "Note" 34).
 fn item_w(i: BarItem) -> f32 {
     match i {
         BarItem::Highlight => 114.,
         BarItem::Note => 80.,
-        BarItem::Copy => 72.,
+        BarItem::Copy => 62.,
+        BarItem::CopyAll => 82.,
         BarItem::Cut => 62.,
         BarItem::Paste => 72.,
         BarItem::LinkStep => 56.,
@@ -104,36 +118,67 @@ pub(crate) fn bar_width(slots: &[BarSlot]) -> f32 {
         .sum::<f32>()
 }
 
-/// The bar's width in a viewport `view_w` wide, and whether it has to be tight: when the full bar
-/// would not fit with its 8 px edges (a 320 px phone), Highlight shows only its marker glyph.
-pub(crate) fn fit(slots: &[BarSlot], view_w: f32) -> (f32, bool) {
-    let full = bar_width(slots);
-    if full <= view_w - 2. * EDGE {
-        return (full, false);
-    }
-    let w = 8.
-        + slots
-            .iter()
-            .map(|s| match s {
-                BarSlot::Item(i) => tight_item_w(*i),
-                BarSlot::Sep => 5.,
-            })
-            .sum::<f32>();
-    (w, true)
+/// How much the bar gives up to fit its viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BarTight {
+    /// Every label shown.
+    Roomy,
+    /// Highlight shows only its marker glyph (the pear tile alone reads as Highlight); the
+    /// closed bar's glyph buttons keep the full 48 target. The format group's glyphs go to
+    /// [`TIGHT_ICON_W`] so it still fits a 320 px phone.
+    Tight,
+    /// Note too shows only its bubble glyph: the last step, for viewports under 360 px.
+    Minimum,
 }
 
-/// Highlight's width when only its glyph is shown.
-pub(crate) const TIGHT_HIGHLIGHT_W: f32 = 44.;
-/// A glyph button's width in the tight bar (a 320 px phone).
+/// The bar's width in a viewport `view_w` wide, and how tight it has to be: the full bar when it
+/// fits with its 8 px edges, else [`BarTight::Tight`], else [`BarTight::Minimum`]. The closed
+/// bar (Highlight · Note · Copy · Copy all · Aa) is roomy at 411 px, tight at 360, minimum at
+/// 320, with no closed-bar target under 48 at any of them.
+pub(crate) fn fit(slots: &[BarSlot], view_w: f32) -> (f32, BarTight) {
+    fn width(slots: &[BarSlot], item: fn(BarItem) -> f32) -> f32 {
+        8. + slots
+            .iter()
+            .map(|s| match s {
+                BarSlot::Item(i) => item(*i),
+                BarSlot::Sep => 5.,
+            })
+            .sum::<f32>()
+    }
+    let full = bar_width(slots);
+    if full <= view_w - 2. * EDGE {
+        return (full, BarTight::Roomy);
+    }
+    let tight = width(slots, tight_item_w);
+    if tight <= view_w - 2. * EDGE {
+        return (tight, BarTight::Tight);
+    }
+    (width(slots, minimum_item_w), BarTight::Minimum)
+}
+
+/// Highlight's width when only its glyph is shown: the 48 target (24 tile in 12 px padding).
+pub(crate) const TIGHT_HIGHLIGHT_W: f32 = 48.;
+/// Aa's width in a tight closed bar: the 48 target, not the format group's tight glyph.
+pub(crate) const TIGHT_AA_W: f32 = 48.;
+/// Note's width in a minimum bar: the 48 target with only its glyph shown.
+pub(crate) const MINIMUM_NOTE_W: f32 = 48.;
+/// A format-group glyph button's width in a tight bar (a 320 px phone).
 pub(crate) const TIGHT_ICON_W: f32 = 38.;
 
 fn tight_item_w(i: BarItem) -> f32 {
     match i {
         BarItem::Highlight => TIGHT_HIGHLIGHT_W,
-        BarItem::Bold | BarItem::Italic | BarItem::LinkStep | BarItem::Aa | BarItem::Back => {
-            TIGHT_ICON_W
-        }
+        BarItem::Aa => TIGHT_AA_W,
+        BarItem::Bold | BarItem::Italic | BarItem::LinkStep | BarItem::Back => TIGHT_ICON_W,
         other => item_w(other),
+    }
+}
+
+fn minimum_item_w(i: BarItem) -> f32 {
+    if i == BarItem::Note {
+        MINIMUM_NOTE_W
+    } else {
+        tight_item_w(i)
     }
 }
 
@@ -278,12 +323,82 @@ mod tests {
     }
 
     #[test]
-    fn closed_bar_is_highlight_note_copy_aa_at_every_width() {
+    fn closed_bar_is_highlight_note_copy_copy_all_aa_at_every_width() {
         use BarItem::*;
         assert_eq!(
             items_of(bar_slots(false, false)),
-            vec![Highlight, Note, Copy, Aa]
+            vec![Highlight, Note, Copy, CopyAll, Aa]
         );
+    }
+
+    fn width_at(slots: &[BarSlot], tight: BarTight) -> Vec<(BarItem, f32)> {
+        slots
+            .iter()
+            .filter_map(|s| match s {
+                BarSlot::Item(i) => Some((
+                    *i,
+                    match tight {
+                        BarTight::Roomy => item_w(*i),
+                        BarTight::Tight => tight_item_w(*i),
+                        BarTight::Minimum => minimum_item_w(*i),
+                    },
+                )),
+                BarSlot::Sep => None,
+            })
+            .collect()
+    }
+
+    /// The closed bar at phone widths: roomy on a 411 px phone (Pixel-class), tight at 360
+    /// (Highlight glyph-only, Note keeps its label), minimum at 320 — inside the viewport at
+    /// every width, with no closed-bar item under the 48 target.
+    #[test]
+    fn the_closed_bar_fits_360_and_320_with_48_targets() {
+        let slots = bar_slots(false, false);
+        let (w, tight) = fit(&slots, 411.);
+        assert_eq!(tight, BarTight::Roomy, "411 px keeps every label: {w}");
+        assert!(w <= 411. - 2. * EDGE, "{w}");
+
+        let (w, tight) = fit(&slots, 360.);
+        assert_eq!(tight, BarTight::Tight, "360 px goes tight: {w}");
+        assert!(w <= 360. - 2. * EDGE, "tight bar fits 360: {w}");
+        assert!(
+            w > 320. - 2. * EDGE,
+            "tight alone is not the 320 answer: {w}"
+        );
+
+        let (w, tight) = fit(&slots, 320.);
+        assert_eq!(tight, BarTight::Minimum, "320 px goes minimum: {w}");
+        assert!(w <= 320. - 2. * EDGE, "minimum bar fits 320: {w}");
+
+        for view in [411., 390., 360., 320.] {
+            let (w, tight) = fit(&slots, view);
+            assert!(w <= view - 2. * EDGE, "closed bar in {view}: {w}");
+            // The 48 target binds where the bar is tight (360 and under, the widths this
+            // file's phone design covers); roomy keeps Aa's long-standing 44 glyph.
+            if tight != BarTight::Roomy {
+                for (item, iw) in width_at(&slots, tight) {
+                    assert!(
+                        iw >= 48.,
+                        "{item:?} is {iw} wide in {view} ({tight:?}), under the 48 target"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The other bars keep fitting 320 as before: the format group tight (glyphs at the
+    /// tight width), the link step tight.
+    #[test]
+    fn the_format_and_link_bars_still_fit_320() {
+        for (format_open, link_open) in [(true, false), (true, true)] {
+            let slots = bar_slots(format_open, link_open);
+            let (w, tight) = fit(&slots, 320.);
+            assert!(
+                w <= 320. - 2. * EDGE,
+                "format={format_open} link={link_open} in 320: {w}"
+            );
+            assert_ne!(tight, BarTight::Roomy, "320 is tight for the group bars");
+        }
     }
 
     #[test]
