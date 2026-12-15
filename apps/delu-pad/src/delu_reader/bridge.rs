@@ -169,6 +169,12 @@ pub(crate) struct Bridge {
     /// Log stems and duplicated ids already planned since this bridge
     /// opened: at most one plan per open for the rest.
     pub(crate) repair_planned: std::collections::HashSet<NoteId>,
+    /// Paths whose mirror delu-id was stripped because the id is
+    /// duplicated (a copy not yet repaired): they count as notes without
+    /// an id in the mirror until the plan settles ownership, and no
+    /// splice is queued for them meanwhile (the file line is the plan's
+    /// to settle, by quote).
+    stripped_dup: HashSet<String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -321,11 +327,13 @@ impl Bridge {
             file_ids,
             repair_remembered: HashMap::new(),
             repair_planned: std::collections::HashSet::new(),
+            stripped_dup: HashSet::new(),
         };
         // Repairs are planned over the whole library off the window
         // thread (glue) and applied through `apply_repair_plan`; opening
         // shows the pre-repair state until the plan lands.
         bridge.queue_all_id_writes();
+        bridge.strip_duplicate_carriers();
         Ok(bridge)
     }
 
@@ -359,6 +367,7 @@ impl Bridge {
                         drive(self.ws.external_change(&vp, new.as_bytes()))
                             .ok_or(BridgeError::NotReady)??;
                     }
+                    self.stripped_dup.remove(&p);
                     self.file_ids.remove(&p);
                     self.id_writes.push((p, Some(id.as_str().to_owned())));
                     applied += 1;
@@ -448,6 +457,45 @@ impl Bridge {
             .collect()
     }
 
+    /// Removes a duplicated delu-id from every carrier's mirror text:
+    /// until the repair plan settles ownership, every carrier counts as
+    /// a note without an id in the mirror (no card is filed under, or
+    /// shown from, the shared log), and no splice is queued (the file
+    /// lines are the plan's to settle). Their session entries close;
+    /// a run in flight for one is discarded at finish, never misfiled.
+    fn strip_duplicate_carriers(&mut self) {
+        for (_id, paths) in self.ws.duplicate_note_ids() {
+            for p in paths {
+                let Some(text) = self.ws.text(&p).map(str::to_owned) else {
+                    continue;
+                };
+                let new = delu_md::frontmatter_remove(&text, "delu-id");
+                if new == text {
+                    continue;
+                }
+                let _ = drive(delu_ports::Vault::write(&self.vault, &p, new.as_bytes()));
+                let _ = drive(self.ws.external_change(&p, new.as_bytes()));
+                self.session.close_note(&p);
+                self.stripped_dup.insert(p.as_str().to_owned());
+            }
+        }
+    }
+
+    /// The quoted words of a log's cards (for glue's changed-text
+    /// recheck of remembered orphans). Empty when the log is unknown.
+    pub(crate) fn orphan_quotes(&self, stem: &NoteId) -> Vec<String> {
+        self.log_snapshots()
+            .iter()
+            .find(|l| &l.id == stem)
+            .map_or_else(Vec::new, |l| {
+                delu_annot::fold(&delu_annot::parse_jsonl(&l.text).events)
+                    .iter()
+                    .map(|a| a.anchor.exact.clone())
+                    .filter(|q| !q.is_empty())
+                    .collect()
+            })
+    }
+
     /// Which log stems / duplicated ids need a plan, from index-held
     /// facts only: a log with cards no note owns (and not remembered at
     /// this content, not already planned this open), or a delu-id two
@@ -466,7 +514,9 @@ impl Bridge {
         }
         let mut out: Vec<NoteId> = Vec::new();
         for (id, n) in &counts {
-            if *n > 1 && !planned.contains(*id) {
+            if *n > 1 {
+                // Duplicates always plan, as often as they arrive: the
+                // once-per-open cap is for orphan logs only.
                 out.push((*id).clone());
             }
         }
@@ -561,6 +611,12 @@ impl Bridge {
     fn queue_id_write(&mut self, path: &str) {
         let Ok(vp) = Self::path(path) else { return };
         let cur = self.ws.note(&vp).and_then(|n| n.id.clone());
+        // While a duplicate is stripped in the mirror, never queue a
+        // removal (the file line is the plan's to settle); a fresh mint
+        // replacing the shared line still splices.
+        if self.stripped_dup.contains(path) && cur.is_none() {
+            return;
+        }
         let queued = match (self.file_ids.get(path), &cur) {
             (None, Some(id)) => Some(Some(id.as_str().to_owned())),
             (Some(file), Some(id)) if file != id.as_str() => Some(Some(id.as_str().to_owned())),
@@ -677,6 +733,20 @@ impl Bridge {
         .ok_or(BridgeError::NotReady)?
         .map_err(delu_core::Error::from)?;
         drive(self.ws.external_change(&vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)??;
+        // A duplicated delu-id (a copy synced in): every carrier counts
+        // as id-less in the mirror until the plan settles ownership.
+        self.strip_duplicate_carriers();
+        if let Some(fid) = &file_id
+            && self
+                .ws
+                .duplicate_note_ids()
+                .iter()
+                .all(|(id, _)| id.as_str() != fid.as_str())
+        {
+            // Unique again (the plan settled it): the mirror may carry
+            // the file's id again from the next sync.
+            self.stripped_dup.remove(path);
+        }
         if known {
             self.session.note_changed(&self.ws, &vp, now_ms())?;
             if let Some(seen) = before {
@@ -1952,14 +2022,24 @@ mod tests {
         let away = held.replace("Everyone hates parking", "Nobody here says anything");
         let mut b = with_mock(
             Bridge::open(
-                &[("Cars.md".into(), held), ("Cars copy.md".into(), away)],
+                &[
+                    ("Cars.md".into(), held.clone()),
+                    ("Cars copy.md".into(), away.clone()),
+                ],
                 Some(dir.clone()),
                 ReaderSettings::default(),
             )
             .unwrap(),
         );
-        assert_eq!(b.ws.duplicate_note_ids().len(), 1, "seen before the plan");
-        b.repair_now().unwrap();
+        // Both carriers count as id-less in the mirror until the plan
+        // settles ownership (no card shows from the shared log meanwhile).
+        assert!(b.ws.duplicate_note_ids().is_empty(), "stripped at open");
+        assert!(b.annotations("Cars.md").is_empty());
+        let mut texts = vec![
+            ("Cars.md".to_owned(), held.clone()),
+            ("Cars copy.md".to_owned(), away),
+        ];
+        assert!(plan_once(&mut b, &mut texts), "the duplicate plans");
         assert!(b.ws.duplicate_note_ids().is_empty(), "repaired by the plan");
         assert_eq!(
             b.annotations("Cars.md").len(),
@@ -1967,10 +2047,14 @@ mod tests {
             "the holder keeps its card"
         );
         assert!(b.annotations("Cars copy.md").is_empty());
-        let writes = b.drain_id_writes();
         assert!(
-            writes.contains(&("Cars copy.md".to_owned(), None)),
-            "the copy's id line is queued for removal: {writes:?}"
+            delu_md::own_note_id(&texts[1].1).is_none(),
+            "the copy's id line is removed in its file: {:?}",
+            texts[1].1
+        );
+        assert_eq!(
+            delu_md::own_note_id(&texts[0].1).as_deref(),
+            Some(id.as_str())
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2178,6 +2262,222 @@ mod tests {
             "the copy is stripped by the plan"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Glue-seam simulation for repair triggering: compute problems from
+    /// the file texts (what the store cache holds), plan+apply+remember
+    /// when there are any, and drain splices back into the texts.
+    /// Returns true when a plan ran.
+    fn plan_once(b: &mut Bridge, texts: &mut [(String, String)]) -> bool {
+        let ids: Vec<Option<delu_annot::NoteId>> = texts
+            .iter()
+            .map(|(_, t)| delu_md::own_note_id(t).map(delu_annot::NoteId::new))
+            .collect();
+        let problems = Bridge::repair_problems(
+            &b.log_states(),
+            &ids,
+            &b.repair_remembered,
+            &b.repair_planned,
+        );
+        if problems.is_empty() {
+            return false;
+        }
+        let snapshots = b.log_snapshots();
+        let notes_snap: Vec<delu_core::NoteSnapshot> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, (p, t))| delu_core::NoteSnapshot {
+                path: VaultPath::new(p).unwrap(),
+                text: t.clone(),
+                modified: i as u64,
+            })
+            .collect();
+        let plan = delu_core::plan_repairs(&notes_snap, &snapshots);
+        b.apply_repair_plan(&plan).unwrap();
+        b.remember_unsolved(&problems, &snapshots, &plan);
+        for (path, id) in b.drain_id_writes() {
+            if let Some((_, text)) = texts.iter_mut().find(|(p, _)| *p == path) {
+                *text = match id {
+                    Some(id) => delu_md::frontmatter_set(text, "delu-id", &id),
+                    None => delu_md::frontmatter_remove(text, "delu-id"),
+                };
+            }
+        }
+        // The watcher resyncs the spliced files into the mirror.
+        for (path, text) in texts.iter() {
+            b.sync_note(path, text).unwrap();
+        }
+        true
+    }
+
+    /// Round 3 probe: copies arriving one after another each trigger a
+    /// plan for the shared id — no once-per-open cap for duplicates.
+    #[test]
+    fn two_copies_arriving_one_after_another_are_each_repaired() {
+        let k = "00000000000009515GDCKH559V";
+        let md = delu_md::frontmatter_set(ESSAY, "delu-id", k);
+        let mut texts = vec![("Cars.md".to_owned(), md.clone())];
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), md.clone())],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        for copy in ["Cars copy.md", "Cars copy 2.md"] {
+            b.sync_note(copy, &md).unwrap();
+            texts.push((copy.to_owned(), md.clone()));
+            assert!(
+                plan_once(&mut b, &mut texts),
+                "the arriving copy triggers a plan ({copy})"
+            );
+            assert!(
+                b.ws.note(&VaultPath::new(copy).unwrap())
+                    .unwrap()
+                    .id
+                    .is_none(),
+                "the copy is stripped ({copy})"
+            );
+            assert_eq!(
+                b.ws.note(&VaultPath::new("Cars.md").unwrap())
+                    .unwrap()
+                    .id
+                    .as_ref()
+                    .map(delu_annot::NoteId::as_str),
+                Some(k),
+                "the original keeps the id"
+            );
+        }
+    }
+
+    /// Round 3 probe, three copies: the third arrival still plans.
+    #[test]
+    fn three_copies_arriving_one_after_another_are_each_repaired() {
+        let k = "00000000000009515GDCKH559V";
+        let md = delu_md::frontmatter_set(ESSAY, "delu-id", k);
+        let mut texts = vec![("Cars.md".to_owned(), md.clone())];
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), md.clone())],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        for copy in ["Cars copy.md", "Cars copy 2.md", "Cars copy 3.md"] {
+            b.sync_note(copy, &md).unwrap();
+            texts.push((copy.to_owned(), md.clone()));
+            assert!(
+                plan_once(&mut b, &mut texts),
+                "the arriving copy triggers a plan ({copy})"
+            );
+            assert!(
+                b.ws.note(&VaultPath::new(copy).unwrap())
+                    .unwrap()
+                    .id
+                    .is_none(),
+                "the copy is stripped ({copy})"
+            );
+        }
+        assert_eq!(
+            b.ws.note(&VaultPath::new("Cars.md").unwrap())
+                .unwrap()
+                .id
+                .as_ref()
+                .map(delu_annot::NoteId::as_str),
+            Some(k)
+        );
+    }
+
+    /// A copy that gets a card before the repair has run must not file it
+    /// under the shared id: it counts as a note without an id and mints
+    /// its own; the shared log is untouched by the copy's card.
+    #[test]
+    fn a_copy_getting_a_card_before_repair_never_files_under_the_shared_id() {
+        let k = "00000000000009515GDCKH559V";
+        let md = delu_md::frontmatter_set(ESSAY, "delu-id", k);
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), md.clone())],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        let log_before = b
+            .log_snapshots()
+            .into_iter()
+            .find(|l| l.id.as_str() == k)
+            .unwrap()
+            .text;
+        // Finder copy arrives; before any plan runs, it gets a highlight.
+        b.sync_note("Cars copy.md", &md).unwrap();
+        b.annotate_user(
+            "Cars copy.md",
+            Kind::Highlight,
+            "Everyone hates parking",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        let copy_anns = b.annotations("Cars copy.md");
+        assert_eq!(copy_anns.len(), 1);
+        assert_ne!(
+            copy_anns[0].note_id.as_str(),
+            k,
+            "the copy's card is not filed under the shared id"
+        );
+        let log_after = b
+            .log_snapshots()
+            .into_iter()
+            .find(|l| l.id.as_str() == k)
+            .unwrap()
+            .text;
+        assert!(
+            log_after.starts_with(&log_before),
+            "the shared log grew by no card of the copy's"
+        );
+        assert!(
+            !log_after.contains(copy_anns[0].id.as_str()),
+            "the copy's card is not in the shared log"
+        );
+        // The plan then settles ownership: original keeps its card.
+        let mut texts = vec![
+            ("Cars.md".to_owned(), md.clone()),
+            ("Cars copy.md".to_owned(), md.clone()),
+        ];
+        assert!(plan_once(&mut b, &mut texts));
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        // The copy's card stays in its own log, unattached: its quote is
+        // in both identical texts, so no rule may attribute it. It is
+        // remembered, not deleted.
+        assert_eq!(b.annotations("Cars copy.md").len(), 0);
+        let mint_id = copy_anns[0].note_id.clone();
+        assert!(
+            b.log_snapshots().iter().any(|l| l.id == mint_id),
+            "the copy's log is preserved"
+        );
+        let ids_after: Vec<Option<delu_annot::NoteId>> = texts
+            .iter()
+            .map(|(_, t)| delu_md::own_note_id(t).map(delu_annot::NoteId::new))
+            .collect();
+        assert!(
+            Bridge::repair_problems(
+                &b.log_states(),
+                &ids_after,
+                &b.repair_remembered,
+                &b.repair_planned,
+            )
+            .is_empty(),
+            "remembered: no further plan until something moves"
+        );
     }
 
     /// A minted id is queued for its file exactly once.

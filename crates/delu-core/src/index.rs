@@ -89,6 +89,14 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    /// How many notes carry `id` (more than one: a copy not yet repaired).
+    pub(crate) fn id_count(&self, id: &NoteId) -> usize {
+        self.notes
+            .values()
+            .filter(|e| e.meta.id.as_ref() == Some(id))
+            .count()
+    }
+
     pub(crate) fn insert(&mut self, path: &VaultPath, text: String) -> &NoteMeta {
         self.remove(path);
         let meta = NoteMeta::build(path, &text);

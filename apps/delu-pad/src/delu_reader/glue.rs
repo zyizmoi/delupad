@@ -957,6 +957,7 @@ impl Workspace {
         }
         // Outside changes: only the changed files, only their delu-id.
         // Our own saves match the written stamp and are not even read.
+        let mut changed_texts: Vec<String> = Vec::new();
         for path in changed {
             let Some(entry) = entry_of_path.get(path) else {
                 continue;
@@ -971,6 +972,7 @@ impl Workspace {
                 continue;
             };
             let now = delu_md::own_note_id(&text).map(delu_annot::NoteId::new);
+            changed_texts.push(text);
             let Some(pos) = paths_in_order.iter().position(|x| x == path) else {
                 continue;
             };
@@ -986,8 +988,42 @@ impl Workspace {
             return;
         };
         let logs = b.log_states();
-        let problems =
+        let mut problems =
             Bridge::repair_problems(&logs, &delu_ids, &b.repair_remembered, &b.repair_planned);
+        // An orphan log (remembered, or already planned this open) is
+        // looked at again when an outside or synced change brings new
+        // text: only the changed files' texts are checked for its
+        // quotes, never the library. A hit clears the remember/cap for
+        // that log and re-decides below.
+        if !changed_texts.is_empty() {
+            let owned: std::collections::HashSet<&delu_annot::NoteId> =
+                delu_ids.iter().flatten().collect();
+            let mut cleared = false;
+            for (stem, _, has_cards) in &logs {
+                if !has_cards || owned.contains(stem) {
+                    continue;
+                }
+                if !b.repair_remembered.contains_key(stem) && !b.repair_planned.contains(stem) {
+                    continue;
+                }
+                let quotes = b.orphan_quotes(stem);
+                if quotes
+                    .iter()
+                    .any(|q| changed_texts.iter().any(|t| t.contains(q.as_str())))
+                {
+                    b.note_outside_identity_change(Some(stem), None);
+                    cleared = true;
+                }
+            }
+            if cleared {
+                problems = Bridge::repair_problems(
+                    &logs,
+                    &delu_ids,
+                    &b.repair_remembered,
+                    &b.repair_planned,
+                );
+            }
+        }
         if problems.is_empty() {
             return;
         }

@@ -213,9 +213,15 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         let note = self
             .note(path)
             .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
-        if let Some(id) = &note.id {
+        if let Some(id) = &note.id
+            && self.index.id_count(id) < 2
+        {
             return Ok((id.clone(), 0, 0));
         }
+        // A duplicated id (a copy not yet repaired) is never filed under:
+        // this note mints its own below and its delu-id line is replaced;
+        // the shared log keeps only the keeper's cards (the repair plan
+        // sorts ownership out by quoted text).
         if let Some(id) = self.index.unfiled(path) {
             return Ok((id.clone(), 0, 0));
         }
