@@ -754,4 +754,205 @@ mod tests {
         let stopped = probe_local_server(&http, &root, LocalServerKind::Ollama, None, 2_000).await;
         assert!(stopped.is_err(), "a stopped server probes as an error");
     }
+
+    /// The app's own request shapes (critique read, Argue back reply, pair
+    /// check) through the real client path, for every local kind, against a
+    /// fake loopback server: a request must arrive and an answer come back.
+    ///
+    /// The earlier end-to-end test missed the custom-kind failure because it
+    /// sent a bare `CompletionRequest::new` (no cache marks, no schema, no
+    /// session key): the options rig refuses were never set. These shapes set
+    /// every option the app sets, so an unsupported option fails here first.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one fake-server scenario reads as one story: serve, three shapes, three kinds"
+    )]
+    async fn app_shaped_requests_reach_every_local_kind() {
+        use delu_ai::{CacheTtl, CompletionRequest, Message, Part, Role, SessionKey, Thinking};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        const CONTENT: &str = "{\"reply\":\"kept\"}";
+
+        fn shaped(kind: ProviderKind, shape: &str) -> CompletionRequest {
+            let model = delu_ai::ModelRef {
+                provider: kind,
+                model: "m".into(),
+            };
+            let schema = serde_json::json!({
+                "type": "object",
+                "properties": { "reply": { "type": "string" } },
+                "required": ["reply"],
+                "additionalProperties": false
+            });
+            match shape {
+                "critique" => {
+                    let mut r = CompletionRequest::new(
+                        model,
+                        "rules",
+                        vec![Message::text(
+                            Role::User,
+                            "<p id=\"b1\">Everyone always agrees parking is settled here.</p>",
+                        )],
+                    );
+                    r.system_cache = Some(CacheTtl::FiveMinutes);
+                    r.session_key = Some(SessionKey::derive(&["note-1"]));
+                    r.json_schema = Some(schema);
+                    r.thinking = Thinking::Low;
+                    r.max_output_tokens = Some(1024);
+                    r
+                }
+                "pair" => {
+                    let mut r = CompletionRequest::new(
+                        model,
+                        "rules",
+                        vec![Message {
+                            role: Role::User,
+                            content: vec![
+                                Part::cached("format", CacheTtl::OneHour),
+                                Part::text("<pairs/>"),
+                            ],
+                        }],
+                    );
+                    r.system_cache = Some(CacheTtl::OneHour);
+                    r.session_key = Some(SessionKey::derive(&["note-1"]));
+                    r.json_schema = Some(schema);
+                    r.thinking = Thinking::Low;
+                    r.max_output_tokens = Some(512);
+                    r
+                }
+                _ => {
+                    let mut r = CompletionRequest::new(
+                        model,
+                        "rules",
+                        vec![Message::text(Role::User, "<reply>mine</reply>")],
+                    );
+                    r.session_key = Some(SessionKey::derive(&["note-1", "reply"]));
+                    r.json_schema = Some(schema);
+                    r.thinking = Thinking::Low;
+                    r.max_output_tokens = Some(200);
+                    r
+                }
+            }
+        }
+
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let (head_line, body) = request.split_once("\r\n\r\n").expect("request");
+                seen.lock().expect("bodies").push(body.to_owned());
+                let first = head_line.lines().next().unwrap_or("");
+                let (ctype, payload) = if first.starts_with("POST /api/chat") {
+                    (
+                        "application/json",
+                        format!(
+                            r#"{{"model":"m","created_at":"2026-01-01T00:00:00Z","message":{{"role":"assistant","content":{}}},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":5}}"#,
+                            serde_json::Value::String(CONTENT.to_owned())
+                        ),
+                    )
+                } else if body.contains("\"stream\":true") {
+                    let half = CONTENT.len() / 2;
+                    let chunk = |text: &str, last: bool| {
+                        format!(
+                            "data: {}\n\n",
+                            serde_json::json!({
+                                "id":"x","object":"chat.completion.chunk","created":0,
+                                "model":"m",
+                                "choices":[{"index":0,"delta":{"content":text},
+                                    "finish_reason": if last { serde_json::json!("stop") } else { serde_json::Value::Null }}]
+                            })
+                        )
+                    };
+                    (
+                        "text/event-stream",
+                        format!(
+                            "{}{}{}",
+                            chunk(&CONTENT[..half], false),
+                            chunk(&CONTENT[half..], true),
+                            "data: [DONE]\n\n"
+                        ),
+                    )
+                } else {
+                    (
+                        "application/json",
+                        format!(
+                            r#"{{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{{"index":0,"message":{{"role":"assistant","content":{}}},"finish_reason":"stop"}}],"usage":{{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}}}"#,
+                            serde_json::Value::String(CONTENT.to_owned())
+                        ),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 X\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        for kind in [
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+            ProviderKind::OpenAiCompatible {
+                base_url: format!("{root}/v1"),
+            },
+        ] {
+            let mut config = ProviderConfig::new(kind.clone(), "m");
+            if !matches!(kind, ProviderKind::OpenAiCompatible { .. }) {
+                config.base_url = Some(root.clone());
+            }
+            let client =
+                client_for(&config, Arc::new(MemorySecretStore::new()), "ua/1").expect("client");
+            for shape in ["critique", "reply", "pair"] {
+                let reply = client
+                    .complete(shaped(kind.clone(), shape))
+                    .await
+                    .unwrap_or_else(|e| panic!("{kind} {shape} must arrive and answer: {e}"));
+                assert!(!reply.text.is_empty(), "{kind} {shape}");
+            }
+        }
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 9, "every shape reached the server once");
+        for body in bodies.iter() {
+            assert!(
+                !body.contains("prompt_cache") && !body.contains("cache_control"),
+                "no cache option reaches a local server: {body}"
+            );
+        }
+    }
 }

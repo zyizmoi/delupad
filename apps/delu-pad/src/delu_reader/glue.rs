@@ -2131,6 +2131,16 @@ impl Workspace {
     /// The same, kept on the note the failure belongs to: it is there when that note is opened.
     /// The worried face and the phone's mark change only while that note is on screen.
     fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
+        // A local model that stopped answering also un-finds its server: the
+        // panel must not keep saying Found after a failed read. The next
+        // panel opening (or the trigger here) looks again once.
+        let prefs = crate::settings::prefs().reader;
+        if prefs.provider.is_local()
+            && why == crate::delu_settings::local_failure_line_for(prefs.local_kind, false)
+        {
+            cx.global_mut::<crate::delu_settings::ReaderUi>()
+                .note_unreachable();
+        }
         self.reader.set_trouble_at(key, why);
         if self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Worry, cx);

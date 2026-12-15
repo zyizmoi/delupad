@@ -1909,6 +1909,23 @@ pub(crate) fn local_failure_line_for(kind: LocalKind, timed_out: bool) -> String
     format!("{app} isn't answering. Open it, then try again.")
 }
 
+impl ReaderUi {
+    /// A local model stopped answering: its server is no longer found, and
+    /// the next panel opening (or an immediate trigger) looks again once.
+    pub(crate) fn note_unreachable(&mut self) {
+        if self.local_found.is_some() {
+            self.local_found = None;
+            self.local_probe = LocalProbe::NotFound;
+            self.local_rechecked = false;
+        }
+    }
+
+    /// Opening the AI panel earns one fresh look (see `local_rechecked`).
+    pub(crate) fn reset_recheck(&mut self) {
+        self.local_rechecked = false;
+    }
+}
+
 /// The local detail's status line per state, with its tick flag: found with
 /// models names the app (and, for a custom address, the address typed); found
 /// with none says so; looking and not-found say what to open; a refused saved
@@ -2321,6 +2338,10 @@ pub(crate) struct ReaderUi {
     /// The custom-address section's open state as the person left it: `None` takes
     /// the default (open only while a custom address is in use).
     local_custom_open: Option<bool>,
+    /// Whether this panel opening already spent its one re-look after a
+    /// not-found (or a failed read cleared the found server): opening the
+    /// panel looks again once, never polls.
+    local_rechecked: bool,
     /// Why the last custom address was refused, in plain words.
     local_error: Option<String>,
     /// The key's Remove confirmation is open.
@@ -2540,6 +2561,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         local_field,
         local_editing: false,
         local_custom_open: None,
+        local_rechecked: false,
         local_error: None,
         removing: false,
         account,
@@ -3557,11 +3579,14 @@ impl Workspace {
         // state flips synchronously here so a re-render cannot spawn a second probe).
         if p == Provider::OnThisComputer
             && !p.saved_custom_refused(&prefs)
-            && cx.global::<ReaderUi>().local_probe == LocalProbe::Idle
+            && (cx.global::<ReaderUi>().local_probe == LocalProbe::Idle
+                || (cx.global::<ReaderUi>().local_probe == LocalProbe::NotFound
+                    && !cx.global::<ReaderUi>().local_rechecked))
         {
             let generation = {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.local_probe = LocalProbe::Probing;
+                ui.local_rechecked = true;
                 ui.local_probe_gen += 1;
                 ui.local_probe_gen
             };
@@ -5234,6 +5259,22 @@ impl Workspace {
             w.reader_apply_prefs(cx);
             cx.notify();
         };
+        if text.is_empty() {
+            // Clearing the address goes back to the automatic search: nothing
+            // saved, no stale refusal above it, discovery looks again.
+            {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.local_error = None;
+                ui.local_editing = false;
+                ui.local_custom_open = None;
+                ui.local_found = None;
+                ui.local_probe = LocalProbe::Idle;
+                ui.local_rechecked = false;
+            }
+            self.set_pref(|p| p.reader.local_address.clear(), cx);
+            cx.notify();
+            return;
+        }
         let Some(addr) = normalize_local_address(&text) else {
             refuse(self, cx, "Enter the address of the app.".into());
             return;
@@ -5302,13 +5343,28 @@ impl Workspace {
                     .then(|| ids.first().cloned())
                     .flatten();
                     // Stored as the literal it resolved to, never the typed
-                    // name: nothing downstream re-resolves a literal.
+                    // name: nothing downstream re-resolves a literal. A typed
+                    // well-known address simply becomes that app (its own
+                    // kind, its own rules), with no stale custom address left.
+                    let bare = found
+                        .root
+                        .trim_end_matches('/')
+                        .strip_suffix("/v1")
+                        .unwrap_or(found.root.trim_end_matches('/'));
+                    let known = if bare == delu_llm::OLLAMA_ROOT {
+                        Some(LocalKind::Ollama)
+                    } else if bare == delu_llm::LMSTUDIO_ROOT {
+                        Some(LocalKind::LmStudio)
+                    } else {
+                        None
+                    };
                     let addr = delu_llm::loopback_literal(&found.root)
                         .unwrap_or_else(|_| found.root.clone());
                     w.set_pref(
                         |p| {
-                            p.reader.local_kind = LocalKind::Custom;
-                            p.reader.local_address = addr;
+                            p.reader.local_kind = known.unwrap_or(LocalKind::Custom);
+                            p.reader.local_address =
+                                if known.is_some() { String::new() } else { addr };
                             if let Some(m) = model {
                                 p.reader.model = m;
                             }
