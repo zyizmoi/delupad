@@ -3755,7 +3755,7 @@ impl Editor {
             return false;
         };
         // Item 43: say so instead of silently leaving the old clipboard.
-        if crate::clipboard::copy_too_long(text.len(), crate::clipboard::COPY_LIMIT) {
+        if crate::clipboard::plain_too_long(text.len(), crate::clipboard::COPY_LIMIT) {
             self.toast_kind(
                 crate::editor_ui::ToastKind::Error,
                 crate::settings::tr("太长，无法在此复制。", "Too long to copy here."),
@@ -3783,7 +3783,7 @@ impl Editor {
         let Some((text, blocks)) = self.core.copied_all() else {
             return false;
         };
-        if crate::clipboard::copy_too_long(text.len(), crate::clipboard::COPY_LIMIT) {
+        if crate::clipboard::plain_too_long(text.len(), crate::clipboard::COPY_LIMIT) {
             self.toast_kind(
                 crate::editor_ui::ToastKind::Error,
                 crate::settings::tr("太长，无法在此复制。", "Too long to copy here."),
