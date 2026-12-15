@@ -1992,6 +1992,26 @@ mod tests {
     /// entry as the card opened from Settings, at every width, so the browser's
     /// Back closes only the card. Other desktop-width layers still get none.
     #[test]
+    fn the_getting_started_card_gets_a_layer_entry_at_every_width() {
+        use super::layer_entry_want;
+        assert!(layer_entry_want(true, false, true, false), "desktop card");
+        assert!(layer_entry_want(true, false, true, true), "phone card");
+        assert!(layer_entry_want(true, true, false, false), "guide");
+        assert!(layer_entry_want(true, false, false, true), "phone layer");
+        assert!(
+            !layer_entry_want(true, false, false, false),
+            "desktop layer"
+        );
+        assert!(
+            !layer_entry_want(false, false, true, false),
+            "no layer open"
+        );
+    }
+
+    /// QA 49 D1: the browser's Back from an inner Settings page lands on the page before it (or
+    /// the phone's list), one browser step, and leaves Settings only on the next Back. The app's
+    /// own Back, Forward, close and Esc keep their one place step through the page entries.
+    #[test]
     fn a_settings_page_entry_is_a_browser_step_but_not_a_place_step() {
         use crate::settings::Page;
         // the browser's Back: the address on the entry is applied
