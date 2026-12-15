@@ -142,6 +142,135 @@ pub(crate) fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// delu 0174 android-ime-superseded-echo: the IME text a push from the editor
+/// just replaced, remembered for one delivery. Deliveries are snapshots of the
+/// IME's buffer taken on the UI thread and applied here on ours, and a push
+/// (`setTextInputState`) lands between them: a snapshot taken before the push
+/// (the IME finishing its composition on Enter, after the editor already split
+/// the block and pushed the new block's empty text) can reach
+/// `dispatch_text_event` after the push made that snapshot the baseline again.
+/// Diffed against the pushed baseline it re-inserts the whole superseded text.
+/// The first delivery after a push whose text is exactly the superseded text is
+/// that echo and is dropped; any other first delivery clears the memory, so a
+/// genuine edit that builds on the pushed text is never held back. One slot is
+/// enough: pushes are rare (Enter splits, focus moves) and echoes follow them
+/// immediately.
+#[derive(Default)]
+pub(crate) struct SupersededEcho(Option<String>);
+
+impl SupersededEcho {
+    /// Remember `text` (the IME baseline being replaced) for the next delivery.
+    pub(crate) fn supersede(&mut self, text: String) {
+        self.0 = Some(text);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    /// One-shot check for one delivery: `true` when its text is the superseded
+    /// one. Cleared either way — the echo, if it exists, is the first delivery
+    /// after the push, never a later one.
+    pub(crate) fn take_if_echo(&mut self, new_text: &str) -> bool {
+        let echo = self.0.as_deref() == Some(new_text);
+        self.0 = None;
+        echo
+    }
+}
+
+#[cfg(test)]
+mod superseded_echo_tests {
+    use super::SupersededEcho;
+    use super::utf16_diff;
+
+    /// Apply one plain delivery (`utf16_diff` + splice) to a block, the way
+    /// `replace_text_in_range` lands a plain edit. Pure insertions only here.
+    fn apply(block: &mut String, range: std::ops::Range<usize>, inserted: &str) {
+        let mut units: Vec<u16> = block.encode_utf16().collect();
+        units.splice(range, inserted.encode_utf16());
+        *block = String::from_utf16(&units).unwrap_or_default();
+    }
+
+    /// The recorded Pixel 7 sequence (logcat, 15 Dec 2026): a paragraph typed
+    /// by hardware keys lands letter by letter, Enter arrives as a `"\n"`
+    /// insertion, the editor splits the block and pushes the new block's empty
+    /// text (superseding the paragraph delivery), then the IME's
+    /// finish-composing delivery of that same paragraph arrives late. Without
+    /// the guard it diffs against the pushed empty baseline and inserts the
+    /// whole paragraph again; with it, the saved blocks are the typed text.
+    #[test]
+    fn replayed_enter_echo_never_reaches_the_editor() {
+        let para1 = "Alpha kestrel harbor lantern meadow velvet sparrow timber";
+        let para2 = "Delta quartz ribbon saddle tapestry violet walnut yellow";
+        // Blocks as the editor holds them; head = caret block index.
+        let mut blocks: Vec<String> = vec![String::new()];
+        let mut head = 0usize;
+        // The last IME baseline dispatch_text_event diffs against.
+        let mut baseline = String::new();
+        let mut echo = SupersededEcho::default();
+
+        // One delivery: subject to the guard, then diffed and applied — or, for
+        // the Enter insertion, split into a fresh block (the editor's on_enter).
+        let deliver = |new_text: &str,
+                           blocks: &mut Vec<String>,
+                           head: &mut usize,
+                           baseline: &mut String,
+                           echo: &mut SupersededEcho| {
+            if echo.take_if_echo(new_text) {
+                return;
+            }
+            let (range, inserted) = utf16_diff(baseline, new_text);
+            if inserted == "\n" {
+                blocks.push(String::new());
+                *head = blocks.len() - 1;
+            } else {
+                apply(&mut blocks[*head], range, &inserted);
+            }
+            *baseline = new_text.to_owned();
+        };
+
+        for para in [para1, para2] {
+            // Hardware-key commits, one letter at a time.
+            let mut text = String::new();
+            for ch in para.chars() {
+                text.push(ch);
+                deliver(&text.clone(), &mut blocks, &mut head, &mut baseline, &mut echo);
+            }
+            // Enter: the "\n" delivery splits the block; the editor's empty new
+            // block is pushed, superseding the paragraph-with-newline text.
+            let entered = format!("{para}\n");
+            deliver(&entered, &mut blocks, &mut head, &mut baseline, &mut echo);
+            baseline = String::new();
+            echo.supersede(entered.clone());
+            // The late finish-composing delivery of the same text: dropped.
+            deliver(&entered, &mut blocks, &mut head, &mut baseline, &mut echo);
+            assert_eq!(baseline, "", "the echo must not become the baseline");
+        }
+        assert_eq!(
+            blocks,
+            vec![para1.to_owned(), para2.to_owned(), String::new()],
+            "saved text must equal typed text"
+        );
+    }
+
+    #[test]
+    fn only_the_first_delivery_after_a_push_can_be_the_echo() {
+        let mut echo = SupersededEcho::default();
+        assert!(!echo.take_if_echo("anything"));
+        echo.supersede("old text".to_owned());
+        // A genuine edit builds on the pushed text: not the echo, and it clears
+        // the memory so a later identical text is a real edit.
+        assert!(!echo.take_if_echo("new text"));
+        assert!(!echo.take_if_echo("old text"));
+        echo.supersede("old text".to_owned());
+        assert!(echo.take_if_echo("old text"));
+        assert!(!echo.take_if_echo("old text"), "one-shot");
+        echo.supersede("old text".to_owned());
+        echo.clear();
+        assert!(!echo.take_if_echo("old text"));
+    }
+}
+
 #[cfg(test)]
 mod compose_replacement_tests {
     use super::compose_replacement;

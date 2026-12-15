@@ -5860,17 +5860,41 @@ impl EntityInputHandler for Editor {
                 marked_after = Some((cut > r.start).then_some((b, r.start..cut)));
             }
         }
+        // The classic path selects the marked range and types over it — but only
+        // when the incoming replace covers the mark (an IME commit of the
+        // composition, a suggestion tap). A replace inside the mark must apply
+        // at its own range: Gboard's autocorrect arrives as
+        // deleteSurroundingText + commitText, and when the two deliveries
+        // coalesce the diff lands inside the marked word ("tommorow" ->
+        // "tomorrow" diffs to replacing "morow" with "orrow "), so typing the
+        // diff over the whole word lost its first letters ("orrow"). A mark in
+        // another block never redirects either: the range addresses the head
+        // block, and the stale mark is dropped with the replace.
+        let mut marked_redirect = false;
         if let Some((b, r)) = self.marked.take()
-            && let Some(r) = self
-                .core
-                .text_of(b)
-                .and_then(|t| live_marked(&t.text, Some(r)))
+            && b == head
+            && let Some(t) = self.core.text_of(b)
+            && let Some(rm) = live_marked(&t.text, Some(r))
         {
-            self.core.sel = Selection {
-                anchor: Pos::new(b, r.start),
-                head: Pos::new(b, r.end),
-            };
-        } else if let Some(r16) = range
+            let m16 = to16(&t.text, rm.start)..to16(&t.text, rm.end);
+            let covers = range
+                .as_ref()
+                .is_none_or(|r16| r16.start <= m16.start && r16.end >= m16.end);
+            if covers {
+                marked_redirect = true;
+                self.core.sel = Selection {
+                    anchor: Pos::new(b, rm.start),
+                    head: Pos::new(b, rm.end),
+                };
+            }
+            // Otherwise the replace lands at its own range below (inside the
+            // mark, or disjoint from it) and the taken mark is gone: this
+            // delivery committed or abandoned the composition, and keeping
+            // the mark over the corrected word made the next letter's
+            // replace_and_mark replace that word with the letter.
+        }
+        if !marked_redirect
+            && let Some(r16) = range
             && let Some(t) = self.head_text()
         {
             let (rep, _) = self.reported_range(&t);
