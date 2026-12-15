@@ -1800,10 +1800,28 @@ impl Workspace {
         }
     }
 
+    /// A press that sent nothing, said out loud: a lingering toast in every
+    /// width (the note line alone was missed when the bar folded its words).
+    fn reader_press_said(&mut self, why: String, failed: bool, cx: &mut Context<Self>) {
+        let mut toast = crate::design::Toast::new(
+            if failed {
+                crate::ui::ToastKind::Error
+            } else {
+                crate::ui::ToastKind::Info
+            },
+            why,
+        )
+        .lingering();
+        if failed {
+            toast = toast.worried();
+        }
+        self.show_toast_with(toast, cx);
+    }
+
     /// The chosen provider cannot run (no provider connected, no key, not signed in): Delu was
-    /// asked and could not. The status words can be folded away on a narrow bar, so the refusal
-    /// also comes as a toast whose button opens Settings at the key field (the key is typed
-    /// there, never read here). Check me and Argue back both say it this way.
+    /// asked and could not. The refusal also comes as a toast whose button opens Settings at
+    /// the key field (the key is typed there, never read here). Check me and Argue back both
+    /// say it this way.
     fn reader_refusal(&mut self, why: &str, cx: &mut Context<Self>) {
         let wants_key = why.contains("key");
         let ws = cx.entity().downgrade();
@@ -1840,7 +1858,8 @@ impl Workspace {
         // Three notes at most are read at once. A fourth press says so and stops nothing.
         if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
             let busy = delu_reader::ReaderError::Engine(delu_ai::EngineError::Busy).friendly();
-            self.reader.set_line_at(&key, Some(busy));
+            self.reader.set_line_at(&key, Some(busy.clone()));
+            self.reader_press_said(busy, false, cx);
             cx.notify();
             return;
         }
@@ -1849,6 +1868,7 @@ impl Workspace {
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
         // A vault a newer Delupad changed: read it, write nothing; the status line says why.
         if self.reader.read_only {
+            self.reader_press_said(delu_annot::UPDATE_NOTICE.to_owned(), true, cx);
             cx.notify();
             return;
         }
@@ -1894,20 +1914,32 @@ impl Workspace {
                 }
                 self.reader_start(run, cx)
             }
-            // "not now" is said plainly; anything else is a failure, and Delu looks worried
+            // "not now" is said plainly; anything else is a failure, and Delu looks worried.
+            // Every press that sends nothing says so on screen too, in every
+            // width and long enough to read: lines alone were missed.
             Some(Err(e)) if e.is_not_now() => {
-                self.reader
-                    .set_line_at(&key, Some(self.reader_friendly(&e)));
+                let why = self.reader_friendly(&e);
+                self.reader.set_line_at(&key, Some(why.clone()));
+                self.reader_press_said(why, false, cx);
                 cx.notify();
             }
             Some(Err(e)) => {
                 if let super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(le)) = &e {
                     self.reader_note_model_refused(le, cx);
                 }
-                self.reader_trouble_at(&key, self.reader_friendly(&e), cx);
+                let why = self.reader_friendly(&e);
+                self.reader_trouble_at(&key, why.clone(), cx);
+                self.reader_press_said(why, true, cx);
                 cx.notify();
             }
-            None => {}
+            None => {
+                self.reader_press_said(
+                    "Delu is not ready yet. Try again in a moment.".into(),
+                    false,
+                    cx,
+                );
+                cx.notify();
+            }
         }
     }
 

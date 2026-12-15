@@ -15,6 +15,117 @@ use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
+/// The Delu state word stays readable at every width down to 700 (sidebar
+/// hidden, the tester's case): reading, nothing new, failed and stopped
+/// all draw the word with real width; other controls give way first.
+#[gpui::test]
+fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
+    let text = "# A rather long note title for the top bar\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    for width in [700., 800., 900., 1000., 1280.] {
+        for state in ["reading", "nothing", "failed", "stopped"] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = false;
+                w.reader_sync_client(cx);
+                let key = w.reader.note_key().expect("a note").to_owned();
+                let now = crate::delu_reader::clock::now_ms();
+                w.reader.runs.remove(&key);
+                w.reader.stopped = None;
+                w.reader.nothing_until = 0;
+                w.reader.failures.remove(&key);
+                w.reader.errors.remove(&key);
+                match state {
+                    "reading" => {
+                        w.reader.runs.insert(
+                            key,
+                            crate::delu_reader::state::Run {
+                                progress: Some(crate::delu_reader::state::Progress::new(now)),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    "nothing" => {
+                        w.reader.nothing_until = now + 60_000;
+                    }
+                    "failed" => {
+                        w.reader
+                            .set_trouble_at(&key, "Something went wrong.".into());
+                    }
+                    _ => {
+                        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+                            line: "plan limit used up".into(),
+                            action: delu_reader::FailureAction::ChangeModel,
+                            until_ms: now + 3_600_000,
+                            reset_ms: None,
+                        });
+                    }
+                }
+                let _ = cx;
+            });
+            draw(cx, &ws, (width, 900.));
+            let (word, bridge, has_path) = ws.read_with(cx, |w, _| {
+                (
+                    w.reader.bar_status().word.clone(),
+                    w.reader.bridge.is_some(),
+                    w.reader.path.is_some(),
+                )
+            });
+            let bounds = cx.update(|window, _| window.debug_bounds("reader-state-word"));
+            assert!(
+                bounds.is_some_and(|b| b.size.width > px(20.)),
+                "width {width} state {state}: word {word:?} bridge {bridge} path {has_path} bounds {bounds:?}"
+            );
+        }
+    }
+}
+
+/// Pictures of the reading state at 800 and 900, light and dark, when
+/// `DELU_NARROW_SHOTS` names the folder (skipped otherwise).
+#[gpui::test]
+fn narrow_reading_shots(cx: &mut TestAppContext) {
+    let Ok(dir) = std::env::var("DELU_NARROW_SHOTS") else {
+        return;
+    };
+    let text = "# Parking\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    let handle = cx.windows()[0];
+    for dark in [false, true] {
+        crate::theme::set_dark(dark);
+        for width in [800., 900.] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = false;
+                w.reader_sync_client(cx);
+                let key = w.reader.note_key().expect("a note").to_owned();
+                w.reader.runs.insert(
+                    key,
+                    crate::delu_reader::state::Run {
+                        progress: Some(crate::delu_reader::state::Progress::new(
+                            crate::delu_reader::clock::now_ms(),
+                        )),
+                        ..Default::default()
+                    },
+                );
+            });
+            draw(cx, &ws, (width, 900.));
+            let img = cx
+                .update(|window, _| window.render_to_image())
+                .expect("screenshot");
+            let _ = handle;
+            let path = std::path::Path::new(&dir).join(format!(
+                "narrow-reading-{}-{}.png",
+                width as u32,
+                if dark { "dark" } else { "light" }
+            ));
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .expect("encode");
+            std::fs::create_dir_all(&dir).expect("shots dir");
+            std::fs::write(&path, png).expect("write shot");
+        }
+    }
+    crate::theme::set_dark(false);
+}
+
 /// Esc, 1 to 3 and Enter reach the voice card while the caret is in the note.
 #[cfg(feature = "voice")]
 #[gpui::test]
