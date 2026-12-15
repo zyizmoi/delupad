@@ -117,7 +117,6 @@ impl Workspace {
                                 w.sidebar_open,
                                 w.sidebar_w(window),
                             );
-                            w.gx_top_bar(props, tens, on, pane, cx).into_any_element()
                         },
                         cx,
                     )
