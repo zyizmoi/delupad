@@ -6039,15 +6039,19 @@ impl EntityInputHandler for Editor {
             }
         }
         // The classic path selects the marked range and types over it — but only
-        // when the incoming replace covers the mark (an IME commit of the
-        // composition, a suggestion tap). A replace inside the mark must apply
-        // at its own range: Gboard's autocorrect arrives as
+        // when the incoming replace is exactly the mark (an IME commit of the
+        // composition, a suggestion tap), or has no range. A replace inside
+        // the mark must apply at its own range: Gboard's autocorrect arrives as
         // deleteSurroundingText + commitText, and when the two deliveries
         // coalesce the diff lands inside the marked word ("tommorow" ->
         // "tomorrow" diffs to replacing "morow" with "orrow "), so typing the
-        // diff over the whole word lost its first letters ("orrow"). A mark in
+        // diff over the whole word lost its first letters ("orrow"). A range
+        // strictly containing the mark likewise replaces its whole range (the
+        // parts outside the mark are the caller's to replace). A mark in
         // another block never redirects either: the range addresses the head
-        // block, and the stale mark is dropped with the replace.
+        // block, and the stale mark is dropped with the replace. A range
+        // disjoint from the mark leaves it in place (shifted by the edit when
+        // it lands before it): the composition continues.
         let mut marked_redirect = false;
         if let Some((b, r)) = self.marked.take()
             && b == head
@@ -6055,21 +6059,32 @@ impl EntityInputHandler for Editor {
             && let Some(rm) = live_marked(&t.text, Some(r))
         {
             let m16 = to16(&t.text, rm.start)..to16(&t.text, rm.end);
-            let covers = range
+            let exact = range
                 .as_ref()
-                .is_none_or(|r16| r16.start <= m16.start && r16.end >= m16.end);
-            if covers {
+                .is_none_or(|r16| r16.start == m16.start && r16.end == m16.end);
+            if exact {
                 marked_redirect = true;
                 self.core.sel = Selection {
                     anchor: Pos::new(b, rm.start),
                     head: Pos::new(b, rm.end),
                 };
+            } else if let Some(r16) = range.as_ref()
+                && r16.end <= m16.start
+            {
+                let rb = from16(&t.text, r16.start)..from16(&t.text, r16.end);
+                let delta = text.len() as isize - (rb.end - rb.start) as isize;
+                let adj = (rm.start as isize + delta)..(rm.end as isize + delta);
+                if adj.start >= 0 && adj.start < adj.end {
+                    marked_after = Some(Some((b, adj.start as usize..adj.end as usize)));
+                }
+            } else if range.as_ref().is_some_and(|r16| r16.start >= m16.end) {
+                marked_after = Some(Some((b, rm.clone())));
             }
-            // Otherwise the replace lands at its own range below (inside the
-            // mark, or disjoint from it) and the taken mark is gone: this
-            // delivery committed or abandoned the composition, and keeping
-            // the mark over the corrected word made the next letter's
-            // replace_and_mark replace that word with the letter.
+            // Otherwise (inside the mark, or partly overlapping it) the
+            // replace lands at its own range below and the taken mark is
+            // gone: this delivery committed or abandoned the composition,
+            // and keeping the mark over the corrected word made the next
+            // letter's replace_and_mark replace that word with the letter.
         }
         if !marked_redirect
             && let Some(r16) = range
