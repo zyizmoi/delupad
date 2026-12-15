@@ -5141,6 +5141,9 @@ impl Editor {
 
     pub fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
         self.drag_at = Some(p);
+        // The mouse drag is live: a stale touch-layer drag (e.g. stranded by a layer
+        // opening) must not win the autoscroll step choice over it.
+        self.sel_drag = None;
         if self.marquee.is_some() {
             return self.marquee_to(p, cx);
         }
@@ -5267,10 +5270,15 @@ impl Editor {
                 None => return,
             },
         };
-        // Switching away mid-drag stops the page (as a block drag does).
+        // Switching away mid-drag stops the page (as a block drag does). A touch drag
+        // also ends outright: backgrounding drops its lift events, so resuming on the
+        // next foreground frame would scroll with no finger down.
         let active = window.is_window_active();
         if *self.drag_active.get_or_insert(active) && !active {
             self.drag_scrolled = None;
+            if matches!(step, Step::Touch(..)) {
+                self.sel_drag = None;
+            }
             return;
         }
         let at = match step {

@@ -1725,7 +1725,7 @@ fn the_phone_selection_bar_fits_the_window(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// The phone's closed bar is Highlight · Note · Copy · Aa; Aa opens the format
+/// The phone's closed bar is Highlight · Note · Copy · Copy all · Aa; Aa opens the format
 /// group (Back, Cut, Paste, Bold, Italic, Link), Back returns, and Highlight on
 /// the closed bar still highlights through the touch editor.
 #[gpui::test]
@@ -2386,6 +2386,112 @@ fn handles_and_bar_stay_for_the_in_view_end_of_a_tall_selection(cx: &mut TestApp
     assert!(
         cx.debug_bounds("selection-bar").is_some(),
         "a selection headed in the title shows the bar"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A selection wholly inside the title: the bar draws (Copy and friends work there) but
+/// Highlight and Note, which act on body blocks only, are not offered instead of sitting
+/// dead. The handles still draw at the title.
+#[gpui::test]
+fn a_title_only_selection_bar_offers_no_highlight_or_note(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection, TITLE};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst para quota here.\n");
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection {
+                anchor: Pos::new(TITLE, 0),
+                head: Pos::new(TITLE, 7),
+            };
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(selected_text(&ws, cx), "Parking");
+    assert!(
+        cx.debug_bounds("hs").is_some(),
+        "the title ends have their handles"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "the bar itself still draws"
+    );
+    assert!(
+        cx.debug_bounds("selbar-copy").is_some(),
+        "Copy stays offered on a title selection"
+    );
+    assert!(
+        cx.debug_bounds("selbar-copy-all").is_some(),
+        "Copy all stays offered on a title selection"
+    );
+    assert!(
+        cx.debug_bounds("selbar-highlight").is_none(),
+        "Highlight is not offered where it would do nothing"
+    );
+    assert!(
+        cx.debug_bounds("selbar-note").is_none(),
+        "Note is not offered where it would do nothing"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Opening the drawer mid-handle-drag ends the drag: behind the drawer the touch layer is
+/// unmounted (its lift handlers never fire), so without the end nothing would stop the
+/// edge scrolling and selection growth until the note's end. After the drawer opens — and
+/// after the still-held finger finally lifts — position and selection stand still.
+#[gpui::test]
+fn opening_the_drawer_mid_handle_drag_ends_the_drag(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &many_paras(60));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 9);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let he = knob_centre(cx, "he");
+    let bottom = viewport_bottom(&ws, cx);
+    let x = caret_point(&ws, cx, block, 0).x;
+    let target = point(x, bottom - px(10.));
+    let before = scroll_top(&ws, cx);
+    cx.simulate_event(touch_ev(41, gpui::TouchPhase::Started, he));
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(touch_ev(41, gpui::TouchPhase::Moved, target));
+    draw(cx, &ws, (390., 844.));
+    // Edge scrolling under way under the still finger.
+    for _ in 0..300 {
+        if scroll_top(&ws, cx) - before > px(80.) {
+            break;
+        }
+        draw(cx, &ws, (390., 844.));
+    }
+    assert!(
+        scroll_top(&ws, cx) - before > px(40.),
+        "the drag is edge-scrolling before the drawer opens"
+    );
+    // The drawer opens (second finger / book button) while the first is still down.
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let at_open_scroll = scroll_top(&ws, cx);
+    let at_open_sel = selected_text(&ws, cx);
+    // The held finger lifts behind the drawer; its Ended reaches no layer listener.
+    cx.simulate_event(touch_ev(41, gpui::TouchPhase::Ended, target));
+    for _ in 0..8 {
+        draw(cx, &ws, (390., 844.));
+    }
+    assert_eq!(
+        scroll_top(&ws, cx),
+        at_open_scroll,
+        "opening the drawer stops the scrolling: nothing moves behind it"
+    );
+    assert_eq!(
+        selected_text(&ws, cx),
+        at_open_sel,
+        "opening the drawer stops the selection growing behind it"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

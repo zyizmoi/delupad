@@ -234,9 +234,12 @@ impl Editor {
         cx.notify();
     }
 
-    /// The touch layer's selection drag ended (finger lifted or cancelled, mouse up): disarm
-    /// the autoscroll so no further frame is asked for. A no-op when nothing was armed, so
-    /// window-level release listeners can call it unconditionally.
+    /// The touch layer's selection drag ended (finger lifted or cancelled, mouse up over a
+    /// handle, the drawer opened over it): disarm the autoscroll so no further frame is
+    /// asked for. Touch-only state: the editor mouse drag ends through `end_drag`, whose
+    /// link-click handling reads `dragging`/`drag_at` — clearing those here (e.g. from
+    /// the layer's window mouse-up listener) would break chip taps. A no-op when nothing
+    /// was armed, so window-level release listeners can call it unconditionally.
     pub(crate) fn touch_sel_drag_end(&mut self, cx: &mut Context<Self>) {
         let was = self.sel_drag.take();
         self.drag_scrolled = None;
@@ -251,6 +254,14 @@ impl Editor {
         let (_, e) = self.core.ordered();
         self.core.sel = core::Selection::caret(e);
         cx.notify();
+    }
+
+    /// Whether the selection lies wholly inside the title: Highlight and Note act on body
+    /// blocks only (`touch_block_ranges` filters the title out), so the touch layer does
+    /// not offer them there (Copy, Copy all, Cut/Paste and the formats still work).
+    pub(crate) fn touch_selection_is_title_only(&self) -> bool {
+        let (a, b) = self.core.ordered();
+        a.block == core::TITLE && b.block == core::TITLE
     }
 
     /// The selection's ends on screen, when text is selected and at least one end is in the
