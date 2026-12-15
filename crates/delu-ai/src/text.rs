@@ -259,9 +259,118 @@ fn push_trimmed(s: &str, a: usize, b: usize, out: &mut Vec<(usize, usize)>) {
     }
 }
 
-/// First `n` whitespace-separated words, rejoined with single spaces.
+/// Truncates to at most `n` words, keeping paragraph breaks. When the
+/// limit cuts a paragraph, the cut lands at the end of its last whole
+/// sentence (never mid-sentence) when one fits; with no sentence end in
+/// reach it cuts at the word limit.
 pub(crate) fn truncate_words(s: &str, n: usize) -> String {
-    s.split_whitespace().take(n).collect::<Vec<_>>().join(" ")
+    let mut budget = n;
+    let mut out = String::new();
+    let mut breaks = 0usize;
+    for para in s.split('\n') {
+        let words: Vec<&str> = para.split_whitespace().collect();
+        if words.is_empty() {
+            breaks += 1;
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if breaks >= 1 { "\n\n" } else { "\n" });
+        }
+        breaks = 0;
+        if words.len() <= budget {
+            budget -= words.len();
+            out.push_str(&words.join(" "));
+        } else {
+            out.push_str(&sentence_cut(&words[..budget].join(" ")));
+            break;
+        }
+        if budget == 0 {
+            break;
+        }
+    }
+    out
+}
+
+/// The text up to and including its last sentence end (`.`, `?` or `!`
+/// followed by a space or the end), or the whole text when there is none.
+fn sentence_cut(s: &str) -> String {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut cut: Option<usize> = None;
+    for (idx, (byte, c)) in chars.iter().enumerate() {
+        if matches!(c, '.' | '?' | '!') {
+            let next = chars.get(idx + 1).map(|(_, c)| *c);
+            if next.is_none() || next == Some(' ') {
+                cut = Some(byte + c.len_utf8());
+            }
+        }
+    }
+    cut.map_or_else(|| s.to_owned(), |end| s[..end].to_owned())
+}
+
+/// Turns a model's escaped line breaks (the two characters `\` + `n`) into
+/// real breaks, outside code fences and inline code. A single break between
+/// two word characters stays as written (a path or code fragment), as does
+/// one right after a colon (a drive path); a doubled break always converts.
+#[must_use]
+pub(crate) fn unescape_line_breaks(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut in_fence = false;
+    let mut in_code = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '`' {
+            let mut run = 0;
+            while i + run < chars.len() && chars[i + run] == '`' {
+                run += 1;
+            }
+            if run >= 3 {
+                in_fence = !in_fence;
+            } else if !in_fence {
+                in_code = !in_code;
+            }
+            out.extend(std::iter::repeat_n('`', run));
+            i += run;
+            continue;
+        }
+        if in_fence || in_code {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == '\\' && i + 1 < chars.len() && chars[i + 1] == 'n' {
+            let mut pairs = 0usize;
+            let mut j = i;
+            while j + 1 < chars.len() && chars[j] == '\\' && chars[j + 1] == 'n' {
+                pairs += 1;
+                j += 2;
+            }
+            let prev = out.chars().last();
+            let next = chars.get(j);
+            let convert = pairs >= 2
+                || prev.is_none()
+                || prev == Some(' ')
+                || matches!(prev, Some('.' | '!' | '?' | ';' | ')' | '"'))
+                || next.is_none()
+                || matches!(next, Some(' ' | '.' | '!' | '?' | ',' | ';' | ')'));
+            if convert {
+                out.extend(std::iter::repeat_n('\n', pairs.min(2)));
+            } else {
+                out.extend(std::iter::repeat_n('\\', 1));
+                out.push('n');
+                // Remaining pairs of the run stay literal too.
+                for _ in 1..pairs {
+                    out.push_str("\\n");
+                }
+            }
+            i = j;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 /// Drops the `http://` or `https://` scheme from text the model wrote, so a URL in a margin

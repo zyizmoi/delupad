@@ -13,6 +13,7 @@ use crate::prompt::{BlockText, EarlierBlock};
 use crate::schema::{Confidence, FallacyName, Kind, Severity, Source};
 use crate::text::{
     find_quote, fingerprint, normalise_key, short_quote, strip_url_schemes, truncate_words,
+    unescape_line_breaks,
 };
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
@@ -151,7 +152,7 @@ pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
 /// forge prompt tags or markup), URL schemes dropped (so no renderer can linkify it), cut to
 /// `max_words` words.
 fn clean(s: &str, max_words: usize) -> String {
-    let filtered: String = s
+    let filtered: String = unescape_line_breaks(s)
         .chars()
         .filter(|c| c.is_whitespace() || !(c.is_control() || matches!(c, '<' | '>')))
         .collect();
@@ -382,6 +383,28 @@ fn named_kind(item: &Value) -> Option<Kind> {
     str_field(item, "type").and_then(Kind::parse)
 }
 
+/// The question line, unless the body already asks it (compared without
+/// case, spacing and end marks): then it shows once, in the body only.
+fn unrepeat_question(body: &str, question: String) -> String {
+    if question.is_empty() {
+        return question;
+    }
+    let norm = |s: &str| {
+        s.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(['.', '?', '!'])
+            .to_owned()
+    };
+    let nq = norm(&question);
+    if !nq.is_empty() && norm(body).contains(&nq) {
+        String::new()
+    } else {
+        question
+    }
+}
+
 /// A card's kind: as written (forgivingly spelled) when readable; a real
 /// quote with an actual question but no readable kind becomes a question.
 /// A merely declarative `note`/`text` field is not a question: the item
@@ -456,7 +479,7 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
     let mut kind = resolve_kind(item, question_text.as_deref(), asked)?;
     let body_raw = field_str(item, &["body", "note", "text"]).unwrap_or_default();
     let body = clean(&body_raw, BODY_WORDS);
-    let question = clean(question_text.as_deref().unwrap_or_default(), QUESTION_WORDS);
+    let mut question = clean(question_text.as_deref().unwrap_or_default(), QUESTION_WORDS);
     // A local tier never shows a kind outside its list as written, and never
     // a fallacy or a steelman at all. Decided by what the item says: a
     // question-shaped body (a question for the author, or ending in "?")
@@ -500,6 +523,8 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
     if title.is_empty() {
         title = kind_title(kind);
     }
+    // The question already asked in the body is not asked again.
+    question = unrepeat_question(&body, question);
     if proposes_wording(&format!("{title} {body} {question}")) {
         return Err(DropReason::Wording);
     }
@@ -1206,6 +1231,88 @@ mod tests {
             try_process_response_counted(&p, &four_day, &snapshot, &[], &Feedback::default(), 99)
                 .expect("parses");
         assert!(out.is_empty(), "title card must not land: {out:?}");
+    }
+
+    /// Double-escaped line breaks from a model become real breaks in the
+    /// fields the model wrote (body, title, question); a backslash-n inside
+    /// inline code or a path stays as written.
+    #[test]
+    fn escaped_line_breaks_become_real_ones() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["title"] = json!("Trees\\n\\ncheap?");
+        a["body"] =
+            json!("First line here.\\n\\nSecond para follows. See `a\\nb` and C:\\notes\\today.");
+        a["question_for_author"] = json!("Who disagrees?\\nReally?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].body,
+            "First line here.\n\nSecond para follows. See `a\\nb` and C:\\notes\\today.",
+            "{}",
+            out[0].body
+        );
+        assert_eq!(
+            out[0].question_for_author, "Who disagrees?\nReally?",
+            "{}",
+            out[0].question_for_author
+        );
+        assert!(
+            !out[0].title.contains("\\n"),
+            "title unescaped: {}",
+            out[0].title
+        );
+    }
+
+    /// When the body already asks the question, the separate question line
+    /// repeats it: show it once. Comparison ignores case, spacing and end
+    /// marks.
+    #[test]
+    fn a_question_already_in_the_body_shows_once() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("The claim needs support. who   disagrees?");
+        a["question_for_author"] = json!("Who disagrees");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].question_for_author, "",
+            "question already in body: {}",
+            out[0].question_for_author
+        );
+        // A distinct question still shows.
+        let mut b = ann("b1", "Everyone always", "question", "minor", "high");
+        b["body"] = json!("The claim needs support.");
+        b["question_for_author"] = json!("Who disagrees?");
+        let out = run(&p, vec![b], &Feedback::default());
+        assert_eq!(out[0].question_for_author, "Who disagrees?");
+    }
+
+    /// A body over the word limit stops at the end of its last whole
+    /// sentence, never mid-sentence.
+    #[test]
+    fn a_long_body_cuts_at_a_sentence_end() {
+        let p = plan();
+        let words: Vec<String> = (0..80).map(|i| format!("word{i}")).collect();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!(format!(
+            "{} First sentence here. {} What evidence supports this claim and more words follow on and on.",
+            words[..30].join(" "),
+            words[30..].join(" ")
+        ));
+        a["question_for_author"] = json!("Which evidence?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.ends_with('.') || out[0].body.ends_with('?') || out[0].body.ends_with('!'),
+            "ends at a sentence end: {:?}",
+            out[0].body
+        );
+        assert!(
+            !out[0].body.contains("supports this claim and more"),
+            "not cut mid-sentence: {}",
+            out[0].body
+        );
     }
 
     #[test]
