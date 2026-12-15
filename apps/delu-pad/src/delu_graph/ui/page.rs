@@ -15,7 +15,6 @@ use gpui::{
     StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
-use super::panel::PANEL_W;
 use crate::app::Workspace;
 use crate::shell::region::Build;
 
@@ -157,7 +156,7 @@ impl Workspace {
                             let side_open = !w.gx_drawer()
                                 && w.gx.scene.as_ref().is_some_and(|s| w.gx_has_side(s));
                             let pane = if side_open {
-                                pane - super::panel::PANEL_W
+                                pane - w.gx_side_w(window)
                             } else {
                                 pane
                             };
@@ -230,7 +229,7 @@ impl Workspace {
     }
 
     /// The side panel (wide layouts), cached; phones and drawers draw it inline, over a scrim.
-    pub(crate) fn gx_cached_side(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn gx_cached_side(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let ws = cx.entity();
         let v = self
             .gx
@@ -241,7 +240,7 @@ impl Workspace {
         AnyView::from(v)
             .cached(
                 StyleRefinement::default()
-                    .w(px(PANEL_W))
+                    .w(px(self.gx_side_w(window)))
                     .h_full()
                     .flex_none(),
             )
@@ -282,7 +281,7 @@ fn side_build(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
         return div().into_any_element();
     };
     if w.gx.loose_open {
-        return w.gx_loose_panel(&scene, cx);
+        return w.gx_loose_panel(&scene, window, cx);
     }
     match w
         .gx

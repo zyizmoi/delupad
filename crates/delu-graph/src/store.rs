@@ -681,10 +681,22 @@ impl Decisions {
                 {
                     e.status = d.status;
                 }
-                if let Some(p) = &d.proposal
-                    && e.reason.is_none()
-                {
-                    e.reason.clone_from(&p.reason);
+                if let Some(p) = &d.proposal {
+                    if e.reason.is_none() {
+                        e.reason.clone_from(&p.reason);
+                    }
+                    // The edge may already exist from the frontmatter Confirm wrote
+                    // (authored, evidence-free): the proposal's quotes are the only
+                    // record of the passages, and losing them here left confirmed
+                    // cards with labels over nothing (owner, 15 Dec 2026).
+                    if e.evidence.is_empty() && !p.evidence.is_empty() {
+                        e.evidence.clone_from(&p.evidence);
+                        e.model.clone_from(&p.model);
+                        e.basis.clone_from(&p.basis);
+                        if e.weight == Weight::ZERO {
+                            e.weight = p.confidence;
+                        }
+                    }
                 }
                 continue;
             }
@@ -1098,6 +1110,54 @@ mod tests {
         assert!(e.reason.is_some());
         Decisions::fold(&[ev("p", "e1", 1), ev("d", "e2", 2)]).apply(&mut g);
         assert_eq!(g.edge(&id).unwrap().status, Status::Dismissed);
+    }
+
+    #[test]
+    fn apply_keeps_the_proposals_quotes_on_a_confirmed_edge_that_already_exists() {
+        // The Confirm flow writes frontmatter first, so the next build extracts an
+        // authored, evidence-free edge with the same id; applying the decisions
+        // must still carry the proposal's quotes onto it (owner, 15 Dec 2026: the
+        // quotes vanished on Confirm, labels left over nothing).
+        let mut g = GraphData::default();
+        let a = g.add_note(NoteKey::new("a.md").unwrap(), "A", 1, 1, false);
+        let b = g.add_note(NoteKey::new("b.md").unwrap(), "B", 1, 1, false);
+        let id = EdgeId::derive(EdgeType::Supports, "a.md", "b.md", "");
+        g.add_edge(Edge::new(
+            EdgeType::Supports,
+            a,
+            b,
+            Origin::Authored,
+            id.clone(),
+        ));
+        let quote = |note: &str, exact: &str| Evidence {
+            note: NoteKey::new(note).unwrap(),
+            block: 0,
+            anchor: delu_annot::Anchor {
+                exact: exact.into(),
+                prefix: String::new(),
+                suffix: String::new(),
+                start: 0,
+                end: exact.chars().count(),
+                block_hash: None,
+            },
+            cut: false,
+        };
+        let mut proposed = ev("p", "e1", 1);
+        if let RelationEvent::Proposed { evidence, .. } = &mut proposed {
+            *evidence = vec![
+                quote("a.md", "The kerb must be paid for by drivers"),
+                quote("b.md", "Parking is a public good"),
+            ];
+        }
+        Decisions::fold(&[proposed, ev("c", "e2", 2)]).apply(&mut g);
+        let e = g.edge(&id).unwrap();
+        assert_eq!(e.status, Status::Confirmed);
+        assert_eq!(e.evidence.len(), 2);
+        assert_eq!(
+            e.evidence[0].anchor.exact,
+            "The kerb must be paid for by drivers"
+        );
+        assert_eq!(e.evidence[1].anchor.exact, "Parking is a public good");
     }
 
     #[test]

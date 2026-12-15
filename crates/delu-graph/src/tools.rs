@@ -449,6 +449,10 @@ pub fn check_relation(
     let Ok(reason) = Reason::new(&raw.reason) else {
         return Drop(Dropped::BadReason);
     };
+    // A reason still using the prompt's internal passage names ("make b's
+    // claim...") loses the line, not the card (owner, 15 Dec 2026): the grounded
+    // quotes and the relation stand on their own.
+    let reason = (!reason_has_internal_name(reason.as_str())).then_some(reason);
     // Idea-scoped checks (slice 5): when a note has ideas, each quote must fall inside
     // one idea's range; the containing ideas ride on the event as refs.
     let check_a = engine.idea_range_check(a, anchor_a.start, anchor_a.end, ta);
@@ -474,12 +478,14 @@ pub fn check_relation(
         (Some(rf), Some(rs)) => Some(format!("p:{:016x}{:016x}", rf.hash, rs.hash)),
         _ => None,
     };
-    let low = reason.as_str().to_lowercase();
-    if [&raw.quote_a, &raw.quote_b]
-        .iter()
-        .any(|q| low.contains(&q.trim().to_lowercase()) && q.trim().chars().count() > 12)
-    {
-        return Drop(Dropped::BadReason);
+    if let Some(r) = &reason {
+        let low = r.as_str().to_lowercase();
+        if [&raw.quote_a, &raw.quote_b]
+            .iter()
+            .any(|q| low.contains(&q.trim().to_lowercase()) && q.trim().chars().count() > 12)
+        {
+            return Drop(Dropped::BadReason);
+        }
     }
     let id = EdgeId::derive(ty, first.as_str(), second.as_str(), "");
     // Scoped pairs are decided by their own record: a dismissal made from the same
@@ -551,11 +557,62 @@ pub fn check_relation(
         evidence,
         by: Actor::Ai,
         model: Some(model.to_owned()),
-        reason: Some(reason),
+        reason,
         confidence: Weight::new(weight),
         basis: scoped_basis.unwrap_or_else(|| basis_of(ta, tb)),
         at: now,
     }))
+}
+
+/// Does a reason line still name the passages by the prompt's internal letters?
+/// `b` is never an English article, so it (or its possessive) after a verb or
+/// `passage`/`note` is internal. `a` is internal after `passage`/`note`/`from`,
+/// as a possessive after such a word, in "Does a <verb> b here?", and in
+/// "a or b". A plain article stays the person's own English: "a bus depot",
+/// "vitamin a's evidence", "plan b's second step" keep their reason
+/// (review Low, 15 Dec 2026).
+pub(crate) fn reason_has_internal_name(s: &str) -> bool {
+    const AFTER: [&str; 17] = [
+        "passage", "note", "from", "does", "did", "is", "has", "make", "makes", "support",
+        "supports", "prove", "proves", "show", "shows", "back", "backs",
+    ];
+    const VERBS: [&str; 11] = [
+        "support",
+        "supports",
+        "prove",
+        "proves",
+        "show",
+        "shows",
+        "make",
+        "makes",
+        "back",
+        "backs",
+        "undermines",
+    ];
+    let low = s.to_lowercase();
+    let toks: Vec<&str> = low
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|t| !t.is_empty())
+        .collect();
+    toks.iter().enumerate().any(|(i, t)| {
+        let prev = if i == 0 {
+            None
+        } else {
+            toks.get(i - 1).copied()
+        };
+        let next = toks.get(i + 1).copied();
+        let after = prev.is_some_and(|p| AFTER.contains(&p));
+        let either_or = (*t == "a" && next == Some("or") && toks.get(i + 2).copied() == Some("b"))
+            || (*t == "b" && prev == Some("or") && i >= 2 && toks.get(i - 2).copied() == Some("a"));
+        either_or
+            || ((*t == "a's" || *t == "b's") && after)
+            || (*t == "b" && after)
+            || (*t == "a"
+                && (next == Some("s")
+                    || matches!(prev, Some("passage" | "note" | "from"))
+                    || (matches!(prev, Some("does" | "did" | "is" | "has"))
+                        && next.is_some_and(|n| VERBS.contains(&n)))))
+    })
 }
 
 fn basis_of(a: &str, b: &str) -> String {
