@@ -3614,7 +3614,7 @@ fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     reset_connect_pick(&ws, cx);
     open_flow(&ws, cx, 4);
-    draw(cx, &ws, (1440., 900.));
+    // Found before the page first draws: the opening snapshot puts it first.
     cx.update(|_, app| {
         crate::delu_settings::seed_local_probe(
             app,
@@ -3629,6 +3629,12 @@ fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
             }),
         );
     });
+    // Re-enter the page (a step change bumps the sequence the snapshot keys
+    // on) so the opening decision sees the seeded found state.
+    ws.update(cx, |w, _| {
+        w.getting_started.back();
+        w.getting_started.next();
+    });
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     let local = cx.debug_bounds("On this computer").expect("the local tile");
@@ -3637,6 +3643,92 @@ fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
         f32::from(local.top()) <= f32::from(chat.top()) + 1.
             && f32::from(local.left()) < f32::from(chat.left()),
         "found local row first: local {local:?} chatgpt {chat:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// The found-first order is decided once when the page opens: a search that
+/// ends later (or Try again finding it) changes only the row's state — the
+/// row does not move under the pointer or keyboard focus, and the scroll
+/// position stays. The next opening of the page puts the row first.
+#[gpui::test]
+fn step5_found_row_stays_put_until_next_opening(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, true, 700);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    set_fake_local(cx, &fake);
+    // Not found when the page opened: the local row is last. Focus it by
+    // keyboard (which also starts the gated search on Enter).
+    focus_primary(cx);
+    tab_n(cx, 4);
+    for _ in 0..5 {
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        draw(cx, &ws, (900., 700.));
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (900., 700.));
+    assert_eq!(probe_snapshot(cx).0, LocalProbe::Probing);
+    let local_before = cx.debug_bounds("On this computer").expect("the local tile");
+    let off_before = crate::design::scroll::handle("gs-scroll").offset();
+    let focused_before = cx.update(|window, cx| {
+        window
+            .focused(cx)
+            .as_ref()
+            .and_then(crate::design::focus::bounds_of)
+    });
+    assert!(focused_before.is_some(), "the focused tile reports bounds");
+    // The server answers now: state changes, position must not.
+    fake.open_gate();
+    cx.run_until_parked();
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 1));
+    let local_after = cx.debug_bounds("On this computer").expect("the local tile");
+    assert!(
+        (f32::from(local_after.left()) - f32::from(local_before.left())).abs() <= 1.
+            && (f32::from(local_after.top()) - f32::from(local_before.top())).abs() <= 1.,
+        "the row did not move when found: {local_before:?} -> {local_after:?}"
+    );
+    let chat = cx.debug_bounds("ChatGPT").expect("the ChatGPT tile");
+    assert!(
+        f32::from(local_after.top()) > f32::from(chat.top()),
+        "still in its opening position (last row) this opening"
+    );
+    let focused_after = cx.update(|window, cx| {
+        window
+            .focused(cx)
+            .as_ref()
+            .and_then(crate::design::focus::bounds_of)
+    });
+    assert_eq!(
+        focused_after.map(|b| (b.origin.x, b.origin.y)),
+        focused_before.map(|b| (b.origin.x, b.origin.y)),
+        "keyboard focus stayed on the tile"
+    );
+    let off_after = crate::design::scroll::handle("gs-scroll").offset();
+    assert!(
+        (f32::from(off_after.y) - f32::from(off_before.y)).abs() <= 0.5,
+        "scroll position stayed: {off_before:?} -> {off_after:?}"
+    );
+    // The next opening of the page decides again: now the row comes first.
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let local = cx.debug_bounds("On this computer").expect("the local tile");
+    let chat = cx.debug_bounds("ChatGPT").expect("the ChatGPT tile");
+    assert!(
+        f32::from(local.top()) <= f32::from(chat.top()) + 1.
+            && f32::from(local.left()) < f32::from(chat.left()),
+        "next opening: found row first: local {local:?} chatgpt {chat:?}"
     );
     crate::design::motion::set_test_level(None);
 }

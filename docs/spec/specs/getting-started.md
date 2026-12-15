@@ -546,7 +546,10 @@ needs no key, and neither does a model running on this computer.
   the model choice are tab stops after the tile (Enter and
   Space work them, and focus returns to the tile when Try again
   drops out while a search runs). A found local server's row
-  comes first in the tour list. In low windows (height 800 or
+  comes first in the tour list — decided once when the page
+  opens, so a search ending later (or Try again finding it)
+  changes only the row's state, never the order under the
+  pointer or focus, until the next opening. In low windows (height 800 or
   less, not phone) the sample above the rows shrinks — tighter
   lines, smaller card text, less room around the demo — so at
   900x700 every row fits or nearly fits, and what still
