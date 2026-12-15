@@ -2120,7 +2120,6 @@ mod tests {
         let llm = Arc::new(MockLlm::new());
         let model = ModelRef {
             provider: ProviderKind::Ollama,
-            provider,
             model: "mock".into(),
         };
         let mut session = ReaderSession::new(Arc::clone(&llm), model, settings);
@@ -2129,21 +2128,8 @@ mod tests {
         session.open_note(&ws, &path_a).unwrap();
         session.open_note(&ws, &path_b).unwrap();
         (ws, session, path_a, path_b, pa.to_owned(), pb.to_owned())
-        let mut session =
-            ReaderSession::new(Arc::clone(&llm), model, delu_ai::ReaderSettings::default());
-        let path = VaultPath::new("n.md").unwrap();
-        session.open_note(&ws, &path).unwrap();
-        (ws, session, path, llm)
     }
 
-    const TWO_PARAS: &str = "# T\n\nEveryone always agrees that minimum parking mandates are \
-        essential for every growing city, and nobody has ever shown that they cause any harm \
-        to housing supply, so the debate is settled.\n\nNobody ever rides the bus by choice, \
-        and transit agencies always waste money on routes that empty buses drive around all \
-        day long without any passengers on board in any city at all.\n";
-
-    /// Over the local model's known context, a run shrinks (one paragraph) and then is
-    /// not sent at all: no call, a `TooLong` outcome, and the blocks settled.
     #[test]
     fn restored_reads_start_one_at_a_time_90s_apart_across_notes() {
         let (ws, mut session, path_a, path_b, pa, pb) =
@@ -2151,13 +2137,6 @@ mod tests {
         for (path, text) in [(&path_a, &pa), (&path_b, &pb)] {
             session
                 .restore_pending(&ws, path, &[delu_ai::content_hash(text)], &[], 0)
-    fn a_local_run_over_the_known_context_is_never_sent() {
-        let (mut ws, mut session, path, llm) =
-            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
-        session.set_local_context_cap(Some(10));
-        futures::executor::block_on(async {
-            let run = session
-                .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
                 .unwrap();
         }
         assert_eq!(
@@ -2165,23 +2144,13 @@ mod tests {
             1,
             "one restored read first"
         );
-            assert!(run.too_long_for_model(), "planned but declined to send");
-            assert_eq!(run.plan().blocks.len(), 1, "shrunk to one paragraph first");
-            let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
-            assert_eq!(outcome, RunOutcome::TooLong);
-        });
-        assert_eq!(llm.calls(), 0, "the client was never called");
         assert!(
             session.tick(&ws, 89_000, ENV).is_empty(),
             "the next waits the gap"
-            session.tick(&ws, 200_000, ENV).is_empty(),
-            "the run settled its blocks instead of replanning them"
         );
         assert_eq!(session.tick(&ws, 90_000, ENV).len(), 1, "then the second");
     }
 
-    /// A weak local answer (broken JSON) settles as nothing usable: no error, no
-    /// retry. The same reply from a cloud provider still fails the run.
     #[test]
     fn the_hourly_cap_counts_the_whole_library() {
         let settings = delu_ai::ReaderSettings {
@@ -2199,6 +2168,75 @@ mod tests {
             session.tick(&ws, 0, ENV).len(),
             1,
             "cap 1 across the library"
+        );
+        assert!(
+            session.tick(&ws, 1_000, ENV).is_empty(),
+            "the cap holds note two"
+        );
+        assert_eq!(
+            session.tick(&ws, 3_600_000, ENV).len(),
+            1,
+            "an hour later the cap reopens"
+        );
+    }
+
+    fn setup_with(
+        llm: MockLlm,
+        provider: ProviderKind,
+        text: &str,
+    ) -> (Ws, Session, VaultPath, Arc<MockLlm>) {
+        let vault = MemoryVault::new();
+        vault.put("n.md", text).unwrap();
+        let ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let llm = Arc::new(llm);
+        let model = ModelRef {
+            provider,
+            model: "mock".into(),
+        };
+        let mut session =
+            ReaderSession::new(Arc::clone(&llm), model, delu_ai::ReaderSettings::default());
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        (ws, session, path, llm)
+    }
+
+    const TWO_PARAS: &str = "# T\n\nEveryone always agrees that minimum parking mandates are \
+        essential for every growing city, and nobody has ever shown that they cause any harm \
+        to housing supply, so the debate is settled.\n\nNobody ever rides the bus by choice, \
+        and transit agencies always waste money on routes that empty buses drive around all \
+        day long without any passengers on board in any city at all.\n";
+
+    /// Over the local model's known context, a run shrinks (one paragraph) and then is
+    /// not sent at all: no call, a `TooLong` outcome, and the blocks settled.
+    #[test]
+    fn a_local_run_over_the_known_context_is_never_sent() {
+        let (mut ws, mut session, path, llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        session.set_local_context_cap(Some(10));
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+                .unwrap();
+            assert!(run.too_long_for_model(), "planned but declined to send");
+            assert_eq!(run.plan().blocks.len(), 1, "shrunk to one paragraph first");
+            let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::TooLong);
+        });
+        assert_eq!(llm.calls(), 0, "the client was never called");
+        assert!(
+            session.tick(&ws, 200_000, ENV).is_empty(),
+            "the run settled its blocks instead of replanning them"
+        );
+    }
+
+    /// A weak local answer (broken JSON) settles as nothing usable: no error, no
+    /// retry. The same reply from a cloud provider still fails the run.
+    #[test]
     fn a_broken_local_reply_settles_as_nothing_usable() {
         let one_para = "# T\n\nEveryone always agrees that minimum parking mandates are \
             essential for every growing city, and nobody has ever shown that they cause any harm \
@@ -2217,15 +2255,9 @@ mod tests {
         });
         assert_eq!(llm.calls(), 1);
         assert!(
-            session.tick(&ws, 1_000, ENV).is_empty(),
-            "the cap holds note two"
             session.tick(&ws, 200_000, ENV).is_empty(),
             "a weak answer is not asked about again until the text changes"
         );
-        assert_eq!(
-            session.tick(&ws, 3_600_000, ENV).len(),
-            1,
-            "an hour later the cap reopens"
         assert_eq!(llm.calls(), 1, "no retry happened");
 
         let (mut ws, mut session, path, _llm) = setup_with(

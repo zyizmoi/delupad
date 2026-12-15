@@ -362,6 +362,51 @@ mod tests {
             logged_cost("a-model-the-table-does-not-know", &reported, false),
             42
         );
+        // A local model is never priced, not even at the fallback or a reported cost.
+        assert_eq!(
+            logged_cost("a-model-the-table-does-not-know", &usage, true),
+            0
+        );
+        assert_eq!(
+            logged_cost("a-model-the-table-does-not-know", &reported, true),
+            0
+        );
+    }
+
+    /// A local provider records runs but no dollars: the summary carries no money, the
+    /// cap never gates its runs, and a stopped run still counts as a run.
+    #[test]
+    fn a_local_provider_records_runs_without_money() {
+        let mut s = Spend::new(1, 0);
+        s.set_local(true);
+        assert!(s.is_local());
+        let cost = s.record(T0, "llama3.1:8b", &run(1_000_000, 1_000_000));
+        assert_eq!(cost, MicroUsd(0));
+        assert_eq!(s.spent(T0), MicroUsd(0));
+        assert_eq!(
+            s.summary(T0),
+            "1 run today \u{b7} On this computer",
+            "runs count, money does not show"
+        );
+        assert!(s.allows_auto(T0));
+        assert_eq!(s.reserve_auto(T0), Some(MicroUsd(0)));
+        assert_eq!(s.record_stopped(T0), MicroUsd(0));
+        assert_eq!(s.spent(T0), MicroUsd(0));
+        assert!(
+            s.summary(T0).starts_with("2 runs today"),
+            "a stopped local run counts: {}",
+            s.summary(T0)
+        );
+        // Back on a cloud provider the fallback pricing returns at once.
+        s.set_local(false);
+        assert!(
+            s.record(
+                T0,
+                "a-model-the-table-does-not-know",
+                &run(1_000_000, 1_000_000)
+            )
+            .0 > 0
+        );
     }
 
     /// A09-08: every stopped run counts toward the cap, so stopping repeatedly reaches it.

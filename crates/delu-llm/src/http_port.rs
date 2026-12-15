@@ -73,11 +73,13 @@ impl NativeHttp {
         let inner = crate::transport::android_client_config()
             .ok()
             .and_then(|cfg| {
-                reqwest::Client::builder()
+                let mut builder = reqwest::Client::builder()
                     .use_preconfigured_tls(cfg)
-                    .redirect(policy)
-                    .build()
-                    .ok()
+                    .redirect(policy);
+                if no_proxy {
+                    builder = builder.no_proxy();
+                }
+                builder.build().ok()
             });
         #[cfg(not(target_os = "android"))]
         let inner = {

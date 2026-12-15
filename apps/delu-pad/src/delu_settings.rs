@@ -636,7 +636,10 @@ impl Provider {
             Provider::OpenCodeGo => "opencode.ai",
             Provider::OpenCode => "opencode.ai",
             Provider::VercelGateway => "ai-gateway.vercel.sh",
-            Provider::NotConnected | Provider::Ollama | Provider::LmStudio => "",
+            Provider::NotConnected
+            | Provider::OnThisComputer
+            | Provider::Ollama
+            | Provider::LmStudio => "",
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyAnthropic => Provider::Anthropic.host(),
             #[cfg(feature = "dev-proxy")]
@@ -1794,6 +1797,81 @@ fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
         return None;
     }
     cx.global::<ReaderUi>().live_models.get(&provider).cloned()
+}
+
+/// The last probe's models with sizes for a local row, if it answered this session.
+pub(crate) fn local_infos_for(
+    cx: &App,
+    provider: Provider,
+) -> Option<Vec<delu_llm::LocalModelInfo>> {
+    if !cx.has_global::<ReaderUi>() {
+        return None;
+    }
+    cx.global::<ReaderUi>()
+        .live_local_infos
+        .get(&provider)
+        .cloned()
+}
+
+/// What a found server is called in the row and the detail.
+pub(crate) fn local_server_label(kind: delu_llm::LocalServerKind) -> &'static str {
+    match kind {
+        delu_llm::LocalServerKind::Ollama => "Ollama",
+        delu_llm::LocalServerKind::LmStudio => "LM Studio",
+        delu_llm::LocalServerKind::Custom => "Another server",
+    }
+}
+
+/// A model size as the server reported it ("4.7 GB"), for the picker menu.
+pub(crate) fn model_size_label(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1_000_000_000.0)
+    } else if bytes >= 1_000_000 {
+        format!("{:.0} MB", bytes as f64 / 1_000_000.0)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// The line under the model picker for a local row: what a local model does not do,
+/// said where the model is picked so nobody waits for tensions that never come.
+pub(crate) fn local_kinds_note(provider: Provider) -> Option<AnyElement> {
+    provider.is_local().then(|| {
+        div()
+            .text_size(px(12.5))
+            .line_height(px(18.))
+            .text_color(ink(Token::Ink3))
+            .child("Local models ask questions. They don't look for tensions between notes yet.")
+            .into_any_element()
+    })
+}
+
+/// The known context cap (tokens) for a local run: Ollama's per-request ceiling (the
+/// host sets it every call), else what the server itself reported for the model.
+/// `None` means unknown, and unknown runs go ahead.
+pub(crate) fn local_context_cap(cx: &App, prefs: &ReaderPrefs, model: &str) -> Option<u32> {
+    if !prefs.provider.is_local() {
+        return None;
+    }
+    match prefs.provider.kind_in(prefs) {
+        Some(delu_ai::ProviderKind::Ollama) => Some(delu_llm::OLLAMA_MAX_NUM_CTX),
+        Some(_) => local_infos_for(cx, Provider::OnThisComputer)
+            .and_then(|infos| {
+                infos
+                    .iter()
+                    .find(|i| i.id == model)
+                    .and_then(|i| i.context_length)
+            })
+            .or_else(|| {
+                local_infos_for(cx, prefs.provider).and_then(|infos| {
+                    infos
+                        .iter()
+                        .find(|i| i.id == model)
+                        .and_then(|i| i.context_length)
+                })
+            }),
+        None => None,
+    }
 }
 
 /// The OpenCode Go-list ids fetched this session, if any.
@@ -3295,6 +3373,23 @@ impl Workspace {
             )
         };
         let p = prefs.provider;
+        // Opening this page looks once for a server on this computer when the row is
+        // chosen: nothing at launch, and no polling while the page stays closed (the
+        // state flips synchronously here so a re-render cannot spawn a second probe).
+        if p == Provider::OnThisComputer && cx.global::<ReaderUi>().local_probe == LocalProbe::Idle
+        {
+            let generation = {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.local_probe = LocalProbe::Probing;
+                ui.local_probe_gen += 1;
+                ui.local_probe_gen
+            };
+            let ws = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let _ = ws.update(cx, |w, cx| w.spawn_local_probe(generation, cx));
+            })
+            .detach();
+        }
         let check = cx.global::<ReaderUi>().key_checks.get(&p).cloned();
         let looks_like = cx.global::<ReaderUi>().wrong_service.get(&p).copied();
 
@@ -4860,11 +4955,502 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Marks a local probe running and returns its generation. The caller spawns the
+    /// actual probe ([`Self::spawn_local_probe`]) so render-time starts can flip the
+    /// state synchronously first.
+    fn begin_local_probe(&mut self, cx: &mut Context<Self>) -> u64 {
+        let ui = cx.global_mut::<ReaderUi>();
+        ui.local_probe = LocalProbe::Probing;
+        ui.local_probe_gen += 1;
+        ui.local_error = None;
+        ui.local_probe_gen
+    }
+
+    /// The discovery probe: one short look at the two well-known loopback ports, through
+    /// the no-proxy transport. Nothing is polled; the answer lands once.
+    pub(crate) fn spawn_local_probe(&mut self, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let http = crate::delu_egress::local_http();
+            let found = delu_llm::discover_local_server(&*http, 1_500).await;
+            let _ = this.update(cx, |w, cx| w.finish_local_probe(generation, found, cx));
+        })
+        .detach();
+    }
+
+    /// Begins and spawns discovery in one step (button, picker, and Getting
+    /// started paths: the flow's AI screen calls this when it enters).
+    pub(crate) fn reader_probe_local_now(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<ReaderUi>().local_probe == LocalProbe::Probing {
+            return;
+        }
+        let generation = self.begin_local_probe(cx);
+        self.spawn_local_probe(generation, cx);
+        cx.notify();
+    }
+
+    /// Records a discovery answer: the row and picker learn what the server offers, and
+    /// when the local row is chosen its saved kind (and a first model, when the saved
+    /// one is not installed there) follows. A stale generation changes nothing.
+    fn finish_local_probe(
+        &mut self,
+        generation: u64,
+        found: Option<delu_llm::DiscoveredLocalServer>,
+        cx: &mut Context<Self>,
+    ) {
+        let prefs_now = crate::settings::prefs().reader;
+        let save: Option<(LocalKind, Option<String>)> = {
+            let ui = cx.global_mut::<ReaderUi>();
+            if ui.local_probe_gen != generation {
+                return;
+            }
+            match &found {
+                Some(found) => {
+                    let ids: Vec<String> = found.models.iter().map(|m| m.id.clone()).collect();
+                    ui.live_local_infos
+                        .insert(Provider::OnThisComputer, found.models.clone());
+                    ui.live_models.insert(Provider::OnThisComputer, ids.clone());
+                    ui.local_found = Some(found.clone());
+                    ui.local_probe = LocalProbe::Found;
+                    ui.local_error = None;
+                    (prefs_now.provider == Provider::OnThisComputer).then(|| {
+                        let kind = match found.kind {
+                            delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
+                            delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
+                            delu_llm::LocalServerKind::Custom => LocalKind::Custom,
+                        };
+                        let model = (!ids.is_empty()
+                            && !ids.iter().any(|id| id == &prefs_now.model))
+                        .then(|| ids.first().cloned())
+                        .flatten();
+                        (kind, model)
+                    })
+                }
+                None => {
+                    ui.local_probe = LocalProbe::NotFound;
+                    ui.local_found = None;
+                    None
+                }
+            }
+        };
+        if let Some((kind, model)) = save {
+            self.set_pref(
+                |p| {
+                    p.reader.local_kind = kind;
+                    p.reader.local_address.clear();
+                    if let Some(m) = model {
+                        p.reader.model = m;
+                    }
+                },
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// "Use this address" for another server on this computer: shape and loopback-check
+    /// the typed address at once, then (in the probe) verify it resolves here and that a
+    /// server answers there. Only then is it saved, with its models.
+    pub(crate) fn reader_use_local_address(&mut self, cx: &mut Context<Self>) {
+        let field = cx.global::<ReaderUi>().local_field.clone();
+        let text = field.read(cx).text.trim().to_owned();
+        let refuse = |w: &mut Self, cx: &mut Context<Self>, why: String| {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.local_error = Some(why);
+            ui.local_editing = false;
+            w.reader_apply_prefs(cx);
+            cx.notify();
+        };
+        let Some(addr) = normalize_local_address(&text) else {
+            refuse(self, cx, "Enter the address of the server.".into());
+            return;
+        };
+        if let Err(e) = delu_llm::check_loopback_endpoint(&addr) {
+            refuse(self, cx, e.to_string());
+            return;
+        }
+        let key = {
+            let secrets = cx.global::<ReaderUi>().secrets.clone();
+            resolve_key(&secrets, Provider::OnThisComputer)
+                .map(|k| k.expose().to_owned())
+                .filter(|k| !k.is_empty())
+        };
+        let generation = self.begin_local_probe(cx);
+        cx.spawn(async move |this, cx| {
+            let http = crate::delu_egress::local_http();
+            let result: Result<delu_llm::DiscoveredLocalServer, String> =
+                match delu_llm::loopback_resolution(&addr) {
+                    Err(e) => Err(e.to_string()),
+                    Ok(()) => delu_llm::probe_local_server(
+                        &*http,
+                        &addr,
+                        delu_llm::LocalServerKind::Custom,
+                        key.as_deref(),
+                        2_000,
+                    )
+                    .await
+                    .map_err(|_| {
+                        "No server answered there. Check the address, then try again.".to_owned()
+                    }),
+                };
+            let _ = this.update(cx, |w, cx| {
+                let save = {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    if ui.local_probe_gen != generation {
+                        return;
+                    }
+                    ui.local_editing = false;
+                    match &result {
+                        Ok(found) => {
+                            let ids: Vec<String> =
+                                found.models.iter().map(|m| m.id.clone()).collect();
+                            ui.live_local_infos
+                                .insert(Provider::OnThisComputer, found.models.clone());
+                            ui.live_models.insert(Provider::OnThisComputer, ids.clone());
+                            ui.local_found = Some(found.clone());
+                            ui.local_probe = LocalProbe::Found;
+                            ui.local_error = None;
+                            Some(ids)
+                        }
+                        Err(why) => {
+                            ui.local_error = Some(why.clone());
+                            ui.local_probe = if ui.local_found.is_some() {
+                                LocalProbe::Found
+                            } else {
+                                LocalProbe::Idle
+                            };
+                            None
+                        }
+                    }
+                };
+                if let (Some(ids), Ok(found)) = (save, &result) {
+                    let model = (!ids.is_empty()
+                        && !ids
+                            .iter()
+                            .any(|id| id == &crate::settings::prefs().reader.model))
+                    .then(|| ids.first().cloned())
+                    .flatten();
+                    let addr = found.root.clone();
+                    w.set_pref(
+                        |p| {
+                            p.reader.local_kind = LocalKind::Custom;
+                            p.reader.local_address = addr;
+                            if let Some(m) = model {
+                                p.reader.model = m;
+                            }
+                        },
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The "On this computer" detail: what the probe found (or that nothing answered),
+    /// the nothing-leaves fact, another server's address with its optional key.
+    fn local_server_field(
+        &self,
+        prefs: &ReaderPrefs,
+        bare: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (probe, found, error, local_field, local_editing, typed) = {
+            let ui = cx.global::<ReaderUi>();
+            let typed = ui.local_field.read(cx).text.clone();
+            (
+                ui.local_probe,
+                ui.local_found.clone(),
+                ui.local_error.clone(),
+                ui.local_field.clone(),
+                ui.local_editing,
+                typed,
+            )
+        };
+        let t = td();
+        let small = px(if t { 13. } else { 12.5 });
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(label("On this computer"));
+        let (line, good): (String, bool) = match (&found, probe) {
+            (Some(f), _) => {
+                let shown = f
+                    .root
+                    .split("://")
+                    .nth(1)
+                    .unwrap_or(f.root.as_str())
+                    .trim_end_matches('/');
+                let n = f.models.len();
+                (
+                    format!(
+                        "{} \u{b7} {} \u{b7} {} model{}",
+                        local_server_label(f.kind),
+                        shown,
+                        n,
+                        if n == 1 { "" } else { "s" }
+                    ),
+                    true,
+                )
+            }
+            (None, LocalProbe::Probing | LocalProbe::Idle) => (
+                "Looking for a server on this computer\u{2026}".into(),
+                false,
+            ),
+            (None, _) => (
+                "No server answered on the usual ports. Start Ollama or LM Studio, then try again."
+                    .into(),
+                false,
+            ),
+        };
+        col = col.child(
+            div()
+                .id("reader-local-status")
+                .debug_selector(|| "reader-local-status".into())
+                .flex()
+                .items_start()
+                .gap(px(6.))
+                .text_size(small)
+                .line_height(px(if t { 19. } else { 18. }))
+                .text_color(if good {
+                    ink(Token::Ink)
+                } else {
+                    ink(Token::Ink3)
+                })
+                .when(good, |d| {
+                    d.child(div().flex_none().mt(px(2.)).child(glyph(
+                        "check",
+                        14.,
+                        ink(Token::Ink),
+                    )))
+                })
+                .child(div().flex_1().min_w_0().child(line)),
+        );
+        if bare {
+            return col.into_any_element();
+        }
+        col = col
+            .child(
+                div()
+                    .text_size(small)
+                    .line_height(px(if t { 19. } else { 18. }))
+                    .text_color(ink(Token::Ink2))
+                    .child("Runs on this computer. Nothing leaves it."),
+            )
+            .children(
+                found
+                    .as_ref()
+                    .is_some_and(|f| f.models.is_empty())
+                    .then(|| {
+                        div()
+                            .id("reader-local-no-models")
+                            .debug_selector(|| "reader-local-no-models".into())
+                            .text_size(small)
+                            .text_color(ink(Token::Ink3))
+                            .child("No models installed on that server.")
+                            .into_any_element()
+                    }),
+            );
+        if probe != LocalProbe::Probing {
+            col = col.child(
+                div().flex().gap(px(8.)).child(
+                    button("reader-local-retry", "Try again", 34.)
+                        .on_click(cx.listener(|w, _, _, cx| w.reader_probe_local_now(cx))),
+                ),
+            );
+        }
+        // Another server on this computer: a loopback address, an optional key.
+        let face = {
+            let base = input_face("reader-local-address");
+            if local_editing {
+                // The ring shows where the caret is (the field draws only its text);
+                // focus state is read by the caller window in the key field the same way.
+                base.child(glyph("delu-key", 16., ink(Token::Ink3)))
+                    .child(div().flex_1().min_w_0().child(local_field.clone()))
+            } else {
+                base.child(glyph("delu-key", 16., ink(Token::Ink3)))
+                    .child(if typed.is_empty() {
+                        div()
+                            .text_color(ink(Token::Ink3))
+                            .child("http://127.0.0.1:8080/v1")
+                    } else {
+                        div().child(typed.clone())
+                    })
+                    .cursor_text()
+                    .on_click(cx.listener(|_, _, window, cx| {
+                        let f = {
+                            let ui = cx.global_mut::<ReaderUi>();
+                            ui.local_editing = true;
+                            ui.local_field.clone()
+                        };
+                        window.focus(&f.focus_handle(cx), cx);
+                        cx.notify();
+                    }))
+            }
+        };
+        col = col
+            .child(label("Another server on this computer").mt(px(6.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(face)
+                    .child(
+                        button("reader-local-use", "Use this address", 34.)
+                            .on_click(cx.listener(|w, _, _, cx| w.reader_use_local_address(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(if t { 13. } else { 12.5 }))
+                    .line_height(px(18.))
+                    .text_color(ink(Token::Ink3))
+                    .child(
+                        "Loopback only, for example http://127.0.0.1:8080/v1. A key is optional.",
+                    ),
+            );
+        if prefs.local_kind == LocalKind::Custom {
+            let hint = prefs.key_hint(Provider::OnThisComputer).map(str::to_owned);
+            let mut key_row = div().flex().flex_wrap().items_center().gap(px(8.));
+            key_row = key_row.child(
+                button(
+                    "reader-local-key",
+                    if hint.is_some() {
+                        "Replace key"
+                    } else {
+                        "Paste key"
+                    },
+                    34.,
+                )
+                .on_click(cx.listener(|w, _, _, cx| {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                        let text = text.trim().to_owned();
+                        if !text.is_empty() {
+                            let secrets = cx.global::<ReaderUi>().secrets.clone();
+                            if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
+                                w.set_pref(
+                                    |p| {
+                                        p.reader.set_key_hint(
+                                            Provider::OnThisComputer,
+                                            Some(key_hint_for(&text)),
+                                        )
+                                    },
+                                    cx,
+                                );
+                                w.reader_apply_prefs(cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                })),
+            );
+            if let Some(h) = &hint {
+                key_row = key_row
+                    .child(
+                        div()
+                            .text_size(small)
+                            .text_color(ink(Token::Ink3))
+                            .child(format!(
+                                "Saved key \u{b7} {}",
+                                shown_key_text(true, Some(h)).unwrap_or_default()
+                            )),
+                    )
+                    .child(
+                        button("reader-local-key-remove", "Remove key", 34.).on_click(cx.listener(
+                            |w, _, _, cx| {
+                                let secrets = cx.global::<ReaderUi>().secrets.clone();
+                                let _ = put_key(&secrets, Provider::OnThisComputer, "");
+                                w.set_pref(
+                                    |p| p.reader.set_key_hint(Provider::OnThisComputer, None),
+                                    cx,
+                                );
+                                w.reader_apply_prefs(cx);
+                                cx.notify();
+                            },
+                        )),
+                    );
+            }
+            col = col.child(key_row);
+        }
+        if let Some(why) = &error {
+            col = col.child(
+                div()
+                    .id("reader-local-error")
+                    .debug_selector(|| "reader-local-error".into())
+                    .text_size(small)
+                    .text_color(ink(Token::Ink2))
+                    .child(why.clone()),
+            );
+        }
+        col.into_any_element()
+    }
+
     /// Fetches the provider's live model list once per session, when the picker opens
     /// (F16): one GET to the picked provider with the saved key, no note text. Failure
     /// leaves the bundled snapshot standing.
     fn reader_fetch_models(&mut self, provider: Provider, cx: &mut Context<Self>) {
         if provider.is_dev_proxy() {
+            return;
+        }
+        if provider.is_local() {
+            // A server on this computer: probe what it offers (ids, sizes, contexts)
+            // through the no-proxy transport. With no saved kind yet this is discovery.
+            let prefs = crate::settings::prefs().reader;
+            let (root, kind, key) = match provider.kind_in(&prefs) {
+                Some(delu_ai::ProviderKind::Ollama) => (
+                    delu_llm::OLLAMA_ROOT.to_owned(),
+                    delu_llm::LocalServerKind::Ollama,
+                    None,
+                ),
+                Some(delu_ai::ProviderKind::LmStudio) => (
+                    delu_llm::LMSTUDIO_ROOT.to_owned(),
+                    delu_llm::LocalServerKind::LmStudio,
+                    None,
+                ),
+                Some(delu_ai::ProviderKind::OpenAiCompatible { base_url }) => {
+                    let secrets = cx.global::<ReaderUi>().secrets.clone();
+                    let key = resolve_key(&secrets, provider)
+                        .map(|k| k.expose().to_owned())
+                        .filter(|k| !k.is_empty());
+                    (base_url, delu_llm::LocalServerKind::Custom, key)
+                }
+                _ => {
+                    self.reader_probe_local_now(cx);
+                    return;
+                }
+            };
+            {
+                let ui = cx.global_mut::<ReaderUi>();
+                if !ui.live_pending.insert(provider) {
+                    return;
+                }
+            }
+            cx.spawn(async move |this, cx| {
+                let http = crate::delu_egress::local_http();
+                let result =
+                    delu_llm::probe_local_server(&*http, &root, kind, key.as_deref(), 3_000).await;
+                let _ = this.update(cx, |_, cx| {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.live_pending.remove(&provider);
+                    if let Ok(found) = result {
+                        ui.live_models.insert(
+                            provider,
+                            found.models.iter().map(|m| m.id.clone()).collect(),
+                        );
+                        ui.live_local_infos.insert(provider, found.models.clone());
+                        if provider == Provider::OnThisComputer {
+                            ui.local_found = Some(found);
+                            ui.local_probe = LocalProbe::Found;
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
             return;
         }
         let Some(kind) = provider.kind() else {
@@ -5514,7 +6100,8 @@ impl Workspace {
                     .child(titled("At most", "notes per read, one per paragraph"))
                     .child(stepper),
             )
-            .child(self.daily_limit(prefs, cx))
+            // No dollar limit for a model on this computer: there is no price to cap.
+            .children((!prefs.provider.is_local()).then(|| self.daily_limit(prefs, cx)))
             .into_any_element()
     }
 
