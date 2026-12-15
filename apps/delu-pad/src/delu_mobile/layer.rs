@@ -13,7 +13,7 @@ use gpui::{
     TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, div, point, px,
 };
 
-use super::selection::{self, BarItem, BarSlot};
+use super::selection::{self, BarItem, BarSlot, BarTight};
 use super::toolbar::{self, ToolKey, ToolbarMode};
 use super::{Env, InputMode};
 use crate::app::Workspace;
@@ -381,6 +381,14 @@ impl TouchLayer {
             BarItem::Highlight => self.highlight(false, window, cx),
             BarItem::Note => self.highlight(true, window, cx),
             BarItem::Copy => window.dispatch_action(Box::new(k::Copy), cx),
+            BarItem::CopyAll => {
+                // The whole note, whatever is selected; the selection and scroll stay put
+                // (copy_all touches neither, and confirms exactly as Copy does: silently).
+                let ed = self.ed.clone();
+                ed.update(cx, |e, cx| {
+                    e.copy_all(cx);
+                });
+            }
             BarItem::Cut => window.dispatch_action(Box::new(k::Cut), cx),
             BarItem::Paste => window.dispatch_action(Box::new(k::Paste), cx),
             BarItem::Bold => window.dispatch_action(Box::new(k::Bold), cx),
@@ -525,7 +533,7 @@ pub(crate) fn bar_item(
     item: BarItem,
     press: &Rc<dyn Fn(BarItem, &mut Window, &mut App)>,
     n: usize,
-    tight: bool,
+    tight: BarTight,
 ) -> AnyElement {
     let p = press.clone();
     let mut d = div()
@@ -544,6 +552,7 @@ pub(crate) fn bar_item(
         BarItem::Highlight => "selbar-highlight",
         BarItem::Note => "selbar-note",
         BarItem::Copy => "selbar-copy",
+        BarItem::CopyAll => "selbar-copy-all",
         BarItem::Cut => "selbar-cut",
         BarItem::Paste => "selbar-paste",
         BarItem::Bold => "selbar-bold",
@@ -557,7 +566,7 @@ pub(crate) fn bar_item(
     d = d.debug_selector(move || name.to_owned());
     d = match item {
         BarItem::Highlight => d
-            .px(px(if tight { 10. } else { 11. }))
+            .px(px(if tight == BarTight::Roomy { 11. } else { 12. }))
             .child(
                 div()
                     .size(px(24.))
@@ -572,38 +581,60 @@ pub(crate) fn bar_item(
                         delu::color(Token::HlInk),
                     )),
             )
-            .children((!tight).then_some("Highlight")),
-        BarItem::Note => d.px(px(11.)).child(ico("note-bubble")).child("Note"),
+            .children((tight == BarTight::Roomy).then_some("Highlight")),
+        BarItem::Note => {
+            if tight == BarTight::Minimum {
+                d.w(px(selection::MINIMUM_NOTE_W)).child(ico("note-bubble"))
+            } else {
+                d.px(px(11.)).child(ico("note-bubble")).child("Note")
+            }
+        }
         BarItem::Copy => d.px(px(11.)).child("Copy"),
+        BarItem::CopyAll => d.px(px(11.)).child("Copy all"),
         BarItem::Cut => d.px(px(11.)).child("Cut"),
         BarItem::Paste => d.px(px(11.)).child("Paste"),
         BarItem::Bold => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(if tight == BarTight::Roomy {
+                44.
+            } else {
+                selection::TIGHT_ICON_W
+            }))
             .font_weight(gpui::FontWeight::BOLD)
             .text_size(px(17.))
             .child("B"),
         BarItem::Italic => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(if tight == BarTight::Roomy {
+                44.
+            } else {
+                selection::TIGHT_ICON_W
+            }))
             .font_family(crate::theme::PROSE_FONT)
             .italic()
             .text_size(px(19.))
             .child("I"),
         BarItem::LinkStep => {
-            if tight {
-                d.w(px(selection::TIGHT_ICON_W)).child(ico("link-chain"))
-            } else {
+            if tight == BarTight::Roomy {
                 d.px(px(11.)).child("Link")
+            } else {
+                d.w(px(selection::TIGHT_ICON_W)).child(ico("link-chain"))
             }
         }
         BarItem::LinkNote => d.px(px(11.)).child("Link to a note"),
         BarItem::LinkWeb => d.px(px(11.)).child("Link to a website"),
         BarItem::Aa => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(match tight {
+                BarTight::Roomy => 44.,
+                _ => selection::TIGHT_AA_W,
+            }))
             .font_weight(gpui::FontWeight::BOLD)
             .text_size(px(16.))
             .child("Aa"),
         BarItem::Back => d
-            .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
+            .w(px(if tight == BarTight::Roomy {
+                44.
+            } else {
+                selection::TIGHT_ICON_W
+            }))
             .child(ico("chevron-left")),
     };
     d.into_any_element()
@@ -646,12 +677,13 @@ pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
 pub(crate) fn bar_items(
     slots: &[BarSlot],
     press: Rc<dyn Fn(BarItem, &mut Window, &mut App)>,
+    tight: BarTight,
 ) -> Vec<AnyElement> {
     slots
         .iter()
         .enumerate()
         .map(|(n, s)| match s {
-            BarSlot::Item(i) => bar_item(*i, &press, n, false),
+            BarSlot::Item(i) => bar_item(*i, &press, n, tight),
             BarSlot::Sep => div()
                 .flex_none()
                 .w(px(1.))
@@ -699,11 +731,15 @@ impl Render for TouchLayer {
             && !ed.text_drag_is_moving()
             && !self.drawer_open(cx);
         let geo = if selecting { self.geo.get() } else { None };
+        // A selection taller than the viewport has one end off-screen (uncached): its knob
+        // is None and only the in-view handle draws.
         let knobs = geo.map(|g| {
             let f = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
-            selection::knob_centres(
-                (f(g.start.0), f32::from(g.start.1)),
-                (f(g.end.0), f32::from(g.end.1)),
+            (
+                g.start
+                    .map(|s| selection::knob_centre_start((f(s.0), f32::from(s.1)))),
+                g.end
+                    .map(|e| selection::knob_centre_end((f(e.0), f32::from(e.1)))),
             )
         });
         let (t, geo_cell, ed) = (this.clone(), self.geo.clone(), self.ed.clone());
@@ -731,9 +767,12 @@ impl Render for TouchLayer {
                         let q = (f32::from(p.x), f32::from(p.y));
                         let d =
                             |c: (f32, f32)| (q.0 - c.0) * (q.0 - c.0) + (q.1 - c.1) * (q.1 - c.1);
-                        match (selection::handle_hit(q, k.0), selection::handle_hit(q, k.1)) {
+                        let hs = k.0.is_some_and(|c| selection::handle_hit(q, c));
+                        let he = k.1.is_some_and(|c| selection::handle_hit(q, c));
+                        match (hs, he) {
                             (true, true) => {
-                                if d(k.0) <= d(k.1) {
+                                if d(k.0.expect("start knob hit")) <= d(k.1.expect("end knob hit"))
+                                {
                                     Some(Edge::Start)
                                 } else {
                                     Some(Edge::End)
@@ -781,6 +820,9 @@ impl Render for TouchLayer {
                                         } else {
                                             ed.cancel_text_drag(window, cx);
                                         }
+                                    } else {
+                                        // The word-extend drag ended: stop its autoscroll.
+                                        ed.touch_sel_drag_end(cx);
                                     }
                                 });
                             }
@@ -807,8 +849,8 @@ impl Render for TouchLayer {
                                         f32::from(e.start_position.y),
                                     );
                                     let centre = match (edge, knobs) {
-                                        (Edge::Start, Some(k)) => Some(k.0),
-                                        (Edge::End, Some(k)) => Some(k.1),
+                                        (Edge::Start, Some((Some(c), _))) => Some(c),
+                                        (Edge::End, Some((_, Some(c)))) => Some(c),
                                         _ => None,
                                     };
                                     let on_text = ed.read(cx).touch_on_selection(e.start_position);
@@ -877,6 +919,10 @@ impl Render for TouchLayer {
                                             }
                                         });
                                         cx.notify();
+                                    } else {
+                                        // A handle drag ended: stop its autoscroll.
+                                        let ed = l.ed.clone();
+                                        ed.update(cx, |ed, cx| ed.touch_sel_drag_end(cx));
                                     }
                                 });
                             }
@@ -916,7 +962,11 @@ impl Render for TouchLayer {
                     let tt = t.clone();
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                         if phase.bubble() && !tt.read(cx).drawer_open(cx) {
-                            tt.update(cx, |l, _| l.drag = None);
+                            tt.update(cx, |l, cx| {
+                                l.drag = None;
+                                let ed = l.ed.clone();
+                                ed.update(cx, |ed, cx| ed.touch_sel_drag_end(cx));
+                            });
                         }
                     });
                 },
@@ -925,11 +975,12 @@ impl Render for TouchLayer {
             .inset_0(),
         );
 
-        // The selection: two handles and the bar.
+        // The selection: the handles that are in view, and the bar. A taller-than-viewport
+        // selection reports only its in-view end; the bar then places from the view's edge
+        // on the missing side and pins inside (place_bar's neither-side-fits path).
         if let (Some(g), Some(k)) = (geo, knobs) {
-            let (sx, sy) = (f32::from(g.start.0.x), f32::from(g.start.0.y));
-            let (ex, ey) = (f32::from(g.end.0.x), f32::from(g.end.0.y));
-            let (slh, elh) = (f32::from(g.start.1), f32::from(g.end.1));
+            let vp = self.ed.read(cx).page.viewport_bounds();
+            let view_bottom = f32::from(vp.bottom()).min(env.size.1 - env.keyboard);
             let caret = delu::color(Token::Caret);
             let handle =
                 |c: (f32, f32), stem_x: f32, stem_top: f32, stem_h: f32, id: &'static str| {
@@ -956,26 +1007,58 @@ impl Render for TouchLayer {
                             .into_any_element(),
                     ]
                 };
-            root = root
-                .children(handle(k.0, sx, sy, slh, "hs"))
-                .children(handle(k.1, ex, ey, elh, "he"));
-            let slots = selection::bar_slots(self.format_open, self.link_open);
+            if let (Some(s), Some(c)) = (g.start, k.0) {
+                root = root.children(handle(
+                    c,
+                    f32::from(s.0.x),
+                    f32::from(s.0.y),
+                    f32::from(s.1),
+                    "hs",
+                ));
+            }
+            if let (Some(e), Some(c)) = (g.end, k.1) {
+                root = root.children(handle(
+                    c,
+                    f32::from(e.0.x),
+                    f32::from(e.0.y),
+                    f32::from(e.1),
+                    "he",
+                ));
+            }
+            let mut slots = selection::bar_slots(self.format_open, self.link_open);
+            if self.ed.read(cx).touch_selection_is_title_only() {
+                // Highlight and Note would do nothing on a title-only selection (they act
+                // on body blocks); do not offer dead controls. Copy, Copy all and Aa stay.
+                slots.retain(|s| {
+                    !matches!(
+                        s,
+                        selection::BarSlot::Item(BarItem::Highlight | BarItem::Note)
+                    )
+                });
+                while matches!(slots.first(), Some(selection::BarSlot::Sep)) {
+                    slots.remove(0);
+                }
+            }
             let (w, tight) = selection::fit(&slots, vw);
             // The bar's bounds: the editor's own viewport (below the phone top bar,
             // above the dock), its bottom cut at the on-screen keyboard when one is
             // up, and horizontally the text column when the bar fits there. The window
             // edges are not the bounds: against them the bar covered the top bar.
-            let vp = self.ed.read(cx).page.viewport_bounds();
             let (col_left, col_right) = self.ed.read(cx).text_column();
             let (left, right) = if col_right - col_left >= w + 2. * selection::EDGE {
                 (col_left, col_right)
             } else {
                 (f32::from(vp.left()), f32::from(vp.right()))
             };
-            let mid = if (sy - ey).abs() < 1. {
-                (sx + ex) / 2.
-            } else {
-                (left + right) / 2.
+            // Missing ends place from the view's edge: the selection runs off that side.
+            let sy = g.start.map_or(f32::from(vp.top()), |s| f32::from(s.0.y));
+            let ey = g.end.map_or(view_bottom, |e| f32::from(e.0.y));
+            let elh = g.end.map_or(0., |e| f32::from(e.1));
+            let mid = match (g.start, g.end) {
+                (Some(s), Some(e)) if (f32::from(s.0.y) - f32::from(e.0.y)).abs() < 1. => {
+                    (f32::from(s.0.x) + f32::from(e.0.x)) / 2.
+                }
+                _ => (left + right) / 2.,
             };
             let head_y = {
                 let ed = self.ed.read(cx);
@@ -994,7 +1077,7 @@ impl Render for TouchLayer {
                     left,
                     right,
                     top: f32::from(vp.top()),
-                    bottom: f32::from(vp.bottom()).min(env.size.1 - env.keyboard),
+                    bottom: view_bottom,
                 },
             );
             let t = this.clone();
