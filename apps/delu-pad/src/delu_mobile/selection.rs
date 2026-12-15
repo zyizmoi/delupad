@@ -44,6 +44,8 @@ pub(crate) enum BarItem {
     Aa,
     /// Back from the format group.
     Back,
+    /// Attach the armed Detached notes to this selection.
+    AttachHere,
 }
 
 /// A bar item or a hairline.
@@ -61,9 +63,14 @@ pub(crate) enum BarSlot {
 /// join Cut, Paste, B and I in one phone-width row. Copy all sits on the closed bar so copying the
 /// whole note is one tap whatever is selected; at 360 px the bar holds it by going tight
 /// ([`fit`]: Highlight shows only its glyph, every closed-bar target stays 48 wide).
-pub(crate) fn bar_slots(format_open: bool, link_open: bool) -> Vec<BarSlot> {
+pub(crate) fn bar_slots(format_open: bool, link_open: bool, attach_here: bool) -> Vec<BarSlot> {
     use BarItem::*;
     use BarSlot::{Item, Sep};
+    if attach_here {
+        // Detached notes are armed for the words now being selected: Attach
+        // here first, then the app's own two, lean enough for 320 px.
+        return vec![Item(AttachHere), Sep, Item(Highlight), Item(Note)];
+    }
     if format_open && link_open {
         return vec![Item(Back), Sep, Item(LinkNote), Item(LinkWeb)];
     }
@@ -104,6 +111,8 @@ fn item_w(i: BarItem) -> f32 {
         BarItem::LinkNote => 114.,
         BarItem::LinkWeb => 134.,
         BarItem::Bold | BarItem::Italic | BarItem::Aa | BarItem::Back => 44.,
+        // "Attach here" at 14.5 semibold: 11 glyphs plus 22 px of padding.
+        BarItem::AttachHere => 105.,
     }
 }
 
@@ -325,7 +334,7 @@ mod tests {
     fn closed_bar_is_highlight_note_copy_copy_all_aa_at_every_width() {
         use BarItem::*;
         assert_eq!(
-            items_of(bar_slots(false, false)),
+            items_of(bar_slots(false, false, false)),
             vec![Highlight, Note, Copy, CopyAll, Aa]
         );
     }
@@ -352,7 +361,7 @@ mod tests {
     /// every width, with no closed-bar item under the 48 target.
     #[test]
     fn the_closed_bar_fits_360_and_320_with_48_targets() {
-        let slots = bar_slots(false, false);
+        let slots = bar_slots(false, false, false);
         let (w, tight) = fit(&slots, 411.);
         assert_eq!(tight, BarTight::Roomy, "411 px keeps every label: {w}");
         assert!(w <= 411. - 2. * EDGE, "{w}");
@@ -390,7 +399,7 @@ mod tests {
     #[test]
     fn the_format_and_link_bars_still_fit_320() {
         for (format_open, link_open) in [(true, false), (true, true)] {
-            let slots = bar_slots(format_open, link_open);
+            let slots = bar_slots(format_open, link_open, false);
             let (w, tight) = fit(&slots, 320.);
             assert!(
                 w <= 320. - 2. * EDGE,
@@ -404,11 +413,11 @@ mod tests {
     fn aa_open_shows_the_rest() {
         use BarItem::*;
         assert_eq!(
-            items_of(bar_slots(true, false)),
+            items_of(bar_slots(true, false, false)),
             vec![Back, Cut, Paste, Bold, Italic, LinkStep]
         );
         assert_eq!(
-            items_of(bar_slots(true, true)),
+            items_of(bar_slots(true, true, false)),
             vec![Back, LinkNote, LinkWeb],
             "the link step spells both link kinds out"
         );
