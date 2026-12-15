@@ -10,7 +10,7 @@ Delupad has no account, no telemetry and no server of its own. Your notes are pl
 - Earlier-note search downloads its model once from huggingface.co, then runs on the device.
 - Web images are off by default.
 - The beta download site counts each download by file, version, country and whether it came from curl or a browser. It keeps no IP address. The app itself sends nothing.
-- Voice runs on the device where the browser can do it. Cloud speech is named in its sheet and off until you agree.
+- No voice capture in this build: Delupad records no audio. System-keyboard dictation still types into the editor.
 - Your key lives in the OS keychain, never in your notes folder. On the web it is kept in the tab's memory.
 
 ## Delu
@@ -35,7 +35,7 @@ It does not send your own notes or your highlights. Your key goes only to the pr
 
 With no provider connected, Delu makes no network call and makes no reads.
 
-Before the first read, a sheet names the provider and the host and asks when Delu should read. Until you choose, automatic reads wait and **Check me** opens the sheet. The same hold covers relation checks and the voice filing question "Ask your model which note".
+Before the first read, a sheet names the provider and the host and asks when Delu should read. Until you choose, automatic reads wait and **Check me** opens the sheet. The same hold covers relation checks.
 
 To stop it: Settings › Delu AI, choose **Only when I ask**, or pick a local model. To remove a key, use **Remove** beside the key field.
 
@@ -45,13 +45,11 @@ Earlier-note search finds passages in earlier notes that may contradict the draf
 
 ## Sync
 
-Sync is off by default. When you turn it on and name a remote, this folder is sent to that git host after two idle minutes and when you quit. The folder includes `.delu/`: Delu's notes, the relation log and any voice transcripts you chose to keep. The host receives all of it. The access token lives in your system keychain and is sent only to that host, over HTTPS. The web build has no sync in v1.
+Sync is off by default. When you turn it on and name a remote, this folder is sent to that git host after two idle minutes and when you quit. The folder includes `.delu/`: Delu's notes and the relation log. The host receives all of it. The access token lives in your system keychain and is sent only to that host, over HTTPS. The web build has no sync in v1.
 
-## Voice
+## Dictation
 
-Voice is turned into text on the device where the browser or phone can do it. On the web, Delu keeps no recording. On the desktop and phone, "Keep the recording" is off by default; when it is off, the audio is deleted when the text is ready.
-
-If the browser cannot do speech on the device, it offers its cloud speech service. The sheet names the recipient: Chrome sends audio to Google, Safari to Apple; every other browser is "this browser's speech service". The audio goes there only while you speak, and only after you press Use. Groq is planned and is not offered in this build; when it is, it will use your own key and api.groq.com.
+Voice capture is planned and not available in this build, so Delupad records no audio and no voice leaves the device. Your system keyboard's own dictation (the microphone key on a phone keyboard, Dictation on a Mac, Win+H on Windows) still works: it types into the editor like any other input, and it needs no permission from Delupad. When voice capture ships, it will say where the audio goes before it listens; a planned cloud option would use your own Groq key at api.groq.com.
 
 ## Web images
 
@@ -75,7 +73,7 @@ Keys live in the macOS Keychain, Windows Credential Manager, the Linux system ke
 
 ## What never leaves
 
-No account, analytics, crash reports, update check in this build, remote fonts or third-party assets. Logs stay on the device. The AI never writes your text: it reads and comments. The only writes that follow a proposal are your own Confirm (a frontmatter key and a link) and your tap on a suggested voice-note title, which is made of your own words and becomes only the file name.
+No account, analytics, crash reports, update check in this build, remote fonts or third-party assets. Logs stay on the device. The AI never writes your text: it reads and comments. The only write that follows a proposal is your own Confirm (a frontmatter key and a link).
 
 ## How to check
 

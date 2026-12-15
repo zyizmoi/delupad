@@ -6,32 +6,53 @@
 //! engine's events to the window, and the windows themselves. At rest it holds no engine events,
 //! no task and no timer (spec §2.7): everything below is created by Speak and dropped when the
 //! voice surface closes.
+//!
+//! The whole capture is behind the `voice` cargo feature, off in every build (owner decision,
+//! 15 Dec 2026). Without it this module is inert: no shortcut is bound, every surface stays
+//! closed, and the mic buttons, the Unfiled row and Settings › Voice do not exist. Only
+//! `prefs` stays compiled, so saved voice choices remain readable and survive a save.
 
+#[cfg(feature = "voice")]
 use std::cell::Cell;
+#[cfg(feature = "voice")]
 use std::rc::Rc;
 
+#[cfg(feature = "voice")]
 use delu_ports::{Availability, SpeechEngine, SpeechOptions, Unavailable};
+#[cfg(feature = "voice")]
 use delu_voice::{
     NoteText, Phase, Session, SpotChoice, TitleProposal, TitleSource, VoiceNoteId, VoiceRecord,
 };
+#[cfg(feature = "voice")]
 use gpui::{Bounds, Entity, Pixels, Point, Subscription, Task};
 
+#[cfg(feature = "voice")]
 use crate::input::TextField;
+#[cfg(feature = "voice")]
 pub(crate) use maker::Maker;
+#[cfg(feature = "voice")]
 use web_time::Instant;
 
+#[cfg(feature = "voice")]
 mod assist;
+#[cfg(feature = "voice")]
 mod fixture;
+#[cfg(feature = "voice")]
 mod flow;
-#[cfg(test)]
+#[cfg(all(test, feature = "voice"))]
 mod flow_tests;
+#[cfg(feature = "voice")]
 mod maker;
+#[cfg(feature = "voice")]
 mod page;
 pub(crate) mod prefs;
+#[cfg(feature = "voice")]
 mod store;
+#[cfg(feature = "voice")]
 mod touch;
+#[cfg(feature = "voice")]
 mod ui;
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", feature = "voice"))]
 mod web_engine;
 
 gpui::actions!(
@@ -44,13 +65,25 @@ gpui::actions!(
     ]
 );
 
-/// The key bindings of voice capture.
+/// The key bindings of voice capture. Empty without the `voice` feature: no shortcut exists.
+#[cfg(feature = "voice")]
 pub(crate) fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([gpui::KeyBinding::new("cmd-shift-m", Speak, None)]);
 }
 
+/// The key bindings of voice capture. Empty without the `voice` feature: no shortcut exists.
+#[cfg(not(feature = "voice"))]
+pub(crate) fn bind_keys(_cx: &mut gpui::App) {}
+
 /// What the voice surface shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "voice"),
+    allow(
+        dead_code,
+        reason = "the surfaces are only entered in voice builds; the off build stays Closed"
+    )
+)]
 pub(crate) enum Surface {
     /// Nothing: no voice surface is open.
     Closed,
@@ -68,6 +101,7 @@ pub(crate) enum Surface {
     Unfiled,
 }
 
+#[cfg(feature = "voice")]
 /// Where the title proposal stands (spec §7.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TitleState {
@@ -82,6 +116,7 @@ pub(crate) enum TitleState {
     Taken,
 }
 
+#[cfg(feature = "voice")]
 /// The routing card's own state: what the person has picked so far.
 #[derive(Default)]
 pub(crate) struct Card {
@@ -113,6 +148,7 @@ pub(crate) struct Card {
     pub(crate) around: (String, String),
 }
 
+#[cfg(feature = "voice")]
 /// One undo: what filing changed, kept for the toast's window.
 pub(crate) struct Undo {
     /// The note's entry id.
@@ -125,6 +161,7 @@ pub(crate) struct Undo {
 }
 
 /// Everything voice capture holds. Empty at rest.
+#[cfg(feature = "voice")]
 pub(crate) struct Voice {
     pub(crate) engine: Option<Box<dyn SpeechEngine>>,
     pub(crate) session: Session,
@@ -188,6 +225,27 @@ pub(crate) struct Voice {
     pub(crate) route_inline: bool,
 }
 
+/// Voice capture compiled out: the surface is always closed and nothing is unfiled, so every
+/// call site outside this module (the top bar, the phone dock and drawer, the sidebar's
+/// Unfiled row, the key handling) stays inert without naming the feature. Saved voice
+/// preferences and notes are untouched: `prefs` stays compiled in every build.
+#[cfg(not(feature = "voice"))]
+pub(crate) struct Voice {
+    pub(crate) surface: Surface,
+    pub(crate) unfiled_count: usize,
+}
+
+#[cfg(not(feature = "voice"))]
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            surface: Surface::Closed,
+            unfiled_count: 0,
+        }
+    }
+}
+
+#[cfg(feature = "voice")]
 impl Default for Voice {
     fn default() -> Self {
         Self {
@@ -237,11 +295,19 @@ impl Voice {
         self.surface == Surface::Listening
     }
 
+    #[cfg_attr(
+        not(feature = "voice"),
+        allow(
+            dead_code,
+            reason = "only the voice surfaces ask it, and they are gated out"
+        )
+    )]
     /// True while any voice surface is on screen.
     pub(crate) fn open(&self) -> bool {
         self.surface != Surface::Closed
     }
 
+    #[cfg(feature = "voice")]
     /// Time spent listening, without the pauses.
     pub(crate) fn elapsed(&self) -> std::time::Duration {
         let Some(t) = self.since else {
@@ -254,17 +320,20 @@ impl Voice {
         t.elapsed().saturating_sub(paused)
     }
 
+    #[cfg(feature = "voice")]
     /// "0:42".
     pub(crate) fn clock(&self) -> String {
         let s = self.elapsed().as_secs();
         format!("{}:{:02}", s / 60, s % 60)
     }
 
+    #[cfg(feature = "voice")]
     /// True while paused (the mic is closed, the words are kept).
     pub(crate) fn paused(&self) -> bool {
         *self.session.phase() == Phase::Paused
     }
 
+    #[cfg(feature = "voice")]
     /// The voice was heard in the last moment.
     pub(crate) fn heard(&self) -> bool {
         self.last_heard
@@ -272,6 +341,7 @@ impl Voice {
     }
 }
 
+#[cfg(feature = "voice")]
 /// The options a session starts with.
 pub(crate) fn options() -> SpeechOptions {
     SpeechOptions {
@@ -281,6 +351,7 @@ pub(crate) fn options() -> SpeechOptions {
     }
 }
 
+#[cfg(feature = "voice")]
 /// The sentence for an engine that cannot start (spec §10). Native builds have no speech
 /// engine wired yet (UI audit F06): they say so plainly instead of naming a browser.
 pub(crate) fn unavailable_text(a: &Availability) -> String {
@@ -310,7 +381,102 @@ pub(crate) fn unavailable_text(a: &Availability) -> String {
     }
 }
 
+/// Without the `voice` feature every entry point the rest of the app calls is a no-op or an
+/// empty element: no shortcut, no surface, no mic, no Unfiled count. The full behavior lives
+/// in the gated modules above and returns with `--features voice`.
+#[cfg(not(feature = "voice"))]
+impl crate::app::Workspace {
+    pub(crate) fn voice_toggle(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) {
+    }
+
+    pub(crate) fn voice_key(
+        &mut self,
+        _key: &str,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn voice_layer(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        Vec::new()
+    }
+
+    pub(crate) fn voice_count_unfiled(&mut self) {}
+
+    pub(crate) fn voice_show_unfiled(&mut self, _cx: &mut gpui::Context<Self>) {}
+
+    pub(crate) fn voice_mic_button(
+        &self,
+        _touch: bool,
+        _cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        gpui::InteractiveElement::id(gpui::div(), "tb-voice-off")
+    }
+
+    pub(crate) fn voice_mic_button_in(
+        &self,
+        _touch: bool,
+        _label: bool,
+        _cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        gpui::InteractiveElement::id(gpui::div(), "tb-voice-off")
+    }
+
+    pub(crate) fn voice_press(
+        &mut self,
+        _pos: gpui::Point<gpui::Pixels>,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) {
+    }
+
+    pub(crate) fn voice_mic_release(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) {
+    }
+}
+
 #[cfg(test)]
+mod voice_feature_tests {
+    /// The Settings list carries Voice only in a `voice` build; a default build never shows it.
+    #[test]
+    fn the_settings_list_has_a_voice_page_only_with_the_feature() {
+        let has_voice = crate::settings::NAV
+            .iter()
+            .flatten()
+            .any(|p| format!("{p:?}") == "Voice");
+        assert_eq!(has_voice, cfg!(feature = "voice"));
+    }
+
+    /// A saved `#/settings/voice` address (window restore, an old bookmark) still opens
+    /// Settings: the Voice page itself when built, General when compiled out.
+    #[test]
+    fn a_saved_voice_address_still_opens_settings() {
+        let page = crate::nav_history::settings_page_from_hash("#/settings/voice");
+        let want = if cfg!(feature = "voice") {
+            "Voice"
+        } else {
+            "General"
+        };
+        assert!(
+            matches!(page, Some(Some(p)) if format!("{p:?}") == want),
+            "the voice address opens {want} in this build: {page:?}"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "voice"))]
 mod tests {
     use super::*;
     // `gpui::*` (if any) brings its own #[test]; the std one is meant.

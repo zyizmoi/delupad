@@ -15,6 +15,7 @@ mod secrets;
 mod size;
 mod updater;
 mod version;
+mod voice;
 
 use anyhow::{Result, bail};
 
@@ -37,8 +38,9 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("screenshots") => screenshots::run(),
         Some("english") => english::run(),
         Some("no-updater") => updater::run(),
+        Some("no-voice") => voice::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-updater|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
+            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-updater|no-voice|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
         ),
     }
 }

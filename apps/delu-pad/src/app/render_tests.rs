@@ -392,6 +392,10 @@ fn open_files_with<'a>(
     (ws, cx)
 }
 
+#[cfg_attr(
+    not(feature = "voice"),
+    allow(dead_code, reason = "the voice filing tests speak this paragraph")
+)]
 const WORDS: &str =
     "Cities keep copying the same parking quota from each other and nobody checks the numbers.";
 

@@ -1348,6 +1348,7 @@ pub enum Page {
     Appearance,
     Reader,
     Graph,
+    #[cfg(feature = "voice")]
     Voice,
     Shortcuts,
     /// Development builds only (feature `perf-hud`): the Perf HUD and later dev tools.
@@ -1366,6 +1367,7 @@ impl Page {
             Page::Appearance => "Appearance",
             Page::Reader => "Delu AI",
             Page::Graph => "Connections and graph",
+            #[cfg(feature = "voice")]
             Page::Voice => "Voice",
             Page::Shortcuts => "Shortcuts",
             #[cfg(feature = "perf-hud")]
@@ -1380,6 +1382,7 @@ impl Page {
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
             Page::Graph => "See how your notes connect. Delu suggests; it never writes your words.",
+            #[cfg(feature = "voice")]
             Page::Voice => "Speak a note instead of typing it.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
             #[cfg(feature = "perf-hud")]
@@ -1389,14 +1392,15 @@ impl Page {
     }
 }
 
-/// The sidebar list: the six pages, one evenly spaced run (six rows need no
-/// unlabelled groups); `None` is 回收站 (its own view, shown with this sidebar).
+/// The sidebar list: the pages, one evenly spaced run (no unlabelled groups);
+/// `None` is 回收站 (its own view, shown with this sidebar).
 /// About is not here: it is the settings column's footer row.
 pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Appearance),
     Some(Page::Reader),
     Some(Page::Graph),
+    #[cfg(feature = "voice")]
     Some(Page::Voice),
     Some(Page::Shortcuts),
     #[cfg(feature = "perf-hud")]
@@ -3985,6 +3989,7 @@ impl Workspace {
                 Page::Developer => self.developer_page(cx),
                 Page::About => self.about_page(cx),
                 Page::Graph => self.graph_page(cx),
+                #[cfg(feature = "voice")]
                 Page::Voice => self.voice_page(cx),
                 Page::Reader => div().into_any_element(),
             };

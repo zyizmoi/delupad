@@ -494,6 +494,7 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
         Page::Shortcuts,
         Page::About,
         Page::Graph,
+        #[cfg(feature = "voice")]
         Page::Voice,
     ] {
         ws.update(cx, |w, cx| w.open_settings(page, cx));
@@ -1243,23 +1244,30 @@ fn typewriter_scrolling_has_a_settings_switch(cx: &mut TestAppContext) {
     }
 }
 
-/// UX slice 10 (F): the settings nav is the six pages (General absorbs
-/// Editor and Vault and files); About leaves the nav for the footer row.
+/// UX slice 10 (F): the settings nav is the pages in order (General absorbs
+/// Editor and Vault and files; Voice rides the `voice` feature); About leaves
+/// the nav for the footer row.
 #[gpui::test]
-fn settings_nav_is_six_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
+fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
     let pages: Vec<Page> = crate::settings::NAV.iter().flatten().copied().collect();
-    assert_eq!(
-        pages[..6],
-        [
-            Page::General,
-            Page::Appearance,
-            Page::Reader,
-            Page::Graph,
-            Page::Voice,
-            Page::Shortcuts
-        ],
-        "the six pages, in order"
-    );
+    #[cfg(feature = "voice")]
+    let expected = [
+        Page::General,
+        Page::Appearance,
+        Page::Reader,
+        Page::Graph,
+        Page::Voice,
+        Page::Shortcuts,
+    ];
+    #[cfg(not(feature = "voice"))]
+    let expected = [
+        Page::General,
+        Page::Appearance,
+        Page::Reader,
+        Page::Graph,
+        Page::Shortcuts,
+    ];
+    assert_eq!(&pages[..expected.len()], &expected, "the pages, in order");
     assert!(!pages.contains(&Page::About), "About is not a nav page");
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
