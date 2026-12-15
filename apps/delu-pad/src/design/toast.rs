@@ -718,9 +718,12 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             ))
     };
     let vw = window.viewport_size().width;
-    // The toast's whole bounds take the tap while it is up (QA3: a late tap at the Moved
-    // toast reached Check me behind it): a press on the card or its strip stops here, so
-    // nothing beneath is clicked; the action and close buttons still run (they stop too).
+    // The card's bounds take the tap while it is up (QA3: a late tap at the Moved
+    // toast reached Check me behind it): a press on the card stops here, so nothing
+    // beneath is clicked; the action and close buttons still run (they stop too).
+    // The full-width strip around the card takes nothing: it painted no hitbox here, so
+    // taps beside and below the card reach what is beneath (a strip-wide stop ate the
+    // Getting started footer's Skip/Back/Continue under an add-key toast).
     let area = div()
         .id("toaster")
         .debug_selector(|| "toaster".into())
@@ -748,8 +751,6 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                         .w(vw)
                         .flex()
                         .justify_center()
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(|_, _, cx| cx.stop_propagation())
                         .child(area),
                 ),
         )

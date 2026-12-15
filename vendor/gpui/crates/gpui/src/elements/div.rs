@@ -775,6 +775,16 @@ impl Interactivity {
         self.free_pan = true;
     }
 
+    /// delu: takes at least `size` as hit area, centred on this element's painted bounds, which
+    /// keep their layout size and painting: a touch target floor (Android's 48dp minimum).
+    /// Where expanded areas overlap, hit testing admits the nearest centre; a point covered
+    /// painted-wise by a hitbox in front stays with that hitbox.
+    ///
+    /// The imperative API equivalent to [`InteractiveElement::min_hit_area`].
+    pub fn min_hit_area(&mut self, size: Size<Pixels>) {
+        self.min_hit_area = Some(size);
+    }
+
     /// Set the bounds of this element as a window control area for the platform window.
     /// The imperative API equivalent to [`InteractiveElement::window_control_area`]
     pub fn window_control_area(&mut self, area: WindowControlArea) {
@@ -1323,6 +1333,14 @@ pub trait InteractiveElement: Sized {
     /// [`Interactivity::free_touch_pan`].
     fn free_touch_pan(mut self) -> Self {
         self.interactivity().free_touch_pan();
+        self
+    }
+
+    /// delu: takes at least `size` as hit area, centred on this element's painted bounds, which
+    /// keep their layout size and painting: a touch target floor (Android's 48dp minimum). The
+    /// fluent API equivalent to [`Interactivity::min_hit_area`].
+    fn min_hit_area(mut self, size: Size<Pixels>) -> Self {
+        self.interactivity().min_hit_area(size);
         self
     }
 
@@ -2307,6 +2325,10 @@ pub struct Interactivity {
     /// delu: a touch pan that starts on this element follows both axes; the recognizer's dominant-axis lock is off
     /// for that gesture (`Window::touch_pan_is_free`).
     pub(crate) free_pan: bool,
+    /// delu: the least hit area this element takes, centred on its painted bounds
+    /// (`InteractiveElement::min_hit_area`): a touch target floor (Android's 48dp) that
+    /// leaves the painting at its layout size.
+    pub(crate) min_hit_area: Option<Size<Pixels>>,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
@@ -2517,6 +2539,9 @@ impl Interactivity {
                                 if self.free_pan {
                                     window.set_hitbox_free_pan(hitbox.id);
                                 }
+                                if let Some(min_hit_area) = self.min_hit_area {
+                                    window.set_hitbox_min_hit_area(hitbox.id, min_hit_area);
+                                }
                                 #[cfg(feature = "debug-selectors")]
                                 if let Some(debug_selector) = &self.debug_selector {
                                     window.set_hitbox_debug_selector(
@@ -2558,6 +2583,7 @@ impl Interactivity {
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
         self.hitbox_behavior != HitboxBehavior::Normal
             || self.free_pan
+            || self.min_hit_area.is_some()
             || self.window_control.is_some()
             || style.mouse_cursor.is_some()
             || self.group.is_some()

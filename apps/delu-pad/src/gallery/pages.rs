@@ -131,15 +131,28 @@ fn slider(g: &Gallery, cx: &mut Cx) -> Stateful<Div> {
                             return;
                         }
                         let bd = rec2.get();
+                        // On touch the slider's hit area is the shared 48dp floor
+                        // (design::Slider through focus::touch_target); the claim
+                        // gate takes the same height (the value maths keeps `bd`).
+                        let gate =
+                            if crate::delu_mobile::touch_density() && bd.size.height < px(48.) {
+                                let grow = (px(48.) - bd.size.height) / 2.;
+                                Bounds::new(
+                                    point(bd.origin.x, bd.origin.y - grow),
+                                    size(bd.size.width, px(48.)),
+                                )
+                            } else {
+                                bd
+                            };
                         match ev.phase {
-                            TouchPhase::Started if bd.contains(&ev.start_position) => {
+                            TouchPhase::Started if gate.contains(&ev.start_position) => {
                                 window.prevent_default();
                                 ent2.update(cx, |g, cx| {
                                     set(g, ev.start_position.x, bd);
                                     cx.notify();
                                 });
                             }
-                            TouchPhase::Moved if bd.contains(&ev.start_position) => {
+                            TouchPhase::Moved if gate.contains(&ev.start_position) => {
                                 ent2.update(cx, |g, cx| {
                                     set(g, ev.position.x, bd);
                                     cx.notify();
