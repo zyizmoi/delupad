@@ -2013,3 +2013,21 @@ fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
     assert_eq!(mock.calls(), 0, "nothing was sent while held");
     assert!(http.seen().is_empty(), "nothing left the device while held");
 }
+
+/// Settings › General › Open (Getting started) fires gs_reopen on click: the
+/// wiring from the row's button to the flow, exercised at the painted bounds.
+#[gpui::test]
+fn settings_gs_open_button_fires(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::General, cx)
+    });
+    draw(cx, &ws, (1360., 1000.));
+    draw(cx, &ws, (1360., 1000.));
+    click(cx, "getting-started");
+    draw(cx, &ws, (1360., 1000.));
+    let is_open = ws.read_with(cx, |w, _| w.getting_started.open);
+    assert!(is_open, "Settings GS Open opens the flow");
+    crate::design::motion::set_test_level(None);
+}

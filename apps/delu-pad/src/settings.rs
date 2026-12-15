@@ -4214,7 +4214,7 @@ impl Workspace {
                         |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
                 }).into_any_element(),
                 row(tr("开始使用", "Getting started"), desc(tr("再看一遍简短介绍。", "See the short introduction again.")),
-                    button("getting-started", tr("打开", "Open")).on_click(cx.listener(|w, _, window, cx| w.gs_reopen(window, cx)))).into_any_element(),
+                    button("getting-started", tr("打开", "Open")).debug_name("getting-started").on_click(cx.listener(|w, _, window, cx| w.gs_reopen(window, cx)))).into_any_element(),
             ]))
             .child(group("group-links", Some(tr("链接与搜索", "Links and search")), links.into_iter().chain([
                 // 网页搜索 opens the selection in the browser; which site is the
