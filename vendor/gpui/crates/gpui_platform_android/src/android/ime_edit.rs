@@ -64,15 +64,38 @@ pub(crate) fn inferred_replacement(
     selection_end: usize,
 ) -> Option<(Range<usize>, String, Range<usize>)> {
     let word_char = |c: char| c.is_alphanumeric() || c == '\'';
+    let text_len = utf16_len(new_text);
     if diff_range.start != diff_range.end
         || inserted.is_empty()
         || !inserted.chars().all(word_char)
         || selection_start != selection_end
-        || selection_start != inserted_end
-        || inserted_end > utf16_len(new_text)
+        || selection_start > text_len
+        || inserted_end > text_len
     {
         return None;
     }
+    // The caret at the diff's inserted end is the common case. When it is
+    // not, the insertion may still be a pure one the diff misplaced: typing
+    // a letter that repeats the next character ("e" before an old "e")
+    // diffs after that character, while the caret sits after the typed
+    // letter. The caret then places the insertion (as in
+    // `diff_with_cursor`), provided the text ending at the caret is the
+    // inserted text and the placed start is the diff's start or earlier.
+    // Anything else stays plain.
+    let (diff_start, inserted_end) = if selection_start == inserted_end {
+        (diff_range.start, inserted_end)
+    } else {
+        let cand = selection_start.checked_sub(utf16_len(inserted))?;
+        if cand > diff_range.start {
+            return None;
+        }
+        let units: Vec<u16> = new_text.encode_utf16().collect();
+        let at_caret: Vec<u16> = inserted.encode_utf16().collect();
+        if units.get(cand..selection_start)? != at_caret.as_slice() {
+            return None;
+        }
+        (cand, selection_start)
+    };
     // Byte offset of inserted_end (UTF-16 units) → walk back over word chars.
     let mut end_byte = None;
     let mut units = 0usize;
@@ -96,12 +119,12 @@ pub(crate) fn inferred_replacement(
         start_byte = i;
     }
     let word_start = utf16_len(&new_text[..start_byte]);
-    if word_start > diff_range.start {
+    if word_start > diff_start {
         return None;
     }
     let composed = new_text[start_byte..end_byte].to_owned();
     let composed_len = utf16_len(&composed);
-    Some((word_start..diff_range.start, composed, composed_len..composed_len))
+    Some((word_start..diff_start, composed, composed_len..composed_len))
 }
 
 /// Compute the UTF-16 range in `old` and the replacement text such that
@@ -2157,6 +2180,24 @@ mod compose_replacement_tests {
         // An apostrophe stays inside the word.
         let got = inferred_replacement("don't", &(3..3), "'t", 5, 5, 5);
         assert_eq!(got, Some((0..3, "don't".to_owned(), 5..5)));
+    }
+
+    #[test]
+    fn a_letter_typed_before_the_same_letter_still_infers() {
+        // Phone, round 7 (Pixel 7): typing "timbe" into a title that already
+        // held "...timbe46..." — the typed "e" lands before the old "e", and
+        // utf16_diff's greedy prefix puts the insertion after it
+        // (11..11), while Gboard's caret sits at 11 (after the typed "e" at
+        // 10), not at the diff's inserted end (12). The caret places the
+        // insertion; the word-so-far still infers. Before this, the letter
+        // went out plain inside the mark and the next letter's composed word
+        // ("timbeer") duplicated the plain letter in the editor.
+        let got = inferred_replacement("pwnot timbee46", &(11..11), "e", 12, 11, 11);
+        assert_eq!(got, Some((6..10, "timbe".to_owned(), 5..5)));
+        // Same shape at a note's start: typing "Juni" before "indigo" (the
+        // swhome9 word) — the typed "i" lands before the word's own "i".
+        let got = inferred_replacement(" Juniindigo", &(5..5), "i", 6, 5, 5);
+        assert_eq!(got, Some((1..4, "Juni".to_owned(), 4..4)));
     }
 
     #[test]
