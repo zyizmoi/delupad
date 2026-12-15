@@ -1641,6 +1641,32 @@ mod tests {
         }
     }
 
+    /// Legitimate local text survives the rubbish cut intact (braces in
+    /// prose, tripled short words); a field cut to nothing leaves the
+    /// other field to carry the card.
+    #[test]
+    fn legitimate_local_text_survives_the_rubbish_cut() {
+        let mut p = plan();
+        p.local_limit = true;
+        p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("The syntax uses }] in prose and very very very big claims.");
+        a["question_for_author"] = json!("Which syntax?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].body,
+            "The syntax uses }] in prose and very very very big claims."
+        );
+        // Body reduced to skeleton only: nothing left, question carries.
+        let mut b = ann("b1", "Everyone always", "question", "minor", "high");
+        b["body"] = json!("\"}] 0_to_flag=true");
+        b["question_for_author"] = json!("Which syntax is meant here?");
+        let out = run(&p, vec![b], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].question_for_author, "Which syntax is meant here?");
+    }
+
     #[test]
     fn accepts_exact_and_normalised_quotes() {
         let p = plan();
