@@ -107,6 +107,9 @@ pub(crate) struct Cells {
 pub(crate) struct Input {
     pub(crate) scene: Rc<Scene>,
     pub(crate) selected: Option<u32>,
+    /// Show in graph (gx_show_in_graph): centre `selected` at the fit zoom on
+    /// the first fit instead of fitting the whole graph (item 20).
+    pub(crate) centre_selected: bool,
     pub(crate) depth: u8,
     pub(crate) mask: u16,
     pub(crate) show_all: bool,

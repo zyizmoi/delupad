@@ -2675,8 +2675,8 @@ fn show_in_graph_focuses_current_note(cx: &mut TestAppContext) {
         .debug_bounds("cx-show-in-graph")
         .expect("the header's Show in graph");
     cx.simulate_click(show.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
         assert_eq!(w.view, View::Graph, "Show in graph opened the Graph page");
         assert_eq!(
             w.gx.selected.as_deref(),
@@ -2689,7 +2689,18 @@ fn show_in_graph_focuses_current_note(cx: &mut TestAppContext) {
         );
         assert!(
             w.gx.fit_next,
-            "the camera fit was asked for, not a leftover camera"
+            "the centre request stands until the next plain open"
+        );
+        // Item 20: the focused note sits in the middle of the canvas, not at the
+        // whole-graph fit's edge.
+        let scene = w.gx_scene(cx).expect("the built scene");
+        let ix = scene.by_path[me.as_str()];
+        let node = scene.nodes[ix as usize].p;
+        let cam = w.gx.cam.get().expect("the canvas fitted a camera");
+        assert_eq!(
+            (cam.x, cam.y),
+            (node[0], node[1]),
+            "the camera is centred on the focused note"
         );
     });
 }

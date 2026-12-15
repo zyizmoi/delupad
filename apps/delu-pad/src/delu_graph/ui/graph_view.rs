@@ -15,10 +15,23 @@ use crate::design::icon;
 use crate::ui::TitleBarExt;
 
 impl Workspace {
+    /// How many relations of one filter the scene holds, all of them (before the
+    /// chip mask): the chip's count is a count, like the Tensions and Proposed
+    /// chips beside the row (item 1; the 1-8 keys still work, unlabelled).
+    fn gx_filter_count(&self, f: Filter) -> usize {
+        self.gx.scene.as_ref().map_or(0, |s| {
+            s.edges
+                .iter()
+                .flat_map(|e| &e.rels)
+                .filter(|(ty, _, _)| Filter::of(*ty) == f)
+                .count()
+        })
+    }
+
     fn gx_chip_button(
         &self,
         f: Filter,
-        keys: bool,
+        count: Option<usize>,
         available: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -66,9 +79,14 @@ impl Workspace {
                     .child(sample(f, false, 28., bg)),
             )
             .child(f.label())
-            .when(keys, |d| {
+            .when_some(count, |d, n| {
                 d.child(
-                    kbd_s(n.to_string(), c(Token::Ink3)).border_color(gpui::transparent_black()),
+                    div()
+                        .flex_none()
+                        .font_family(mono())
+                        .text_size(px(11.))
+                        .text_color(c(Token::Ink3))
+                        .child(n.to_string()),
                 )
             })
             .when(available, |d| {
@@ -584,22 +602,44 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let keys = !self.gx_touch();
         let only = self.gx.only_tensions();
         let touch = self.gx_touch();
         // Only chips that fit whole are shown; the rest wait behind "More",
         // which pages the row forward (wrapping to the first). Widths are the
-        // drawn pills measured whole (padding, sample, label, key cap), so no
+        // drawn pills measured whole (padding, sample, label, count), so no
         // chip is ever half cut behind the pill or "Only tensions".
         let label_w =
             |text: &str| crate::delu_shell::bar_text_w(window, text, 12., FontWeight(550.));
-        let kbd_w = if keys { 22. } else { 0. };
+        let count_w = |text: &str| {
+            if ready {
+                6. + crate::delu_shell::bar_text_w(window, text, 11., FontWeight::NORMAL)
+            } else {
+                0.
+            }
+        };
         let widths: Vec<f32> = Filter::ALL
             .iter()
-            .map(|f| 7. + 8. + 2. + 28. + 6. + label_w(f.label()) + kbd_w)
+            .map(|f| {
+                7. + 8.
+                    + 2.
+                    + 28.
+                    + 6.
+                    + label_w(f.label())
+                    + count_w(&self.gx_filter_count(*f).to_string())
+            })
             .collect();
         let total: f32 = widths.iter().sum::<f32>() + 6. * (widths.len() - 1) as f32;
-        let only_w = 6. + 8. + 2. + 16. + 6. + label_w("Only tensions") + kbd_w;
+        let only_w = 6.
+            + 8.
+            + 2.
+            + 16.
+            + 6.
+            + label_w("Only tensions")
+            + count_w(
+                &self
+                    .gx_filter_count(Filter::of(delu_graph::EdgeType::PullsAgainst))
+                    .to_string(),
+            );
         let more_w = 10. + 7. + 2. + label_w("More") + 3. + 14.;
         let avail_all = (pane_w - 34. - only_w - 12.).max(0.);
         let all_fit = total <= avail_all;
@@ -1078,15 +1118,16 @@ impl Workspace {
                         Mode::Tensions,
                         cx,
                     ));
-                if props > 0 {
-                    row = row.child(view(
-                        "gx-view-props",
-                        format!("Proposed {props}"),
-                        mode == Mode::Proposed,
-                        Mode::Proposed,
-                        cx,
-                    ));
-                }
+                // Item 42: the phone sheet always offers Proposed (count 0
+                // included), so the queue is reachable before anything is
+                // proposed, as Tensions already was.
+                row = row.child(view(
+                    "gx-view-props",
+                    format!("Proposed {props}"),
+                    mode == Mode::Proposed,
+                    Mode::Proposed,
+                    cx,
+                ));
                 if mode == Mode::Tensions {
                     row = row.child(
                         div()
@@ -1221,6 +1262,10 @@ impl Workspace {
         if draw.is_none() && self.gx.drawn.is_some() {
             self.gx.drawn = None;
         }
+        // Item 20: Show in graph asked for the focused note centred; the canvas
+        // keeps it centred while the layout settles and the person has not moved
+        // the camera (gx_open clears the flag on the next plain open).
+        let centre_selected = self.gx.fit_next;
         let animate = self.gx.revealing.get() || draw.is_some();
         let scope = self.gx.scope.set(
             &scene,
@@ -1234,6 +1279,7 @@ impl Workspace {
         Some(Input {
             scene,
             selected,
+            centre_selected,
             depth: self.gx.depth,
             mask: self.gx.mask,
             show_all: self.gx.show_all,
@@ -2457,8 +2503,10 @@ impl Workspace {
             _ => None,
         };
         if !self.reader.consent_held {
-            // when loose notes outnumber the connected ones the strip counts both sides
-            if loose > connected && connected > 0 {
+            // when loose notes outnumber the connected ones the strip counts both sides;
+            // on a phone with a focus the short focus line is the whole strip (item 31)
+            let phone_focused = self.gx_touch_phone() && self.gx.selected.is_some();
+            if loose > connected && connected > 0 && !phone_focused {
                 left.push(format!(
                     "{} connected \u{b7} {} loose",
                     fmt_n(connected),
@@ -2497,16 +2545,18 @@ impl Workspace {
                     small_no_areas: st.notes <= 10 && st.areas == 0,
                     short: self.gx_touch_phone(),
                 }));
-                if let Some(line) = self.gx_scope_line() {
+                if let Some(line) = self.gx_scope_line()
+                    && !phone_focused
+                {
                     left.push(line);
                 }
                 if self.gx.mode == Mode::Proposed {
                     left.push(format!(
-                        "{} of {} relation checks this hour",
+                        "{} of {} checks used this hour",
                         st.checks_used, st.checks_cap
                     ));
                     left.push(format!(
-                        "${:.2} of ${:.2} today, shared with Delu",
+                        "${:.2} of ${:.2} spent today",
                         st.spent_micro as f64 / 1_000_000.,
                         st.cap_micro as f64 / 1_000_000.
                     ));
@@ -2650,23 +2700,11 @@ impl Workspace {
             // the phone has no chip row: the same chips sit in the filters sheet
             Mode::Graph | Mode::Table if self.gx_touch_phone() => div().into_any_element(),
             Mode::Graph | Mode::Table => {
-                let chips = self.gx_cached_chips(cx);
-                // The chip row belongs to the canvas column: when the side panel is open, the
-                // row stops at its left edge instead of running under it (owner's screenshot,
-                // native, 6 Dec 2026). The design's edge fades say the rest scroll into view.
-                let side_open =
-                    !self.gx_drawer() && scene.as_ref().is_some_and(|s| self.gx_has_side(s));
-                if side_open {
-                    let side_w = self.gx_side_w(window);
-                    div()
-                        .w_full()
-                        .debug_selector(|| "gx-chips-column".into())
-                        .pr(px(side_w))
-                        .child(chips)
-                        .into_any_element()
-                } else {
-                    chips
-                }
+                // Item 2: the row's bottom border crosses the whole window. The chips
+                // themselves still fit the canvas column beside the side panel (the
+                // cached row is paged to the pane minus the panel, page.rs); only the
+                // reserved empty strip that stopped the line at the panel's edge goes.
+                self.gx_cached_chips(cx)
             }
             Mode::Tensions | Mode::Proposed if self.gx_touch_phone() => div().into_any_element(),
             Mode::Tensions | Mode::Proposed => self.gx_view_row(cx).into_any_element(),
@@ -2674,7 +2712,22 @@ impl Workspace {
         let body: AnyElement = match (mode, scene.clone()) {
             (Mode::Tensions, _) => self.gx_tensions(cx),
             (Mode::Proposed, _) => self.gx_proposed(cx),
-            (Mode::Table, Some(s)) => self.gx_table(&s, window, cx),
+            (Mode::Table, Some(s)) => {
+                // Item 40: the phone's filter button opens its sheet over the Table
+                // too (it was only wired over the canvas).
+                let table = self.gx_table(&s, window, cx);
+                let sheet = (self.gx.filters && self.gx_touch_phone())
+                    .then(|| self.gx_filter_sheet(ready, cx));
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(table)
+                    .children(sheet)
+                    .into_any_element()
+            }
             (_, _) if !ready => self.gx_empty(notes, cx),
             // nothing connects: only the empty state, the notes are not drawn as dots
             (_, Some(s)) if s.connected() == 0 => self.gx_empty(notes, cx),
@@ -2765,7 +2818,9 @@ impl Workspace {
             ),
             MeaningSearch::Ready => ("", false),
         };
-        // the strip is as tall as its button and a margin; the line never wraps (it ends in an ellipsis when the pane is narrow)
+        // The strip is as tall as its button and a margin; on a wide pane the line never wraps
+        // (it ends in an ellipsis when narrow). On a phone it wraps instead of cutting off
+        // mid-sentence (item 31), growing past that height as needed.
         let mut strip = div()
             .debug_selector(|| "gx-notice".into())
             .absolute()
@@ -2783,14 +2838,15 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .text_size(px(12.5))
             .text_color(c(Token::Ink2))
-            .whitespace_nowrap()
+            .when(!touch, |d| d.whitespace_nowrap())
             .child(
                 div()
                     .min_w_0()
                     .flex_1()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(line),
+                    .when(touch, |d| d.child(line.clone()))
+                    .when(!touch, |d| {
+                        d.overflow_hidden().text_ellipsis().child(line.clone())
+                    }),
             );
         if turn_on {
             strip = strip.child(
@@ -3137,32 +3193,34 @@ pub(crate) struct StatusLineState {
 
 pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
     let mut left = Vec::new();
-    if !(s.short && s.focus.is_some()) {
-        left.push(format!(
-            "{} note{}",
-            fmt_n(s.notes),
-            if s.notes == 1 { "" } else { "s" }
-        ));
-    }
-    if s.areas > 0 && !s.short {
-        left.push(format!("{} areas", fmt_n(s.areas)));
-    }
     if let Some((title, depth, conn, notes)) = &s.focus {
+        // Items 8/21: the focused note's own counts replace the library's, in
+        // plain words ("1 step out", "12 connections to 9 notes") with no
+        // second, contradicting note count beside the library total.
         if !s.short {
-            left.push(format!("focus: {title}"));
+            left.push(title.clone());
         }
-        left.push(format!("depth {depth}"));
         left.push(format!(
-            "{} connection{}",
-            fmt_n(*conn),
-            if *conn == 1 { "" } else { "s" }
+            "{} step{} out",
+            depth,
+            if *depth == 1 { "" } else { "s" }
         ));
         left.push(format!(
-            "{} note{}",
+            "{} connection{} to {} note{}",
+            fmt_n(*conn),
+            if *conn == 1 { "" } else { "s" },
             fmt_n(*notes),
             if *notes == 1 { "" } else { "s" }
         ));
         return left;
+    }
+    left.push(format!(
+        "{} note{}",
+        fmt_n(s.notes),
+        if s.notes == 1 { "" } else { "s" }
+    ));
+    if s.areas > 0 && !s.short {
+        left.push(format!("{} areas", fmt_n(s.areas)));
     }
     if s.total > s.shown && !s.short {
         left.push(format!(
@@ -3240,9 +3298,11 @@ mod status_line_tests {
             short: false,
         })
         .join(" \u{b7} ");
+        // Item 8/21: no "focus:"/"depth" internal words, and no second note count
+        // beside the library's: the focused note's own counts say it plainly.
         assert_eq!(
             line,
-            "2,014 notes \u{b7} 41 areas \u{b7} focus: Stop making cities build parking \u{b7} depth 1 \u{b7} 12 connections \u{b7} 9 notes"
+            "Stop making cities build parking \u{b7} 1 step out \u{b7} 12 connections to 9 notes"
         );
     }
 
@@ -3278,7 +3338,7 @@ mod status_line_tests {
             short: true,
         })
         .join(" \u{b7} ");
-        assert_eq!(line, "depth 1 \u{b7} 12 connections \u{b7} 9 notes");
+        assert_eq!(line, "1 step out \u{b7} 12 connections to 9 notes");
         let plain = status_line(&StatusLineState {
             notes: 2014,
             areas: 41,

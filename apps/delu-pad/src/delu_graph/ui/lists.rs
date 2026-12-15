@@ -99,6 +99,17 @@ pub(crate) struct TableRow {
 
 const TABLE_WIDTHS: [f32; 5] = [160., 146., 166., 70., 82.];
 
+/// Item 40: on a phone the fixed desktop widths (624 px before Evidence) cut the
+/// To column off. From/Relation/To shrink to fit 360 px (each ellipsises) and
+/// Source, Strength and Evidence leave the row; the wide table keeps all six.
+fn table_widths(compact: bool) -> [f32; 5] {
+    if compact {
+        [104., 116., 104., 0., 0.]
+    } else {
+        TABLE_WIDTHS
+    }
+}
+
 impl Workspace {
     /// A note's date for a well: the same `created` the margin cards show (empty when the note has none).
     pub(super) fn note_date(&self, rel: &str) -> String {
@@ -543,7 +554,7 @@ impl Workspace {
             .pb(px(30.))
             .gap(px(6.));
         col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Proposed"))
-            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. Confirming adds one key to a note\u{2019}s frontmatter."));
+            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. Confirming saves the link in the note it belongs to."));
         if list.is_empty() {
             let on = crate::settings::prefs().graph.ai_relations;
             col = col.child(
@@ -613,11 +624,10 @@ impl Workspace {
                     },
                 );
                 self.gx.pairs.push((side_l.clone(), side_r.clone()));
-                let key = p.will_write.1;
                 let whose = if p.will_write.0 == p.left {
-                    "the left note's"
+                    "the left note"
                 } else {
-                    "the right note's"
+                    "the right note"
                 };
                 let mid = if p.ty.is_directed() {
                     "\u{2192}"
@@ -741,7 +751,7 @@ impl Workspace {
                                         .font_family(mono())
                                         .text_size(px(12.))
                                         .text_color(c(Token::Ink3))
-                                        .child(format!("adds {key}: to {whose} frontmatter")),
+                                        .child(format!("Saves this link in {whose}")),
                                 ),
                         ),
                 );
@@ -783,6 +793,8 @@ impl Workspace {
         .track_scroll(&self.gx.table_scroll)
         .flex_1()
         .min_h_0();
+        let compact = self.gx_touch_phone();
+        let widths = table_widths(compact);
         let head = |i: usize, label: &'static str, cx: &mut Context<Self>| {
             let on = i == self.gx.sort.0;
             let d = div()
@@ -791,12 +803,15 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(4.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .text_size(px(12.5))
                 .font_weight(FontWeight(600.))
                 .text_color(c(Token::Ink3))
                 .cursor_pointer();
             let d = if i < 5 {
-                d.w(px(TABLE_WIDTHS[i]))
+                d.w(px(widths[i]))
             } else {
                 d.flex_1()
             };
@@ -827,9 +842,9 @@ impl Workspace {
             .child(head(0, "From", cx))
             .child(head(1, "Relation", cx))
             .child(head(2, "To", cx))
-            .child(head(3, "Source", cx))
-            .child(head(4, "Strength", cx))
-            .child(head(5, "Evidence", cx));
+            .when(!compact, |d| d.child(head(3, "Source", cx)))
+            .when(!compact, |d| d.child(head(4, "Strength", cx)))
+            .when(!compact, |d| d.child(head(5, "Evidence", cx)));
         let (top, bottom) = {
             let b = self.gx.table_scroll.0.borrow();
             let base = &b.base_handle;
@@ -896,7 +911,9 @@ impl Workspace {
             .gx_why(&r.id, cx)
             .first()
             .map_or_else(|| "None".to_owned(), |q| q.exact.clone());
-        div()
+        let compact = self.gx_touch_phone();
+        let widths = table_widths(compact);
+        let mut row = div()
             .id(SharedString::from(format!("tr-{i}")))
             .h(px(28.))
             .flex_none()
@@ -920,7 +937,7 @@ impl Workspace {
             }))
             .child(
                 div()
-                    .w(px(TABLE_WIDTHS[0]))
+                    .w(px(widths[0]))
                     .pr(px(8.))
                     .flex_none()
                     .overflow_hidden()
@@ -931,7 +948,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .w(px(TABLE_WIDTHS[1]))
+                    .w(px(widths[1]))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -943,7 +960,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .w(px(TABLE_WIDTHS[2]))
+                    .w(px(widths[2]))
                     .pr(px(8.))
                     .flex_none()
                     .overflow_hidden()
