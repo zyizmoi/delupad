@@ -66,6 +66,42 @@ struct NoteState {
     weak_retried: std::collections::BTreeSet<(delu_ai::BlockId, u64)>,
 }
 
+/// Char ranges of each annotation's quote in the whole note, `None` if it cannot be placed.
+/// The named paragraph is tried first; failing that, the whole note: a
+/// unique match anywhere lands the card (the text may have moved, or the
+/// model's paragraph may not be the quote's), an ambiguous one drops. A free
+/// function so `finish` can call it while the note state is borrowed mutably.
+fn locate_validated<V: Vault, C: Clock, I: IdGen>(
+    ws: &Workspace<V, C, I>,
+    tracker: Option<&BlockTracker>,
+    path: &VaultPath,
+    validated: &[delu_ai::ValidatedAnnotation],
+) -> Vec<Option<(usize, usize)>> {
+    let text = ws.text(path).unwrap_or_default();
+    let doc = delu_md::parse(text);
+    let blocks: Vec<std::ops::Range<usize>> =
+        doc.blocks().iter().map(|b| b.range.clone()).collect();
+    validated
+        .iter()
+        .map(|va| {
+            if let Some(idx) = tracker.and_then(|t| t.index_of(&va.block_id))
+                && let Some(block) = doc.block(idx)
+                && let Some(found) = locate_quote(text, block.range.clone(), &va.quote)
+            {
+                return Some(found);
+            }
+            let mut hits = blocks
+                .iter()
+                .filter_map(|r| locate_quote(text, r.clone(), &va.quote));
+            let first = hits.next()?;
+            if hits.next().is_some() {
+                return None;
+            }
+            Some(first)
+        })
+        .collect()
+}
+
 /// Settles an unreadable local reply against the one-retry rule: blocks
 /// whose (id, text hash) already spent their retry complete the run
 /// (settled until the text changes); fresh blocks fail the run (left
@@ -1308,6 +1344,10 @@ impl<L: LlmClient> ReaderSession<L> {
     /// # Errors
     /// [`ReaderError::Llm`] if the call failed and [`ReaderError::Response`] if the reply was
     /// unreadable (the blocks stay unreviewed); [`ReaderError::Core`] if storing failed.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one reply's whole story in wire order: validate, settle, store, frontier"
+    )]
     pub async fn finish<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &mut Workspace<V, C, I>,
@@ -1357,6 +1397,13 @@ impl<L: LlmClient> ReaderSession<L> {
             st.streaming = None;
             return Ok(RunOutcome::TooLong);
         }
+        // Reply cards before the checks, for the drop log: a lenient recount
+        // (fences cost the count, never the run).
+        let raw_cards = result
+            .as_ref()
+            .ok()
+            .and_then(|r| serde_json::from_str::<delu_ai::CritiqueResponse>(&r.text).ok())
+            .map_or(0, |c| c.annotations.len());
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
             try_process_response(
                 &run.plan,
@@ -1383,13 +1430,32 @@ impl<L: LlmClient> ReaderSession<L> {
                 if weak_local {
                     settle_weak_local(st, &run, run_id);
                     st.streaming = None;
-                    return Ok(RunOutcome::NothingUsable);
+                    return Ok(RunOutcome::NothingUsable {
+                        unlocated: 0,
+                        raw_dropped: 0,
+                    });
                 }
                 st.engine.run_failed(run_id);
                 st.streaming = None;
                 return Err(e);
             }
         };
+        // Every validated card unlocatable in the note: the model found
+        // things but Delu cannot place any of them. That is unreadable,
+        // never read-and-empty: same retry-once settle as a broken reply.
+        if !validated.is_empty()
+            && locate_validated(ws, Some(&st.tracker), &path, &validated)
+                .iter()
+                .all(Option::is_none)
+        {
+            let unlocated = validated.len();
+            settle_weak_local(st, &run, run_id);
+            st.streaming = None;
+            return Ok(RunOutcome::NothingUsable {
+                unlocated,
+                raw_dropped: raw_cards.saturating_sub(unlocated),
+            });
+        }
         let completed = st.engine.run_completed(run_id);
         run.request.model.model.clone_from(&served);
         // The frontier advances to the furthest reviewed block's end (block
@@ -1421,7 +1487,15 @@ impl<L: LlmClient> ReaderSession<L> {
             run.plan.max_per_run.saturating_sub(shown)
         };
         let outcome = self
-            .store(ws, &path, &run, &validated, budget, per_block)
+            .store(
+                ws,
+                &path,
+                &run,
+                &validated,
+                budget,
+                per_block,
+                raw_cards.saturating_sub(validated.len()),
+            )
             .await;
         if let Some(candidate) = frontier_to_set
             && let Some(st) = self.notes.get_mut(&path)
@@ -1487,7 +1561,7 @@ impl<L: LlmClient> ReaderSession<L> {
             return Ok(Vec::new());
         }
         let made = match self
-            .store(ws, &path, run, &validated, 1, per_block.clone())
+            .store(ws, &path, run, &validated, 1, per_block.clone(), 0)
             .await?
         {
             RunOutcome::Created(v) => v,
@@ -1516,6 +1590,10 @@ impl<L: LlmClient> ReaderSession<L> {
     /// Anchors and stores validated annotations, at most `budget` of them, and never more than
     /// the run's `max_per_block` on one paragraph counting `per_block` (cards this run already
     /// showed while it streamed).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the store's inputs are the run's own facts; a counts struct would hide them"
+    )]
     async fn store<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &mut Workspace<V, C, I>,
@@ -1524,11 +1602,14 @@ impl<L: LlmClient> ReaderSession<L> {
         validated: &[delu_ai::ValidatedAnnotation],
         budget: usize,
         mut per_block: BTreeMap<delu_ai::BlockId, usize>,
+        raw_dropped: usize,
     ) -> Result<RunOutcome, ReaderError> {
         let located = self.locate_all(ws, path, validated);
         if located.iter().all(Option::is_none) {
             return Ok(RunOutcome::Empty {
                 validated: validated.len(),
+                unlocated: validated.len(),
+                raw_dropped,
             });
         }
         // Minting the note id rewrites the frontmatter, which moves every offset: do it once,
@@ -1576,6 +1657,7 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         }
         let mut quoted: std::collections::BTreeSet<String> = existing.into_iter().collect();
+        let unlocated = located.iter().filter(|r| r.is_none()).count();
         for (va, range) in validated.iter().zip(located) {
             if made.len() >= budget {
                 break;
@@ -1617,6 +1699,8 @@ impl<L: LlmClient> ReaderSession<L> {
         if created.is_empty() {
             return Ok(RunOutcome::Empty {
                 validated: validated.len(),
+                unlocated,
+                raw_dropped,
             });
         }
         Ok(RunOutcome::Created(created))
@@ -1681,24 +1765,18 @@ impl<L: LlmClient> ReaderSession<L> {
         Ok(())
     }
 
-    /// Char ranges of each annotation's quote in the whole note, `None` if it cannot be placed.
+    /// Char ranges of each annotation's quote in the whole note (see `locate_validated`).
+    /// The named paragraph is tried first; failing that, the whole note: a
+    /// unique match anywhere lands the card (the text may have moved, or the
+    /// model's paragraph may not be the quote's), an ambiguous one drops.
     fn locate_all<V: Vault, C: Clock, I: IdGen>(
         &self,
         ws: &Workspace<V, C, I>,
         path: &VaultPath,
         validated: &[delu_ai::ValidatedAnnotation],
     ) -> Vec<Option<(usize, usize)>> {
-        let text = ws.text(path).unwrap_or_default();
-        let doc = delu_md::parse(text);
         let tracker = self.notes.get(path).map(|st| &st.tracker);
-        validated
-            .iter()
-            .map(|va| {
-                let idx = tracker?.index_of(&va.block_id)?;
-                let block = doc.block(idx)?;
-                locate_quote(text, block.range.clone(), &va.quote)
-            })
-            .collect()
+        locate_validated(ws, tracker, path, validated)
     }
 
     /// Finds an AI annotation of the note and the key its feedback is filed under.
@@ -2238,6 +2316,88 @@ mod tests {
         (ws, session, path, llm)
     }
 
+    /// A card naming the wrong paragraph (or an id spelling the plan never
+    /// issued) still lands on the paragraph its quote is in, when unique.
+    #[test]
+    fn a_card_naming_the_wrong_paragraph_still_lands() {
+        // Block ids are assigned deterministically from the note text, so a
+        // first setup reads them and a second replays against them.
+        let probe = setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let ids: Vec<String> = probe
+            .1
+            .notes
+            .get(&probe.2)
+            .unwrap()
+            .tracker
+            .ids_in_order()
+            .iter()
+            .map(|i| i.as_str().to_owned())
+            .collect();
+        assert!(ids.len() >= 3, "title plus two paragraphs: {ids:?}");
+        let wrong = &ids[1];
+        let reply = format!(
+            r#"{{"nothing_to_flag":false,"annotations":[{{"block_id":"{wrong}","quote":"Nobody ever rides the bus by choice","kind":"assumption","severity":"minor","confidence":"high","title":"A title","body":"A body.","question_for_author":"Who rides, then?","sources":[]}}]}}"#
+        );
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses([reply.as_str()]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(2)], 0)
+                .unwrap();
+            match session.run(&mut ws, run, 1_000).await.unwrap() {
+                RunOutcome::Created(cards) => assert_eq!(cards.len(), 1),
+                other => panic!("the card must land: {other:?}"),
+            }
+        });
+    }
+
+    /// A reply whose only card quotes text that is nowhere in the note:
+    /// validated drops it, the outcome says so in counts (never a silent
+    /// read-and-empty at the session level either).
+    #[test]
+    fn a_card_quoting_absent_text_counts_as_dropped() {
+        let probe = setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let ids: Vec<String> = probe
+            .1
+            .notes
+            .get(&probe.2)
+            .unwrap()
+            .tracker
+            .ids_in_order()
+            .iter()
+            .map(|i| i.as_str().to_owned())
+            .collect();
+        let reply = format!(
+            r#"{{"nothing_to_flag":false,"annotations":[{{"block_id":"{}","quote":"a sentence that is nowhere in this note at all","kind":"assumption","severity":"minor","confidence":"high","title":"A title","body":"A body.","question_for_author":"Where?","sources":[]}}]}}"#,
+            ids[1]
+        );
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses([reply.as_str()]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+                .unwrap();
+            match session.run(&mut ws, run, 1_000).await.unwrap() {
+                RunOutcome::Empty {
+                    validated,
+                    unlocated,
+                    raw_dropped,
+                } => {
+                    assert_eq!(validated, 0);
+                    assert_eq!(unlocated, 0);
+                    assert_eq!(raw_dropped, 1, "the dropped card is counted");
+                }
+                other => panic!("expected counted Empty: {other:?}"),
+            }
+        });
+    }
+
     const TWO_PARAS: &str = "# T\n\nEveryone always agrees that minimum parking mandates are \
         essential for every growing city, and nobody has ever shown that they cause any harm \
         to housing supply, so the debate is settled.\n\nNobody ever rides the bus by choice, \
@@ -2294,7 +2454,7 @@ mod tests {
                 .run(&mut ws, first.into_iter().next().unwrap(), 1_000)
                 .await
                 .unwrap();
-            assert_eq!(outcome, RunOutcome::NothingUsable);
+            assert!(matches!(outcome, RunOutcome::NothingUsable { .. }));
             // Not settled: the automatic path plans the same block once more.
             let retry = session.tick(&ws, 200_000, ENV);
             assert_eq!(retry.len(), 1, "one automatic retry stays available");
@@ -2302,7 +2462,7 @@ mod tests {
                 .run(&mut ws, retry.into_iter().next().unwrap(), 201_000)
                 .await
                 .unwrap();
-            assert_eq!(outcome, RunOutcome::NothingUsable);
+            assert!(matches!(outcome, RunOutcome::NothingUsable { .. }));
         });
         assert_eq!(llm.calls(), 2);
         assert!(
@@ -2315,7 +2475,7 @@ mod tests {
                 .check_me(&ws, &path, &[BlockRef::Index(1)], 401_000)
                 .unwrap();
             let outcome = session.run(&mut ws, run, 402_000).await.unwrap();
-            assert_eq!(outcome, RunOutcome::NothingUsable);
+            assert!(matches!(outcome, RunOutcome::NothingUsable { .. }));
         });
         assert_eq!(llm.calls(), 3, "the press was one more call, no loop");
 

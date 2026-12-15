@@ -2381,8 +2381,33 @@ impl Workspace {
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
-                    Ok(delu_reader::RunOutcome::Empty { validated }) => {
-                        empty_validated = Some(validated);
+                    Ok(delu_reader::RunOutcome::Empty {
+                        validated,
+                        unlocated,
+                        raw_dropped,
+                    }) => {
+                        if validated > 0 || raw_dropped > 0 {
+                            super::decide::log_drops(
+                                "critique",
+                                model,
+                                raw_dropped,
+                                validated,
+                                unlocated,
+                                0,
+                            );
+                        }
+                        if manual && validated == 0 && raw_dropped > 0 {
+                            // The model did flag things and every card was
+                            // dropped: that is unreadable, not read-and-empty.
+                            trouble = Some(
+                                crate::delu_settings::unreadable_line(
+                                    crate::settings::prefs().reader.provider.is_local(),
+                                )
+                                .into(),
+                            );
+                        } else {
+                            empty_validated = Some(validated);
+                        }
                     }
                     // A local run the model could not fit, or could not answer
                     // usefully, settles as a plain fact on the note's line: never a
@@ -2395,7 +2420,20 @@ impl Workspace {
                                 .into(),
                         );
                     }
-                    Ok(delu_reader::RunOutcome::NothingUsable) => {
+                    Ok(delu_reader::RunOutcome::NothingUsable {
+                        unlocated,
+                        raw_dropped,
+                    }) => {
+                        if unlocated > 0 || raw_dropped > 0 {
+                            super::decide::log_drops(
+                                "critique",
+                                model,
+                                raw_dropped,
+                                unlocated,
+                                unlocated,
+                                0,
+                            );
+                        }
                         settled_calm = true;
                         if manual {
                             // A press that got an unreadable answer says so like
