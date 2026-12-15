@@ -1303,14 +1303,8 @@ impl Workspace {
                         ed.update(cx, |e, cx| e.files_changed(cx));
                     }
                     cx.notify();
-                } else if !this.store.file_task_busy() {
-                    this.cancel_card_drag(cx);
-                    this.cancel_shortcut_recording(cx);
-                    if !this.tree_writes_pending() {
-                        this.flush(cx);
-                    }
-                    #[cfg(not(target_family = "wasm"))]
-                    this.dsync_background_flush(cx);
+                } else {
+                    this.flush_on_window_inactive(cx);
                 }
             }),
             cx.subscribe_in(
@@ -4186,6 +4180,24 @@ impl Workspace {
     /// the top bar shows the error.
     pub fn flush(&mut self, cx: &mut Context<Self>) -> bool {
         self.flush_inner(cx)
+    }
+
+    /// Window inactive (HOME, screen off, another app in front): the open
+    /// note is flushed now, busy or not. Pause cannot wait for a file task
+    /// to finish — the process can die inside that window — and `flush`
+    /// already settles what blocks it (the in-flight autosave lands via
+    /// `settle_autosave`, queued tree writes are made by
+    /// `settle_tree_writes`), the same settle-and-block quit and
+    /// note-switch take. The block is bounded by those settlements, not
+    /// by the whole busy file task. Round-7 review: the old guards
+    /// (`!file_task_busy`, no pending tree writes) duplicated that
+    /// settling and only added the loss hole.
+    pub(crate) fn flush_on_window_inactive(&mut self, cx: &mut Context<Self>) {
+        self.cancel_card_drag(cx);
+        self.cancel_shortcut_recording(cx);
+        self.flush(cx);
+        #[cfg(not(target_family = "wasm"))]
+        self.dsync_background_flush(cx);
     }
 
     /// The save itself. The on-save reader trigger (F10) does not live here: it fires

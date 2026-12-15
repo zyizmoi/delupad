@@ -6144,11 +6144,24 @@ impl EntityInputHandler for Editor {
             .as_ref()
             .filter(|(b, _)| *b == head)
             .and_then(|(_, r)| live_marked(&t, Some(r.clone())));
+        // The platform's range is the truth when it sends one; the live
+        // mark only follows. Android's machine range is computed against
+        // the snapshot baseline its text equals on the newest-generation
+        // path, so it is already in editor coordinates — replacing the
+        // stale live mark with it is what keeps a diverged mark from
+        // eating the word the keyboard typed (round-7 review: seed 22,
+        // "zzz juniper" typed `s`, space, `c` lost the word). macOS sends
+        // AppKit's replacement range, the marked span it last pushed;
+        // when it differs from the live mark the platform range is the
+        // fresher fact. Windows, Linux and web send `None` here, so the
+        // live mark (their composition span) and the reported range stay
+        // the fallback exactly as before — dead-key and CJK composition
+        // on those platforms is untouched.
         let r = clamp_range(
             &t,
-            match (marked, range) {
-                (Some(r), _) => r,
-                (_, Some(r16)) => from16(&t, r16.start)..from16(&t, r16.end),
+            match (range, marked) {
+                (Some(r16), _) => from16(&t, r16.start)..from16(&t, r16.end),
+                (_, Some(r)) => r,
                 _ => self.reported_range(&t).0,
             },
         );
