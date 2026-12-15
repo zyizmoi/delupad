@@ -68,8 +68,14 @@ fn tile(item: &GutterItem) -> AnyElement {
             let h = s.hue();
             (h.tint, h.line, Some(s.glyph))
         }
-        // design: `.dev .kg.k-you { background: var(--hl-mark) }`
-        GlyphKind::Own => (delu::color(Token::HlMark), delu::color(Token::HlInk), None),
+        // design: `.dev .kg.k-you { background: var(--hl-mark) }`. Item 12: the
+        // writer's own tile carries the pen-line glyph its kinds use, so it reads
+        // as a note of yours, not a blank yellow square.
+        GlyphKind::Own => (
+            delu::color(Token::HlMark),
+            delu::color(Token::HlInk),
+            Some("pen-line"),
+        ),
     };
     let mut d = div()
         .size(px(TILE))

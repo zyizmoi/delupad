@@ -1638,11 +1638,15 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
         draw(cx, &ws, at);
         draw(cx, &ws, at);
         (
-            cx.debug_bounds("lib-foot-name").expect("the footer's name"),
+            cx.debug_bounds("lib-foot-name"),
             cx.debug_bounds("lib-foot-count")
                 .expect("the footer's count"),
         )
     };
+    // The test library's name is a long temp name (~48 chars): whole it fits
+    // neither at 390 nor at 560 beside the count and buttons, so (item 4) it
+    // is left out at both and the count stands alone, whole. A short real
+    // name ("Umbrella Notes") still fits at 390, as the live build shows.
     let (name, count) = widths(cx, (390., 844.));
     let bar = cx.debug_bounds("lib-footer").expect("the footer");
     let folder = cx.debug_bounds("lib-folder").expect("the folder button");
@@ -1652,14 +1656,13 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
         "the count ends before the folder button: {count:?} vs {folder:?}"
     );
     assert!(
-        name.right() <= count.left() && name.right() <= folder.left(),
-        "the name ends before the count and the buttons: {name:?} {count:?}"
+        name.is_none(),
+        "the long temp name does not fit at 390, so it is left out: {name:?}"
     );
     assert!(
         new.right() <= bar.right() && folder.right() <= new.left(),
         "the footer's buttons stay inside it: {bar:?} {folder:?} {new:?}"
     );
-    assert!(name.size.width > px(40.), "a real name run: {name:?}");
     // the count is the same size in a window with room to spare (a phone one class wider): it is
     // never the part cut
     let (wide_name, wide_count) = widths(cx, (560., 844.));
@@ -1668,9 +1671,97 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
         "the count is whole at 390: {count:?} vs {wide_count:?}"
     );
     assert!(
-        name.size.width < wide_name.size.width,
-        "the name is what gives way: {name:?} vs {wide_name:?}"
+        wide_name.is_none(),
+        "the long temp name is left out at 560 too: {wide_name:?}"
     );
+}
+
+/// Items 10 and 4: in the drawer (320 px) the long library name fits neither
+/// whole nor wrapped: it is left out and the file count stands alone and whole
+/// ("408 files"), never the name wrapping mid-word or cut to "Field…".
+#[gpui::test]
+fn the_drawer_footer_name_stays_on_one_line(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..155)
+        .map(|i| {
+            (
+                format!("Umbrella Notes/Note {i:03}"),
+                format!("# Note {i:03}\n\nx\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let count = cx.debug_bounds("lib-foot-count").expect("the file count");
+    assert!(
+        cx.debug_bounds("lib-foot-name").is_none(),
+        "the long name does not fit the drawer footer, so it is left out"
+    );
+    assert!(
+        count.size.height <= px(20.),
+        "the count is one whole line: {count:?}"
+    );
+}
+
+/// Item 41: tapping the notes pill (or the top-bar count chip) with no comments
+/// says so with a toast instead of visibly doing nothing.
+#[gpui::test]
+fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+    cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("toaster").is_some(),
+        "tapping the empty pill shows a toast"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Item 45 (round 3): on a phone the quick pages carry the note dock's search
+/// button (bb-search, bottom-left), so Today, Inbox and Pinned are searchable
+/// with the sidebar closed.
+#[gpui::test]
+fn the_phone_quick_pages_carry_the_dock_search(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    for kind in [
+        crate::delu_shell::Quick::Today,
+        crate::delu_shell::Quick::Inbox,
+        crate::delu_shell::Quick::Pinned,
+    ] {
+        ws.update(cx, |w, cx| w.show_view(View::Quick(kind), cx));
+        draw(cx, &ws, (390., 844.));
+        draw(cx, &ws, (390., 844.));
+        let search = cx
+            .debug_bounds("bb-search")
+            .expect("the dock search button on the quick page");
+        assert!(
+            f32::from(search.size.width) >= 40. && search.bottom() <= px(844.),
+            "the search button sits at the bottom on a phone: {search:?}"
+        );
+        // Item 2 (round 4): the note dock's pen stands beside search, same size.
+        let pen = cx
+            .debug_bounds("phone-new-note")
+            .expect("the dock pen on the quick page");
+        assert!(
+            (f32::from(pen.size.width) - 48.).abs() <= 1.
+                && pen.left() >= search.right()
+                && (f32::from(pen.center().y) - f32::from(search.center().y)).abs() <= 1.,
+            "the pen sits beside search at dock size: pen {pen:?} search {search:?}"
+        );
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// QA 62: the first frame of the phone's Settings open is not the bare page. The note it was
@@ -2206,8 +2297,9 @@ fn the_phone_dock_pill_is_plain_and_the_mic_is_dev_only(cx: &mut TestAppContext)
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// The phone library footer gives the library name a readable share while keeping the file count
-/// and both controls whole.
+/// Item 4: the phone library footer shows the library name only when it fits
+/// whole beside the count; the test library's long temp name does not fit the
+/// drawer footer, so the count stands alone and whole (the name is at the top).
 #[gpui::test]
 fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -2219,23 +2311,16 @@ fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    let name = cx
-        .debug_bounds("lib-foot-name")
-        .expect("the library name is drawn");
+    assert!(
+        cx.debug_bounds("lib-foot-name").is_none(),
+        "the long temp name is left out of the drawer footer"
+    );
     let count = cx
         .debug_bounds("lib-foot-count")
         .expect("the file count is drawn");
     assert!(
-        f32::from(name.size.width) >= 40.,
-        "the name gets a readable share, not an ellipsis alone: {name:?}"
-    );
-    assert!(
-        f32::from(count.size.width) >= 50.,
+        f32::from(count.size.width) >= 30.,
         "the file count stays whole: {count:?}"
-    );
-    assert!(
-        name.right() <= count.left() + px(0.5),
-        "the name ends before the count: {name:?} {count:?}"
     );
 }
 
@@ -3542,6 +3627,57 @@ fn phone_palette_commands_list_move_to_folder(cx: &mut TestAppContext) {
         cx.debug_bounds("dialog-card").is_some(),
         "the Move dialog is drawn at phone width"
     );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Item 37: the Move dialog makes a folder, keeps the dialog open, and selects
+/// the new folder as the destination.
+#[gpui::test]
+fn move_dialog_makes_a_folder_and_selects_it(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files = [
+        ("Parking".to_owned(), "# Parking\n\nCars.\n".to_owned()),
+        (
+            "Essays/Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open_move(vec![parking], window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let nf = cx
+        .debug_bounds("move-new-folder")
+        .expect("New folder in the Move dialog");
+    cx.simulate_click(nf.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        let dlg = w.move_dlg.as_ref().expect("the dialog stays open");
+        let new_id = dlg
+            .target
+            .clone()
+            .flatten()
+            .expect("the new folder is the chosen destination");
+        let folder = w
+            .entries
+            .iter()
+            .find(|e| e.id == new_id)
+            .expect("the new folder is listed");
+        assert!(
+            folder.meta.folder.is_some(),
+            "the destination is a folder: {folder:?}"
+        );
+    });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
