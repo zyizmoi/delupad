@@ -498,9 +498,16 @@ existing libraries.
   does. The tier-1 daily line and the More stepper are today's
   components with today's ids.
 - **Keys.** OS keychain on native (`Secrets::Native`, service
-  `pad.delu.reader`), session memory on web; secret names frozen
+  `Delupad AI keys`), session memory on web; secret names frozen
   (`secret_key()`, A06-12: renaming a display name never orphans a
-  saved key — the section rename touches no secret name). Settings
+  saved key — the section rename touches no secret name). The
+  service name itself changed on 2026-12-15 from `pad.delu.reader`
+  to a name its password prompt can show safely; the account names
+  inside it (`reader.anthropic` and so on) did not change, and an
+  entry still under the old service name is copied to the new one,
+  verified, and deleted from the old place on its first read
+  (`MigratingSecretStore` in `delu-native`), so nobody signs in
+  again for the rename alone. Settings
   never shows a built-in key. Preferences other than secrets stay
   in `preferences.json` under `reader`.
 - **Reader behaviour.** Cadences, kinds, battery rule, "never

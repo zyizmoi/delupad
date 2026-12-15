@@ -131,8 +131,6 @@ pub(crate) struct Native {
     scanned_for: Option<std::path::PathBuf>,
     #[cfg(not(target_family = "wasm"))]
     embedder: Option<std::sync::Arc<dyn delu_embed::Embedder>>,
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) secrets: Option<native::Secrets>,
     /// Wakes the timer loop. Sent to by the watcher, a finished sync or download, and a changed
     /// setting; the loop sleeps until one arrives or the next commit is due.
     #[cfg(not(target_family = "wasm"))]

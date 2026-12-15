@@ -605,7 +605,7 @@ pub getting_started_seen: bool,
 - Screen 5 writes no new preference key and needs no
   `PREFS_SCHEMA` change: the pick writes the existing
   `reader.provider` through `pick_provider`, and the credential
-  itself goes to the secret store (service `pad.delu.reader`)
+  itself goes to the secret store (service `Delupad AI keys`)
   through the same `put_key` and sign-in paths Settings uses. It
   sets no consent answer (see `delu-ai-settings.md` §6).
 - Screen 4 (Graph) writes nothing: no new key, no existing key, no

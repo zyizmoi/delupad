@@ -20,7 +20,7 @@ use gpui::*;
 use super::dsync::{DeluFailure, Ports, ServerDevice};
 use super::model::{Item, ItemKind, Status};
 #[cfg(not(target_family = "wasm"))]
-use super::native::Secrets;
+use super::native::{shared_secrets, shared_secrets_if_opened};
 use super::prefs;
 use super::ui::{AddPhase, DeluSheet, JoinPhase, RecoverPhase, SyncUi, field};
 use crate::app::Workspace;
@@ -322,19 +322,15 @@ impl Workspace {
 
     pub(crate) fn dsync_secrets_arc(
         &mut self,
+        _cx: &mut App,
     ) -> std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync> {
-        // The platform secret store, built once per window: the keychain
-        // store natively, the wrapped IndexedDB store in the browser.
+        // The platform secret store, cached per window as a clone of the one
+        // app-wide store: the keychain store natively (shared_secrets), the
+        // wrapped IndexedDB store in the browser.
         #[cfg(not(target_family = "wasm"))]
         {
             if self.sync.native.delu_secrets.is_none() {
-                self.sync.native.delu_secrets = Some(
-                    self.sync
-                        .native
-                        .secrets
-                        .get_or_insert_with(Secrets::open)
-                        .store_arc(),
-                );
+                self.sync.native.delu_secrets = Some(shared_secrets(_cx).store_arc());
             }
         }
         #[cfg(target_family = "wasm")]
@@ -411,12 +407,8 @@ impl Workspace {
         let device_f = ui.device.clone();
         let devices = ui.devices.clone();
         #[cfg(not(target_family = "wasm"))]
-        let saved_secret = self
-            .sync
-            .native
-            .secrets
-            .as_ref()
-            .is_some_and(|s| s.creation_secret(&host).is_some());
+        let saved_secret =
+            shared_secrets_if_opened(cx).is_some_and(|s| s.creation_secret(&host).is_some());
         #[cfg(target_family = "wasm")]
         let saved_secret = self.sync.native.delu_creation_saved.contains(&host);
         let git_also_on = root.as_deref().is_some_and(|r| git_on_for(&p, r));
@@ -1683,13 +1675,7 @@ impl Workspace {
         }
         let host = p.delu_host();
         #[cfg(not(target_family = "wasm"))]
-        let saved = self
-            .sync
-            .native
-            .secrets
-            .get_or_insert_with(Secrets::open)
-            .creation_secret(&host)
-            .is_some();
+        let saved = shared_secrets(cx).creation_secret(&host).is_some();
         #[cfg(target_family = "wasm")]
         let saved = self.sync.native.delu_creation_saved.contains(&host);
         let ui = cx.global_mut::<SyncUi>();
@@ -1717,7 +1703,7 @@ impl Workspace {
         }
         cx.global_mut::<SyncUi>().busy = true;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let outcome = off_ui!(cx, async move {
@@ -1851,7 +1837,7 @@ impl Workspace {
         let stale = cx.global_mut::<SyncUi>().prepared.take();
         let stale_id = stale.map(|p| p.session.vault_id);
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -1905,7 +1891,7 @@ impl Workspace {
         };
         cx.global_mut::<SyncUi>().busy = true;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let p = prefs::get();
         let config = ClientConfig {
             server_origin: p.delu_server_origin(),
@@ -1978,7 +1964,7 @@ impl Workspace {
                             ui.sheet = DeluSheet::Gated;
                             ui.delu_error = None;
                             let ports = w.dsync_ports();
-                            let secrets = w.dsync_secrets_arc();
+                            let secrets = w.dsync_secrets_arc(cx);
                             let config = w.dsync_config(None);
                             cx.spawn(async move |this, cx| {
                                 let _ = off_ui!(cx, async move {
@@ -2017,7 +2003,7 @@ impl Workspace {
         };
         let vault_id = prepared.session.vault_id;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let _ = off_ui!(cx, async move {
@@ -2136,7 +2122,7 @@ impl Workspace {
         self.sync.outcome = None;
         let allow_mass = std::mem::take(&mut self.sync.native.delu_allow_mass_next);
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let at = super::ui::now_secs_pub();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -2167,7 +2153,7 @@ impl Workspace {
         self.sync.native.delu_mass_paused = false;
         self.sync.status = Status::Syncing;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let restored = off_ui!(cx, async move {
@@ -2384,7 +2370,7 @@ impl Workspace {
             return;
         };
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let devices = off_ui!(cx, async move {
@@ -2460,7 +2446,7 @@ impl Workspace {
         };
         crate::logging::write("Delu Sync add-device tapped");
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         let ui = cx.global_mut::<SyncUi>();
         ui.busy = true;
@@ -2548,7 +2534,7 @@ impl Workspace {
             return;
         };
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let mut invite = this
@@ -2730,7 +2716,7 @@ impl Workspace {
             .or_else(|| ui.manual_approver.as_ref().map(|a| a.ctx()));
         ui.busy = true;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -2953,7 +2939,7 @@ impl Workspace {
         cx.global_mut::<SyncUi>().poll_gen += 1;
         let stamp = cx.global::<SyncUi>().poll_gen;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         let device_name = prefs::get().device_name();
         cx.spawn(async move |this, cx| {
@@ -3012,7 +2998,7 @@ impl Workspace {
 
     fn dsync_join_collect(&mut self, stamp: u64, cx: &mut Context<Self>) {
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let mut progress = this
@@ -3151,7 +3137,7 @@ impl Workspace {
         ui2.recover_phase = RecoverPhase::Working;
         ui2.delu_error = None;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -3215,7 +3201,7 @@ impl Workspace {
         };
         cx.global_mut::<SyncUi>().busy = true;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         let fingerprint = target.fingerprint.clone();
         cx.spawn(async move |this, cx| {
@@ -3278,7 +3264,7 @@ impl Workspace {
         };
         cx.global_mut::<SyncUi>().busy = true;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -3337,7 +3323,7 @@ impl Workspace {
             return;
         };
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc();
+        let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
