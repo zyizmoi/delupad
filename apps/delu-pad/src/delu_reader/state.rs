@@ -553,6 +553,13 @@ pub(crate) struct DeluReader {
     /// On a phone, the comments sheet open on the Detached list alone (no
     /// living card to open it on): the notes pill asked for it.
     pub(crate) detached_sheet: bool,
+    /// The bottom bar's notes pill, so closing the sheet it opened can
+    /// return the keys to the control that opened it.
+    pub(crate) notes_pill_focus: FocusHandle,
+    /// Detached notes waiting for the words to re-attach to, chosen on a
+    /// phone (the sheet let go so the words can be selected; the selection
+    /// bar's Attach here then carries them). Empty when nothing is armed.
+    pub(crate) reattach_pending: Vec<String>,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
     pub(crate) reserve: Rc<Cell<f32>>,
     /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
@@ -644,6 +651,8 @@ impl DeluReader {
             detached: Vec::new(),
             detached_open: true,
             detached_sheet: false,
+            notes_pill_focus: cx.focus_handle(),
+            reattach_pending: Vec::new(),
             editing: None,
             fresh: false,
             note_field: cx.new(|cx| {

@@ -708,7 +708,7 @@ impl MarginView {
                             .cursor_pointer()
                             .hover(|s| s.bg(ink(Token::Paper3)))
                             .child(icon("x", 16., ink(Token::Ink3)))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
                                 let _ = this
                                     .ws

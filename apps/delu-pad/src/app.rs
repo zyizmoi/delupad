@@ -5990,6 +5990,15 @@ impl Workspace {
                         return;
                     }
                     if w.view == View::Doc
+                        && w.reader.detached_sheet
+                        && w.layout_seen == crate::delu_mobile::Layout::Compact
+                    {
+                        w.reader_close_detached_sheet(window, cx);
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.view == View::Doc
                         && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
@@ -6175,6 +6184,15 @@ impl Workspace {
                         w.esc_spend();
                         cx.stop_propagation();
                         cx.notify();
+                        return;
+                    }
+                    if w.view == View::Doc
+                        && w.reader.detached_sheet
+                        && w.layout_seen == crate::delu_mobile::Layout::Compact
+                    {
+                        w.reader_close_detached_sheet(window, cx);
+                        w.esc_spend();
+                        cx.stop_propagation();
                         return;
                     }
                     if w.view == View::Doc
