@@ -2174,8 +2174,8 @@ fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
 }
 
 /// UX slice 2 (phone dock): the pill is plain — Delu mark + count text ("5 notes", pinned by
-/// the `pill_text` unit test), no kind tiles — and the mic is dev-only (feature `dock-mic`):
-/// present in a dev build, absent in the production graph (the default test graph).
+/// the `pill_text` unit test), no kind tiles — and the mic rides the `voice` feature:
+/// present only in a voice build, absent in the default graph.
 #[gpui::test]
 fn the_phone_dock_pill_is_plain_and_the_mic_is_dev_only(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
@@ -2195,12 +2195,12 @@ fn the_phone_dock_pill_is_plain_and_the_mic_is_dev_only(cx: &mut TestAppContext)
         cx.debug_bounds("bb-notes-tiles").is_none(),
         "no kind tiles in the plain pill"
     );
-    #[cfg(feature = "dock-mic")]
-    let _ = cx.debug_bounds("bb-speak").expect("the dev dock mic");
-    #[cfg(not(feature = "dock-mic"))]
+    #[cfg(feature = "voice")]
+    let _ = cx.debug_bounds("bb-speak").expect("the voice dock mic");
+    #[cfg(not(feature = "voice"))]
     assert!(
         cx.debug_bounds("bb-speak").is_none(),
-        "no dock mic in a production build"
+        "no dock mic without the voice feature"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
