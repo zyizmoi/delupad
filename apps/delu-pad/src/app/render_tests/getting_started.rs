@@ -1948,6 +1948,121 @@ fn ai_step_open_openai(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext)
 }
 
 /// Pastes the sample key into the open OpenAI control (spec §8 test 12's path).
+/// The Meet Delu sample's dashed mark: one rect per wrapped line the phrase
+/// spans, each inside the text box, the first starting at the word "if".
+/// (Regression: glyph positions are cumulative across wrapped lines, which
+/// threw later lines' rects past the card's right edge.)
+#[gpui::test]
+fn phrase_rects_stay_inside_the_text_box_under_the_phrase(cx: &mut TestAppContext) {
+    let (_ws, cx) = open_with_note(cx);
+    let text = "Scrap the mandates and builders will supply enough homes; if demand alone carries the cost.";
+    let phrase = "if demand alone carries the cost";
+    let start = text.find(phrase).unwrap();
+    let range = start..start + phrase.len();
+    for (w, size) in [
+        (250f32, 15f32),
+        (330., 15.),
+        (620., 16.),
+        (700., 16.),
+        (250., 19.),
+        (620., 20.),
+    ] {
+        let bounds = gpui::Bounds::new(
+            gpui::point(gpui::px(10.), gpui::px(20.)),
+            gpui::size(gpui::px(w), gpui::px(200.)),
+        );
+        let rects = cx.update(|window, _| {
+            crate::getting_started::phrase_rects(
+                text,
+                range.clone(),
+                bounds,
+                gpui::SharedString::from("Georgia"),
+                size,
+                size * 1.45,
+                window,
+            )
+        });
+        assert!(
+            !rects.is_empty(),
+            "the phrase is marked at w={w} size={size}"
+        );
+        for r in &rects {
+            assert!(
+                r.left() >= bounds.left() && r.right() <= bounds.right(),
+                "rect inside the text box at w={w} size={size}: {r:?} in {bounds:?}"
+            );
+        }
+        for pair in rects.windows(2) {
+            assert!(
+                pair[1].top() > pair[0].top(),
+                "one rect per wrapped line, in order at w={w} size={size}: {rects:?}"
+            );
+        }
+        // The first rect starts at "if": just past the shaped prefix width
+        // (a trailing space measures ±8px either way it is shaped).
+        let prefix_w = cx.update(|window, _| {
+            let font = gpui::font(gpui::SharedString::from("Georgia"));
+            let seg = &text[..start];
+            f32::from(
+                window
+                    .text_system()
+                    .shape_line(
+                        gpui::SharedString::from(seg.to_owned()),
+                        gpui::px(size),
+                        &[gpui::TextRun {
+                            len: seg.len(),
+                            font,
+                            color: gpui::black(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    )
+                    .width,
+            )
+        });
+        let first = rects[0];
+        // Only where the phrase begins on the first line is the prefix a
+        // plain offset from the box's left edge.
+        if f32::from(first.top()) < 20. + size * 1.45 {
+            let expect = 10. + prefix_w;
+            assert!(
+                (f32::from(first.left()) - expect).abs() <= 8.,
+                "first rect starts at if at w={w} size={size}: left {} vs prefix end {expect}",
+                f32::from(first.left())
+            );
+        }
+    }
+}
+
+/// One click on Continue advances exactly one screen, at desktop and phone
+/// sizes (the gs_button face must not act twice: Button and its hit box).
+#[gpui::test]
+fn gs_button_click_advances_once_per_click(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 1);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        2,
+        "one desktop click, one screen"
+    );
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    click(cx, "gs-next");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        3,
+        "one phone click, one screen"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
 fn ai_step_paste_now(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
         "sk-sample-0000000001".to_string(),
