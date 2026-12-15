@@ -875,6 +875,8 @@ fn text_drag_v4_a_slot_change_shapes_once(cx: &mut TestAppContext) {
 
 /// Every word-edge slot of the Talent paragraph, for the six run shapes, at
 /// 1440, 1000 and 390, Off. One window per width; each drop is undone.
+/// The window is 1200 tall: at 900 the lowest press points sit under the
+/// drop's toast card (which takes taps by design, above the phone dock).
 #[gpui::test]
 fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
     use crate::design::motion::{self, Level};
@@ -913,15 +915,15 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
     };
     for (wi, width) in [1440., 1000., 390.].into_iter().enumerate() {
         let (ws, cx) = open_files(cx, &[(format!("sweep-{wi}"), note.clone())]);
-        draw(cx, &ws, (width, 900.));
+        draw(cx, &ws, (width, 1200.));
         let block = block_with_text(&ws, cx, "Nobody is born");
         for (ri, run) in runs.iter().enumerate() {
             let text = body_text(&ws, cx, block);
             let at = text.find(run).unwrap_or_else(|| panic!("run {ri} {run:?}"));
             // One lift gives the stable paragraph and its slot positions.
             select_text(&ws, cx, block, at, at + run.len());
-            draw(cx, &ws, (width, 900.));
-            let original = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.)));
+            draw(cx, &ws, (width, 1200.));
+            let original = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 1200.)));
             let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
             cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
             cx.simulate_mouse_move(
@@ -929,7 +931,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                 Some(gpui::MouseButton::Left),
                 gpui::Modifiers::none(),
             );
-            draw(cx, &ws, (width, 900.));
+            draw(cx, &ws, (width, 1200.));
             let (stable_text, aims, aimed_bytes) = ws.read_with(cx, |w, cx| {
                 let e = w.editor.as_ref().expect("the note").read(cx);
                 let stable = e
@@ -963,7 +965,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     Some(gpui::MouseButton::Left),
                     gpui::Modifiers::none(),
                 );
-                draw(cx, &ws, (width, 900.));
+                draw(cx, &ws, (width, 1200.));
                 let aimed = aimed_bytes[ei];
                 let aimed_doc = ws
                     .read_with(cx, |w, cx| {
@@ -1042,12 +1044,12 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                         "run {ri} slot {ei}: a home frame is the document's own paragraph"
                     );
                     assert_eq!(
-                        glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.))),
+                        glyph_map(painted_glyphs_at(&ws, cx, block, (width, 1200.))),
                         original,
                         "run {ri} slot {ei}: a home frame is the original by glyph"
                     );
                     cx.simulate_mouse_up(*aim, gpui::MouseButton::Left, gpui::Modifiers::none());
-                    draw(cx, &ws, (width, 900.));
+                    draw(cx, &ws, (width, 1200.));
                     assert_eq!(
                         body_text(&ws, cx, block),
                         text,
@@ -1084,7 +1086,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                         v4_expected_with_run(&stable_text, aimed, run),
                         "run {ri} slot {ei}: the held text is the stable text plus the run at the aimed edge"
                     );
-                    let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
+                    let held = painted_glyphs_at(&ws, cx, block, (width, 1200.));
                     v4_assert_rest_ink(&ws, cx, &format!("run {ri} slot {ei}"));
                     assert!(
                         !held.is_empty(),
@@ -1092,13 +1094,13 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     );
                     let held_map = glyph_map(held);
                     cx.simulate_mouse_up(*aim, gpui::MouseButton::Left, gpui::Modifiers::none());
-                    draw(cx, &ws, (width, 900.));
+                    draw(cx, &ws, (width, 1200.));
                     assert_eq!(
                         body_text(&ws, cx, block),
                         preview_plain,
                         "run {ri} slot {ei} dropped the held paragraph"
                     );
-                    let dropped = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.)));
+                    let dropped = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 1200.)));
                     assert_eq!(
                         held_map.len(),
                         dropped.len(),
@@ -1120,7 +1122,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                         ed.update(cx, |e, _| e.core.undo())
                     });
                     assert!(undone, "run {ri} slot {ei}: one undo");
-                    draw(cx, &ws, (width, 900.));
+                    draw(cx, &ws, (width, 1200.));
                     assert_eq!(
                         body_text(&ws, cx, block),
                         text,
@@ -1129,18 +1131,18 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                 }
                 // Lift the same run again for the next slot.
                 select_text(&ws, cx, block, at, at + run.len());
-                draw(cx, &ws, (width, 900.));
+                draw(cx, &ws, (width, 1200.));
                 cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
                 cx.simulate_mouse_move(
                     press + point(px(24.), px(0.)),
                     Some(gpui::MouseButton::Left),
                     gpui::Modifiers::none(),
                 );
-                draw(cx, &ws, (width, 900.));
+                draw(cx, &ws, (width, 1200.));
             }
             // The leftover lift is cancelled, never dropped.
             cx.simulate_keystrokes("escape");
-            draw(cx, &ws, (width, 900.));
+            draw(cx, &ws, (width, 1200.));
             assert!(
                 !text_drag_active(&ws, cx),
                 "run {ri}: escape ends the leftover lift"

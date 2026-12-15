@@ -158,7 +158,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 |---|---|---|---|---|---|
 | RD-01 | Check me (⌘↵ / button) always allowed, bypasses gates, not counted against hourly cap | BRIEF §5.2 | All | done-verified | delu-ai `manual_request`; delu-reader loop test `check_me_ignores_the_gates…` |
 | RD-02 | Check from cursor to end / select text and ask | BRIEF §5.2, mockup Palette | All | missing | Only whole-note Check me. `manual_request` takes block lists but no UI passes a selection. |
-| RD-03 | Paragraph settled: ≥25 words; cursor left or 20 s idle; ≥15 % changed or ≥20 new words | BRIEF §5.2 | All | done-verified | delu-ai engine.rs constants + unit tests; wired via glue.rs `reader_tick`/caret-left |
+| RD-03 | Paragraph settled: cursor left or 20 s idle; paragraph new or its words changed, any length (letter/number present); unchanged, empty and spacing-only never read | BRIEF §5.2 | All | done-verified | delu-ai engine.rs `is_dirty` + unit tests; wired via glue.rs `reader_tick`/caret-left |
 | RD-04 | Sweep every 5 min while writing (default off) | BRIEF §5.2 | All | partial | `Mode::Every5Min` tested in core. No UI switch; app always uses the default mode. |
 | RD-05 | On-manual-save trigger (default off) | BRIEF §5.2 | All | missing | No `OnSave` mode in engine. |
 | RD-06 | Gate: window focused | BRIEF §5.2 | All | done-verified | Engine gate tested; the app passes real window focus (GPUI activation, web `document.hasFocus`) and bridge test `automatic_runs_wait_for_focus_and_power_and_check_me_does_not`. |
