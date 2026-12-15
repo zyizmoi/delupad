@@ -117,11 +117,10 @@ pub fn run() -> Result<()> {
                 "secrets_forced_memory",
                 "KeyringSecretStore::platform",
             ) => {}
-        _ => report.bad(
+        _ => report.bad(String::from(
             "apps/delu-pad/src/remove_data.rs: the keychain delete is not behind \
-             secrets_forced_memory; a scripted run could delete real entries"
-                .to_string(),
-        ),
+             secrets_forced_memory; a scripted run could delete real entries",
+        )),
     }
     // Every direct app launch goes through the one shared launcher.
     required(
@@ -166,8 +165,9 @@ pub fn run() -> Result<()> {
     //   release acknowledgement is exported there).
     // - tools/perf/launch/mkbundle.sh: packaging; copies a built binary
     //   into a bundle, never runs it.
-    // - scripts/mac-dev.sh: owner-interactive dev launcher (own build, own
-    //   library), like mac-app.sh.
+    // - scripts/mac-dev.sh: owner-interactive dev launcher on its forced
+    //   scratch library (dev-library.sh refuses any other path); both
+    //   launch lines carry DELU_IN_MEMORY_SECRETS=1 (checked below).
     // - scripts/vm-test.sh: VM test harness; locally it launches only the
     //   dev-proxy binary, the app runs inside the guest.
     // - scripts/xtask.sh: launches the xtask binary itself, never the app.
@@ -192,7 +192,7 @@ pub fn run() -> Result<()> {
             continue;
         }
         let source = util::read(&file)?;
-        if source.contains("app_launch") {
+        if uses_shared_launcher(&source) {
             continue;
         }
         if let Some(line) = source.lines().find(|l| launch_line(l)) {
@@ -200,6 +200,28 @@ pub fn run() -> Result<()> {
                 "{file}: starts the app outside tools/app_launch.py ({line}); route it \
                  through the shared launcher, or allow-list it in the guard with a reason"
             ));
+        }
+    }
+    // An allow-listed shell launcher may start the app only with the switch
+    // on the launch line: a release build on a scratch library without it
+    // opens the real keychain (the mac-dev.sh RELEASE=1 hole). Scoped to
+    // files whose binary variable names the app (vm-test.sh's `$bin` is the
+    // dev proxy, xtask.sh's is xtask itself: neither starts the app).
+    for file in LAUNCH_ALLOW {
+        if !file.ends_with(".sh") {
+            continue;
+        }
+        let source = util::read(file)?;
+        if !starts_app_binary(&source) {
+            continue;
+        }
+        for line in source.lines().filter(|l| shell_starts_app(l)) {
+            if !line.contains("DELU_IN_MEMORY_SECRETS=1") {
+                report.bad(format!(
+                    "{file}: a shell launch without DELU_IN_MEMORY_SECRETS=1 on the line \
+                     ({line}); a release build there opens the real keychain"
+                ));
+            }
         }
     }
     report.finish("debug and scripted runs never open the system keychain")
@@ -220,7 +242,7 @@ fn launch_line(line: &str) -> bool {
         "os.system(",
         "hyperfine",
     ];
-    const NAMES: &[&str] = &["delu-pad", ".app", "binary", "argv", "$exe", "$bin"];
+    const NAMES: &[&str] = &["delu-pad", ".app", "binary", "argv", "exe", "$exe", "$bin"];
     if line.contains("pgrep") {
         return false;
     }
@@ -229,17 +251,77 @@ fn launch_line(line: &str) -> bool {
     if line.contains("sys.executable") && !line.contains("delu-pad") && !line.contains(".app") {
         return false;
     }
-    let t = line.trim_start();
-    let shell_launch =
-        (t.starts_with("\"$exe\"") || t.starts_with("\"$bin\"") || t.starts_with("env "))
-            && (line.contains("\"$exe\"") || line.contains("\"$bin\""));
-    (VERBS.iter().any(|v| line.contains(v)) || shell_launch)
+    (VERBS.iter().any(|v| line.contains(v)) || shell_starts_app(line))
         && NAMES.iter().any(|n| line.contains(n))
+}
+
+/// Whether a shell line starts the app binary at command position, after any
+/// leading `env`/assignment/`exec` prefixes: `"$bin"`, `env LU_HOME=.. "$exe"`,
+/// `exec env .. "$bin"`. Mentions (`rm -f "$exe"`, `[ -x "$bin" ]`, a quoted
+/// argument in the middle of another command) are not starts.
+fn shell_starts_app(line: &str) -> bool {
+    let mut rest = line.trim_start();
+    loop {
+        if let Some(r) = rest.strip_prefix("env ") {
+            rest = r.trim_start();
+            continue;
+        }
+        if let Some(r) = rest.strip_prefix("exec ") {
+            rest = r.trim_start();
+            continue;
+        }
+        // One VAR=value prefix (value bare or quoted): consume it and repeat.
+        let Some(eq) = rest.find('=') else {
+            break;
+        };
+        let name = &rest[..eq];
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        {
+            break;
+        }
+        let after = rest[eq + 1..].trim_start();
+        rest = if let Some(q) = after.strip_prefix('"') {
+            match q.find('"') {
+                Some(end) => q[end + 1..].trim_start(),
+                None => return false,
+            }
+        } else {
+            match after.find(char::is_whitespace) {
+                Some(end) => after[end..].trim_start(),
+                None => "",
+            }
+        };
+    }
+    rest.starts_with("\"$exe\"") || rest.starts_with("\"$bin\"")
+}
+
+/// Whether a shell file's binary variable names the app (so its shell
+/// launches are app launches, unlike vm-test.sh's proxy or xtask.sh's xtask).
+fn starts_app_binary(source: &str) -> bool {
+    source.lines().any(|l| {
+        let t = l
+            .trim_start()
+            .strip_prefix("local ")
+            .unwrap_or(l.trim_start());
+        let names_app = t.contains("delu-pad") || t.contains(".app");
+        names_app && (t.starts_with("bin=") || t.starts_with("exe=") || t.starts_with("bin ="))
+    })
+}
+
+/// Whether a file launches through the shared helper (an import or a call),
+/// not merely mentions its name.
+fn uses_shared_launcher(source: &str) -> bool {
+    source.contains("from app_launch import")
+        || source.contains("app_launch.app_env")
+        || source.contains("app_launch.resolve_binary")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{before, gated, launch_line};
+    use super::{before, gated, launch_line, shell_starts_app, uses_shared_launcher};
 
     #[test]
     fn an_open_behind_the_gate_passes() {
@@ -286,6 +368,31 @@ mod tests {
         assert!(!launch_line(
             "cargo build --release -p delu-pad --bin delu-pad"
         ));
+    }
+
+    #[test]
+    fn shell_starts_are_recognised_at_command_position() {
+        assert!(shell_starts_app(
+            "DELU_HOME=\"$dev_library_home\" \"$bin\" >>\"$log\" 2>&1 &"
+        ));
+        assert!(shell_starts_app(
+            "exec env DELU_HOME=\"$dev_library_home\" \"$bin\""
+        ));
+        assert!(shell_starts_app(
+            "env DELU_HOME=\"$DELU_HOME\" DELU_IN_MEMORY_SECRETS=1 \"$exe\" >log 2>&1 &"
+        ));
+        assert!(shell_starts_app("\"$bin\" --components >log 2>&1 &"));
+        assert!(!shell_starts_app("rm -f \"$exe\""));
+        assert!(!shell_starts_app("[ -x \"$bin\" ] || exit 127"));
+        assert!(!shell_starts_app("grep -qF -- \"$bin\" /dev/null"));
+        assert!(!shell_starts_app("open \"$bundle\""));
+    }
+
+    #[test]
+    fn mentioning_the_launcher_is_not_using_it() {
+        assert!(!uses_shared_launcher("# see app_launch.py for the rules"));
+        assert!(uses_shared_launcher("from app_launch import app_env"));
+        assert!(uses_shared_launcher("x = app_launch.resolve_binary(p)"));
     }
 
     #[test]

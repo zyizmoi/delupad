@@ -29,9 +29,11 @@ def bundle_exe(path) -> Path:
     anywhere in the path maps to its `Contents/MacOS/delu-pad`, so packaged
     builds (tools/perf/launch) launch by the same rules as a bare binary."""
     parts = Path(path).expanduser().parts
-    for i, part in enumerate(parts):
-        if part.endswith(".app"):
-            return Path(*parts[: i + 1]) / "Contents" / "MacOS" / "delu-pad"
+    bundle_at = [i for i, part in enumerate(parts) if part.endswith(".app")]
+    if bundle_at:
+        # The last .app component: a bundle path may sit under a directory
+        # whose name merely ends in .app; the innermost bundle is the app.
+        return Path(*parts[: bundle_at[-1] + 1]) / "Contents" / "MacOS" / "delu-pad"
     return Path(path).expanduser()
 
 
