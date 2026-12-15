@@ -316,6 +316,7 @@ pub struct Segment {
     disabled: bool,
     pick: Option<super::focus::Pick>,
     h: Option<f32>,
+    report: bool,
 }
 element!(Segment);
 impl Segment {
@@ -330,6 +331,7 @@ impl Segment {
             disabled: false,
             pick: None,
             h: None,
+            report: false,
         }
     }
     /// This segment's height (a touch target taller than the track's default segment).
@@ -358,16 +360,22 @@ impl Segment {
         self.selected = on;
         self
     }
+    /// Report this segment's painted bounds under its focus handle for scroll-into-view.
+    pub fn report_bounds(mut self) -> Self {
+        self.report = true;
+        self
+    }
 }
 impl RenderOnce for Segment {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (g, on, t, ic, off, dark) = (
+        let (g, on, t, ic, off, dark, report) = (
             geo(),
             self.selected,
             self.label,
             self.icon,
             self.disabled,
             crate::theme::dark(),
+            self.report,
         );
         let seg_h = self.h.unwrap_or(g.seg_h - 2. * g.seg_pad);
         let seg_r = (g.seg_r - g.seg_pad).max(0.);
@@ -382,7 +390,7 @@ impl RenderOnce for Segment {
         let sel = self.sel.clone();
         under(self.base, |d| {
             let d = d.debug_selector(move || sel.to_string());
-            let d = super::focus::member(d, seg_r, on, off, pick, window, cx);
+            let d = super::focus::member(d, seg_r, on, off, pick, report, window, cx);
             let d = d
                 .flex_1()
                 .h(px(seg_h))

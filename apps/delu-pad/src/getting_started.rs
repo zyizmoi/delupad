@@ -1293,6 +1293,11 @@ fn gs_button(
     if autofocus && live && !off {
         btn = btn.autofocus();
     }
+    // Controls inside the scroll area report their bounds for keyboard
+    // scroll-into-view; the footer's row is pinned outside it, so it does not.
+    if live && !matches!(id, "gs-next" | "gs-skip" | "gs-back") {
+        btn = btn.report_bounds();
+    }
     let btn = btn.on_click(cx.listener(move |w, _, window, cx| {
         cx.stop_propagation();
         act(w, window, cx);
@@ -1931,6 +1936,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.gs_maybe_start(cx);
+        self.gs_scroll_focus(window, cx);
         if self.getting_started.materializing && self.view == View::Doc && self.editor.is_some() {
             self.getting_started.materializing = false;
         }
@@ -3536,7 +3542,7 @@ impl Workspace {
             .flex_col()
             .child(label(tr("外观", "Look")))
             .child(match seg_touch {
-                Some(h) => crate::settings::segmented_touch(
+                Some(h) => crate::settings::segmented_touch_tracked(
                     "gs-look",
                     &[
                         tr("跟随系统", "System"),
@@ -3548,7 +3554,7 @@ impl Workspace {
                     |w, i, cx| w.gs_set_look(i, cx),
                     cx,
                 ),
-                None => crate::settings::segmented(
+                None => crate::settings::segmented_tracked(
                     "gs-look",
                     &[
                         tr("跟随系统", "System"),
@@ -3655,7 +3661,7 @@ impl Workspace {
             .flex_col()
             .child(label(tr("正文字号", "Text size")))
             .child(match seg_touch {
-                Some(h) => crate::settings::segmented_touch(
+                Some(h) => crate::settings::segmented_touch_tracked(
                     "gs-doc-size",
                     &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
                     size_sel,
@@ -3663,7 +3669,7 @@ impl Workspace {
                     |w, i, cx| w.gs_set_doc_size(i, cx),
                     cx,
                 ),
-                None => crate::settings::segmented(
+                None => crate::settings::segmented_tracked(
                     "gs-doc-size",
                     &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")],
                     size_sel,
@@ -3688,6 +3694,7 @@ impl Workspace {
             )
             .child(
                 crate::settings::switch("gs-fog", fog_on)
+                    .report_bounds()
                     .on_click(cx.listener(|w, _, _, cx| w.gs_toggle_fog(cx))),
             );
         let groups = div()

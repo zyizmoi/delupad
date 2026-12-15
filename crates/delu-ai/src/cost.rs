@@ -19,12 +19,10 @@ pub struct MicroUsd(pub u64);
 
 impl fmt::Display for MicroUsd {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "${}.{:04}",
-            self.0 / 1_000_000,
-            (self.0 % 1_000_000) / 100
-        )
+        // Rounded to the nearest 100 micro-dollars (the fourth decimal), like
+        // the usage rows sum: $0.007883 shows as $0.0079, never truncated.
+        let units = self.0.saturating_add(50) / 100;
+        write!(f, "${}.{:04}", units / 10_000, units % 10_000)
     }
 }
 
@@ -405,6 +403,11 @@ mod tests {
     fn display_formats_dollars() {
         assert_eq!(MicroUsd(0).to_string(), "$0.0000");
         assert_eq!(MicroUsd(523).to_string(), "$0.0005");
+        // Rounding, not truncation: $0.007883 -> $0.0079, and the carry rolls
+        // into the dollars ($0.999950 -> $1.0000).
+        assert_eq!(MicroUsd(7_883).to_string(), "$0.0079");
+        assert_eq!(MicroUsd(999_950).to_string(), "$1.0000");
+        assert!(MicroUsd(u64::MAX).to_string().starts_with('$'));
     }
 
     #[test]

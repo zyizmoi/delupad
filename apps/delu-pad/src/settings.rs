@@ -2052,12 +2052,23 @@ pub(crate) fn segmented(
     on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
     cx: &mut Context<Workspace>,
 ) -> Segmented {
-    segmented_off(id, labels, selected, false, None, on, cx)
+    segmented_off(id, labels, selected, false, false, None, on, cx)
 }
 
-/// A segmented control at a touch height: track and segments grow together so each
-/// segment's hit area is `touch_h` tall (48 on a phone, 44 on a touch tablet).
-pub(crate) fn segmented_touch(
+/// [`segmented`] whose segments report their bounds for scroll-into-view (the
+/// Getting started card body).
+pub(crate) fn segmented_tracked(
+    id: &'static str,
+    labels: &[&'static str],
+    selected: usize,
+    on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
+    cx: &mut Context<Workspace>,
+) -> Segmented {
+    segmented_off(id, labels, selected, false, true, None, on, cx)
+}
+
+/// A touch-height segmented control whose segments report their bounds for scroll-into-view.
+pub(crate) fn segmented_touch_tracked(
     id: &'static str,
     labels: &[&'static str],
     selected: usize,
@@ -2065,7 +2076,7 @@ pub(crate) fn segmented_touch(
     on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
     cx: &mut Context<Workspace>,
 ) -> Segmented {
-    segmented_off(id, labels, selected, false, Some(touch_h), on, cx)
+    segmented_off(id, labels, selected, false, true, Some(touch_h), on, cx)
 }
 
 /// A segmented control whose segments cannot be picked while `disabled` (Paper mode holding
@@ -2075,6 +2086,7 @@ fn segmented_off(
     labels: &[&'static str],
     selected: usize,
     disabled: bool,
+    report: bool,
     seg_h: Option<f32>,
     on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
     cx: &mut Context<Workspace>,
@@ -2089,6 +2101,7 @@ fn segmented_off(
         Segment::new((id, i), *label)
             .selected(i == selected)
             .disabled(disabled)
+            .when(report, |s| s.report_bounds())
             .when_some(seg_h, |s, h| s.h(h))
             .on_click(cx.listener(move |w, _, _, cx| {
                 if !disabled {
@@ -4563,7 +4576,7 @@ impl Workspace {
                             .child(swatch(crate::delu_theme::dark(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
                             .child(swatch(crate::delu_theme::black(crate::delu_theme::Token::Paper), crate::delu_theme::dark(crate::delu_theme::Token::Ink), crate::delu_theme::dark(crate::delu_theme::Token::Paper3)))
                             .child(segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
-                            !dark_look, None,
+                            !dark_look, false, None,
                             |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx))).into_any_element()
                 },
                 row(tr("动画", "Motion"), Some(if crate::design::paper::still() {
@@ -4572,7 +4585,7 @@ impl Workspace {
                     tr("关闭：界面不动。柔和：短暂淡入淡出，没有弹簧。活泼：有弹簧，Delu 也会有反应。", "Off: nothing moves. Gentle: short fades, no springs. Playful: springs, and Delu reacts.").into()
                 }),
                     segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match pr.motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
-                        crate::design::paper::still(), None,
+                        crate::design::paper::still(), false, None,
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
                 row(tr("纸面模式", "Paper mode"), Some(tr("静止画面，黑白墨色。自动：设备省电或发热时停止动画。", "Still screen, black on white. Auto: stops moving things when the device saves power or runs hot.").into()), {
                     let pref = crate::design::paper::PaperPref::from_setting(&pr.paper);
