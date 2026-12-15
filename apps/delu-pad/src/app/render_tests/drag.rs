@@ -1338,6 +1338,222 @@ fn undo_after_a_move_survives_the_window_being_inactive(cx: &mut TestAppContext)
     );
 }
 
+/// A real drag-move in note A, with a folders' step pending for note B
+/// (a recorded rename-to-itself, labelled Delete): both undo stacks hold
+/// something, so the Edit menu's name and the chord's destination can be
+/// read against each other at every focus place.
+fn moved_note_with_file_step(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    delu_doc::model::BlockId,
+    String,
+    String,
+) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Parking".to_owned(), super::long_note()),
+            ("Bee".to_owned(), "# Bee\n\nA second note.\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (1440., 900.));
+    // The listing may open Bee first: open Parking by id, as the sidebar tests do.
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("note A")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let (block, len) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let run_at = before.find("cities keep").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "cities keep".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, run_at + 2) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let moved = body_text(&ws, cx, block);
+    assert_ne!(moved, before, "the run moved");
+    ws.update(cx, |w, cx| {
+        let bee = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Bee")
+            .expect("note B")
+            .clone();
+        w.remember_title(
+            bee.clone(),
+            Some(bee),
+            crate::settings::tr("删除", "Delete"),
+        );
+        let _ = cx;
+    });
+    draw(cx, &ws, (1440., 900.));
+    (ws, cx, block, before, moved)
+}
+
+/// The Edit menu's Undo/Redo labels right now.
+fn undo_labels(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (Option<String>, Option<String>) {
+    ws.update_in(cx, |w, window, cx| w.undo_menu_names(window, cx))
+}
+
+/// Give the keys to the workspace root (the sidebar's state), where the
+/// folders' undo owns the chord.
+fn focus_workspace(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update_in(cx, |w, window, cx| {
+        let f = w.focus.clone();
+        window.focus(&f, cx);
+    });
+    draw(cx, ws, (1440., 900.));
+}
+
+/// Focus in the note: the menu stays plain and Cmd+Z undoes the note's
+/// move; the folders' step is still there afterwards, named once the
+/// keys leave the document.
+#[gpui::test]
+fn menu_and_chord_agree_in_the_note(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, _moved) = moved_note_with_file_step(cx);
+    focus_note(&ws, cx);
+    assert_eq!(
+        undo_labels(&ws, cx),
+        (None, None),
+        "in the note the menu is plain while a file step pends"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(body_text(&ws, cx, block), before, "Cmd+Z undid the move");
+    focus_workspace(&ws, cx);
+    assert!(
+        undo_labels(&ws, cx).0.is_some(),
+        "the file step survived the note undo, named from the sidebar"
+    );
+}
+
+/// Focus on a picked card: the menu must stay plain (the chord is the
+/// document's from the margin) — this is the review's blocking case.
+#[gpui::test]
+fn menu_and_chord_agree_on_a_card(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, moved) = moved_note_with_file_step(cx);
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card.clone()), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        undo_labels(&ws, cx),
+        (None, None),
+        "on a card the menu is plain, like the chord"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Cmd+Z from the card undid the move, not the file step"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        undo_labels(&ws, cx).1,
+        None,
+        "on a card the Redo menu is plain too"
+    );
+    cx.simulate_keystrokes("cmd-shift-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Cmd+Shift+Z from the card redid the move"
+    );
+}
+
+/// Focus in a comment box: plain menu; Cmd+Z is the field's own undo and
+/// neither the note's move nor the file step is touched.
+#[gpui::test]
+fn menu_and_chord_agree_in_a_comment_box(cx: &mut TestAppContext) {
+    let (ws, cx, block, _before, moved) = moved_note_with_file_step(cx);
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_begin_reply(&card, window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("hi");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        undo_labels(&ws, cx),
+        (None, None),
+        "in a comment box the menu is plain"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    let field = ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.to_string());
+    assert_ne!(field, "hi", "Cmd+Z undid the field's own typing");
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "the note's move was not undone from the comment box"
+    );
+}
+
+/// Focus at the workspace root: the menu names the folders' step and
+/// Cmd+Z really takes it (then names its redo), the note untouched.
+#[gpui::test]
+fn menu_and_chord_agree_in_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx, block, _before, moved) = moved_note_with_file_step(cx);
+    focus_workspace(&ws, cx);
+    let (undo, redo) = undo_labels(&ws, cx);
+    assert!(
+        undo.is_some() && redo.is_none(),
+        "from the sidebar the menu names the file step: {undo:?} / {redo:?}"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (undo, redo) = undo_labels(&ws, cx);
+    assert!(
+        undo.is_none() && redo.is_some(),
+        "Cmd+Z took the file step (its redo is named now): {undo:?} / {redo:?}"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "the note's move was not undone from the sidebar"
+    );
+    cx.simulate_keystrokes("cmd-shift-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (undo, redo) = undo_labels(&ws, cx);
+    assert!(
+        undo.is_some() && redo.is_none(),
+        "Cmd+Shift+Z redid the file step: {undo:?} / {redo:?}"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "the note is still as moved"
+    );
+}
+
 /// A drag that starts inside a commented phrase must not open its card
 /// (on a narrow window that is the sheet, opening under the dragging
 /// finger): only a click or tap without movement opens it.
