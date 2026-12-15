@@ -916,6 +916,24 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Graph screen sample: press `@` to open the picker.
+    fn gs_toggle_graph_pick(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.graph_pick_on = !self.getting_started.graph_pick_on;
+        self.getting_started.graph_link_seq = self.getting_started.graph_link_seq.wrapping_add(1);
+        cx.notify();
+    }
+
+    /// Graph screen sample: pick Rent control. The chip lands in the sentence
+    /// and the one line draws itself in the graph below (the stamp drives the
+    /// fade in `gs_link_t`; at Motion Off it is simply there).
+    fn gs_pick_graph_rent(&mut self, cx: &mut Context<Self>) {
+        self.getting_started.graph_linked = true;
+        self.getting_started.graph_pick_on = false;
+        self.getting_started.graph_link_at = Some(crate::design::motion::now());
+        self.getting_started.graph_link_seq = self.getting_started.graph_link_seq.wrapping_add(1);
+        cx.notify();
+    }
+
     /// "Fair point" in the sample: the tick pops and the card closes to it, as a margin card
     /// does. Delu nods (Playful only, rate-limited inside `delu_face`).
     fn gs_sample_fair(&mut self, cx: &mut Context<Self>) {
@@ -1179,6 +1197,7 @@ impl Workspace {
                 true
             }
             "left" | "right" | "up" | "down" if self.getting_started.step == LAST_SCREEN => false,
+            "left" | "right" | "up" | "down" if crate::design::focus::on_button(window) => false,
             "enter"
                 if crate::design::focus::on_button(window)
                     && !window
@@ -2345,7 +2364,7 @@ impl Workspace {
                             w.gs_back(cx);
                             cx.stop_propagation();
                         }
-                        "enter" if !crate::design::focus::on_button(window) => {
+                        "enter" if !typing && !crate::design::focus::on_button(window) => {
                             w.gs_next(window, cx);
                             cx.stop_propagation();
                         }
@@ -3386,10 +3405,7 @@ impl Workspace {
                 .line_height(px(22.))
                 .text_color(c(Token::Ink2))
                 .mt(px(2.))
-                .child(tr(
-                    "点按资料库中的 Graph 打开。",
-                    "Tap Graph in your library to open it.",
-                ))
+                .child(tr("点按资料库中的 Graph。", "Tap Graph in your library."))
         } else if crate::shortcuts::show_hints() {
             div()
                 .flex()
@@ -3417,10 +3433,7 @@ impl Workspace {
                 .line_height(px(22.))
                 .text_color(c(Token::Ink2))
                 .mt(px(2.))
-                .child(tr(
-                    "在侧边栏的 Graph 行打开。",
-                    "Open it from the sidebar's Graph row.",
-                ))
+                .child(tr("在 Graph 中查看全部。", "See them all in the Graph."))
         };
         use crate::delu_sync::EmbedPhase;
         let playful = crate::design::motion::playful();
@@ -3430,6 +3443,16 @@ impl Workspace {
         if live && playful && age_ms < 520 + 5 * 45 {
             window.request_animation_frame();
         }
+        let link_age_ms = self
+            .getting_started
+            .graph_link_at
+            .map_or(i64::MAX / 2, |at| {
+                crate::design::motion::since(at).as_millis() as i64
+            });
+        if live && playful && self.getting_started.graph_linked && link_age_ms < 240 {
+            window.request_animation_frame();
+        }
+        let link_t = gs_link_t(self.getting_started.graph_linked, link_age_ms, playful);
         // The switch's state and what the picture shows, from the one download path
         // Settings uses: off, landing (progress), or on this device.
         let phase = self.sync.embed.clone();
@@ -3449,7 +3472,9 @@ impl Workspace {
         let graph = canvas(
             |_, _, _| {},
             move |bounds, _state, window, cx| {
-                paint_gs_graph(bounds, compact, age_ms, playful, similar_t, window, cx);
+                paint_gs_graph(
+                    bounds, compact, age_ms, playful, similar_t, link_t, window, cx,
+                );
             },
         )
         .w_full()
@@ -3587,6 +3612,16 @@ impl Workspace {
                     .h(px(1.5))
                     .bg(c(Token::Ink3))
                     .into_any_element()
+            } else {
+                let (dot, gap) = if kind == 1 { (2., 3.) } else { (2.5, 2.) };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(gap))
+                    .children(
+                        (0..3).map(|_| div().size(px(dot)).rounded_full().bg(c(Token::Rule3))),
+                    )
+                    .into_any_element()
             };
             div()
                 .flex()
@@ -3596,18 +3631,22 @@ impl Workspace {
                 .child(words)
                 .into_any_element()
         };
-        let legend = (similar_t > 0.).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(if compact { 12. } else { 18. }))
-                .mt(px(8.))
-                .text_size(px(12.))
-                .text_color(c(Token::Ink2))
-                .child(legend_item(true, tr("主题相近", "about the same topic")))
-                .child(legend_item(false, tr("问题相同", "asks the same question")))
-        });
+        let mut legend_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(if compact { 12. } else { 18. }))
+            .mt(px(8.))
+            .text_size(px(12.))
+            .text_color(c(Token::Ink2));
+        if self.getting_started.graph_linked {
+            legend_row = legend_row.child(legend_item(0, tr("亲手链接", "linked by hand")));
+        }
+        legend_row = legend_row.child(legend_item(1, tr("相同标签", "shared tag")));
+        if similar_t > 0. {
+            legend_row = legend_row.child(legend_item(2, tr("主题相近", "similar notes")));
+        }
+        let legend = div().child(legend_row);
         let fact: String = match &phase {
             EmbedPhase::Downloading => match pct {
                 Some(p) if self.sync.embed_verifying => {
@@ -3619,7 +3658,9 @@ impl Workspace {
             EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
             EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
             EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
-            EmbedPhase::Ready => tr("已在此设备上", "On this device").to_owned(),
+            EmbedPhase::Ready => {
+                tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()
+            }
             EmbedPhase::Off if present && pref_on => {
                 tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()
             }
