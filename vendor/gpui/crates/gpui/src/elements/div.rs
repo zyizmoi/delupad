@@ -2542,6 +2542,13 @@ impl Interactivity {
                                 if let Some(min_hit_area) = self.min_hit_area {
                                     window.set_hitbox_min_hit_area(hitbox.id, min_hit_area);
                                 }
+                                if !self.click_listeners.is_empty()
+                                    || !self.aux_click_listeners.is_empty()
+                                    || !self.mouse_down_listeners.is_empty()
+                                    || !self.mouse_up_listeners.is_empty()
+                                {
+                                    window.set_hitbox_takes_clicks(hitbox.id);
+                                }
                                 #[cfg(feature = "debug-selectors")]
                                 if let Some(debug_selector) = &self.debug_selector {
                                     window.set_hitbox_debug_selector(

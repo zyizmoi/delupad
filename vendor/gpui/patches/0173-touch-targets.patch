@@ -1,7 +1,7 @@
-Android touch targets and home taps. min_hit_area: a control's hit area grows to at least the given size, centred on its painted bounds, painting unchanged; hit testing admits the nearest expanded centre and yields to a painted hitbox in front. The app applies 48dp on touch input (Android/Material 48dp minimum touch target). Tap recognition: a touch that wandered past touch slop but ends within it of its start (Android ViewConfiguration scaled touch slop, about 8dp) is a tap, not a pan; emitted pan steps net out and no fling starts. Scrolling, long-press and touch-drag claims unchanged.
+Android touch targets and home taps. min_hit_area: a control's hit area grows to at least the given size, centred on its painted bounds, painting unchanged; hit testing admits the nearest expanded centre and yields to a painted hitbox in front that takes clicks (a passive scroll surface in front does not suppress the ring). The app applies 48dp on touch input (Android/Material 48dp minimum touch target). Tap recognition: a touch that wandered past touch slop but ends within it of its start (Android ViewConfiguration scaled touch slop, about 8dp) is a tap, not a pan; emitted pan steps net out and no fling starts. Scrolling, long-press and touch-drag claims unchanged.
 
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 30158f88f346173d9f941a1121b7164a80c2a4e5..8df2d49e9e1d9557ceafa3a5f2a56bc569b90f0c 100644
+index 30158f88f346173d9f941a1121b7164a80c2a4e5..42d63af8dcef9eb5485f2116c32b561430f3f4c6 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -775,6 +775,16 @@ impl Interactivity {
@@ -47,17 +47,24 @@ index 30158f88f346173d9f941a1121b7164a80c2a4e5..8df2d49e9e1d9557ceafa3a5f2a56bc5
      pub(crate) tab_index: Option<isize>,
      pub(crate) tab_group: bool,
      pub(crate) tab_stop: bool,
-@@ -2517,6 +2539,9 @@ impl Interactivity {
+@@ -2517,6 +2539,16 @@ impl Interactivity {
                                  if self.free_pan {
                                      window.set_hitbox_free_pan(hitbox.id);
                                  }
 +                                if let Some(min_hit_area) = self.min_hit_area {
 +                                    window.set_hitbox_min_hit_area(hitbox.id, min_hit_area);
 +                                }
++                                if !self.click_listeners.is_empty()
++                                    || !self.aux_click_listeners.is_empty()
++                                    || !self.mouse_down_listeners.is_empty()
++                                    || !self.mouse_up_listeners.is_empty()
++                                {
++                                    window.set_hitbox_takes_clicks(hitbox.id);
++                                }
                                  #[cfg(feature = "debug-selectors")]
                                  if let Some(debug_selector) = &self.debug_selector {
                                      window.set_hitbox_debug_selector(
-@@ -2558,6 +2583,7 @@ impl Interactivity {
+@@ -2558,6 +2590,7 @@ impl Interactivity {
      fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
          self.hitbox_behavior != HitboxBehavior::Normal
              || self.free_pan
@@ -214,10 +221,10 @@ index 70d03ca5189dd2009127c6f0843d20fc34adb5df..71425b21a0c8943c0ceb383181b187fd
      fn touch_pan_stays_locked_to_its_initial_dominant_axis() {
          let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 57df40a5fb15f816f223523c01cccc38db80b84b..d34d013fccb46217b1a2b82e5c01a94f75cddd28 100644
+index 57df40a5fb15f816f223523c01cccc38db80b84b..2e0c189014ce0d770027c2e8e8e8ea0d7c898a67 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -860,6 +860,11 @@ pub struct Hitbox {
+@@ -860,6 +860,17 @@ pub struct Hitbox {
      /// delu: a free touch pan starts here: GPUI's touch recognizer follows both axes for the gesture instead
      /// of locking it to its dominant one (`InteractiveElement::free_touch_pan`).
      pub free_pan: bool,
@@ -226,10 +233,16 @@ index 57df40a5fb15f816f223523c01cccc38db80b84b..d34d013fccb46217b1a2b82e5c01a94f
 +    /// `bounds`; hit testing also admits a point in here when nothing painted in front of
 +    /// this hitbox covers it (see `RenderedFrame::hit_test`).
 +    pub expanded_bounds: Option<Bounds<Pixels>>,
++    /// delu: this element registered click or mouse-down/up listeners, so a tap on its
++    /// painted surface is its own: hit testing lets it suppress expanded candidates
++    /// behind it. Passive containers (a scroll surface with no click handlers) do not
++    /// suppress, so an absolute control painted under a sibling scroll area (the Getting
++    /// started card's close button) keeps its ring.
++    pub takes_clicks: bool,
      /// delu: the debug selector of the element that inserted it (`debug-selectors` builds only),
      /// so a debug API can say what a tap at a point would hit.
      #[cfg(feature = "debug-selectors")]
-@@ -1222,9 +1227,16 @@ impl Frame {
+@@ -1222,9 +1233,16 @@ impl Frame {
      pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
          let mut set_hover_hitbox_count = false;
          let mut hit_test = HitTest::default();
@@ -247,11 +260,14 @@ index 57df40a5fb15f816f223523c01cccc38db80b84b..d34d013fccb46217b1a2b82e5c01a94f
                  hit_test.ids.push(hitbox.id);
                  if !set_hover_hitbox_count
                      && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
-@@ -1232,12 +1244,47 @@ impl Frame {
+@@ -1232,12 +1250,50 @@ impl Frame {
                      hit_test.hover_hitbox_count = hit_test.ids.len();
                      set_hover_hitbox_count = true;
                  }
-+                front_painted_hit = true;
++                // delu: only a front hitbox that takes clicks suppresses an expanded
++                // candidate behind it; a passive painted surface (scroll container,
++                // layout ancestor) leaves the ring to the nearest control behind it.
++                front_painted_hit = front_painted_hit || hitbox.takes_clicks;
                  if hitbox.behavior == HitboxBehavior::BlockMouse {
                      break;
                  }
@@ -298,18 +314,33 @@ index 57df40a5fb15f816f223523c01cccc38db80b84b..d34d013fccb46217b1a2b82e5c01a94f
              hit_test.hover_hitbox_count = hit_test.ids.len();
          }
          hit_test
-@@ -7125,6 +7172,7 @@ impl Window {
+@@ -7125,6 +7181,8 @@ impl Window {
              content_mask,
              behavior,
              free_pan: false,
 +            expanded_bounds: None,
++            takes_clicks: false,
              #[cfg(feature = "debug-selectors")]
              debug_selector: None,
          };
-@@ -7163,6 +7211,31 @@ impl Window {
+@@ -7163,6 +7221,45 @@ impl Window {
          }
      }
  
++    /// delu: marks hitbox `id` as taking clicks (its element registered click or
++    /// mouse-down/up listeners), for `Frame::hit_test`'s expanded-candidate rule.
++    pub fn set_hitbox_takes_clicks(&mut self, id: HitboxId) {
++        if let Some(hitbox) = self
++            .next_frame
++            .hitboxes
++            .iter_mut()
++            .rev()
++            .find(|hitbox| hitbox.id == id)
++        {
++            hitbox.takes_clicks = true;
++        }
++    }
++
 +    /// delu: expands hitbox `id`'s hit area to at least `min_size`, centred on its painted
 +    /// bounds, without changing what is painted (`InteractiveElement::min_hit_area`).
 +    pub fn set_hitbox_min_hit_area(&mut self, id: HitboxId, min_size: Size<Pixels>) {

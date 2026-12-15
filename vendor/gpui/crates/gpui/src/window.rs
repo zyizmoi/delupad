@@ -865,6 +865,12 @@ pub struct Hitbox {
     /// `bounds`; hit testing also admits a point in here when nothing painted in front of
     /// this hitbox covers it (see `RenderedFrame::hit_test`).
     pub expanded_bounds: Option<Bounds<Pixels>>,
+    /// delu: this element registered click or mouse-down/up listeners, so a tap on its
+    /// painted surface is its own: hit testing lets it suppress expanded candidates
+    /// behind it. Passive containers (a scroll surface with no click handlers) do not
+    /// suppress, so an absolute control painted under a sibling scroll area (the Getting
+    /// started card's close button) keeps its ring.
+    pub takes_clicks: bool,
     /// delu: the debug selector of the element that inserted it (`debug-selectors` builds only),
     /// so a debug API can say what a tap at a point would hit.
     #[cfg(feature = "debug-selectors")]
@@ -1244,7 +1250,10 @@ impl Frame {
                     hit_test.hover_hitbox_count = hit_test.ids.len();
                     set_hover_hitbox_count = true;
                 }
-                front_painted_hit = true;
+                // delu: only a front hitbox that takes clicks suppresses an expanded
+                // candidate behind it; a passive painted surface (scroll container,
+                // layout ancestor) leaves the ring to the nearest control behind it.
+                front_painted_hit = front_painted_hit || hitbox.takes_clicks;
                 if hitbox.behavior == HitboxBehavior::BlockMouse {
                     break;
                 }
@@ -7173,6 +7182,7 @@ impl Window {
             behavior,
             free_pan: false,
             expanded_bounds: None,
+            takes_clicks: false,
             #[cfg(feature = "debug-selectors")]
             debug_selector: None,
         };
@@ -7208,6 +7218,20 @@ impl Window {
             .find(|hitbox| hitbox.id == id)
         {
             hitbox.free_pan = true;
+        }
+    }
+
+    /// delu: marks hitbox `id` as taking clicks (its element registered click or
+    /// mouse-down/up listeners), for `Frame::hit_test`'s expanded-candidate rule.
+    pub fn set_hitbox_takes_clicks(&mut self, id: HitboxId) {
+        if let Some(hitbox) = self
+            .next_frame
+            .hitboxes
+            .iter_mut()
+            .rev()
+            .find(|hitbox| hitbox.id == id)
+        {
+            hitbox.takes_clicks = true;
         }
     }
 

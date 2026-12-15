@@ -2031,3 +2031,39 @@ fn settings_gs_open_button_fires(cx: &mut TestAppContext) {
     assert!(is_open, "Settings GS Open opens the flow");
     crate::design::motion::set_test_level(None);
 }
+
+/// Page 1's close button keeps its 48dp ring on touch: the card's scroll surface is
+/// painted after the button and takes no clicks, so it must not suppress the button's
+/// expanded hit area above its painted box (Pixel 7, precise centre always worked).
+#[gpui::test]
+fn getting_started_page_one_close_takes_a_touch_tap_in_its_ring(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let b = cx.debug_bounds("gs-close-x").expect("the close button");
+    assert!(
+        b.size.height <= px(42.),
+        "the close button paints below the 48dp floor: {b:?}"
+    );
+    let ring = gpui::point(b.center().x, b.center().y - (b.size.height / 2. + px(3.)));
+    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(46),
+            phase,
+            position: ring,
+            predicted_position: None,
+            force: None,
+        });
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gs-card").is_none(),
+        "the ring tap closed page 1"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::design::motion::set_test_level(None);
+}
