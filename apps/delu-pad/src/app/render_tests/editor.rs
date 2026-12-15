@@ -1612,6 +1612,92 @@ fn a_coalesced_autocorrect_diff_splices_inside_the_marked_word(cx: &mut TestAppC
     assert_eq!(marked, Some((block, end + 9..end + 10)));
 }
 
+/// F4: a replace range that strictly contains the mark replaces its whole
+/// range, not only the mark (review replay: `x word y`, mark on `word`,
+/// replace `0..8` with `NEW` gave `x NEW y`).
+#[gpui::test]
+fn a_range_containing_the_mark_replaces_the_whole_range(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nx \n");
+    draw(cx, &ws, (1360., 900.));
+    let block = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core.units().last().expect("the body").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, 2));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(2..2), "word", Some(4..4), window, cx);
+            e.replace_text_in_range(Some(0..6), "NEW", window, cx);
+        });
+    });
+    let text = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx)
+            .core
+            .text_of(block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        text, "NEW",
+        "the whole containing range is replaced: {text:?}"
+    );
+}
+
+/// F5: a disjoint plain replace leaves the composition mark in place
+/// (shifted when the edit lands before it); the underline survives until a
+/// composing delivery re-marks or ends it.
+#[gpui::test]
+fn a_disjoint_replace_keeps_the_mark(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nx\n");
+    draw(cx, &ws, (1360., 900.));
+    let block = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core.units().last().expect("the body").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, 1));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(1..1), "tommorow", Some(8..8), window, cx);
+            e.replace_text_in_range(Some(0..0), "Zz", window, cx);
+        });
+    });
+    let (text, marked) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        (
+            e.core
+                .text_of(block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            e.marked.clone(),
+        )
+    });
+    assert_eq!(
+        text, "Zzxtommorow",
+        "the disjoint edit lands at its range: {text:?}"
+    );
+    assert_eq!(
+        marked,
+        Some((block, 3..11)),
+        "the mark shifts with the edit and survives"
+    );
+}
+
 /// The same autocorrect as two deliveries (the usual case): deleteSurroundingText
 /// removes the marked word, commitText inserts the correction. Recorded companion
 /// to the coalesced diff above (Pixel 7, 15 Dec 2026).
