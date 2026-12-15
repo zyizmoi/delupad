@@ -164,6 +164,9 @@ pub(crate) struct Flow {
     /// canvas over each. Cleared when the live list renders without them.
     pub(crate) tile_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) detail_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Set when Try again fires: the next tour render puts focus back on the
+    /// local tile (the button drops out of the bare detail while searching).
+    pub(crate) tile_refocus: bool,
     /// The card's natural height at the current width, refreshed on unmeasured frames.
     nat_card_h: Option<f32>,
     /// What the card adds beyond top padding + body + footer (its borders), at rest.
@@ -226,6 +229,7 @@ impl Flow {
         self.body_bounds.set(None);
         self.tile_bounds.set(None);
         self.detail_bounds.set(None);
+        self.tile_refocus = false;
         self.nat_card_h = None;
         self.overhead_for = None;
         self.dir = 0;
@@ -1969,6 +1973,28 @@ impl Workspace {
         if !self.getting_started.open {
             return;
         }
+        // Try again fired (flagged by its handler): its button drops out of
+        // the bare detail while the search runs, which would strand focus
+        // on the tour's scope container. Put it on the tile that owns the
+        // detail: the tile's own tab stop, found by its reported bounds
+        // (a fresh handle() here would be a different slot than the
+        // tile's, and focusing that would fall straight back).
+        if self.getting_started.tile_refocus {
+            self.getting_started.tile_refocus = false;
+            if SCREENS[self.getting_started.step].id == ScreenId::Delu
+                && let Some(want) = self.getting_started.tile_bounds.get()
+            {
+                let tile = window.tab_stops().into_iter().find(|h| {
+                    crate::design::focus::bounds_of(h).is_some_and(|b| {
+                        (f32::from(b.left()) - f32::from(want.left())).abs() <= 2.
+                            && (f32::from(b.top()) - f32::from(want.top())).abs() <= 2.
+                    })
+                });
+                if let Some(tile) = tile {
+                    window.focus(&tile, cx);
+                }
+            }
+        }
         let scroll = crate::design::scroll::handle("gs-scroll");
         let vp = scroll.bounds();
         if f32::from(vp.size.height) <= 0. {
@@ -2469,6 +2495,10 @@ impl Workspace {
                             w.gs_next(window, cx);
                             cx.stop_propagation();
                         }
+                        // A focused button's Enter reaches the window's key
+                        // listeners (the keyboard click synthesis) instead of
+                        // stopping here with the other keys.
+                        "enter" if crate::design::focus::on_button(window) => {}
                         "space"
                             if w.getting_started.step == LAST_SCREEN
                                 && crate::design::focus::on_button(window) => {}

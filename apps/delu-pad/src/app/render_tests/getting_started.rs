@@ -3099,6 +3099,130 @@ fn local_server_starting_while_open_is_found_on_retry(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Try again is a real tab stop in its natural place (tile, Try again,
+/// Back, Start writing), with the focus ring's bounds reported for
+/// scroll-into-view and Enter/Space activation; activating it starts the
+/// shared search and leaves focus on the tile, sensible while Probing and
+/// after the button goes away because the server was found.
+#[gpui::test]
+fn try_again_is_a_tab_stop_after_the_tile(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(false, false, 0);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx).0, LocalProbe::NotFound);
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    let focused_bounds = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window
+                .focused(cx)
+                .as_ref()
+                .and_then(crate::design::focus::bounds_of)
+        })
+    };
+    let retry_at = |cx: &mut VisualTestContext| {
+        let b = cx.debug_bounds("reader-local-retry").expect("Try again");
+        let f = focused_bounds(cx).expect("the focused control reports bounds");
+        (f32::from(f.left()) - f32::from(b.left())).abs() <= 2.
+            && (f32::from(f.top()) - f32::from(b.top())).abs() <= 2.
+    };
+    focus_primary(cx);
+    tab_n(cx, 4);
+    let tile_handle = focused(cx).expect("the tiles stop");
+    tab_n(cx, 1);
+    assert_ne!(
+        focused(cx),
+        Some(tile_handle.clone()),
+        "one Tab past the tile moves on"
+    );
+    assert!(retry_at(cx), "the next stop after the tiles is Try again");
+    // Space activates it (GPUI activates a focused control on the release):
+    // a fresh search runs (more fake hits) and settles not found again.
+    let hits = fake.hits();
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+    key_up(cx, "space");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(fake.hits() > hits, "Space started a fresh search");
+    assert_eq!(probe_snapshot(cx).0, LocalProbe::NotFound);
+    // Focus stayed in the flow: the tour layer hands it back to the tile when
+    // the button drops out (proved below when one Tab from there, and only
+    // from there, reaches Try again).
+    // The server starts while the screen is open: Tab reaches Try again
+    // again, Enter finds it, and focus is still sensible with the button gone.
+    fake.set_up(true);
+    tab_n(cx, 1);
+    assert!(retry_at(cx), "Try again is the stop after the tile again");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 1));
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.open
+            && w.getting_started.step == 4),
+        "still on Meet Delu after finding"
+    );
+    let in_scope = cx.update(|window, _| {
+        window
+            .context_stack()
+            .iter()
+            .any(|c| format!("{c:?}").contains("GettingStarted"))
+    });
+    assert!(
+        in_scope,
+        "focus stayed inside the tour when the button went away"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// The model choice face is a tab stop too: Tab reaches it after the tile,
+/// Enter opens the menu (the same shared part Settings uses).
+#[gpui::test]
+fn model_choice_opens_by_keyboard(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, false, 0).with_models(4);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    focus_primary(cx);
+    tab_n(cx, 5);
+    let face_bounds = cx.debug_bounds("reader-model");
+    let on_face = cx.update(
+        |window, cx| match (window.focused(cx).as_ref(), face_bounds) {
+            (Some(f), Some(b)) => match crate::design::focus::bounds_of(f) {
+                Some(fb) => {
+                    (f32::from(fb.left()) - f32::from(b.left())).abs() <= 2.
+                        && (f32::from(fb.top()) - f32::from(b.top())).abs() <= 2.
+                }
+                None => false,
+            },
+            _ => false,
+        },
+    );
+    assert!(on_face, "Tab reaches the model choice face after the tiles");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, app| crate::delu_settings::model_menu_open(app)),
+        "Enter opens the model menu"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
 /// Found with more than one model: below the tile only the model choice
 /// the tile cannot show (as in Settings), no repeated status line.
 #[gpui::test]
@@ -3247,22 +3371,31 @@ fn meet_delu_local_detail_open_on_arrival_scrolls_into_view(cx: &mut TestAppCont
             cx,
         );
     });
-    open_flow(&ws, cx, 4);
-    draw(cx, &ws, (900., 700.));
-    let card0 = card(cx);
-    let title0 = cx.debug_bounds("gs-title").expect("the title");
-    draw(cx, &ws, (900., 700.));
-    draw(cx, &ws, (900., 700.));
-    let card1 = card(cx);
-    let title1 = cx.debug_bounds("gs-title").expect("the title");
-    let rel = |b: Bounds<Pixels>, c: Bounds<Pixels>| f32::from(b.top()) - f32::from(c.top());
-    assert!(
-        (rel(title1, card1) - rel(title0, card0)).abs() <= 1.,
-        "title pinned to the card on arrival scroll: rel {}->{}",
-        rel(title0, card0),
-        rel(title1, card1)
-    );
-    assert_detail_in_view(cx, "On this computer", (900., 700.));
+    for (w, h) in [(900., 700.), (360., 640.)] {
+        reset_connect_pick(&ws, cx);
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| p.reader.provider = crate::delu_settings::Provider::OnThisComputer,
+                cx,
+            );
+        });
+        open_flow(&ws, cx, 4);
+        draw(cx, &ws, (w, h));
+        let card0 = card(cx);
+        let title0 = cx.debug_bounds("gs-title").expect("the title");
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let card1 = card(cx);
+        let title1 = cx.debug_bounds("gs-title").expect("the title");
+        let rel = |b: Bounds<Pixels>, c: Bounds<Pixels>| f32::from(b.top()) - f32::from(c.top());
+        assert!(
+            (rel(title1, card1) - rel(title0, card0)).abs() <= 1.,
+            "title pinned to the card on arrival scroll at {w}x{h}: rel {}->{}",
+            rel(title0, card0),
+            rel(title1, card1)
+        );
+        assert_detail_in_view(cx, "On this computer", (w, h));
+    }
     crate::design::motion::set_test_level(None);
 }
 
