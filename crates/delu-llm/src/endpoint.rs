@@ -177,18 +177,38 @@ pub fn is_loopback_candidate(url: &str) -> bool {
 /// # Errors
 /// [`EndpointError::ResolvesElsewhere`] when resolution fails or leaves this machine.
 pub fn loopback_resolution(url: &str) -> Result<(), EndpointError> {
+    #[cfg(target_family = "wasm")]
+    {
+        loopback_resolution_with(url, |_, _| Ok(Vec::new()))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use std::net::ToSocketAddrs;
+        loopback_resolution_with(url, |name, port| {
+            (name, port).to_socket_addrs().map(|it| it.collect())
+        })
+    }
+}
+
+/// [`loopback_resolution`] with the resolver as a parameter, so the refusal
+/// (a name answering off this machine, or not at all) is testable without
+/// live DNS. On the web build a name is accepted by construction alone:
+/// the loopback literal fast path stays, names keep their spelling.
+fn loopback_resolution_with(
+    url: &str,
+    resolve: impl Fn(&str, u16) -> std::io::Result<Vec<std::net::SocketAddr>>,
+) -> Result<(), EndpointError> {
     let (secure, host, port) = parse_endpoint(url)?;
     if !host.is_loopback() {
         return Err(EndpointError::NotLoopback(host.shown()));
     }
     #[cfg(target_family = "wasm")]
     {
-        let _ = (secure, port);
+        let _ = (secure, port, resolve);
         Ok(())
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        use std::net::ToSocketAddrs;
         let name = match &host {
             Host::Name(n) => (*n).to_owned(),
             // A literal was checked above; nothing to resolve.
@@ -205,9 +225,8 @@ pub fn loopback_resolution(url: &str) -> Result<(), EndpointError> {
             }
         };
         let shown = host.shown();
-        let addrs = (name.as_str(), port)
-            .to_socket_addrs()
-            .map_err(|_| EndpointError::ResolvesElsewhere(shown.clone()))?;
+        let addrs =
+            resolve(&name, port).map_err(|_| EndpointError::ResolvesElsewhere(shown.clone()))?;
         let mut any = false;
         for addr in addrs {
             any = true;
@@ -382,7 +401,15 @@ impl<'a> Host<'a> {
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             });
         if valid {
-            Ok(Self::Name(name))
+            // A dotted quad keeps its dot in the stored name: the shared
+            // parser refuses it there, instead of this parse silently
+            // re-reading it as the bare address.
+            let stored = if host.ends_with('.') && name.parse::<Ipv4Addr>().is_ok() {
+                host
+            } else {
+                name
+            };
+            Ok(Self::Name(stored))
         } else {
             Err(EndpointError::BadHost)
         }
@@ -727,6 +754,56 @@ mod tests {
             "http://127.0.0.1:11434/v1"
         );
         assert!(loopback_literal("http://192.168.1.20:1234/v1").is_err());
+    }
+
+    /// A dotted quad (`127.0.0.1.`) is neither: the strict check refuses it
+    /// (it never was a loopback literal), and the plain-http check refuses
+    /// it as a public name. The shared parser must not re-read the
+    /// dot-stripped spelling as the bare address.
+    #[test]
+    fn a_dotted_quad_is_refused_on_both_checks() {
+        assert!(check_loopback_endpoint("http://127.0.0.1.:8080/v1").is_err());
+        assert!(matches!(
+            check_endpoint("http://127.0.0.1.:8080/v1"),
+            Err(EndpointError::PlainHttpPublic(_))
+        ));
+        assert!(
+            !crate::endpoint::Host::parse("127.0.0.1.", false)
+                .expect("valid name")
+                .is_loopback()
+        );
+    }
+
+    /// The refusal a name that resolves off this machine meets, with a fake
+    /// resolver (no live DNS in tests): elsewhere or nowhere both refuse,
+    /// loopback answers pass.
+    #[test]
+    fn a_name_resolving_elsewhere_is_refused() {
+        let elsewhere = |_: &str, _: u16| Ok(vec!["93.184.216.34:8080".parse().expect("addr")]);
+        let err = loopback_resolution_with("http://ollama.localhost:8080/v1", elsewhere)
+            .expect_err("a public answer refuses");
+        assert!(matches!(err, EndpointError::ResolvesElsewhere(_)), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "That address is on another computer. Delupad only connects to AI on this one."
+        );
+        let nowhere = |_: &str, _: u16| Ok(Vec::new());
+        assert!(matches!(
+            loopback_resolution_with("http://ollama.localhost:8080/v1", nowhere),
+            Err(EndpointError::ResolvesElsewhere(_))
+        ));
+        let here = |_: &str, _: u16| Ok(vec!["127.0.0.1:8080".parse().expect("addr")]);
+        assert!(loopback_resolution_with("http://ollama.localhost:8080/v1", here).is_ok());
+        let mixed = |_: &str, _: u16| {
+            Ok(vec![
+                "127.0.0.1:8080".parse().expect("addr"),
+                "192.168.1.20:8080".parse().expect("addr"),
+            ])
+        };
+        assert!(matches!(
+            loopback_resolution_with("http://ollama.localhost:8080/v1", mixed),
+            Err(EndpointError::ResolvesElsewhere(_))
+        ));
     }
 
     #[test]
