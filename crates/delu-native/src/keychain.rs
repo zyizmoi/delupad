@@ -12,6 +12,16 @@
 //! Windows limits one credential blob to about 2.5 KB. An API key fits; a long OAuth token
 //! pair may not, and then `set` fails with an I/O error that says so.
 //!
+//! The service names below carry spaces so a person recognises them in a password prompt or
+//! a keyring app. Every platform store Delupad uses takes spaces: the macOS store rejects
+//! only an empty service; Windows generic credential target names carry a length limit and
+//! no character ban (the store validates non-empty and length only); the Linux Secret
+//! Service holds the service as a plain attribute string; and Android's named store keeps
+//! one fixed SharedPreferences file and Keystore alias whatever the service is - the
+//! service is only part of each entry's id, and the one value it may not contain is that
+//! store's divider. [`MigratingSecretStore`] moves an entry from a legacy service to its
+//! current one on first read.
+//!
 //! Keychain calls are blocking and may show an OS prompt. The futures returned here run the
 //! call when polled, so spawn them off the UI thread.
 
@@ -23,6 +33,24 @@ use keyring_core::{CredentialStore, Entry};
 use zeroize::Zeroizing;
 
 use crate::error::Error;
+
+/// The keychain service holding AI provider keys and ChatGPT sign-in tokens. Its name is
+/// what a person sees in the keychain password prompt, so it is the product name, not an
+/// identifier.
+pub const AI_KEYS_SERVICE: &str = "Delupad AI keys";
+
+/// The service AI provider keys and ChatGPT sign-in tokens were saved under before
+/// [`AI_KEYS_SERVICE`]. Read (and migrated) lazily; never written any more.
+pub const AI_KEYS_LEGACY_SERVICE: &str = "pad.delu.reader";
+
+/// The keychain service holding the Delu Sync token, git tokens and chosen SSH keys. (The
+/// app id `app.delu.pad` is a different name, for the bundle and the package; it does not
+/// change.)
+pub const SYNC_GIT_SERVICE: &str = "Delupad sync and git";
+
+/// The service the Delu Sync token, git tokens and SSH keys were saved under before
+/// [`SYNC_GIT_SERVICE`]. Read (and migrated) lazily; never written any more.
+pub const SYNC_GIT_LEGACY_SERVICE: &str = "app.delu.pad";
 
 /// A [`SecretStore`] backed by a `keyring-core` credential store.
 ///
@@ -68,6 +96,22 @@ impl KeyringSecretStore {
     /// the session bus), or [`Error::NoKeychain`] on a platform with no store.
     pub fn platform(service: impl Into<String>) -> Result<Self, Error> {
         Ok(Self::new(platform_store()?, service))
+    }
+
+    /// The platform keychain as a [`MigratingSecretStore`]: new entries under `service`,
+    /// entries left under the legacy service `legacy_service` migrated on first read.
+    ///
+    /// # Errors
+    /// As [`Self::platform`].
+    pub fn platform_migrating(
+        service: impl Into<String>,
+        legacy_service: impl Into<String>,
+    ) -> Result<MigratingSecretStore<Self, Self>, Error> {
+        let backend = platform_store()?;
+        Ok(MigratingSecretStore::new(
+            Self::new(backend.clone(), service),
+            Some(Self::new(backend, legacy_service)),
+        ))
     }
 
     /// The service name secrets are saved under.

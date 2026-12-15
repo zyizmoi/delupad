@@ -42,6 +42,13 @@ impl Secrets {
     /// The keychain if there is one, else memory (and `in_keychain` says so). A debug build
     /// never opens it: see `crate::delu_settings::SESSION_ONLY_DEV`.
     pub(crate) fn open() -> Self {
+        #[cfg(test)]
+        let (service, legacy) = test_services();
+        #[cfg(not(test))]
+        let (service, legacy) = (
+            delu_native::SYNC_GIT_SERVICE,
+            delu_native::SYNC_GIT_LEGACY_SERVICE,
+        );
         if !crate::delu_settings::SESSION_ONLY_DEV
             && let Ok(s) = delu_native::NativeSecretStore::open("app.delu.pad", None)
         {
