@@ -4028,21 +4028,14 @@ impl Workspace {
                     }))
                     .child(
                         div()
-                            .font_family(
-                                crate::themes::doc_font_in(st, "h1.font").to_string(),
-                            )
-                            .text_size(px(crate::themes::doc_len_in(
-                                st,
-                                st.num("h1.size") * 0.62,
-                            )))
+                            .font_family(crate::themes::doc_font_in(st, "h1.font").to_string())
+                            .text_size(px(crate::themes::doc_len_in(st, st.num("h1.size") * 0.62)))
                             .line_height(px(crate::themes::doc_len_in(
                                 st,
                                 st.num("h1.line") * 0.62,
                             )))
                             .font_weight(FontWeight(750.))
-                            .text_color(
-                                st.color("h1.color").unwrap_or(ink),
-                            )
+                            .text_color(st.color("h1.color").unwrap_or(ink))
                             .child(tr("重建笔记", "Notes on the rebuild")),
                     )
                     .child(para(
