@@ -83,6 +83,40 @@ struct WindowCallbacks {
     back_sync: Option<Box<dyn FnMut()>>,
 }
 
+/// RAII depth guard for `dispatch_text_event` (round 5, spec step 3):
+/// decrements `text_dispatch_depth` and drains queued inputs even if the
+/// dispatch unwinds (a handler panic must not strand the queue).
+struct TextDispatchGuard<'w>(&'w AndroidWindow);
+
+impl<'w> TextDispatchGuard<'w> {
+    fn new(window: &'w AndroidWindow) -> Self {
+        window.state.borrow_mut().text_dispatch_depth += 1;
+        Self(window)
+    }
+}
+
+impl Drop for TextDispatchGuard<'_> {
+    fn drop(&mut self) {
+        let outermost = {
+            let mut state = self.0.state.borrow_mut();
+            state.text_dispatch_depth -= 1;
+            state.text_dispatch_depth == 0
+        };
+        if outermost {
+            loop {
+                let next = self.0.state.borrow_mut().deferred_inputs.pop_front();
+                let Some(event) = next else { break };
+                match event {
+                    DeferredInput::Input(event) => {
+                        self.0.dispatch_input(event);
+                    }
+                    DeferredInput::Text(state) => self.0.dispatch_text_event(state),
+                }
+            }
+        }
+    }
+}
+
 /// An input queued while a text dispatch runs (see `text_dispatch_depth`).
 enum DeferredInput {
     Input(PlatformInput),
@@ -127,6 +161,9 @@ struct WindowState {
     /// the outermost dispatch exits.
     text_dispatch_depth: u32,
     deferred_inputs: std::collections::VecDeque<DeferredInput>,
+    /// Reentry guard for `drain_ime_store`: nested drains return at once
+    /// (the outer drain loop keeps polling until empty).
+    draining_store: bool,
     /// The focused field the last delivery was diffed for. A delivery whose handler's
     /// focus identity differs belongs to the previous field (see `dispatch_text_event`).
     last_handler_focus: Option<FocusId>,
@@ -308,6 +345,7 @@ impl AndroidWindow {
                 ime_dispatch: ImeDispatch::default(),
                 text_dispatch_depth: 0,
                 deferred_inputs: std::collections::VecDeque::new(),
+                draining_store: false,
                 last_handler_focus: None,
                 keyboard_visible: false,
                 keyboard_dismissed: false,
@@ -713,35 +751,46 @@ impl AndroidWindow {
             state.selection,
         );
         let snapshot = snapshot_of(&state);
-        // Serialize against key/motion inputs for the whole dispatch (see
-        // `text_dispatch_depth`): queued inputs drain at the outermost exit.
-        self.state.borrow_mut().text_dispatch_depth += 1;
+        // Serialize against key/motion/text inputs for the whole dispatch
+        // (see `text_dispatch_depth`): queued inputs drain at the outermost
+        // exit. RAII so an early exit or panic cannot strand the queue.
+        let _guard = TextDispatchGuard::new(self);
         // Take the handler so the PlatformInputHandler (which re-enters
         // `state.borrow*` via the foreground executor) doesn't deadlock on a
         // borrow held across the machine call. Every early return in the old
         // inline order now lives in `ImeDispatch::on_snapshot` (delu 0174);
         // this function only reads the editor text the machine needs, executes
         // its action, and pushes through `note_push` exactly once per push.
-        let mut handler = self.state.borrow_mut().input_handler.take();
-        let handler_present = handler.is_some();
         // delu 0143 android-ime-handler-change: a delivery diffed against the previous
         // handler's baseline inserts the old field's text into the new one (the palette
         // opened preseeded with the sentence at the editor caret, UI audit F05). The
         // handler's focus identity is the seam: when it changes, this delivery belongs
         // to the old field — the machine drops it and the new field's state is pushed.
-        let focus_changed = if let Some(handler_ref) = handler.as_mut() {
-            let fid = handler_ref.focus_id();
+        // Round 5: read the focus identity before taking the handler, and
+        // drain the store first (focus change drains before it clears): the
+        // old field's queued snapshots dispatch against the old handler
+        // still installed, in arrival order ahead of this delivery.
+        let focus_changed = {
             let mut state_borrow = self.state.borrow_mut();
-            let changed = fid.is_some()
-                && state_borrow.last_handler_focus.is_some()
-                && state_borrow.last_handler_focus != fid;
-            if fid.is_some() {
-                state_borrow.last_handler_focus = fid;
+            match state_borrow.input_handler.as_mut() {
+                Some(handler_ref) => {
+                    let fid = handler_ref.focus_id();
+                    let changed = fid.is_some()
+                        && state_borrow.last_handler_focus.is_some()
+                        && state_borrow.last_handler_focus != fid;
+                    if fid.is_some() {
+                        state_borrow.last_handler_focus = fid;
+                    }
+                    changed
+                }
+                None => false,
             }
-            changed
-        } else {
-            false
         };
+        if focus_changed && let Some(app) = super::android_app() {
+            self.drain_ime_store(&app);
+        }
+        let mut handler = self.state.borrow_mut().input_handler.take();
+        let handler_present = handler.is_some();
         // The editor text is only consulted when the baseline text differs or
         // the snapshot was built on an older push (stale/crossed checks);
         // reading it is a focused-block clone, so skip the common path.
@@ -792,11 +841,11 @@ impl AndroidWindow {
                     ("crossed", utf16_len(inserted), range.end - range.start)
                 }
             };
-            let (in_ins, in_del, app_ins, app_del, drop_push) =
+            let (in_ins, in_del, app_ins, app_del, drop_push, fallback) =
                 self.state.borrow().ime_dispatch.debug_counters();
             log::info!(
                 target: "delu_pad::ime_counters",
-                "ime-counters: kind={kind} gen={} snap_len={} editor_len={} ins_len={ins_len} del_len={del_len} in_ins={in_ins} in_del={in_del} app_ins={app_ins} app_del={app_del} drop_push={drop_push}",
+                "ime-counters: kind={kind} gen={} snap_len={} editor_len={} ins_len={ins_len} del_len={del_len} in_ins={in_ins} in_del={in_del} app_ins={app_ins} app_del={app_del} drop_push={drop_push} fallback={fallback}",
                 snapshot.generation,
                 utf16_len(&snapshot.text),
                 utf16_len(&editor_text),
@@ -914,25 +963,8 @@ impl AndroidWindow {
                 }
             }
         }
-        // Outermost dispatch done: run inputs queued while it ran (an Enter
-        // split queued mid-dispatch lands now, after the edit it raced).
-        let outermost = {
-            let mut state = self.state.borrow_mut();
-            state.text_dispatch_depth -= 1;
-            state.text_dispatch_depth == 0
-        };
-        if outermost {
-            loop {
-                let next = self.state.borrow_mut().deferred_inputs.pop_front();
-                let Some(event) = next else { break };
-                match event {
-                    DeferredInput::Input(event) => {
-                        self.dispatch_input(event);
-                    }
-                    DeferredInput::Text(state) => self.dispatch_text_event(state),
-                }
-            }
-        }
+        // (Queued inputs drain in TextDispatchGuard::drop at the outermost
+        // exit, after the handler is restored above.)
     }
 
     /// Whether GPUI has another frame to draw. The platform loop arms the display's frame clock
@@ -1129,6 +1161,9 @@ impl AndroidWindow {
             // the editor's cursor is somewhere else entirely.
             self.push_editor_state_to_ime(&app);
         } else {
+            // Round 5: drain before hide/clear so queued snapshots land
+            // before the queue is cleared below.
+            self.drain_ime_store(&app);
             app.hide_soft_input(false);
             // Forget the IME's last state so the next time the keyboard
             // pops we re-baseline against the editor's *then-current* text
@@ -1163,9 +1198,59 @@ impl AndroidWindow {
         })
     }
 
+    /// Drain-before-destroy (spec round 5, step 3): poll the store until
+    /// empty, dispatching every queued snapshot through the normal input
+    /// path, so no push/clear/hide ever overwrites or discards text the
+    /// keyboard committed but the editor has not taken yet. Bounded
+    /// (4096 events per call) so a keyboard that keeps sending cannot
+    /// starve the frame; on bound exhaustion returns false and the caller
+    /// defers its push (the editor state is re-pushed by reconcile; text
+    /// stays queued in the store, nothing dropped). Nested calls return
+    /// true at once: the outer drain loop keeps polling until empty.
+    /// With nothing typed, the first iterator pass finds no event and this
+    /// is a no-op (no poll loop, no repaint).
+    pub(crate) fn drain_ime_store(&self, app: &android_activity::AndroidApp) -> bool {
+        if self.state.borrow().draining_store {
+            return true;
+        }
+        self.state.borrow_mut().draining_store = true;
+        let drained = (|| {
+            let mut iter = match app.input_events_iter() {
+                Ok(iter) => iter,
+                Err(_) => return false,
+            };
+            let mut consumed = 0usize;
+            loop {
+                let mut any = false;
+                let more = iter.next(|event| {
+                    any = true;
+                    consumed += 1;
+                    if self.handle_android_input(event) {
+                        android_activity::InputStatus::Handled
+                    } else {
+                        android_activity::InputStatus::Unhandled
+                    }
+                });
+                if !more {
+                    return true;
+                }
+                if consumed >= 4096 {
+                    log::warn!("ime-drain: store still delivering after 4096 events; push deferred");
+                    return false;
+                }
+                let _ = any;
+            }
+        })();
+        self.state.borrow_mut().draining_store = false;
+        drained
+    }
+
     /// Send the editor's current text + selection to the IME so subsequent `TextInputState`
     /// deliveries diff against a known baseline.
     fn push_editor_state_to_ime(&self, app: &android_activity::AndroidApp) {
+        if !self.drain_ime_store(app) {
+            return;
+        }
         let Some(pushed) = self.editor_state() else { return };
         // delu 0174: number the push in the dispatch machine exactly once for
         // this `set_text_input_state` call (the native counter increments in
@@ -1536,6 +1621,10 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn hide_soft_keyboard(&self) {
+        // Round 5: drain before the hide clears queued snapshots below.
+        if let Some(app) = super::android_app() {
+            self.drain_ime_store(&app);
+        }
         // delu 0144: park the hide for the post-frame reconcile instead of
         // calling `hide_soft_input` here. Callers include render (the app's
         // drawer sync), where the synchronous Binder call can sleep tens of

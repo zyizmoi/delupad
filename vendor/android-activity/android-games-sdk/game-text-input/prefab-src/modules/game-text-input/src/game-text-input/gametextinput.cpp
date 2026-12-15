@@ -113,16 +113,17 @@ private:
     std::atomic<uint64_t> generation_{0};
     // delu (vendored): snapshots a push overwrote in currentState_ before
     // the app thread read them, oldest first, with owned texts (the store
-    // has a single reused buffer). Capped at kPendingLimit with the oldest
-    // dropped past the cap; same-generation entries merge (only the newest
-    // counts). Guarded by currentStateMutex_ together with currentState_.
+    // has a single reused buffer). Uncapped (round 5): same-generation
+    // entries merge (only the newest counts), and the app drains before
+    // every push/clear, so the queue holds at most the pushes in flight —
+    // dropping the oldest past a count cap lost typed text permanently.
+    // Guarded by currentStateMutex_ together with currentState_.
     struct PendingState {
         std::string text;
         GameTextInputSpan selection;
         GameTextInputSpan composingRegion;
         uint64_t generation;
     };
-    static constexpr size_t kPendingLimit = 64;
     std::deque<PendingState> pendingStates_;
     bool storeUnread_ = false;
     std::string lastDeliveredText_;
@@ -323,9 +324,6 @@ void GameTextInput::enqueueCurrentLocked() {
         return;
     }
     pendingStates_.push_back(std::move(entry));
-    while (pendingStates_.size() > kPendingLimit) {
-        pendingStates_.pop_front();
-    }
 }
 
 void GameTextInput::setStateInner(const GameTextInputState& state, bool unreadAfter) {
@@ -351,13 +349,38 @@ void GameTextInput::setStateInner(const GameTextInputState& state, bool unreadAf
 }
 
 void GameTextInput::setInputConnection(jobject inputConnection) {
+    // delu (vendored, round 5): drain before clear. Snapshots queued for
+    // the previous connection carry typed text the editor has not taken
+    // yet; deliver each through the event callback (the same path
+    // processEvent uses, so FIFO order ahead of the new connection's
+    // first state is preserved) before clearing, and enqueue the unread
+    // store snapshot the same way. Only then swap the connection.
+    {
+        std::deque<PendingState> drained;
+        {
+            std::lock_guard<std::mutex> lock(currentStateMutex_);
+            if (storeUnread_) {
+                enqueueCurrentLocked();
+            }
+            drained.swap(pendingStates_);
+            storeUnread_ = false;
+        }
+        if (eventCallback_) {
+            for (const auto& entry : drained) {
+                GameTextInputState snapshot = {};
+                snapshot.text_UTF8 = entry.text.c_str();
+                snapshot.text_length = static_cast<int32_t>(entry.text.size());
+                snapshot.selection = entry.selection;
+                snapshot.composingRegion = entry.composingRegion;
+                snapshot.generation = entry.generation;
+                eventCallback_(eventCallbackContext_, &snapshot);
+            }
+        }
+    }
     if (inputConnection_ != NULL) {
         env_->DeleteGlobalRef(inputConnection_);
     }
     inputConnection_ = env_->NewGlobalRef(inputConnection);
-    // delu (vendored): a fresh connection is a keyboard restart; snapshots
-    // queued for the previous connection must not reach the app.
-    clearPendingTextInputStates();
 }
 
 /*static*/ void GameTextInput::processCallback(void* context, const GameTextInputState* state) {

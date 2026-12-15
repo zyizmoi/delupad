@@ -5,10 +5,10 @@ Round 3: a crossed edit is never dropped for staleness alone. The person's diff 
 Round 4: window dispatch serializes inputs. A slowed-device loss (trailing character of a paragraph, settle readback editor_len=0) traced to queued key/text events flushing reentrantly from editor handler calls inside dispatch_text_event: an Enter split switched the focused block between the machine's editor read and its apply. Key, motion and text inputs now queue (FIFO) while a text dispatch runs and drain when the outermost dispatch exits. Debug-only letter counters (lengths only, --cfg delu_ime_counters, absent from release/beta/default builds) log incoming vs applied per delivery.
 
 diff --git a/crates/gpui_platform_android/src/android/ime_edit.rs b/crates/gpui_platform_android/src/android/ime_edit.rs
-index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83a9cf6b62 100644
+index 8c2fa15c0541ce3634ec0c6a548578dc69201009..0c404beb3f43bdbedbf7838743ba0d329e9735cd 100644
 --- a/crates/gpui_platform_android/src/android/ime_edit.rs
 +++ b/crates/gpui_platform_android/src/android/ime_edit.rs
-@@ -142,6 +142,1576 @@ pub(crate) fn utf16_len(text: &str) -> usize {
+@@ -142,6 +142,1962 @@ pub(crate) fn utf16_len(text: &str) -> usize {
      text.encode_utf16().count()
  }
  
@@ -81,11 +81,6 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +    PushEditor,
 +}
 +
-+/// How many superseded push bases are remembered for echo classification.
-+/// In-flight snapshots are consumed within a poll burst; sixteen pushes of
-+/// slack is far beyond any observed burst and bounds the memory.
-+const SUPERSEDED_KEPT: usize = 16;
-+
 +/// delu 0174 android-ime-push-generation: the dispatch decision state machine.
 +///
 +/// Every push to the IME is numbered (`note_push`, mirroring the native
@@ -106,10 +101,11 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +///   A difference: a real edit that crossed our push. It is rebased
 +///   (operational transformation) through every push since, plus any editor
 +///   divergence, and applied as one edit — typed text always survives; only
-+///   the part of a deletion that still exists is deleted. The one exception
-+///   is a crossed snapshot whose base fell off the retained list
-+///   (`SUPERSEDED_KEPT` unconfirmed pushes): that drops with a fresh push
-+///   and a log line, because its range can no longer be placed safely.
++///   the part of a deletion that still exists is deleted. Push bases are
++///   retained by confirmation frontier (round 5), never pruned by count: a
++///   snapshot still queued in the store always finds its base (or the
++///   lineage base, or the last agreed text as seatbelt) — `PushEditorDrop`
++///   on a genuine edit is a bug, counted in debug builds.
 +///
 +/// Chromium gets the same guarantee by queueing text states FIFO through
 +/// `ThreadedInputConnection`
@@ -135,6 +131,21 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +    /// arriving behind newer pushes (their diff is against this text, then
 +    /// transformed through the pushes since).
 +    lineage_snap: Option<ImeSnapshot>,
++    /// Confirmation frontier: generations below this have been delivered
++    /// and settled, so their push bases can never be needed again (store
++    /// delivery is FIFO by generation). Bases at or after it are retained
++    /// without count cap — the lag queued in the store is the bound.
++    confirmed_gen: u64,
++    /// Last generation the frontier prune actually ran at (batching: prune
++    /// runs when the frontier advanced at least 8 past this, or on settle).
++    pruned_through: u64,
++    /// The last text both sides agreed on (a snapshot the editor settled
++    /// against verbatim). Seatbelt base for a crossed snapshot whose own
++    /// base is somehow gone: rebasing against this may duplicate in
++    /// theory, but never loses typed text.
++    last_agreed: Option<ImeSnapshot>,
++    #[cfg(delu_ime_counters)]
++    dbg_fallback: u64,
 +    /// Debug-only letter accounting (delu round 4): lengths in vs applied,
 +    /// so a lost character shows up by itself in the log instead of hiding
 +    /// in a saved note. Compiled only under `--cfg delu_ime_counters`
@@ -165,14 +176,73 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +    /// (incoming inserted, incoming deleted, applied inserted, applied
 +    /// deleted, dropped-with-push) in UTF-16 units, lengths only.
 +    #[cfg(delu_ime_counters)]
-+    pub(crate) fn debug_counters(&self) -> (u64, u64, u64, u64, u64) {
++    pub(crate) fn debug_counters(&self) -> (u64, u64, u64, u64, u64, u64) {
 +        (
 +            self.dbg_in_inserted,
 +            self.dbg_in_deleted,
 +            self.dbg_applied_inserted,
 +            self.dbg_applied_deleted,
 +            self.dbg_dropped_push,
++            self.dbg_fallback,
 +        )
++    }
++
++    /// Rebase one crossed edit: the person's diff against `base`, moved
++    /// through the composed diff from the base text to the current editor
++    /// text (one operational-transformation step). Shared by the
++    /// behind-newest crossed path and the unified stale path (step 5): both
++    /// are the same shape — a real edit whose base the editor has diverged
++    /// from — so neither drops. `PushEditorDrop` remains only for the
++    /// unreachable invalid-UTF-16 transform failure, after one retry
++    /// against the last agreed text.
++    fn rebase_crossed(
++        &mut self,
++        base: &ImeSnapshot,
++        snap: &ImeSnapshot,
++        editor_text: &str,
++    ) -> ImeAction {
++        fn attempt(
++            base: &ImeSnapshot,
++            snap: &ImeSnapshot,
++            editor_text: &str,
++        ) -> Option<(Range<usize>, String)> {
++            let ours: Vec<(Range<usize>, String)> = if editor_text == base.text {
++                Vec::new()
++            } else {
++                vec![utf16_diff(&base.text, editor_text)]
++            };
++            transform_person_op(&base.text, &snap.text, snap.selection.start, &ours)
++        }
++        #[cfg(delu_ime_counters)]
++        {
++            let (p_range, p_text) = diff_with_cursor(&base.text, &snap.text, snap.selection.start);
++            self.dbg_in_inserted += utf16_len(&p_text) as u64;
++            self.dbg_in_deleted += (p_range.end - p_range.start) as u64;
++        }
++        let Some((range, inserted)) = attempt(base, snap, editor_text).or_else(|| {
++            // Seatbelt: rebase against the last agreed text instead of
++            // dropping (duplicate risk accepted, loss never).
++            let agreed = self.last_agreed.as_ref()?;
++            #[cfg(delu_ime_counters)]
++            {
++                self.dbg_fallback += 1;
++            }
++            attempt(agreed, snap, editor_text)
++        }) else {
++            #[cfg(delu_ime_counters)]
++            {
++                self.dbg_dropped_push += 1;
++            }
++            return ImeAction::PushEditorDrop(PushReason::CrossedEdit);
++        };
++        #[cfg(delu_ime_counters)]
++        {
++            self.dbg_applied_inserted += utf16_len(&inserted) as u64;
++            self.dbg_applied_deleted += (range.end - range.start) as u64;
++        }
++        self.pending = Some(snap.clone());
++        self.pending_crossed = true;
++        ImeAction::ApplyCrossed { range, inserted }
 +    }
 +
 +    /// Keyboard hidden / connection reset: forget the baseline. The
@@ -197,6 +267,27 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +            .map(|(_, snap)| snap)
 +    }
 +
++    /// Prune push bases older than the confirmation frontier: every
++    /// generation below `confirmed_gen` has been delivered and settled
++    /// (store delivery is FIFO by generation), so no queued snapshot can
++    /// be built on them. Bases at or after the frontier are retained
++    /// without a count cap — a snapshot built on any of them can still be
++    /// in the store queue, and dropping its base would lose its text.
++    fn prune_superseded(&mut self) {
++        self.prune_superseded_forced(false);
++    }
++    fn prune_superseded_forced(&mut self, force: bool) {
++        let frontier = self.confirmed_gen;
++        if frontier <= self.pruned_through {
++            return;
++        }
++        if !force && frontier - self.pruned_through < 8 && self.superseded.len() <= 64 {
++            return;
++        }
++        self.superseded.retain(|(g, _)| *g >= frontier);
++        self.pruned_through = frontier;
++    }
++
 +    /// Record a push of `pushed` to the IME and return its generation. The
 +    /// caller must call this exactly once per `set_text_input_state` call, in
 +    /// order, on the same thread that makes the call.
@@ -219,13 +310,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +        // Immutable base for this generation: snapshots built on this push
 +        // compare against exactly this text, whatever happens later.
 +        self.superseded.push((self.newest_gen, pushed.clone()));
-+        if self.superseded.len() > SUPERSEDED_KEPT {
-+            // At the limit the oldest bases fall off; a crossed snapshot
-+            // whose base is gone drops with a fresh push (logged by the
-+            // caller), the only remaining drop path.
-+            let excess = self.superseded.len() - SUPERSEDED_KEPT;
-+            self.superseded.drain(..excess);
-+        }
++        self.prune_superseded();
 +        self.baseline = Some(pushed);
 +        self.newest_gen
 +    }
@@ -243,6 +328,14 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +    ) -> ImeAction {
 +        self.pending = None;
 +        self.pending_crossed = false;
++        // Delivery frontier: store delivery is FIFO by generation, so every
++        // generation up to this snapshot's has now been delivered; bases
++        // below it can never be needed by a later snapshot. Prune lazily
++        // (only when the frontier actually advanced past the last prune).
++        if snap.generation > self.confirmed_gen {
++            self.confirmed_gen = snap.generation;
++            self.prune_superseded();
++        }
 +        // Identical to the baseline (the echo of our own push, a duplicate
 +        // delivery): nothing to do, and nothing is consumed.
 +        if self.baseline.as_ref() == Some(&snap) {
@@ -260,6 +353,8 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +        let _ = focus_changed;
 +        let Some(prev) = self.baseline.clone() else {
 +            self.lineage_snap = Some(snap.clone());
++            self.confirmed_gen = self.confirmed_gen.max(snap.generation);
++            self.last_agreed = Some(snap.clone());
 +            self.baseline = Some(snap);
 +            return ImeAction::SetBaseline;
 +        };
@@ -276,22 +371,42 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +        // through every push since, plus applied-on-newest typing and any
 +        // editor divergence.
 +        if snap.generation < self.newest_gen {
++            // Base resolution (step 5): lineage continuation first, then the
++            // immutable pushed snapshot for this generation (retained by
++            // frontier, so present for every snapshot the FIFO store can
++            // still deliver), then the last agreed text as seatbelt. An
++            // unknown base never drops the edit.
 +            let base = if self
 +                .lineage_snap
 +                .as_ref()
 +                .is_some_and(|l| l.generation == snap.generation)
 +            {
 +                self.lineage_snap.clone()
-+            } else {
-+                self.push_base(snap.generation).cloned()
-+            };
-+            let Some(base) = base else {
++            } else if let Some(pushed) = self.push_base(snap.generation).cloned() {
++                Some(pushed)
++            } else if snap.generation < self.confirmed_gen {
++                // Stale echo: this generation was already delivered and
++                // settled past (FIFO), so the snapshot is a redelivery of
++                // an applied edit (the round-1 out-of-order echo), not a
++                // genuine undelivered edit. Dropping it loses nothing —
++                // its text already landed. Genuine crossed edits always
++                // carry generation >= the frontier.
++                return ImeAction::Drop;
++            } else if let Some(agreed) = self.last_agreed.clone() {
 +                #[cfg(delu_ime_counters)]
 +                {
-+                    self.dbg_dropped_push += 1;
++                    self.dbg_fallback += 1;
 +                }
-+                return ImeAction::PushEditorDrop(PushReason::UnknownBase);
++                Some(agreed)
++            } else {
++                Some(ImeSnapshot {
++                    text: String::new(),
++                    selection: 0..0,
++                    compose: None,
++                    generation: snap.generation,
++                })
 +            };
++            let base = base.expect("base resolution is total");
 +            if snap.text == base.text {
 +                return ImeAction::Drop;
 +            }
@@ -307,54 +422,23 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +            // push-by-push loses identity when a push deletes text a later
 +            // push re-inserts (e.g. an undo-pop followed by a resync push of
 +            // the pre-undo text): the person's deletion must stay deleted.
-+            // A pruned chain (base gone) still drops loudly below via the
-+            // UnknownBase check on the base itself.
-+            let ours: Vec<(Range<usize>, String)> = if editor_text == base.text {
-+                Vec::new()
-+            } else {
-+                vec![utf16_diff(&base.text, editor_text)]
-+            };
-+            #[cfg(delu_ime_counters)]
-+            {
-+                let (p_range, p_text) = diff_with_cursor(
-+                    &base.text,
-+                    &snap.text,
-+                    snap.selection.start,
-+                );
-+                self.dbg_in_inserted += utf16_len(&p_text) as u64;
-+                self.dbg_in_deleted += (p_range.end - p_range.start) as u64;
-+            }
-+            let Some((range, inserted)) = transform_person_op(
-+                &base.text,
-+                &snap.text,
-+                snap.selection.start,
-+                &ours,
-+            ) else {
-+                #[cfg(delu_ime_counters)]
-+                {
-+                    self.dbg_dropped_push += 1;
-+                }
-+                return ImeAction::PushEditorDrop(PushReason::CrossedEdit);
-+            };
-+            #[cfg(delu_ime_counters)]
-+            {
-+                self.dbg_applied_inserted += utf16_len(&inserted) as u64;
-+                self.dbg_applied_deleted += (range.end - range.start) as u64;
-+            }
-+            self.pending = Some(snap);
-+            self.pending_crossed = true;
-+            return ImeAction::ApplyCrossed { range, inserted };
++            return self.rebase_crossed(&base, &snap, editor_text);
 +        }
 +        // Built on the newest push: always a real edit.
 +        if snap.text.is_empty() && !prev.text.is_empty() && !keyboard_up {
 +            return ImeAction::Drop;
 +        }
 +        if prev.text != snap.text && editor_text != prev.text {
-+            #[cfg(delu_ime_counters)]
-+            {
-+                self.dbg_dropped_push += 1;
++            // Unified stale path (step 5): an editor direct edit crossed
++            // this snapshot in the same pump. This is the crossed shape
++            // with the retained baseline as base — rebase, never drop (the
++            // old StaleBaseline drop lost the IME edit for good; echoes of
++            // our own push still classify Drop above by baseline identity,
++            // and a snapshot whose text equals its base diffs empty here).
++            if snap.text == prev.text {
++                return ImeAction::Drop;
 +            }
-+            return ImeAction::PushEditorDrop(PushReason::StaleBaseline);
++            return self.rebase_crossed(&prev, &snap, editor_text);
 +        }
 +        let (diff_range, inserted) = utf16_diff(&prev.text, &snap.text);
 +        let text_changed = !inserted.is_empty() || diff_range.start != diff_range.end;
@@ -419,7 +503,9 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +        // Selection-only delivery: the baseline advances, no edit.
 +        self.lineage_snap = Some(snap.clone());
 +        if snap.generation >= self.newest_gen {
-+            self.superseded.retain(|(g, _)| *g >= snap.generation);
++            self.confirmed_gen = self.confirmed_gen.max(snap.generation);
++            self.last_agreed = Some(snap.clone());
++            self.prune_superseded();
 +        }
 +        self.baseline = Some(snap);
 +        ImeAction::Drop
@@ -448,8 +534,9 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +            if pending.generation >= self.newest_gen {
 +                // Confirmed on the newest push: bases older than it are
 +                // unreachable now (store deliveries are FIFO by generation).
-+                self.superseded
-+                    .retain(|(g, _)| *g >= pending.generation);
++                self.confirmed_gen = self.confirmed_gen.max(pending.generation);
++                self.last_agreed = Some(pending.clone());
++                self.prune_superseded_forced(true);
 +            }
 +            self.baseline = Some(pending);
 +            AfterEdit::SetBaseline
@@ -1177,6 +1264,14 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +        slot: Option<ImeSnapshot>,
 +        applied_gen: u64,
 +        push_counter: u64,
++        // Lag-test accounting (spec section 5/6):
++        push_drops: u64,
++        peak_bases: usize,
++        peak_queue: usize,
++        draining: bool,
++        /// Post-fix window semantics toggle: old-pump lag runs disable
++        /// drain-on-push so lag can actually build (caps then bite).
++        drain_on_push: bool,
 +    }
 +
 +    impl ThreadSim {
@@ -1194,6 +1289,11 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +                slot: None,
 +                applied_gen: 0,
 +                push_counter: 0,
++                push_drops: 0,
++                peak_bases: 0,
++                peak_queue: 0,
++                draining: false,
++                drain_on_push: true,
 +            };
 +            t.deliver(snap("", 0));
 +            t
@@ -1203,10 +1303,31 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +        }
 +        /// App thread: record the push in the machine and place it in the
 +        /// coalescing slot with the next slot generation.
++        /// Drain-before-destroy mirror (spec step 3): poll the store to
++        /// empty before a push/clear, so a push never overwrites a buffer
++        /// holding an undispatched snapshot. Reentry-safe: nested pushes
++        /// during the drain skip re-draining (the outer loop continues).
++        fn drain_store(&mut self) {
++            if self.draining {
++                return;
++            }
++            self.draining = true;
++            for _ in 0..4096 {
++                if self.queue.is_empty() && !self.store_unread {
++                    break;
++                }
++                self.app_poll();
++            }
++            self.draining = false;
++        }
 +        fn app_push(&mut self) {
++            if self.drain_on_push {
++                self.drain_store();
++            }
 +            let editor = self.editor_snap();
 +            let selection = editor.selection.clone();
 +            let generation = self.machine.note_push(editor);
++            self.peak_bases = self.peak_bases.max(self.machine.superseded.len());
 +            self.push_counter += 1;
 +            assert_eq!(generation, self.push_counter, "machine and slot counters diverge");
 +            let mut placed = snap(&self.blocks[self.head], generation);
@@ -1233,9 +1354,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +                return;
 +            }
 +            self.queue.push_back(entry);
-+            while self.queue.len() > 64 {
-+                self.queue.pop_front();
-+            }
++            self.peak_queue = self.peak_queue.max(self.queue.len());
 +        }
 +        /// UI thread: apply the CMD work item (the slot, latest text wins).
 +        fn ui_apply_cmd(&mut self) {
@@ -1300,6 +1419,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +            match action {
 +                ImeAction::Drop | ImeAction::SetBaseline => {}
 +                ImeAction::PushEditorDrop(_reason) => {
++                    self.push_drops += 1;
 +                    self.app_push();
 +                }
 +                ImeAction::UnmarkOnly => self.after_edit(),
@@ -1342,6 +1462,10 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +            let focus_changed = self.last_focus_seen.is_some()
 +                && self.last_focus_seen.as_deref() != Some(self.focus.as_str());
 +            self.last_focus_seen = Some(self.focus.clone());
++            if focus_changed {
++                // Focus change drains before clearing (spec step 3).
++                self.drain_store();
++            }
 +            let editor_text = self.blocks[self.head].clone();
 +            let action = self.machine.on_snapshot(
 +                snapshot.clone(),
@@ -1365,6 +1489,31 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +                );
 +            }
 +            self.apply_action(action);
++        }
++        /// Pump with post-fix semantics (spec step 2): poll the store to
++        /// empty (bounded per call so a keyboard that keeps sending cannot
++        /// starve the frame; leftovers stay queued, nothing dropped).
++        fn pump_new(&mut self) {
++            self.ui_apply_cmd();
++            for _ in 0..32 {
++                if self.queue.is_empty() && !self.store_unread {
++                    break;
++                }
++                self.app_poll();
++            }
++        }
++        /// Editor-side direct edit at the head block end (hardware-key path
++        /// in sim terms): appends without touching the IME buffer.
++        fn editor_append(&mut self, s: &str) {
++            self.blocks[self.head].push_str(s);
++        }
++        /// Window hide path with drain-before-clear (spec step 3): poll the
++        /// store empty, then hide and clear the queue.
++        fn hide_keyboard(&mut self) {
++            self.drain_store();
++            self.machine.hide();
++            self.queue.clear();
++            self.app_push();
 +        }
 +        fn settle(&mut self) {
 +            for _ in 0..24 {
@@ -1426,6 +1575,243 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
 +        // queued Enter splits after it.
 +        assert_eq!(w.blocks, ["abc", ""]);
 +        assert_eq!(w.blocks[w.head], w.ime_buffer);
++    }
++
++    /// One lag-burst cycle (spec section 5). Variants rotate through the
++    /// drain->replace gap interleavings: A append after a direct edit;
++    /// B character committed after the push is recorded but before the
++    /// buffer is replaced (carried only by the queued snapshot `setState`
++    /// takes at CMD time); C two pushes coalescing in the slot (the first
++    /// recorded base is never applied by Java); D Enter split on the
++    /// editor side with the character still on the buffer; E direct edit
++    /// and IME commit in the same pump (the stale-baseline D3 shape).
++    fn lagged_cycle(
++        w: &mut ThreadSim,
++        buffer_intent: &mut Vec<u32>,
++        direct_intent: &mut Vec<u32>,
++        next_id: &mut u32,
++        variant: usize,
++        cycle: usize,
++    ) {
++        fn pua(id: u32) -> char {
++            char::from_u32(0xE000 + id).expect("PUA id fits")
++        }
++        fn take_buffer(
++            buffer_intent: &mut Vec<u32>,
++            next_id: &mut u32,
++        ) -> String {
++            let id = *next_id;
++            *next_id += 1;
++            buffer_intent.push(id);
++            pua(id).to_string()
++        }
++        fn take_direct(
++            direct_intent: &mut Vec<u32>,
++            next_id: &mut u32,
++        ) -> String {
++            let id = *next_id;
++            *next_id += 1;
++            direct_intent.push(id);
++            pua(id).to_string()
++        }
++        match variant {
++            0 => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.resync();
++                w.ui_apply_cmd();
++            }
++            1 => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                w.resync();
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.ui_apply_cmd();
++            }
++            2 => {
++                let d1s = take_direct(direct_intent, next_id);
++                w.editor_append(&d1s);
++                w.resync();
++                let d2s = take_direct(direct_intent, next_id);
++                w.editor_append(&d2s);
++                w.resync();
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.ui_apply_cmd();
++            }
++            3 => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.ui_type("\n");
++                let head = w.head;
++                let cur = w.blocks[head].clone();
++                w.blocks.splice(head..head + 1, [cur, String::new()]);
++                w.head = head + 1;
++                w.resync();
++                w.ui_apply_cmd();
++            }
++            _ => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                if cycle % 97 == 96 {
++                    w.hide_keyboard();
++                }
++            }
++        }
++    }
++
++    fn run_lagged_burst(lag: usize, pump_new: bool) -> Result<String, String> {
++        let mut w = ThreadSim::new();
++        w.drain_on_push = pump_new;
++        // Oracle (spec section 5, concurrent-append aware): every typed
++        // character exactly once; buffer-origin characters in commit order
++        // and direct-origin characters in commit order (the two streams
++        // race at the caret append point, so cross-stream interleave may
++        // land either way — same-origin order is causal and must hold).
++        let mut buffer_intent: Vec<u32> = Vec::new();
++        let mut direct_intent: Vec<u32> = Vec::new();
++        let mut next_id: u32 = 0;
++        // Phase 1: build the lag — pushes advance generations while no
++        // poll runs (the 12k-flush drain-burst shape).
++        for i in 0..lag {
++            lagged_cycle(
++                &mut w,
++                &mut buffer_intent,
++                &mut direct_intent,
++                &mut next_id,
++                i % 5,
++                i,
++            );
++        }
++        // Phase 2: drain while typing continues. Old pump: one poll per
++        // tick (pushes stay ahead). New pump (step 2): poll to empty.
++        for i in 0..(lag + 40) {
++            if i % 2 == 0 {
++                lagged_cycle(
++                    &mut w,
++                    &mut buffer_intent,
++                    &mut direct_intent,
++                    &mut next_id,
++                    (i / 2) % 5,
++                    lag + i,
++                );
++            }
++            if pump_new {
++                w.pump_new();
++            } else {
++                w.ui_apply_cmd();
++                w.app_poll();
++            }
++        }
++        w.settle();
++        let got = w.flattened_ids();
++        let tag = format!("lag={lag} pump_new={pump_new}");
++        let total_want = buffer_intent.len() + direct_intent.len();
++        let mut sorted_got = got.clone();
++        sorted_got.sort_unstable();
++        let mut sorted_want: Vec<u32> = buffer_intent
++            .iter()
++            .chain(&direct_intent)
++            .copied()
++            .collect();
++        sorted_want.sort_unstable();
++        if sorted_got != sorted_want {
++            return Err(format!(
++                "{tag} typed-exactly-once violated: got {} chars, want {} (missing/dup in sorted compare)",
++                got.len(),
++                total_want,
++            ));
++        }
++        let buffer_set: std::collections::HashSet<u32> = buffer_intent.iter().copied().collect();
++        let got_buffer: Vec<u32> = got.iter().copied().filter(|id| buffer_set.contains(id)).collect();
++        let got_direct: Vec<u32> = got.iter().copied().filter(|id| !buffer_set.contains(id)).collect();
++        if got_buffer != buffer_intent {
++            return Err(format!(
++                "{tag} buffer-stream order violated: got {} buffer chars in wrong order (first diff {:?})",
++                got_buffer.len(),
++                got_buffer.iter().zip(&buffer_intent).position(|(g, want)| g != want),
++            ));
++        }
++        if got_direct != direct_intent {
++            return Err(format!(
++                "{tag} direct-stream order violated: got {} direct chars in wrong order (first diff {:?})",
++                got_direct.len(),
++                got_direct.iter().zip(&direct_intent).position(|(g, want)| g != want),
++            ));
++        }
++        let intent_len = total_want;
++        if w.blocks[w.head] != w.ime_buffer {
++            return Err(format!("{tag} editor/buffer desync"));
++        }
++        if w.push_drops != 0 {
++            return Err(format!(
++                "{tag} PushEditorDrop count {} must be 0",
++                w.push_drops
++            ));
++        }
++        if w.machine.superseded.len() > 12 {
++            return Err(format!(
++                "{tag} retained bases must shrink after backlog clears, have {}",
++                w.machine.superseded.len()
++            ));
++        }
++        if !w.queue.is_empty() || w.store_unread {
++            return Err(format!("{tag} store must be drained at rest"));
++        }
++        if w.peak_bases > 2 * lag + 16 {
++            return Err(format!(
++                "{tag} peak bases {} exceeds in-flight bound",
++                w.peak_bases
++            ));
++        }
++        if w.peak_queue > lag + 40 {
++            return Err(format!(
++                "{tag} peak queue {} exceeds bound",
++                w.peak_queue
++            ));
++        }
++        Ok(format!(
++            "{tag} OK chars={} peak_bases={} peak_queue={} final_bases={}",
++            intent_len,
++            w.peak_bases,
++            w.peak_queue,
++            w.machine.superseded.len()
++        ))
++    }
++
++    /// Spec section 5: pump-modelled lag sweep across both historical
++    /// caps (16 retained bases, lag 17; 64 queued snapshots, lag 65) and
++    /// far past them. Old pump (one poll per tick) and new pump (poll to
++    /// empty, step 2) must both keep every typed character exactly once:
++    /// retention by frontier (step 4) makes any lag safe, drain-first
++    /// (steps 2-3) keeps lag itself small in production.
++    #[test]
++    fn lagged_burst_typed_exactly_once() {
++        let mut failures: Vec<String> = Vec::new();
++        for lag in [0usize, 17, 65, 200, 1000] {
++            for pump_new in [false, true] {
++                match run_lagged_burst(lag, pump_new) {
++                    Ok(summary) => eprintln!("{summary}"),
++                    Err(msg) => {
++                        eprintln!("FAIL {msg}");
++                        failures.push(msg);
++                    }
++                }
++            }
++        }
++        assert!(
++            failures.is_empty(),
++            "{} lagged-burst runs failed:\n{}",
++            failures.len(),
++            failures.join("\n")
++        );
 +    }
 +
 +    #[test]
@@ -1585,8 +1971,59 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..1fd6ea94796e0ce724b5e0fae371da83
  #[cfg(test)]
  mod compose_replacement_tests {
      use super::compose_replacement;
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index aeaa3266833b13c52ab47a4d65af9a3ac00d95f8..af535bc73bf0a05046de4d50cc70d0dc750a1ba2 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -175,6 +175,8 @@ impl AndroidPlatform {
+             }
+             MainEvent::TerminateWindow { .. } => {
+                 if let Some(window) = self.window.borrow().as_ref() {
++                    // Round 5: surface lost drains before it clears.
++                    window.drain_ime_store(&app);
+                     window.detach_surface();
+                 }
+             }
+@@ -198,6 +200,8 @@ impl AndroidPlatform {
+             }
+             MainEvent::LostFocus | MainEvent::Pause => {
+                 if let Some(window) = self.window.borrow().as_ref() {
++                    // Round 5: backgrounding drains before it clears.
++                    window.drain_ime_store(&app);
+                     window.dispatch_active_status(false);
+                 }
+                 self.lifecycle(if matches!(event, MainEvent::Pause) {
+@@ -244,13 +248,21 @@ impl AndroidPlatform {
+                 return;
+             }
+         };
+-        while iter.next(|event| {
+-            if window.handle_android_input(event) {
+-                android_activity::InputStatus::Handled
+-            } else {
+-                android_activity::InputStatus::Unhandled
+-            }
+-        }) {}
++        // Round 5 (spec step 2): poll to empty, bounded per pump so a
++        // keyboard that keeps sending cannot starve the frame; leftovers
++        // stay in the native queue for the next pump (nothing dropped).
++        // Idle (nothing typed): the first next() finds no event.
++        let mut consumed = 0usize;
++        while consumed < 256
++            && iter.next(|event| {
++                consumed += 1;
++                if window.handle_android_input(event) {
++                    android_activity::InputStatus::Handled
++                } else {
++                    android_activity::InputStatus::Unhandled
++                }
++            })
++        {}
+     }
+ }
+ 
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a929a46a8 100644
+index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..98d66e93fc2b8d00e88a7520ab9bd1b50a20354e 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -51,7 +51,9 @@ impl PlatformAtlas for NoopAtlas {
@@ -1600,10 +2037,44 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
  use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
  use ndk::native_window::NativeWindow;
  use parking_lot::Mutex;
-@@ -81,6 +83,12 @@ struct WindowCallbacks {
+@@ -81,6 +83,46 @@ struct WindowCallbacks {
      back_sync: Option<Box<dyn FnMut()>>,
  }
  
++/// RAII depth guard for `dispatch_text_event` (round 5, spec step 3):
++/// decrements `text_dispatch_depth` and drains queued inputs even if the
++/// dispatch unwinds (a handler panic must not strand the queue).
++struct TextDispatchGuard<'w>(&'w AndroidWindow);
++
++impl<'w> TextDispatchGuard<'w> {
++    fn new(window: &'w AndroidWindow) -> Self {
++        window.state.borrow_mut().text_dispatch_depth += 1;
++        Self(window)
++    }
++}
++
++impl Drop for TextDispatchGuard<'_> {
++    fn drop(&mut self) {
++        let outermost = {
++            let mut state = self.0.state.borrow_mut();
++            state.text_dispatch_depth -= 1;
++            state.text_dispatch_depth == 0
++        };
++        if outermost {
++            loop {
++                let next = self.0.state.borrow_mut().deferred_inputs.pop_front();
++                let Some(event) = next else { break };
++                match event {
++                    DeferredInput::Input(event) => {
++                        self.0.dispatch_input(event);
++                    }
++                    DeferredInput::Text(state) => self.0.dispatch_text_event(state),
++                }
++            }
++        }
++    }
++}
++
 +/// An input queued while a text dispatch runs (see `text_dispatch_depth`).
 +enum DeferredInput {
 +    Input(PlatformInput),
@@ -1613,7 +2084,7 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
  struct WindowState {
      bounds: Bounds<Pixels>,
      physical_size: Size<DevicePixels>,
-@@ -104,10 +112,21 @@ struct WindowState {
+@@ -104,10 +146,24 @@ struct WindowState {
      /// Most-recent `GpuSpecs` reported by wgpu, captured the first time the
      /// renderer initialised.
      gpu_specs: Option<GpuSpecs>,
@@ -1636,10 +2107,13 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 +    /// the outermost dispatch exits.
 +    text_dispatch_depth: u32,
 +    deferred_inputs: std::collections::VecDeque<DeferredInput>,
++    /// Reentry guard for `drain_ime_store`: nested drains return at once
++    /// (the outer drain loop keeps polling until empty).
++    draining_store: bool,
      /// The focused field the last delivery was diffed for. A delivery whose handler's
      /// focus identity differs belongs to the previous field (see `dispatch_text_event`).
      last_handler_focus: Option<FocusId>,
-@@ -177,33 +196,15 @@ struct WindowState {
+@@ -177,33 +233,15 @@ struct WindowState {
      insets: WindowInsets,
  }
  
@@ -1682,7 +2156,7 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
      }
  }
  
-@@ -304,7 +305,9 @@ impl AndroidWindow {
+@@ -304,7 +342,10 @@ impl AndroidWindow {
                  // the activity loop has delivered `MainEvent::InitWindow`.
                  sprite_atlas: Some(Arc::new(NoopAtlas) as Arc<dyn PlatformAtlas>),
                  gpu_specs: None,
@@ -1690,10 +2164,11 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 +                ime_dispatch: ImeDispatch::default(),
 +                text_dispatch_depth: 0,
 +                deferred_inputs: std::collections::VecDeque::new(),
++                draining_store: false,
                  last_handler_focus: None,
                  keyboard_visible: false,
                  keyboard_dismissed: false,
-@@ -569,18 +572,42 @@ impl AndroidWindow {
+@@ -569,18 +610,42 @@ impl AndroidWindow {
          // `PlatformWindow::modifiers` reports them too; input.rs folds them into each key event.
          let translated =
              super::input::translate(event, scale, &mut self.touches.borrow_mut(), &mut state.modifiers);
@@ -1740,7 +2215,7 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
              super::input::Translated::None => {}
          }
          true
-@@ -685,37 +712,25 @@ impl AndroidWindow {
+@@ -685,245 +750,221 @@ impl AndroidWindow {
              state.compose_region,
              state.selection,
          );
@@ -1769,17 +2244,16 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 -            return;
 -        };
 +        let snapshot = snapshot_of(&state);
-+        // Serialize against key/motion inputs for the whole dispatch (see
-+        // `text_dispatch_depth`): queued inputs drain at the outermost exit.
-+        self.state.borrow_mut().text_dispatch_depth += 1;
++        // Serialize against key/motion/text inputs for the whole dispatch
++        // (see `text_dispatch_depth`): queued inputs drain at the outermost
++        // exit. RAII so an early exit or panic cannot strand the queue.
++        let _guard = TextDispatchGuard::new(self);
 +        // Take the handler so the PlatformInputHandler (which re-enters
 +        // `state.borrow*` via the foreground executor) doesn't deadlock on a
 +        // borrow held across the machine call. Every early return in the old
 +        // inline order now lives in `ImeDispatch::on_snapshot` (delu 0174);
 +        // this function only reads the editor text the machine needs, executes
 +        // its action, and pushes through `note_push` exactly once per push.
-+        let mut handler = self.state.borrow_mut().input_handler.take();
-+        let handler_present = handler.is_some();
          // delu 0143 android-ime-handler-change: a delivery diffed against the previous
          // handler's baseline inserts the old field's text into the new one (the palette
          // opened preseeded with the sentence at the editor caret, UI audit F05). The
@@ -1788,17 +2262,31 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 -        let fid = handler_ref.focus_id();
 -        let changed = {
 +        // to the old field — the machine drops it and the new field's state is pushed.
-+        let focus_changed = if let Some(handler_ref) = handler.as_mut() {
-+            let fid = handler_ref.focus_id();
++        // Round 5: read the focus identity before taking the handler, and
++        // drain the store first (focus change drains before it clears): the
++        // old field's queued snapshots dispatch against the old handler
++        // still installed, in arrival order ahead of this delivery.
++        let focus_changed = {
              let mut state_borrow = self.state.borrow_mut();
-             let changed = fid.is_some()
-                 && state_borrow.last_handler_focus.is_some()
-@@ -724,205 +739,199 @@ impl AndroidWindow {
-                 state_borrow.last_handler_focus = fid;
+-            let changed = fid.is_some()
+-                && state_borrow.last_handler_focus.is_some()
+-                && state_borrow.last_handler_focus != fid;
+-            if fid.is_some() {
+-                state_borrow.last_handler_focus = fid;
++            match state_borrow.input_handler.as_mut() {
++                Some(handler_ref) => {
++                    let fid = handler_ref.focus_id();
++                    let changed = fid.is_some()
++                        && state_borrow.last_handler_focus.is_some()
++                        && state_borrow.last_handler_focus != fid;
++                    if fid.is_some() {
++                        state_borrow.last_handler_focus = fid;
++                    }
++                    changed
++                }
++                None => false,
              }
-             changed
-+        } else {
-+            false
+-            changed
          };
 -        if changed {
 -            log::info!(
@@ -1809,7 +2297,9 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 -                self.push_editor_state_to_ime(&app);
 -            }
 -            return;
--        }
++        if focus_changed && let Some(app) = super::android_app() {
++            self.drain_ime_store(&app);
+         }
 -        // The first state of a connection is the IME's view of what the editor already holds (the
 -        // app pushed it, or the IME read it from `getEditable`), not an edit. Diffing it against
 -        // nothing inserted the whole focused block at the start on every launch and every
@@ -1818,6 +2308,8 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 -            self.state.borrow_mut().input_handler = handler;
 -            self.state.borrow_mut().last_ime_state = Some(snapshot);
 -            return;
++        let mut handler = self.state.borrow_mut().input_handler.take();
++        let handler_present = handler.is_some();
 +        // The editor text is only consulted when the baseline text differs or
 +        // the snapshot was built on an older push (stale/crossed checks);
 +        // reading it is a focused-block clone, so skip the common path.
@@ -1883,11 +2375,11 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 +                    ("crossed", utf16_len(inserted), range.end - range.start)
 +                }
 +            };
-+            let (in_ins, in_del, app_ins, app_del, drop_push) =
++            let (in_ins, in_del, app_ins, app_del, drop_push, fallback) =
 +                self.state.borrow().ime_dispatch.debug_counters();
 +            log::info!(
 +                target: "delu_pad::ime_counters",
-+                "ime-counters: kind={kind} gen={} snap_len={} editor_len={} ins_len={ins_len} del_len={del_len} in_ins={in_ins} in_del={in_del} app_ins={app_ins} app_del={app_del} drop_push={drop_push}",
++                "ime-counters: kind={kind} gen={} snap_len={} editor_len={} ins_len={ins_len} del_len={del_len} in_ins={in_ins} in_del={in_del} app_ins={app_ins} app_del={app_del} drop_push={drop_push} fallback={fallback}",
 +                snapshot.generation,
 +                utf16_len(&snapshot.text),
 +                utf16_len(&editor_text),
@@ -2142,7 +2634,7 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 -            let mut state_borrow = self.state.borrow_mut();
 -            state_borrow.input_handler = handler;
 -            state_borrow.last_ime_state = Some(snapshot);
-         }
+-        }
 -
 -        if let Some(authoritative) = edited_state
 -            && let Some(app) = super::android_app()
@@ -2152,28 +2644,13 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
 -            // Treat our push as the new "last delivery" so the IME's echo
 -            // diffs to a no-op instead of replaying the same edit.
 -            self.state.borrow_mut().last_ime_state = Some(our_snapshot);
-+        // Outermost dispatch done: run inputs queued while it ran (an Enter
-+        // split queued mid-dispatch lands now, after the edit it raced).
-+        let outermost = {
-+            let mut state = self.state.borrow_mut();
-+            state.text_dispatch_depth -= 1;
-+            state.text_dispatch_depth == 0
-+        };
-+        if outermost {
-+            loop {
-+                let next = self.state.borrow_mut().deferred_inputs.pop_front();
-+                let Some(event) = next else { break };
-+                match event {
-+                    DeferredInput::Input(event) => {
-+                        self.dispatch_input(event);
-+                    }
-+                    DeferredInput::Text(state) => self.dispatch_text_event(state),
-+                }
-+            }
          }
++        // (Queued inputs drain in TextDispatchGuard::drop at the outermost
++        // exit, after the handler is restored above.)
      }
  
-@@ -994,7 +1003,7 @@ impl AndroidWindow {
+     /// Whether GPUI has another frame to draw. The platform loop arms the display's frame clock
+@@ -994,7 +1035,7 @@ impl AndroidWindow {
      }
  
      pub(crate) fn take_input_handler_inner(&self) -> Option<PlatformInputHandler> {
@@ -2182,7 +2659,7 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
          // every paint, so resetting per-frame would defeat diff-based delta
          // application in `dispatch_text_event`. The state is reset instead
          // when the soft keyboard transitions hidden in
-@@ -1026,7 +1035,8 @@ impl AndroidWindow {
+@@ -1026,7 +1067,8 @@ impl AndroidWindow {
              if state.ime_hidden_ticks >= 2 {
                  state.keyboard_visible = false;
                  state.keyboard_dismissed = true;
@@ -2192,7 +2669,14 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
                  state.ime_inset_seen = false;
                  state.ime_hidden_ticks = 0;
              }
-@@ -1123,7 +1133,10 @@ impl AndroidWindow {
+@@ -1119,11 +1161,17 @@ impl AndroidWindow {
+             // the editor's cursor is somewhere else entirely.
+             self.push_editor_state_to_ime(&app);
+         } else {
++            // Round 5: drain before hide/clear so queued snapshots land
++            // before the queue is cleared below.
++            self.drain_ime_store(&app);
+             app.hide_soft_input(false);
              // Forget the IME's last state so the next time the keyboard
              // pops we re-baseline against the editor's *then-current* text
              // rather than diffing against a stale buffer.
@@ -2204,7 +2688,7 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
          }
          self.state.borrow_mut().keyboard_visible = want_visible;
      }
-@@ -1146,6 +1159,7 @@ impl AndroidWindow {
+@@ -1146,17 +1194,70 @@ impl AndroidWindow {
                  end: selection.end.min(utf16_total),
              },
              compose_region: None,
@@ -2212,9 +2696,59 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
          })
      }
  
-@@ -1153,10 +1167,12 @@ impl AndroidWindow {
++    /// Drain-before-destroy (spec round 5, step 3): poll the store until
++    /// empty, dispatching every queued snapshot through the normal input
++    /// path, so no push/clear/hide ever overwrites or discards text the
++    /// keyboard committed but the editor has not taken yet. Bounded
++    /// (4096 events per call) so a keyboard that keeps sending cannot
++    /// starve the frame; on bound exhaustion returns false and the caller
++    /// defers its push (the editor state is re-pushed by reconcile; text
++    /// stays queued in the store, nothing dropped). Nested calls return
++    /// true at once: the outer drain loop keeps polling until empty.
++    /// With nothing typed, the first iterator pass finds no event and this
++    /// is a no-op (no poll loop, no repaint).
++    pub(crate) fn drain_ime_store(&self, app: &android_activity::AndroidApp) -> bool {
++        if self.state.borrow().draining_store {
++            return true;
++        }
++        self.state.borrow_mut().draining_store = true;
++        let drained = (|| {
++            let mut iter = match app.input_events_iter() {
++                Ok(iter) => iter,
++                Err(_) => return false,
++            };
++            let mut consumed = 0usize;
++            loop {
++                let mut any = false;
++                let more = iter.next(|event| {
++                    any = true;
++                    consumed += 1;
++                    if self.handle_android_input(event) {
++                        android_activity::InputStatus::Handled
++                    } else {
++                        android_activity::InputStatus::Unhandled
++                    }
++                });
++                if !more {
++                    return true;
++                }
++                if consumed >= 4096 {
++                    log::warn!("ime-drain: store still delivering after 4096 events; push deferred");
++                    return false;
++                }
++                let _ = any;
++            }
++        })();
++        self.state.borrow_mut().draining_store = false;
++        drained
++    }
++
+     /// Send the editor's current text + selection to the IME so subsequent `TextInputState`
      /// deliveries diff against a known baseline.
      fn push_editor_state_to_ime(&self, app: &android_activity::AndroidApp) {
++        if !self.drain_ime_store(app) {
++            return;
++        }
          let Some(pushed) = self.editor_state() else { return };
 -        let snapshot = TextInputStateSnapshot::from(&pushed);
 +        // delu 0174: number the push in the dispatch machine exactly once for
@@ -2228,7 +2762,7 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
      }
  
      /// While the keyboard is up, the editor may move under the IME: a tap moves the caret, the
-@@ -1179,15 +1195,15 @@ impl AndroidWindow {
+@@ -1179,15 +1280,15 @@ impl AndroidWindow {
              }
              state.ime_resynced_at = Some(now);
          }
@@ -2250,7 +2784,18 @@ index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..14522e51138174f0bc63eb4e8c36351a
          }
      }
  }
-@@ -1531,7 +1547,11 @@ impl PlatformWindow for AndroidWindow {
+@@ -1520,6 +1621,10 @@ impl PlatformWindow for AndroidWindow {
+     }
+ 
+     fn hide_soft_keyboard(&self) {
++        // Round 5: drain before the hide clears queued snapshots below.
++        if let Some(app) = super::android_app() {
++            self.drain_ime_store(&app);
++        }
+         // delu 0144: park the hide for the post-frame reconcile instead of
+         // calling `hide_soft_input` here. Callers include render (the app's
+         // drawer sync), where the synchronous Binder call can sleep tens of
+@@ -1531,7 +1636,11 @@ impl PlatformWindow for AndroidWindow {
              let mut state = self.state.borrow_mut();
              state.keyboard_dismissed = true;
              state.ime_hide_pending = state.keyboard_visible;
