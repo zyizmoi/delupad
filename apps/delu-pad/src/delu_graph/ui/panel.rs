@@ -2515,10 +2515,7 @@ impl Workspace {
                     "Nothing related yet",
                     "Passages near this paragraph, similar passages elsewhere, same question, backs up, expands on and shared tags appear here.",
                 ),
-                PanelFilter::Links => (
-                    "No links here",
-                    "Links, embeds and linked-here lines appear here. Link to a note with @ or [[.",
-                ),
+                PanelFilter::Links => ("No links here", "Type @ or [[ to link to a note."),
                 _ => (
                     "No connections yet",
                     "Link to a note: type @ or [[, or keep writing.",
@@ -2760,6 +2757,11 @@ impl Workspace {
         let st = self.graph.read(cx).status();
         let ai_on = crate::settings::prefs().graph.ai_relations;
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
+        let turn_on =
+            !ai_on && st.error.is_none() && !st.checking && matches!(st.phase, Phase::Ready);
+        let search_missing = meaning_on
+            && crate::delu_sync::capability::meaning_search(self)
+                == crate::delu_sync::capability::MeaningSearch::NeedsDownload;
         let (text, working, failed) = if let Some(e) = &st.error {
             // One plain line from the shared mapping (`delu_reader::plain_llm_failure`):
             // never the provider's raw body, which stays in the call log.
