@@ -135,14 +135,6 @@ impl SidecarVault {
                 }
             }
         }
-        // The repair-checked fingerprint (one file at the sidecars' root).
-        if let Ok(text) =
-            delu_doc::vfs::read_to_string(root.join(SIDECARS).join("repair-checked.txt"))
-        {
-            let _ = self
-                .mem
-                .put(&format!("{SIDECARS}/repair-checked.txt"), &text);
-        }
     }
 
     /// Writes the whole of `path` from memory to disk, replacing the file in one step.

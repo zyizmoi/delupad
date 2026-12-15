@@ -529,6 +529,10 @@ pub struct Store {
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
     /// ours (`None`), or not as the file was then (its time and size).
     checked: HashMap<String, Option<(web_time::SystemTime, u64)>>,
+    /// Stamps of files this store itself last wrote (by path): an outside
+    /// change is one whose stamp no longer matches, distinguishable from
+    /// our own saves without reading the file.
+    written_stamp: std::cell::RefCell<HashMap<PathBuf, (web_time::SystemTime, u64)>>,
     /// Each listed page's and folder's file as `list` last found it or this library last wrote
     /// it, by id (`file_ids`): a file renamed or moved outside this library (in the Finder, or
     /// through a top-level folder nested in or holding this one) is known by it where it turns
@@ -669,6 +673,9 @@ pub struct ListProgress {
 #[derive(Clone, Default)]
 struct Parsed {
     title: String,
+    /// The note's `delu-id:` as parsed from its frontmatter: what the
+    /// index holds of identity, so repair triggers need no file reads.
+    delu_id: Option<String>,
     icon: Option<String>,
     body: std::sync::Arc<str>,
     reminders: Vec<crate::model::InlineReminder>,
@@ -684,7 +691,7 @@ struct Parsed {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 7;
+const PARSED_CACHE: u32 = 8;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -703,6 +710,8 @@ struct CachedDoc {
     links: Vec<(String, usize, Vec<(String, Option<String>)>)>,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default)]
+    delu_id: Option<String>,
 }
 
 /// `ParsedCache` as written: the same JSON, borrowed from `Store::parsed` (`Store::save_parsed`).
@@ -737,6 +746,7 @@ impl Serialize for DocsRef<'_> {
                         .map(|l| (l.target.as_str(), l.block, l.line.as_slice()))
                         .collect(),
                     files: &p.files,
+                    delu_id: p.delu_id.as_deref(),
                 },
             )
         }))
@@ -754,6 +764,7 @@ struct CachedDocRef<'a> {
     reminders: Vec<(i64, i64, bool, bool)>,
     links: Vec<(&'a str, usize, &'a [(String, Option<String>)])>,
     files: &'a [String],
+    delu_id: Option<&'a str>,
 }
 
 /// A document's plain links to files, and its `[[…]]` links (`delu-wiki:`, which a move may
@@ -2782,6 +2793,7 @@ impl Store {
             not_utf8_list: vec![],
             not_utf8_due: false,
             checked: HashMap::new(),
+            written_stamp: std::cell::RefCell::new(HashMap::new()),
             inodes: Default::default(),
             inodes_due: Default::default(),
             writes: Default::default(),
@@ -4309,9 +4321,12 @@ impl Store {
     /// Write a document's file; in a batch its folder is synced at the end.
     fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         if self.batch.lock.is_none() {
-            return write_atomic(path, bytes);
+            write_atomic(path, bytes)?;
+            self.record_written(path);
+            return Ok(());
         }
         write_atomic_then(path, bytes, false)?;
+        self.record_written(path);
         if let Some(dir) = path.parent() {
             let mut dirs = self.batch.dirs.borrow_mut();
             if !dirs.iter().any(|d| d == dir) {
@@ -4515,6 +4530,7 @@ impl Store {
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
+                        delu_id: delu_md::own_note_id(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
                         body: body.into(),
@@ -5652,6 +5668,7 @@ impl Store {
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
+                        delu_id: delu_md::own_note_id(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
                         body: body.into(),
@@ -6003,6 +6020,7 @@ impl Store {
                     d.len,
                     Parsed {
                         title: d.title,
+                        delu_id: d.delu_id,
                         icon: d.icon,
                         body: d.body.into(),
                         reminders,
@@ -6962,6 +6980,38 @@ impl Store {
         }
         self.parsed.remove(id);
         Ok(true)
+    }
+
+    /// The remembered stamp of a file this store last wrote (see
+    /// `written_stamp_matches`).
+    fn record_written(&self, path: &Path) {
+        if let Ok(m) = crate::vfs::metadata(path)
+            && let Ok(t) = m.modified()
+        {
+            self.written_stamp
+                .borrow_mut()
+                .insert(path.to_path_buf(), (t, m.len()));
+        }
+    }
+
+    /// True when the file's current stamp is the one this store itself
+    /// last wrote: our own save, as opposed to an outside change. One
+    /// metadata look-up, no file read. False when we never wrote it or
+    /// it changed under us.
+    pub fn written_stamp_matches(&self, id: &str) -> bool {
+        let path = self.path(id);
+        let Some(want) = self.written_stamp.borrow().get(&path).cloned() else {
+            return false;
+        };
+        crate::vfs::metadata(&path)
+            .is_ok_and(|m| m.modified().is_ok_and(|t| t == want.0) && m.len() == want.1)
+    }
+
+    /// The note's `delu-id:` from the parsed cache: `None` (outer) when
+    /// the note was not parsed yet (its identity is unknown without a
+    /// read), otherwise its id as the index holds it.
+    pub fn cached_note_id(&self, id: &str) -> Option<Option<String>> {
+        self.parsed.get(id).map(|c| c.2.delu_id.clone())
     }
 
     /// Where a 本机文件 is.
@@ -10257,6 +10307,38 @@ mod tests {
         );
         assert!(path.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target body\n");
+    }
+
+    /// Own saves match the written stamp (no read needed to know), an
+    /// outside edit does not; the parsed cache holds each note's
+    /// `delu-id:` from its last parse.
+    #[test]
+    fn written_stamp_and_cached_note_id_track_saves_and_outside_edits() {
+        let (_lib, mut s) = lib_with(
+            "stamp-match",
+            &[(
+                "Note.md",
+                "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\nBody.\n",
+            )],
+        );
+        let id = id_of(&mut s, "Note.md");
+        s.list();
+        assert_eq!(
+            s.cached_note_id(&id),
+            Some(Some("01ARZ3NDEKTSV4RRFFQ69G5FAV".to_string()))
+        );
+        // Our own save (what an autosave does) matches the stamp.
+        s.load_for_edit(&id, false).unwrap();
+        let typed = crate::markdown::parse_file(
+            "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\nBody, typed by an autosave.\n",
+            "Note",
+            None,
+        );
+        s.save_editor(&id, &typed).unwrap();
+        assert!(s.written_stamp_matches(&id), "own save matches");
+        // An outside edit does not.
+        std::fs::write(s.path(&id), "Outside words, longer than before.\n").unwrap();
+        assert!(!s.written_stamp_matches(&id), "outside edit differs");
     }
 
     /// `My Post.md` with `title: My Post` (Obsidian, Hugo, Jekyll): a rename leaves the key.
@@ -14712,6 +14794,7 @@ mod tests {
             not_utf8_list: vec![],
             not_utf8_due: false,
             checked: HashMap::new(),
+            written_stamp: std::cell::RefCell::new(HashMap::new()),
             inodes: Default::default(),
             inodes_due: Default::default(),
             writes: Default::default(),

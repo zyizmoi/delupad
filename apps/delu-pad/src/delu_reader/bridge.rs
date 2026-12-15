@@ -163,6 +163,12 @@ pub(crate) struct Bridge {
     /// mirror id with no file line (minted, adopted, migrated) is queued
     /// above; a file line the mirror dropped (duplicate repair) likewise.
     file_ids: HashMap<String, String>,
+    /// Orphan logs a plan could not solve, by content hash: not planned
+    /// again until the log changes or an outside change touches notes.
+    pub(crate) repair_remembered: HashMap<NoteId, u64>,
+    /// Log stems and duplicated ids already planned since this bridge
+    /// opened: at most one plan per open for the rest.
+    pub(crate) repair_planned: std::collections::HashSet<NoteId>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -313,12 +319,20 @@ impl Bridge {
             pending_stamp: None,
             id_writes: Vec::new(),
             file_ids,
+            repair_remembered: HashMap::new(),
+            repair_planned: std::collections::HashSet::new(),
         };
         // Repairs are planned over the whole library off the window
         // thread (glue) and applied through `apply_repair_plan`; opening
         // shows the pre-repair state until the plan lands.
         bridge.queue_all_id_writes();
         Ok(bridge)
+    }
+
+    /// Mirror-side splice guard, mirroring the store's: broken
+    /// frontmatter or a duplicated `delu-id:` key is left alone.
+    fn spliceable(text: &str) -> bool {
+        !delu_md::frontmatter_broken(text) && delu_md::frontmatter_key_count(text, "delu-id") <= 1
     }
 
     /// Applies a repair plan computed over the whole library: mirror
@@ -336,6 +350,7 @@ impl Bridge {
                     let p = path.as_str().to_owned();
                     if let Ok(vp) = Self::path(&p)
                         && let Some(text) = self.ws.text(&vp).map(str::to_owned)
+                        && Self::spliceable(&text)
                     {
                         let new = delu_md::frontmatter_set(&text, "delu-id", id.as_str());
                         drive(delu_ports::Vault::write(&self.vault, &vp, new.as_bytes()))
@@ -352,6 +367,7 @@ impl Bridge {
                     let p = path.as_str().to_owned();
                     if let Ok(vp) = Self::path(&p)
                         && let Some(text) = self.ws.text(&vp).map(str::to_owned)
+                        && Self::spliceable(&text)
                     {
                         let new = delu_md::frontmatter_remove(&text, "delu-id");
                         drive(delu_ports::Vault::write(&self.vault, &vp, new.as_bytes()))
@@ -416,22 +432,104 @@ impl Bridge {
         out
     }
 
-    /// The repair-checked marker from the vault, if a completed pass
-    /// left one (fingerprints in glue decide whether to plan again).
-    pub(crate) fn repair_marker(&self) -> Option<String> {
-        let p = VaultPath::new(".delu/repair-checked.txt").ok()?;
-        let bytes = drive(delu_ports::Vault::read(&self.vault, &p))?.ok()?;
-        String::from_utf8(bytes).ok().map(|t| t.trim().to_owned())
+    /// Every log's (stem, content hash, has cards) from the vault memory:
+    /// the only repair inputs that can move. No file is read.
+    pub(crate) fn log_states(&self) -> Vec<(NoteId, u64, bool)> {
+        self.log_snapshots()
+            .iter()
+            .map(|l| {
+                let anns = delu_annot::fold(&delu_annot::parse_jsonl(&l.text).events);
+                (
+                    l.id.clone(),
+                    delu_core::fnv1a64(l.text.as_bytes()),
+                    !anns.is_empty(),
+                )
+            })
+            .collect()
     }
 
-    /// Records a completed repair pass fingerprint in the sidecars.
-    pub(crate) fn set_repair_marker(&self, fingerprint: &str) {
-        if let Ok(p) = VaultPath::new(".delu/repair-checked.txt") {
-            let _ = drive(delu_ports::Vault::write(
-                &self.vault,
-                &p,
-                fingerprint.as_bytes(),
-            ));
+    /// Which log stems / duplicated ids need a plan, from index-held
+    /// facts only: a log with cards no note owns (and not remembered at
+    /// this content, not already planned this open), or a delu-id two
+    /// notes carry. Pure over its inputs so tests can count decisions.
+    pub(crate) fn repair_problems(
+        logs: &[(NoteId, u64, bool)],
+        delu_ids: &[Option<NoteId>],
+        remembered: &HashMap<NoteId, u64>,
+        planned: &std::collections::HashSet<NoteId>,
+    ) -> Vec<NoteId> {
+        let mut owned: std::collections::HashSet<&NoteId> = std::collections::HashSet::new();
+        let mut counts: HashMap<&NoteId, usize> = HashMap::new();
+        for id in delu_ids.iter().flatten() {
+            owned.insert(id);
+            *counts.entry(id).or_default() += 1;
+        }
+        let mut out: Vec<NoteId> = Vec::new();
+        for (id, n) in &counts {
+            if *n > 1 && !planned.contains(*id) {
+                out.push((*id).clone());
+            }
+        }
+        for (stem, hash, has_cards) in logs {
+            if *has_cards
+                && !owned.contains(stem)
+                && remembered.get(stem) != Some(hash)
+                && !planned.contains(stem)
+                && !out.contains(stem)
+            {
+                out.push(stem.clone());
+            }
+        }
+        out
+    }
+
+    /// An outside change touched a note's identity: logs owned by its old
+    /// or new id are fair game again.
+    pub(crate) fn note_outside_identity_change(
+        &mut self,
+        old: Option<&NoteId>,
+        new: Option<&NoteId>,
+    ) {
+        for id in [old, new].into_iter().flatten() {
+            self.repair_remembered.remove(id);
+            self.repair_planned.remove(id);
+        }
+    }
+
+    /// Records the outcome of a plan pass: every problem it was asked
+    /// about counts as planned this open; problems it did not solve
+    /// (no adoption, cards not all moved out) are remembered by their
+    /// log content until the log or an outside note change moves.
+    pub(crate) fn remember_unsolved(
+        &mut self,
+        problems: &[NoteId],
+        snapshots: &[delu_core::LogSnapshot],
+        plan: &delu_core::RepairPlan,
+    ) {
+        for stem in problems {
+            self.repair_planned.insert(stem.clone());
+            let solved = plan.actions.iter().any(
+                |a| matches!(a, delu_core::RepairAction::AssignDeluId { id, .. } if id == stem),
+            );
+            let all_moved = snapshots
+                .iter()
+                .find(|l| &l.id == stem)
+                .is_some_and(|l| {
+                    let anns = delu_annot::fold(&delu_annot::parse_jsonl(&l.text).events);
+                    !anns.is_empty()
+                        && anns.iter().all(|a| {
+                            plan.actions.iter().any(|x| {
+                                matches!(x, delu_core::RepairAction::MoveCard { annotation, from, .. } if from == stem && annotation.id == a.id)
+                            })
+                        })
+                });
+            if !solved
+                && !all_moved
+                && let Some(l) = snapshots.iter().find(|l| &l.id == stem)
+            {
+                self.repair_remembered
+                    .insert(stem.clone(), delu_core::fnv1a64(l.text.as_bytes()));
+            }
         }
     }
 
@@ -445,6 +543,9 @@ impl Bridge {
             .map(|n| delu_core::NoteSnapshot {
                 path: n.path.clone(),
                 text: self.ws.text(&n.path).unwrap_or_default().to_owned(),
+                modified: drive(delu_ports::Vault::stat(&self.vault, &n.path))
+                    .and_then(Result::ok)
+                    .map_or(u64::MAX, |m| m.modified_ms.max(0) as u64),
             })
             .collect();
         let logs = self.log_snapshots();
@@ -1943,28 +2044,140 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The window-thread cost of deciding whether to repair at all: one
-    /// fingerprint over 5 000 entry stamps and 500 logs. Best of five.
+    /// Round 2 counting test, real files: 5 000 notes and one unsolvable
+    /// orphan log. After the first (remembering) pass, 1 000 simulated
+    /// autosaves (changed files whose stamp matches our own save, so the
+    /// glue seam reads nothing) never need a plan again, and nothing in
+    /// `.delu` changes: no marker, no writes. A Finder copy made during
+    /// the session still triggers a plan and is stripped.
     #[test]
-    fn the_repair_fingerprint_over_5000_notes_and_500_logs_is_fast() {
-        let stamps: Vec<(String, u64, u64)> = (0..5000u64)
-            .map(|i| (format!("folder{i}/Note {i}.md"), 1_700_000_000_000 + i, i))
-            .collect();
-        let logs: Vec<delu_core::LogSnapshot> = (0..500u64)
-            .map(|i| delu_core::LogSnapshot {
-                id: delu_annot::NoteId::new(format!("0000000000000{i:013}")),
-                text: "{\"type\":\"created\"}\n".repeat(4),
-            })
-            .collect();
-        let mut best = std::time::Duration::MAX;
-        for _ in 0..5 {
-            let started = std::time::Instant::now();
-            let fp = crate::app::Workspace::reader_repair_fingerprint(&stamps, &logs, &[]);
-            best = best.min(started.elapsed());
-            assert!(!fp.is_empty());
+    fn a_thousand_autosaves_plan_nothing_and_write_nothing() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut notes: Vec<(String, String)> = Vec::new();
+        let mut delu_ids: Vec<Option<delu_annot::NoteId>> = Vec::new();
+        for i in 0..5000u64 {
+            let fm = if i % 10 == 0 {
+                format!(
+                    "---\ndelu-id: {}\n---\n",
+                    delu_ports::ulid(0, u128::from(i + 1))
+                )
+            } else {
+                String::new()
+            };
+            let text = format!("{fm}# Note {i}\n\nUnique words number {i} for searching.\n");
+            std::fs::write(dir.join(format!("Note {i}.md")), &text).unwrap();
+            delu_ids.push(delu_md::own_note_id(&text).map(delu_annot::NoteId::new));
+            notes.push((format!("Note {i}.md"), text));
         }
-        eprintln!("fingerprint 5000/500 best: {best:?}");
-        assert!(best < std::time::Duration::from_millis(10), "{best:?}");
+        // One unsolvable orphan log: its quote lives in no note.
+        let seed_dir = dir.join(".delu").join("annotations");
+        std::fs::create_dir_all(&seed_dir).unwrap();
+        let line = include_str!("test_fixtures/leak-after/00000000000009515GDCKH559V.jsonl")
+            .lines()
+            .next()
+            .unwrap()
+            .replace("Inbox cmd line one", "Unique wor");
+        std::fs::write(
+            seed_dir.join("00000000000009515GDCKH559V.jsonl"),
+            format!("{line}\n"),
+        )
+        .unwrap();
+
+        let mut b =
+            with_mock(Bridge::open(&notes, Some(dir.clone()), ReaderSettings::default()).unwrap());
+        let orphan = delu_annot::NoteId::new("00000000000009515GDCKH559V");
+        let problems = Bridge::repair_problems(
+            &b.log_states(),
+            &delu_ids,
+            &b.repair_remembered,
+            &b.repair_planned,
+        );
+        assert_eq!(problems, vec![orphan.clone()], "the orphan needs one pass");
+        b.repair_now().unwrap();
+        // Remember the unsolved orphan by its log content (what glue does
+        // after applying a plan).
+        let snapshots = b.log_snapshots();
+        let notes_snap: Vec<delu_core::NoteSnapshot> =
+            b.ws.notes()
+                .map(|n| delu_core::NoteSnapshot {
+                    path: n.path.clone(),
+                    text: b.ws.text(&n.path).unwrap_or_default().to_owned(),
+                    modified: 0,
+                })
+                .collect();
+        let plan = delu_core::plan_repairs(&notes_snap, &snapshots);
+        b.remember_unsolved(std::slice::from_ref(&orphan), &snapshots, &plan);
+
+        let inventory = |dir: &std::path::Path| -> Vec<(String, u64, u64)> {
+            let mut out = Vec::new();
+            let mut stack = vec![dir.join(".delu")];
+            while let Some(d) = stack.pop() {
+                let Ok(rd) = std::fs::read_dir(&d) else {
+                    continue;
+                };
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else if let Ok(bytes) = std::fs::read(&p) {
+                        out.push((
+                            p.strip_prefix(dir).unwrap().to_string_lossy().into_owned(),
+                            bytes.len() as u64,
+                            fnv(std::str::from_utf8(&bytes).unwrap_or("")) as u64,
+                        ));
+                    }
+                }
+            }
+            out.sort();
+            out
+        };
+        let before = inventory(&dir);
+        assert!(
+            !dir.join(".delu").join("repair-checked.txt").exists(),
+            "no marker file"
+        );
+        for _ in 0..1000 {
+            // An autosave: the changed file's stamp matches our own save,
+            // so glue reads nothing and the index delu-ids do not move.
+            let problems = Bridge::repair_problems(
+                &b.log_states(),
+                &delu_ids,
+                &b.repair_remembered,
+                &b.repair_planned,
+            );
+            assert!(problems.is_empty(), "autosaves never re-plan: {problems:?}");
+        }
+        assert_eq!(inventory(&dir), before, "nothing written in .delu");
+
+        // A Finder copy during the session: same delu-id at a new path.
+        let original = std::fs::read_to_string(dir.join("Note 0.md")).unwrap();
+        std::fs::write(dir.join("Note 0 copy.md"), &original).unwrap();
+        b.sync_note("Note 0 copy.md", &original).unwrap();
+        let copied_id = delu_md::own_note_id(&original)
+            .map(delu_annot::NoteId::new)
+            .unwrap();
+        let mut delu_ids2 = delu_ids.clone();
+        delu_ids2.push(Some(copied_id.clone()));
+        let problems = Bridge::repair_problems(
+            &b.log_states(),
+            &delu_ids2,
+            &b.repair_remembered,
+            &b.repair_planned,
+        );
+        assert!(
+            problems.contains(&copied_id),
+            "the copy needs a plan: {problems:?}"
+        );
+        b.repair_now().unwrap();
+        assert!(
+            b.ws.note(&VaultPath::new("Note 0 copy.md").unwrap())
+                .unwrap()
+                .id
+                .is_none(),
+            "the copy is stripped by the plan"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A minted id is queued for its file exactly once.
