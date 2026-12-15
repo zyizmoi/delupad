@@ -3481,7 +3481,15 @@ impl Workspace {
                 .gap(px(10.))
                 .rounded(px(if t { 10. } else { 6. }))
                 .cursor_pointer()
-                .when(on, |d| d.bg(ink(Token::Paper3)))
+                // In Getting started the unchosen rows carry the phone's
+                // border too, so they read as rows, not loose text.
+                .when(flow, |d| {
+                    d.border_1()
+                        .border_color(ink(Token::Rule2))
+                        .bg(ink(Token::Raised))
+                })
+                .when(on && !flow, |d| d.bg(ink(Token::Paper3)))
+                .when(on && flow, |d| d.border_2().border_color(ink(Token::Ink)))
                 .child(
                     div()
                         .flex_none()
