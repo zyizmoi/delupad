@@ -100,6 +100,9 @@ impl KeyringSecretStore {
 
     /// The platform keychain as a [`MigratingSecretStore`]: new entries under `service`,
     /// entries left under the legacy service `legacy_service` migrated on first read.
+    /// Every store opened for the same pair of names in this process shares one
+    /// [`MigrationSeen`], so the legacy service is asked at most once per name per
+    /// process however many instances or windows the app opens.
     ///
     /// # Errors
     /// As [`Self::platform`].
@@ -108,9 +111,13 @@ impl KeyringSecretStore {
         legacy_service: impl Into<String>,
     ) -> Result<MigratingSecretStore<Self, Self>, Error> {
         let backend = platform_store()?;
-        Ok(MigratingSecretStore::new(
+        let service = service.into();
+        let legacy_service = legacy_service.into();
+        let seen = shared_seen(&service, &legacy_service);
+        Ok(MigratingSecretStore::with_seen(
             Self::new(backend.clone(), service),
             Some(Self::new(backend, legacy_service)),
+            seen,
         ))
     }
 
@@ -229,34 +236,100 @@ enum LegacyAttempt {
     Unmigrated(SecretValue),
 }
 
+/// What the stores of one renamed service pair remember together: each name's
+/// [`LegacyAttempt`], plus the lock that lets only one read at a time ask the legacy
+/// service (concurrent readers wait as a pending future, never as a blocked thread, and
+/// the lock is re-checked against the current service once held, so a reader that waited
+/// behind a finished move reads the moved entry instead of asking again). Cloneable:
+/// clones share both. [`KeyringSecretStore::platform_migrating`] hands out the one shared
+/// instance per service-name pair in this process; [`MigratingSecretStore::new`] makes a
+/// private one.
+#[derive(Debug, Default, Clone)]
+pub struct MigrationSeen {
+    attempts: Arc<std::sync::Mutex<HashMap<String, LegacyAttempt>>>,
+    move_lock: Arc<futures::lock::Mutex<()>>,
+}
+
+impl MigrationSeen {
+    /// An empty remembered set with its own move lock.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn remembered(&self, key: &str) -> Option<LegacyAttempt> {
+        self.attempts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+            .cloned()
+    }
+
+    fn remember(&self, key: &str, attempt: LegacyAttempt) {
+        self.attempts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key.to_owned(), attempt);
+    }
+}
+
+/// The one [`MigrationSeen`] per service-name pair in this process (the app's renamed
+/// pairs, plus any throwaway pairs a test opens). Bounded by the distinct pairs opened.
+fn shared_seen(service: &str, legacy: &str) -> MigrationSeen {
+    static REGISTRY: std::sync::LazyLock<
+        std::sync::Mutex<HashMap<(String, String), MigrationSeen>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+    REGISTRY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry((service.to_owned(), legacy.to_owned()))
+        .or_default()
+        .clone()
+}
+
 /// A [`SecretStore`] over a current service and, optionally, the legacy service a renamed
 /// service migrates entries from. The one migration path every renamed store shares:
 ///
 /// - A read asks the current service first; the current entry always wins. Only a miss
-///   asks the legacy service, at most once per name per session ([`LegacyAttempt`]).
+///   asks the legacy service, at most once per name per session: the remembered answers
+///   live in a [`MigrationSeen`] shared by every instance of the pair (see
+///   [`KeyringSecretStore::platform_migrating`]), and one move at a time asks the legacy
+///   service, so concurrent readers of one name cannot both ask.
 /// - A legacy value is written to the current service, read back to verify, and only
-///   then deleted from the legacy service. A failed write or read-back returns the legacy
-///   value and keeps the legacy entry: a key is never lost to a rename.
+///   then deleted from the legacy service. A failed write returns the legacy value and
+///   keeps the legacy entry; a failed read-back also deletes the unverified current
+///   entry, so it can never shadow the intact legacy one: a key is never lost to a
+///   rename.
 /// - A save writes the current service and removes the legacy entry of that name; a
 ///   removal removes both, so a removed key can never come back. If that legacy removal
-///   is refused, the save still stands (the current entry wins every read) and the
-///   leftover is cleared by "Remove Delupad's data", which deletes every service outright.
+///   on a save is refused, the save still stands (the current entry wins every read) and
+///   the leftover is cleared by "Remove Delupad's data", which deletes every service
+///   outright. A removal whose either delete is refused instead reports the failure and
+///   remembers it as refused (never as gone): reads keep failing rather than hiding a
+///   leftover entry, and removing again retries both deletes.
 ///
 /// With no legacy service a plain pass-through to the current one.
 #[derive(Debug)]
 pub struct MigratingSecretStore<N, L> {
     current: N,
     legacy: Option<L>,
-    seen: Arc<std::sync::Mutex<HashMap<String, LegacyAttempt>>>,
+    seen: MigrationSeen,
 }
 
 impl<N, L> MigratingSecretStore<N, L> {
     /// Stores under `current`; when `legacy` is given, migrates its entries on first read.
+    /// The store remembers legacy answers privately; use [`Self::with_seen`] (or
+    /// [`KeyringSecretStore::platform_migrating`]) when several instances of one pair
+    /// must share that memory.
     pub fn new(current: N, legacy: Option<L>) -> Self {
+        Self::with_seen(current, legacy, MigrationSeen::new())
+    }
+
+    /// Stores under `current`, remembering legacy answers in the shared `seen`.
+    pub fn with_seen(current: N, legacy: Option<L>, seen: MigrationSeen) -> Self {
         Self {
             current,
             legacy,
-            seen: Arc::default(),
+            seen,
         }
     }
 
@@ -266,21 +339,14 @@ impl<N, L> MigratingSecretStore<N, L> {
     }
 
     fn remembered(&self, key: &str) -> Option<LegacyAttempt> {
-        self.seen
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(key)
-            .cloned()
+        self.seen.remembered(key)
     }
 
     fn remember(&self, key: &str, attempt: LegacyAttempt) {
         if self.legacy.is_none() {
             return;
         }
-        self.seen
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key.to_owned(), attempt);
+        self.seen.remember(key, attempt);
     }
 }
 
@@ -297,6 +363,17 @@ impl<N: SecretStore + Send + Sync, L: SecretStore + Send + Sync> SecretStore
             let Some(legacy) = &self.legacy else {
                 return Ok(None);
             };
+            // One move at a time for this pair: a concurrent reader of the same name
+            // waits here as a pending future instead of asking the legacy service too.
+            // The guard is held across the asks below, but it is an async lock (no thread
+            // blocks on it) and no std mutex guard is held across any await.
+            let _moving = self.seen.move_lock.lock().await;
+            // Whoever moved (or saved) the entry while this read waited is seen here.
+            match self.current.get(key).await {
+                Ok(Some(value)) => return Ok(Some(value)),
+                Ok(None) => {}
+                Err(err) => return Err(err),
+            }
             if let Some(attempt) = self.remembered(key) {
                 return match attempt {
                     LegacyAttempt::Miss => Ok(None),
@@ -314,18 +391,20 @@ impl<N: SecretStore + Send + Sync, L: SecretStore + Send + Sync> SecretStore
                     Ok(None)
                 }
                 Ok(Some(value)) => {
-                    let migrated = match self.current.set(key, value.clone()).await {
-                        Ok(()) => {
-                            matches!(self.current.get(key).await, Ok(Some(back)) if back == value)
-                        }
-                        Err(_) => false,
-                    };
+                    let wrote = self.current.set(key, value.clone()).await.is_ok();
+                    let migrated = wrote
+                        && matches!(self.current.get(key).await, Ok(Some(back)) if back == value);
                     if migrated {
                         // Verified in the current service, so it wins every later read
                         // even if this delete is refused.
                         let _ = legacy.delete(key).await;
                         self.remember(key, LegacyAttempt::Miss);
                     } else {
+                        if wrote {
+                            // Never leave an unverified entry to shadow the intact
+                            // legacy one in later reads or sessions.
+                            let _ = self.current.delete(key).await;
+                        }
                         self.remember(key, LegacyAttempt::Unmigrated(value.clone()));
                     }
                     Ok(Some(value))
@@ -360,10 +439,15 @@ impl<N: SecretStore + Send + Sync, L: SecretStore + Send + Sync> SecretStore
             {
                 failure = failure.or(Some(err));
             }
-            self.remember(key, LegacyAttempt::Miss);
-            match failure {
-                Some(err) => Err(err),
-                None => Ok(()),
+            // Never remember "gone" for a removal that did not happen: reads keep
+            // reporting the refusal (not a resurrection, not a silent absence) and
+            // a later removal here retries both deletes.
+            if let Some(err) = failure {
+                self.remember(key, LegacyAttempt::Denied(err.clone()));
+                Err(err)
+            } else {
+                self.remember(key, LegacyAttempt::Miss);
+                Ok(())
             }
         })
     }
@@ -550,12 +634,18 @@ mod tests {
     /// count stay reachable after the store moves in, so a test can seed a service,
     /// refuse its reads or writes, or make its reads disagree with what was written.
     #[derive(Default)]
+    #[allow(
+        clippy::struct_excessive_bools,
+        reason = "a test double whose failure switches are the point"
+    )]
     struct FakeStore {
         data: Arc<std::sync::Mutex<HashMap<String, String>>>,
         reads: Arc<std::sync::Mutex<usize>>,
         fail_get: bool,
         fail_set: bool,
+        fail_delete: bool,
         corrupt_reads: bool,
+        slow_get_ms: u64,
     }
 
     impl FakeStore {
@@ -590,6 +680,9 @@ mod tests {
                 if self.fail_get {
                     return Err(PortError::Io("prompt refused".into()));
                 }
+                if self.slow_get_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(self.slow_get_ms));
+                }
                 Ok(self.data.lock().unwrap().get(key).cloned().map(|value| {
                     if self.corrupt_reads {
                         SecretValue::new("something else")
@@ -619,6 +712,9 @@ mod tests {
 
         fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
             Box::pin(async move {
+                if self.fail_delete {
+                    return Err(PortError::Io("delete refused".into()));
+                }
                 self.data.lock().unwrap().remove(key);
                 Ok(())
             })
@@ -687,6 +783,8 @@ mod tests {
             store.legacy.as_ref().unwrap().value("k").as_deref(),
             Some("old")
         );
+        // The unverified current entry is deleted, so it cannot shadow the legacy one.
+        assert_eq!(store.current.value("k"), None);
     }
 
     #[test]
