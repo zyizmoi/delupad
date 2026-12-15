@@ -159,6 +159,11 @@ pub(crate) struct Flow {
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     foot_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The picked connect tile's and its open detail's painted bounds (Meet
+    /// Delu, live screen only): the scroll-into-view pair, reported by a
+    /// canvas over each. Cleared when the live list renders without them.
+    pub(crate) tile_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) detail_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The card's natural height at the current width, refreshed on unmeasured frames.
     nat_card_h: Option<f32>,
     /// What the card adds beyond top padding + body + footer (its borders), at rest.
@@ -219,6 +224,8 @@ impl Flow {
         self.graph_at = None;
         self.graph_seen = false;
         self.body_bounds.set(None);
+        self.tile_bounds.set(None);
+        self.detail_bounds.set(None);
         self.nat_card_h = None;
         self.overhead_for = None;
         self.dir = 0;
@@ -694,6 +701,8 @@ impl Workspace {
             // The swap frame has not reported the incoming screen yet: drop the outgoing
             // screen's stale body measure so the morph's target waits for the real one.
             f.body_bounds.set(None);
+            f.tile_bounds.set(None);
+            f.detail_bounds.set(None);
             if SCREENS[f.step].id == ScreenId::Graph && !f.graph_seen {
                 f.graph_seen = true;
                 f.graph_at = Some(now);
@@ -1948,23 +1957,18 @@ pub(crate) fn phrase_rects(
 }
 
 impl Workspace {
-    /// Keyboard scroll-into-view for the card body: when Tab (or a programmatic
-    /// focus) lands on a control below the scroll fold (screen 1's folder picker
-    /// at 360×640), move the `gs-scroll` offset the least amount that shows it.
-    /// Bounds come from last frame's reporters; the footer is pinned outside the
-    /// scroll area and never registers, so it is never scrolled for.
+    /// Scroll-into-view for the card body, from last frame's painted bounds:
+    /// the least amount that shows the focused control whole (Tab landing on
+    /// screen 1's folder picker at 360×640), and on Meet Delu the least
+    /// amount that shows the chosen tile's open detail too, with the tile
+    /// itself still in view (a mouse pick leaves focus on the tile, already
+    /// visible, so the focus rule alone never moves for the detail opening
+    /// under it). Only controls that opted into bounds reporting register a
+    /// box; the pinned footer never reports, so it is never scrolled for.
     fn gs_scroll_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.getting_started.open {
             return;
         }
-        // Only controls that opted into bounds reporting (`report_bounds`) have a
-        // box here; the pinned footer never reports, so it is never scrolled for.
-        let Some(focused) = window.focused(cx) else {
-            return;
-        };
-        let Some(b) = crate::design::focus::bounds_of(&focused) else {
-            return;
-        };
         let scroll = crate::design::scroll::handle("gs-scroll");
         let vp = scroll.bounds();
         if f32::from(vp.size.height) <= 0. {
@@ -1972,16 +1976,36 @@ impl Workspace {
         }
         let off = scroll.offset();
         let mut y = f32::from(off.y);
-        // A box taller than the fold aligns its top; a control box moves the
-        // least amount that shows it whole.
-        if b.size.height > vp.size.height {
-            y += f32::from(vp.top() - b.top());
-        } else if b.bottom() > vp.bottom() {
-            y -= f32::from(b.bottom() - vp.bottom());
-        } else if b.top() < vp.top() {
-            y += f32::from(vp.top() - b.top());
-        } else {
-            return;
+        if let Some(focused) = window.focused(cx)
+            && let Some(b) = crate::design::focus::bounds_of(&focused)
+        {
+            // A box taller than the fold aligns its top; a control box moves
+            // the least amount that shows it whole.
+            if b.size.height > vp.size.height {
+                y += f32::from(vp.top() - b.top());
+            } else if b.bottom() > vp.bottom() {
+                y -= f32::from(b.bottom() - vp.bottom());
+            } else if b.top() < vp.top() {
+                y += f32::from(vp.top() - b.top());
+            }
+        }
+        // The open detail on Meet Delu: scroll its bottom into the fold,
+        // never so far that the tile it opened under leaves the top of the
+        // fold (both boxes shift by the same delta this frame applies).
+        if SCREENS[self.getting_started.step].id == ScreenId::Delu
+            && let (Some(detail), Some(tile)) = (
+                self.getting_started.detail_bounds.get(),
+                self.getting_started.tile_bounds.get(),
+            )
+        {
+            let delta = y - f32::from(off.y);
+            let detail_bottom = f32::from(detail.bottom()) + delta;
+            let tile_top = f32::from(tile.top()) + delta;
+            if detail_bottom > f32::from(vp.bottom()) {
+                let need = detail_bottom - f32::from(vp.bottom());
+                let room = (tile_top - f32::from(vp.top())).max(0.);
+                y -= need.min(room);
+            }
         }
         let max = f32::from(scroll.max_offset().y).max(0.);
         y = y.clamp(-max, 0.);
@@ -2163,6 +2187,29 @@ impl Workspace {
         } else {
             foot_el
         };
+        // The header is chrome with the footer and close ×: pinned above the
+        // scroll area, swapping at the press (its arrival/leave ride the same
+        // fades as the footer's), so the title stays put while content scrolls.
+        let head_el = self.gs_head(step, compact, true, window);
+        let header: AnyElement = if leaving.is_some() {
+            crate::design::motion::arrive("gs-leave-head", head_el)
+                .leave_if(leaving)
+                .into_any_element()
+        } else if self.getting_started.dir == 0 {
+            crate::design::motion::arrive(
+                format!("gs-screen-head-{step}-{}", self.getting_started.seq),
+                head_el,
+            )
+            .from(0., crate::design::motion::SHIFT_M)
+            .over(if self.getting_started.first_run {
+                crate::design::motion::LONG
+            } else {
+                crate::design::motion::MEDIUM
+            })
+            .into_any_element()
+        } else {
+            head_el
+        };
         let pad = if compact {
             14.
         } else if medium {
@@ -2309,7 +2356,6 @@ impl Workspace {
                     .overflow_y_scroll()
                     .track_scroll(&crate::design::scroll::handle("gs-scroll"))
                     .px(px(pad))
-                    .pt(px(pad))
                     .pb(px(pad))
                     .child(screened),
             )
@@ -2472,16 +2518,35 @@ impl Workspace {
                 self.getting_started.shown_steps().len()
             ));
         let title = (SCREENS[step].title)();
-        let head = div().relative().child(eyebrow).child(
-            div()
-                .when(live, |d| d.debug_selector(|| "gs-title".into()))
-                .text_size(px(font_big))
-                .line_height(px(font_line))
-                .font_weight(FontWeight(750.))
-                .text_color(c(Token::Ink))
-                .child(title),
-        );
-        let mut col = div().flex().flex_col().child(head);
+        div()
+            .relative()
+            .child(eyebrow)
+            .child(
+                div()
+                    .when(live, |d| d.debug_selector(|| "gs-title".into()))
+                    .text_size(px(font_big))
+                    .line_height(px(font_line))
+                    .font_weight(FontWeight(750.))
+                    .text_color(c(Token::Ink))
+                    .child(title),
+            )
+            .into_any_element()
+    }
+
+    /// One screen's body (line and preview), without its pinned header: the
+    /// layer pins `gs_head`, the footer and the close × as card chrome,
+    /// outside the scroll area and the flying screen (review L1).
+    fn gs_screen(
+        &self,
+        step: usize,
+        compact: bool,
+        medium: bool,
+        _btn_h: f32,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut col = div().flex().flex_col();
         // One arm per screen id; a new screen inserts its entry in SCREENS and its
         // arm here, keyed by id so reordering cannot retarget an arm (review H2).
         col = match SCREENS[step].id {
@@ -3361,7 +3426,7 @@ impl Workspace {
                     .child(format!("{}: {}", tr("已连接", "Connected"), name)),
             );
         } else {
-            let rows = self.gs_connect_list(window, cx);
+            let rows = self.gs_connect_list(live, window, cx);
             let list = div()
                 .flex()
                 .flex_row()
