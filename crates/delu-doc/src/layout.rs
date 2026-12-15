@@ -115,7 +115,7 @@ pub(crate) fn name_is_title(title: &str, local: bool) -> bool {
 
 /// Whether `stem` is `base`, or `base` numbered because the name was taken:
 /// `base (2)`, `base (3)` … as made now, or `base 2` as older versions did.
-pub(super) fn name_fits(stem: &str, base: &str) -> bool {
+pub(crate) fn name_fits(stem: &str, base: &str) -> bool {
     let number = |n: &str| !n.starts_with('0') && n.parse::<u32>().is_ok_and(|n| n >= 2);
     stem == base
         || stem

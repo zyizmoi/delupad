@@ -736,6 +736,7 @@ impl Workspace {
                                     ed.update(cx, |e, cx| e.receive_file_title(&title, cx));
                                 }
                             } else {
+                                w.reader_submit_editing(cx);
                                 w.editor = None;
                                 w.editor_sub = None;
                                 w.current = None;
