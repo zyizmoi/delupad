@@ -1446,6 +1446,44 @@ fn record_home_stays_ahead_of_a_clock_behind_the_last_home() {
     );
 }
 
+/// A Home stamped at the largest time saturates instead of overflowing:
+/// the next recording still lands (same stamp, larger event id wins).
+#[test]
+fn record_home_saturates_at_the_largest_time() {
+    let vault = MemoryVault::new();
+    let id = "00000000000009515GDCKH559V";
+    let text = format!("---\ndelu-id: {id}\n---\n# Solo\n\nShops should open on Sundays.\n");
+    vault.put("Solo.md", &text).unwrap();
+    let mut ws = open(vault.clone()); // clock at 1_000
+    let (hs, he) = span(&text, "Shops should open");
+    block_on(ws.add_annotation(
+        &p("Solo.md"),
+        NewAnnotation::new(Kind::Highlight, Author::User, hs, he),
+    ))
+    .unwrap();
+    let ahead = delu_annot::Event::Home {
+        event_id: "00000000000000000000000000".into(),
+        at: i64::MAX,
+        path: "Old.md".to_owned(),
+    };
+    let raw = format!(
+        "{}{}",
+        log(&vault, id),
+        delu_annot::to_jsonl(&[ahead]).unwrap()
+    );
+    vault
+        .put(&format!(".delu/annotations/{id}.jsonl"), &raw)
+        .unwrap();
+    block_on(ws.record_home(&delu_core::NoteId::new(id), &p("Solo.md"))).unwrap();
+    let events = delu_annot::parse_jsonl(&log(&vault, id)).events;
+    assert_eq!(
+        delu_annot::home_path(&events),
+        Some("Solo.md"),
+        "saturated recording wins: {:?}",
+        events.iter().map(delu_annot::Event::at).collect::<Vec<_>>()
+    );
+}
+
 /// Case-only rename while closed: the recorded home matches the carrier
 /// case-insensitively (unique), so it still wins.
 #[test]

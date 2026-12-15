@@ -921,9 +921,12 @@ impl Workspace {
             return;
         }
         let top = self.reader.top.clone();
+        // Interrupted moves resolve first (their journals), then the
+        // journal-less cases below.
+        self.store.recover_move_journals();
         // A note moved between top-level folders while the app was closed left
         // its log behind in the old top: bring each orphaned log to the one
-        // note here carrying its id (exactly one, or nothing moves).
+        // note here carrying its id (exactly one in all tops, or nothing).
         let carried_here: Vec<String> = self
             .store
             .carry_orphaned_logs()
@@ -1018,8 +1021,35 @@ impl Workspace {
             return;
         };
         let logs = b.log_states();
-        let mut problems =
-            Bridge::repair_problems(&logs, &delu_ids, &b.repair_remembered, &b.repair_planned);
+        // Lone carriers away from their recorded home (from the index
+        // already in hand): a rename then quit, or a rename outside the
+        // app, is recorded by the plan below.
+        let stale_homes: Vec<delu_annot::NoteId> = {
+            let mut counts: std::collections::HashMap<&delu_annot::NoteId, usize> =
+                std::collections::HashMap::new();
+            for id in delu_ids.iter().flatten() {
+                *counts.entry(id).or_default() += 1;
+            }
+            delu_ids
+                .iter()
+                .enumerate()
+                .filter_map(|(i, id)| {
+                    let id = id.as_ref()?;
+                    if counts.get(id) != Some(&1) {
+                        return None;
+                    }
+                    let home = b.home_of(id)?;
+                    (home.to_lowercase() != paths_in_order[i].to_lowercase()).then(|| id.clone())
+                })
+                .collect()
+        };
+        let mut problems = Bridge::repair_problems(
+            &logs,
+            &delu_ids,
+            &b.repair_remembered,
+            &b.repair_planned,
+            &stale_homes,
+        );
         // An orphan log (remembered, or already planned this open) is
         // looked at again when an outside or synced change brings new
         // text: only the changed files' texts are checked for its
@@ -1051,6 +1081,7 @@ impl Workspace {
                     &delu_ids,
                     &b.repair_remembered,
                     &b.repair_planned,
+                    &stale_homes,
                 );
             }
         }
@@ -3427,6 +3458,45 @@ impl Workspace {
     /// id, a migrated legacy log's id, a duplicate repair loser's removal):
     /// the file's frontmatter is the durable identity, the mirror only
     /// proposes. Best-effort and silent on the status line — a failure is
+    /// Hold the annotation appends of the notes at `rels` (in top `from`)
+    /// while their move runs: they wait in memory and land where the note
+    /// ends up. Returns the held note ids.
+    pub(crate) fn gate_move(&mut self, from: &str, rels: &[String]) -> Vec<String> {
+        let mut gated = vec![];
+        if let Some(b) = self.reader.bridge_for(Some(from)) {
+            for rel in rels {
+                if let Some(did) = b.note_id_at(rel) {
+                    b.gate_id(&did);
+                    gated.push(did);
+                }
+            }
+        }
+        gated
+    }
+
+    /// Release held appends: merged into `dest` (the top the move landed
+    /// in) or back to `from` when it failed. On a landing, `paths` are
+    /// remembered in the bridge so a check finishing later (even for a
+    /// note with no id yet) still appends in the new top.
+    pub(crate) fn release_move(
+        &mut self,
+        from: &str,
+        ids: &[String],
+        dest: Option<std::path::PathBuf>,
+        paths: &[String],
+    ) {
+        if let Some(b) = self.reader.bridge_for(Some(from)) {
+            for id in ids {
+                b.release_id(id, dest.clone());
+            }
+            if let Some(dest) = &dest {
+                for p in paths {
+                    b.note_moved_to(p, dest.clone());
+                }
+            }
+        }
+    }
+
     /// logged; the annotation log still holds the cards.
     pub(crate) fn reader_drain_id_writes(&mut self) {
         let Some(b) = self.reader.bridge.as_mut() else {

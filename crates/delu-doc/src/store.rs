@@ -2877,6 +2877,11 @@ impl Store {
                 });
             }
         }
+        if recover {
+            // A move to another top-level folder that a crash cut short:
+            // finish or roll it back from its journal before anything lists them.
+            store.recover_move_journal();
+        }
         Ok(store)
     }
 

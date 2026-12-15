@@ -340,7 +340,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             .filter(|e| matches!(e, Event::Home { .. }))
             .map(delu_annot::Event::at)
             .max()
-            .map_or(now, |last| (last + 1).max(now));
+            .map_or(now, |last| last.saturating_add(1).max(now));
         self.append_events(
             log,
             &[Event::Home {

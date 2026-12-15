@@ -1182,33 +1182,61 @@ impl SharedStore {
         sh.tops.forget_owners();
         r
     }
-    /// Orphaned annotation logs brought to the note carrying their id in another
-    /// top-level folder (a note moved between tops while the app was closed):
-    /// the (top-level folder key, note id) pairs that received a log.
-    pub fn carry_orphaned_logs(&self) -> Vec<(String, String)> {
+    /// Interrupted moves in every open top-level folder, finished or rolled
+    /// back from their journals (an unreachable target keeps its journal
+    /// for the next sweep).
+    pub fn recover_move_journals(&self) {
         self.follow();
         let mut sh = self.0.borrow_mut();
-        let keys: Vec<String> = sh
+        for r in sh.tops.folders.iter_mut() {
+            if let Some(s) = r.store.as_mut() {
+                s.recover_move_journal();
+            }
+        }
+    }
+    /// The paths (in `top`) of `id` and, for a folder, of everything in it:
+    /// whose annotation appends a move of `id` must hold.
+    pub fn entry_rels(&self, top: &str, id: &str) -> Vec<String> {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        let Some(s) = sh.tops.store(top) else {
+            return vec![];
+        };
+        let list = s.list();
+        let Some(root) = list.iter().find(|e| e.id == id) else {
+            return vec![];
+        };
+        let (rel, folder) = (root.meta.rel.clone(), root.meta.folder.is_some());
+        list.iter()
+            .filter(|e| e.id == id || (folder && e.meta.rel.starts_with(&format!("{rel}/"))))
+            .map(|e| e.meta.rel.clone())
+            .collect()
+    }
+    /// Orphaned annotation logs brought to the note carrying their id in another
+    /// top-level folder (a note moved between tops while the app was closed):
+    /// the (top-level folder key, note id) pairs that received a log. Global
+    /// rule: exactly one carrier in all known tops and no closed top, or
+    /// nothing moves.
+    pub fn carry_orphaned_logs(&self) -> Vec<(String, String)> {
+        self.follow();
+        let sh = self.0.borrow();
+        if sh.tops.folders.iter().any(|r| r.store.is_none()) {
+            return vec![];
+        }
+        let keys: Vec<String> = sh.tops.folders.iter().map(|r| r.key.clone()).collect();
+        let refs: Vec<_> = sh
             .tops
             .folders
             .iter()
-            .filter(|r| r.store.is_some())
-            .map(|r| r.key.clone())
+            .filter_map(|r| r.store.as_ref())
             .collect();
-        let mut out = vec![];
-        for a in &keys {
-            for b in &keys {
-                if a == b {
-                    continue;
-                }
-                if let Some((s, d)) = sh.tops.pair(a, b)
-                    && let Ok(dids) = delu_doc::store::carry_orphaned_logs(s, d)
-                {
-                    out.extend(dids.into_iter().map(|did| (b.clone(), did)));
-                }
-            }
+        match delu_doc::store::carry_orphaned_logs(&refs) {
+            Ok(pairs) => pairs
+                .into_iter()
+                .map(|(i, did)| (keys[i].clone(), did))
+                .collect(),
+            Err(_) => vec![],
         }
-        out
     }
     /// Pages went from one top-level folder to another (taken over from writers): which holds what is looked up again.
     pub fn moved_across(&self) {
