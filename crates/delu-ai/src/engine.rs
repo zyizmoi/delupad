@@ -471,6 +471,15 @@ impl ReaderEngine {
         self.in_flight.as_ref()
     }
 
+    /// Refiles the in-flight run under a newer note key (the note gained
+    /// its id after the engine was made): the returned plan and the
+    /// stored one then agree, which finish-time resolution relies on.
+    pub fn set_in_flight_note_id(&mut self, note_id: NoteId) {
+        if let Some(plan) = &mut self.in_flight {
+            plan.note_id = note_id;
+        }
+    }
+
     /// Automatic runs started in the last hour.
     pub fn runs_in_last_hour(&self, now_ms: u64) -> usize {
         self.run_starts

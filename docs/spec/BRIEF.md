@@ -262,7 +262,7 @@ CommonMark/GFM with a YAML frontmatter header, limited to what Obsidian also rea
 ```
 
 - **One append-only JSONL file per note** (JSON Lines: one record per line). Each line is one event: created, replied, dismissed, pinned. Because lines are only ever added, copies merge cleanly under git, Syncthing or Dropbox.
-- **Linking the file to the note.** When a note gets its first annotation, its frontmatter gets an `id:` (a ULID, a sortable unique ID), so the link survives renames. Notes without annotations are never touched by the annotation system. (The one other thing that edits frontmatter is your own Confirm of a relation, §4.5.)
+- **Linking the file to the note.** When a note gets its first annotation, its frontmatter gets a `delu-id:` (a ULID, a sortable unique ID), so the link survives renames. `delu-id:` is the only frontmatter key that is ours: Delupad never writes, reads, adopts or removes a person's own `id:` — no build ever has, so there is nothing to stay compatible with beyond the sidecar logs a pre-fix build left under path-hash names, which repair adopts by quoted text. Notes without annotations are never touched by the annotation system. (The one other thing that edits frontmatter is your own Confirm of a relation, §4.5.)
 - **Anchor format:** the W3C Web Annotation quote selector, as used by the Hypothesis annotation tool. It stores the exact quote, 32 characters of context on each side, and a position hint.
 
 ```json

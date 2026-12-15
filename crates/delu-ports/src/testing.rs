@@ -289,7 +289,7 @@ impl SeqUlidGen {
 impl IdGen for SeqUlidGen {
     fn new_id(&self) -> String {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
-        crate::ulid(1_700_000_000_000 + n, u128::from(n))
+        crate::ulid(0, u128::from(n))
     }
 }
 

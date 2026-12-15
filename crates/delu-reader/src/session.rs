@@ -1135,14 +1135,19 @@ impl<L: LlmClient> ReaderSession<L> {
     /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
     /// the best related blocks from other notes.
     fn prepare<V: Vault, C: Clock, I: IdGen>(
-        &self,
+        &mut self,
         ws: &Workspace<V, C, I>,
         path: &VaultPath,
         mut plan: delu_ai::RunPlan,
     ) -> PendingRun {
         // The engine was made before the note may have had an id: file the run under the
-        // note's current key, which the post-processing checks against.
+        // note's current key, which the post-processing checks against — in
+        // the stored in-flight plan too, so finish-time resolution by run
+        // identity sees the same key.
         plan.note_id = note_key(ws, path);
+        if let Some(st) = self.notes.get_mut(path) {
+            st.engine.set_in_flight_note_id(plan.note_id.clone());
+        }
         let mut snapshot = Vec::new();
         if let (Some(text), Some(st)) = (ws.text(path), self.notes.get(path)) {
             for (i, b) in delu_md::parse(text).blocks().iter().enumerate() {
@@ -1250,32 +1255,51 @@ impl<L: LlmClient> ReaderSession<L> {
         self.finish(ws, run, result, now).await
     }
 
-    /// Where a run's note is now: its path when nothing moved, else the path
-    /// carrying its note id, else the tracked entry whose engine still holds
-    /// this run in flight (a path-keyed note has no id to follow). `None`
-    /// when the note is gone.
+    /// Where a run's note is now. Identity first, path last: the entry
+    /// still holding this run in flight (it travels with the note through
+    /// a rename, followed or not), then the entry keyed by the run's note
+    /// id, then the path carrying that id. The run's starting path counts
+    /// only when the entry there is that note (key matches the plan) — a
+    /// new note created at the freed path must never receive the card,
+    /// whatever its text. `None` when the note is gone.
     fn resolve_run_path<V: Vault, C: Clock, I: IdGen>(
         &self,
         ws: &Workspace<V, C, I>,
         run: &PendingRun,
     ) -> Option<VaultPath> {
-        if ws.text(&run.path).is_some() && self.notes.contains_key(&run.path) {
-            return Some(run.path.clone());
-        }
-        if let Some(n) = ws.note_by_id(&delu_annot::NoteId::new(run.plan.note_id.as_str()))
-            && self.notes.contains_key(&n.path)
+        // Run ids are per-engine counters: two notes can have run 1 in
+        // flight at once. The in-flight plan's own note id (filed at send
+        // time, unchanged by a rename) tells them apart.
+        let live = |st: &NoteState| -> bool {
+            st.engine
+                .in_flight()
+                .is_some_and(|p| p.run_id == run.plan.run_id && p.note_id == run.plan.note_id)
+        };
+        if let Some((p, _)) = self
+            .notes
+            .iter()
+            .find(|(_, st)| live(st))
+            .filter(|(p, _)| ws.text(p).is_some())
         {
+            return Some(p.clone());
+        }
+        let plan_id = delu_annot::NoteId::new(run.plan.note_id.as_str());
+        if let Some((p, _)) = self
+            .notes
+            .iter()
+            .find(|(_, st)| st.key.as_str() == plan_id.as_str())
+            .filter(|(p, _)| ws.text(p).is_some())
+        {
+            return Some(p.clone());
+        }
+        if let Some(n) = ws.note_by_id(&plan_id).filter(|n| {
+            self.notes
+                .get(&n.path)
+                .is_some_and(|st| st.key.as_str() == plan_id.as_str())
+        }) {
             return Some(n.path.clone());
         }
-        self.notes
-            .iter()
-            .find(|(_, st)| {
-                st.engine
-                    .in_flight()
-                    .is_some_and(|p| p.run_id == run.plan.run_id)
-            })
-            .map(|(p, _)| p.clone())
-            .filter(|p| ws.text(p).is_some())
+        None
     }
 
     /// Applies a model reply. If a reviewed block changed since the run started, the reply is

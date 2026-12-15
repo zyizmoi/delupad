@@ -92,9 +92,12 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         self.index.get(path).map(|e| &e.meta)
     }
 
-    /// The note with this frontmatter ID.
+    /// The note with this `delu-id:` (or an unfiled id minted this session
+    /// for a note whose frontmatter does not parse).
     pub fn note_by_id(&self, id: &NoteId) -> Option<&NoteMeta> {
-        self.notes().find(|n| n.id.as_ref() == Some(id))
+        self.notes()
+            .find(|n| n.id.as_ref() == Some(id))
+            .or_else(|| self.index.unfiled_path(id).and_then(|p| self.note(p)))
     }
 
     /// Note IDs held by more than one note (a file copied with its frontmatter), each with the
@@ -113,275 +116,6 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             .filter(|(_, paths)| paths.len() > 1)
             .map(|(id, paths)| (id.clone(), paths))
             .collect()
-    }
-
-    /// Repairs notes that share one frontmatter ID (a file copied with its
-    /// `id:` line, by hand, by sync, or by an older build's path-derived
-    /// ids): the note holding the annotations' quoted text keeps the ID and
-    /// its log; every other note loses only its `id:` line — its text is
-    /// otherwise untouched and nothing is deleted — and mints a fresh ID
-    /// if it is ever annotated. When the quotes do not pick one owner (no
-    /// annotations, or several notes hold them), the older file keeps the
-    /// ID (vault modification time, then path order), so two devices
-    /// opening the same synced library repair it the same way. Returns the
-    /// assignments made: `(path, Some(id))` kept/set, `(path, None)` with
-    /// the `id:` line removed. Idempotent: a second call returns nothing.
-    ///
-    /// # Errors
-    /// A port failure (a loser whose file cannot be rewritten).
-    pub async fn repair_duplicate_note_ids(
-        &mut self,
-    ) -> Result<Vec<(VaultPath, Option<NoteId>)>, Error> {
-        let mut changed = Vec::new();
-        for (id, paths) in self.duplicate_note_ids() {
-            // Only our own ids are ever stripped: an author's `id:` shared
-            // by many notes is theirs to keep (the index does not even
-            // read it as an id, so this is belt and braces).
-            if !delu_md::is_our_note_id(id.as_str()) {
-                continue;
-            }
-            let quotes: Vec<String> = delu_annot::fold(&self.load_events(&id).await?)
-                .iter()
-                .map(|a| a.anchor.exact.clone())
-                .filter(|q| !q.is_empty())
-                .collect();
-            let holds_all = |ws: &Self, p: &VaultPath| {
-                ws.text(p)
-                    .is_some_and(|t| quotes.iter().all(|q| t.contains(q)))
-            };
-            let holders: Vec<VaultPath> = paths
-                .iter()
-                .filter(|p| holds_all(self, p))
-                .cloned()
-                .collect();
-            let pool_owned: Vec<VaultPath> = if holders.is_empty() {
-                paths.clone()
-            } else {
-                holders
-            };
-            // The oldest file among the pool keeps the ID; path order breaks ties.
-            let mut owner: Option<VaultPath> = None;
-            let mut owner_stamp = i64::MAX;
-            for p in &pool_owned {
-                let stamp = self.vault.stat(p).await.map_or(i64::MAX, |m| m.modified_ms);
-                if owner.is_none() || stamp < owner_stamp {
-                    owner = Some(p.clone());
-                    owner_stamp = stamp;
-                }
-            }
-            let Some(owner) = owner else { continue };
-            for p in &paths {
-                if *p == owner {
-                    continue;
-                }
-                let Some(text) = self.text(p).map(str::to_owned) else {
-                    continue;
-                };
-                // Strip whichever key carries our id; an author's `id:`
-                // beside a `delu-id:` stays byte for byte.
-                let key = if delu_md::frontmatter_get(&text, "delu-id")
-                    .is_some_and(|v| delu_md::is_our_note_id(&v))
-                {
-                    "delu-id"
-                } else {
-                    "id"
-                };
-                let stripped = delu_md::frontmatter_remove(&text, key);
-                if stripped == text {
-                    continue;
-                }
-                self.vault.write(p, stripped.as_bytes()).await?;
-                self.index.insert(p, stripped);
-                changed.push((p.clone(), None));
-            }
-            changed.push((owner, Some(id)));
-        }
-        Ok(changed)
-    }
-
-    /// Splits annotation logs that hold more than one note's cards (two
-    /// notes once shared an id, or a legacy log whose id no file carries):
-    /// a card whose quoted words are found in exactly one note goes to
-    /// that note — with the log's id when that note is the keeper (the
-    /// note carrying the id and holding at least one card, else the home
-    /// of the earliest card), with that note's own id otherwise (minted
-    /// when it has none) — by appending events only (see
-    /// [`Self::move_annotation`]). A card left `Detached` whose words are
-    /// back in its keeper's text (detached by a re-anchor against the
-    /// wrong note) is re-attached there. Cards whose words are in no note
-    /// or in several stay where they are. Idempotent.
-    ///
-    /// # Errors
-    /// A port failure.
-    pub async fn repair_shared_logs(&mut self) -> Result<(), Error> {
-        let listed = self.vault.list(".delu/annotations").await?;
-        let mut log_ids: Vec<NoteId> = Vec::new();
-        for p in &listed {
-            if let Some(stem) = p
-                .as_str()
-                .strip_prefix(".delu/annotations/")
-                .and_then(|s| s.strip_suffix(".jsonl"))
-                && delu_md::is_our_note_id(stem)
-            {
-                log_ids.push(NoteId::new(stem));
-            }
-        }
-        // Quote -> homes (capped at two: none/one/many is all the repair
-        // distinguishes), cached across logs; texts do not change under a
-        // cached quote except by id lines, which no quote here names.
-        let mut cache: std::collections::HashMap<String, Vec<VaultPath>> =
-            std::collections::HashMap::new();
-        for id in log_ids {
-            let anns = delu_annot::fold(&self.load_events(&id).await?);
-            if anns.is_empty() {
-                continue;
-            }
-            let holder = self
-                .notes()
-                .find(|n| n.id.as_ref() == Some(&id))
-                .map(|n| n.path.clone());
-            let keeper = match &holder {
-                // The holder keeps the log when it holds at least one
-                // card's words; its other cards stay or move (below).
-                Some(h)
-                    if anns.iter().any(|a| {
-                        !a.anchor.exact.is_empty()
-                            && self.text(h).is_some_and(|t| t.contains(&a.anchor.exact))
-                    }) =>
-                {
-                    Some(h.clone())
-                }
-                _ => anns
-                    .iter()
-                    .filter_map(|a| {
-                        match Self::homes_capped(self, &mut cache, &a.anchor.exact).as_slice() {
-                            [only] => Some((a.created_at, only.clone())),
-                            _ => None,
-                        }
-                    })
-                    .min_by_key(|(at, _)| *at)
-                    .map(|(_, p)| p),
-            };
-            let Some(keeper) = keeper else {
-                continue;
-            };
-            if holder.is_none() {
-                // Adopt the orphan log into its keeper's file (mirror here;
-                // the caller splices the real file): external_change also
-                // re-anchors the log's spans past the inserted id line.
-                let text = self.text(&keeper).map_or_default(str::to_owned);
-                let new = delu_md::frontmatter_set(&text, Self::own_id_key(&text), id.as_str());
-                self.vault.write(&keeper, new.as_bytes()).await?;
-                self.external_change(&keeper, new.as_bytes()).await?;
-            }
-            // Moves source from the note carrying this log's id (the
-            // keeper, once an orphan log is adopted into it). When the
-            // holder holds no card's words the keeper is another note and
-            // every single-home card moves out of the holder's log.
-            let source = holder.unwrap_or_else(|| keeper.clone());
-            let keeper_text = self.text(&keeper).map_or_default(str::to_owned);
-            for a in &anns {
-                let exact = &a.anchor.exact;
-                if exact.is_empty() {
-                    continue;
-                }
-                // In the keeper (which holds this log): stays (a wrongful
-                // Detached is undone).
-                if keeper == source && keeper_text.contains(exact.as_str()) {
-                    if a.state == delu_annot::State::Detached {
-                        self.reattach_at(&keeper, &a.id, exact).await?;
-                    }
-                    continue;
-                }
-                let hs = Self::homes_capped(self, &mut cache, exact);
-                let [home] = hs.as_slice() else { continue };
-                if self.note(home).and_then(|n| n.id.as_ref()) == Some(&id) {
-                    // A home still carrying this same id is a duplicate
-                    // for repair_duplicate_note_ids, not a move target.
-                    continue;
-                }
-                // Another note's own id (or none). A deterministic mint
-                // when it has none, so two devices repairing the same
-                // synced library splice the identical line: no conflict.
-                let mint = self.move_mint(&id, home);
-                let target = self
-                    .move_annotation_minting(&source, &a.id, home, mint)
-                    .await?;
-                // Fresh state: adopting the log may have re-anchored
-                // against the keeper's text and detached this card.
-                let now_detached = delu_annot::fold(&self.load_events(&target).await?)
-                    .iter()
-                    .any(|x| x.id == a.id && x.state == delu_annot::State::Detached);
-                if now_detached {
-                    self.reattach_at(home, &a.id, exact).await?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The deterministic mint for a move into `home` (see
-    /// [`Self::repair_shared_logs`]): derived from the source log id and
-    /// the home path, so two devices converge; `None` when the home has
-    /// an id, or the derived id is another note's (random then).
-    fn move_mint(&self, source: &NoteId, home: &VaultPath) -> Option<NoteId> {
-        if self.note(home).and_then(|n| n.id.as_ref()).is_some() {
-            return None;
-        }
-        let derived = NoteId::new(format!(
-            "mv-{:016x}",
-            crate::hash::fnv1a64(format!("{}\n{}", source.as_str(), home.as_str()).as_bytes())
-        ));
-        match self.note_by_id(&derived) {
-            None => Some(derived),
-            Some(n) if n.path == *home => Some(derived),
-            Some(_) => None,
-        }
-    }
-
-    /// The notes holding `exact`, stopping at two (none/one/many is all
-    /// the caller distinguishes), cached per repair pass.
-    fn homes_capped(
-        ws: &Self,
-        cache: &mut std::collections::HashMap<String, Vec<VaultPath>>,
-        exact: &str,
-    ) -> Vec<VaultPath> {
-        if exact.is_empty() {
-            return Vec::new();
-        }
-        if let Some(hit) = cache.get(exact) {
-            return hit.clone();
-        }
-        let mut out = Vec::new();
-        for n in ws.notes() {
-            if ws.text(&n.path).is_some_and(|t| t.contains(exact)) {
-                out.push(n.path.clone());
-                if out.len() == 2 {
-                    break;
-                }
-            }
-        }
-        cache.insert(exact.to_owned(), out.clone());
-        out
-    }
-
-    /// Re-attaches `id` onto the first occurrence of `exact` in `path`.
-    async fn reattach_at(
-        &self,
-        path: &VaultPath,
-        id: &delu_annot::AnnotationId,
-        exact: &str,
-    ) -> Result<(), Error> {
-        let Some(text) = self.text(path) else {
-            return Ok(());
-        };
-        let Some(byte) = text.find(exact) else {
-            return Ok(());
-        };
-        let start = text[..byte].chars().count();
-        let end = start + exact.chars().count();
-        self.reattach_annotation(path, id, start, end).await?;
-        Ok(())
     }
 
     /// A note's current text, as last read or written.
@@ -497,6 +231,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         let new = utf8(path, new_bytes.to_vec())?;
         let before = self.index.remove(path).map(|e| (e.text, e.meta.id));
         self.index.insert(path, new.clone());
+        self.index.forget_unfiled_if_parses(path, &new);
         match before {
             Some((old, id)) if old != new => {
                 let result = self.reanchor(id, path, &old, &new).await;
@@ -513,6 +248,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
     /// Handles a note deleted outside Delu. Its annotation log stays in the vault.
     pub fn external_remove(&mut self, path: &VaultPath) {
         self.index.remove(path);
+        self.index.forget_unfiled(path);
     }
 
     /// Moves a note in the vault and the index. Annotations follow, because they are keyed

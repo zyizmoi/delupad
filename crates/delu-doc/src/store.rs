@@ -6898,8 +6898,9 @@ impl Store {
         crate::markdown::front_matter_without_bom(&layout).to_string()
     }
 
-    /// Sets (or, with `None`, removes) a Markdown note's frontmatter `id:`
-    /// — the reader's durable note identity — touching nothing else in the
+    /// Sets (or, with `None`, removes) a Markdown note's `delu-id:` — the
+    /// reader's durable note identity, the only frontmatter key that is
+    /// ours — touching nothing else in the
     /// file. The editor's loaded baseline follows, so its next save
     /// neither refuses over the change nor drops the line (saves preserve
     /// the frontmatter on disk). No version snapshot: this is metadata,
@@ -6914,43 +6915,37 @@ impl Store {
             return Ok(false);
         }
         let path = self.path(id);
+        // Left alone: a symlink (the atomic write would replace the link
+        // with a regular file), a read-only file (the write would bypass
+        // the author's intent), and anything whose `delu-id:` appears
+        // twice (frontmatter_set/remove touch only the first).
+        let link_meta = path.as_path().fs_symlink_metadata();
+        if link_meta
+            .as_ref()
+            .is_ok_and(|mm| mm.file_type().is_symlink())
+        {
+            return Ok(false);
+        }
+        if link_meta
+            .as_ref()
+            .is_ok_and(|mm| mm.permissions().readonly())
+        {
+            return Ok(false);
+        }
         let text = crate::vfs::read_to_string(&path)?;
         // Frontmatter that does not parse (an unclosed fence) is left
         // alone, byte for byte: no second block is prepended above it.
         if delu_md::frontmatter_broken(&text) {
             return Ok(false);
         }
+        if delu_md::frontmatter_key_count(&text, "delu-id") > 1 {
+            return Ok(false);
+        }
+        // Ours is `delu-id:` only. A person's own `id:` — any shape,
+        // block-scalar and list values included — is never read here.
         let new = match note_id {
-            // Beside an author's own `id:` (any value) ours goes under
-            // `delu-id`; the author's line is never changed.
-            Some(v) => {
-                // Ours already there: replace in place. An author's own
-                // `id:` (any other value): ours goes beside it.
-                let ours = |k: &str| {
-                    delu_md::frontmatter_get(&text, k).is_some_and(|x| delu_md::is_our_note_id(&x))
-                };
-                let foreign_id = delu_md::frontmatter_get(&text, "id").is_some() && !ours("id");
-                let key = if foreign_id || delu_md::frontmatter_get(&text, "delu-id").is_some() {
-                    "delu-id"
-                } else {
-                    "id"
-                };
-                delu_md::frontmatter_set(&text, key, v)
-            }
-            // Remove only a line that is ours, in our format.
-            None => {
-                let ours = |k: &str| {
-                    delu_md::frontmatter_get(&text, k).is_some_and(|v| delu_md::is_our_note_id(&v))
-                };
-                let key = if ours("delu-id") {
-                    "delu-id"
-                } else if ours("id") {
-                    "id"
-                } else {
-                    return Ok(false);
-                };
-                delu_md::frontmatter_remove(&text, key)
-            }
+            Some(v) => delu_md::frontmatter_set(&text, "delu-id", v),
+            None => delu_md::frontmatter_remove(&text, "delu-id"),
         };
         if new == text {
             return Ok(false);
@@ -6960,18 +6955,7 @@ impl Store {
         if crate::vfs::read_to_string(&path)? != text {
             return Ok(false);
         }
-        // The splice is metadata, not an edit: keep the file's own time
-        // so the listing's Edited does not move for a note whose times
-        // derive from the file.
-        let mtime = crate::vfs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
         self.write_file(&path, new.as_bytes())?;
-        if let Some(secs) = mtime {
-            let _ = crate::vfs::set_modified(&path, secs);
-        }
         self.gates.note_written(id, new.clone());
         if self.loaded.borrow().contains_key(id) {
             self.loaded.borrow_mut().insert(id.to_string(), new);
@@ -10097,7 +10081,7 @@ mod tests {
         let (_, now) = only_md(&lib);
         assert_eq!(
             now,
-            "---\ntags: [x]\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n\nBody words.\n"
+            "---\ntags: [x]\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n\nBody words.\n"
         );
         assert!(
             !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
@@ -10109,7 +10093,7 @@ mod tests {
         s.save_editor(&id, &d).unwrap();
         let (_, now) = only_md(&lib);
         assert!(
-            now.contains("\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n"),
+            now.contains("\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n"),
             "{now:?}"
         );
         assert!(s.set_note_id(&id, None).unwrap());
@@ -10147,7 +10131,7 @@ mod tests {
         let (_, now) = only_md(&lib);
         assert_eq!(
             now,
-            "---\r\n# keep me\r\ntags: [x]\r\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\r\n---\r\n\r\nBody.\r\n"
+            "---\r\n# keep me\r\ntags: [x]\r\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\r\n---\r\n\r\nBody.\r\n"
         );
         let listed_after = s
             .list()
@@ -10171,7 +10155,10 @@ mod tests {
         let (_, now) = only_md(&lib);
         assert!(now.starts_with('\u{feff}'), "{now:?}");
         assert!(now.ends_with("Body"), "{now:?}");
-        assert!(now.contains("id: 01ARZ3NDEKTSV4RRFFQ69G5FAV"), "{now:?}");
+        assert!(
+            now.contains("delu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            "{now:?}"
+        );
 
         // Foreign id: ours goes beside it; removal takes only ours.
         let foreign = "---\nid: project-x\n---\nBody\n";
@@ -10206,6 +10193,70 @@ mod tests {
         assert!(!s.set_note_id(&id, None).unwrap());
         let (_, now) = only_md(&lib);
         assert_eq!(now, broken);
+    }
+
+    /// Left alone: a symlink (target untouched, link intact), a read-only
+    /// file, a duplicated `delu-id:` key; a block-scalar author `id:` is
+    /// never touched (ours is beside it, removal takes only ours).
+    #[test]
+    fn set_note_id_leaves_symlinks_readonly_and_duplicate_keys_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        // Block-scalar author id.
+        let folded = "---\nid: >\n  folded author value\n---\nBody\n";
+        let (lib, mut s) = lib_with("note-id-block", &[("Note.md", folded)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert!(now.contains("id: >\n  folded author value\n"), "{now:?}");
+        assert!(
+            now.contains("delu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            "{now:?}"
+        );
+        assert!(s.set_note_id(&id, None).unwrap());
+        assert_eq!(only_md(&lib).1, folded);
+
+        // Duplicate delu-id keys.
+        let dup = "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\nBody\n";
+        let (lib, mut s) = lib_with("note-id-dup", &[("Note.md", dup)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            !s.set_note_id(&id, Some("01BX6F3KP00000000000000000"))
+                .unwrap()
+        );
+        assert!(!s.set_note_id(&id, None).unwrap());
+        assert_eq!(only_md(&lib).1, dup);
+
+        // Read-only file.
+        let (lib, mut s) = lib_with("note-id-ro", &[("Note.md", "Body\n")]);
+        let id = id_of(&mut s, "Note.md");
+        let (file, _) = only_md(&lib);
+        let path = lib.0.join(&file);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        assert_eq!(only_md(&lib).1, "Body\n");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Symlink: target untouched, link intact.
+        let (lib, mut s) = lib_with("note-id-link", &[("Note.md", "Body\n")]);
+        let id = id_of(&mut s, "Note.md");
+        let (file, _) = only_md(&lib);
+        let path = lib.0.join(&file);
+        let target = lib.0.join("elsewhere.md");
+        std::fs::write(&target, "Target body\n").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        assert!(path.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target body\n");
     }
 
     /// `My Post.md` with `title: My Post` (Obsidian, Hugo, Jekyll): a rename leaves the key.

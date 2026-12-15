@@ -504,6 +504,18 @@ impl Workspace {
             }
         }
         self.reader_drain_id_writes();
+        // A Finder copy or an outside rename synced in just now can share
+        // a delu-id or strand a log: re-plan (debounced by the in-flight
+        // flag and the fingerprint) instead of waiting for a reopen.
+        if !digest.notes.is_empty() || !digest.removed.is_empty() {
+            let extra: Vec<String> = digest
+                .notes
+                .iter()
+                .chain(digest.removed.iter())
+                .cloned()
+                .collect();
+            self.reader_maybe_repair(cx, &extra);
+        }
         if mirror {
             self.graph_changed(
                 digest.notes.to_vec(),

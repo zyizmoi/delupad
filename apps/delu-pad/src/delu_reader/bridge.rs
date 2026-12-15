@@ -117,8 +117,8 @@ fn fnv(s: &str) -> u128 {
 
 /// `md` with this fixed frontmatter id (tests building a mirror text by hand).
 #[cfg(test)]
-pub(crate) fn with_id(md: &str, _path: &str) -> String {
-    delu_md::frontmatter_set(md, "id", "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+pub(crate) fn with_id(md: &str, path: &str) -> String {
+    delu_md::frontmatter_set(md, "delu-id", &delu_ports::ulid(0, fnv(path)))
 }
 
 /// The reader for one library: workspace, session, and the text last mirrored per note.
@@ -314,27 +314,142 @@ impl Bridge {
             id_writes: Vec::new(),
             file_ids,
         };
-        bridge.repair_duplicates()?;
-        bridge.repair_shared_logs()?;
+        // Repairs are planned over the whole library off the window
+        // thread (glue) and applied through `apply_repair_plan`; opening
+        // shows the pre-repair state until the plan lands.
         bridge.queue_all_id_writes();
         Ok(bridge)
     }
 
-    /// Splits logs holding two notes' cards and adopts orphan legacy logs
-    /// (see [`Workspace::repair_shared_logs`]): in the mirror now, spliced
-    /// into the real files through [`drain_id_writes`] at the next sweep.
-    fn repair_shared_logs(&mut self) -> Result<(), BridgeError> {
-        drive(self.ws.repair_shared_logs()).ok_or(BridgeError::NotReady)??;
-        Ok(())
+    /// Applies a repair plan computed over the whole library: mirror
+    /// texts and queued splices for id assignments/strips (also for
+    /// notes the capped mirror does not hold — the splice queue is the
+    /// store's), appended log events for moves and re-attaches.
+    pub(crate) fn apply_repair_plan(
+        &mut self,
+        plan: &delu_core::RepairPlan,
+    ) -> Result<usize, BridgeError> {
+        let mut applied = 0;
+        for action in &plan.actions {
+            match action {
+                delu_core::RepairAction::AssignDeluId { path, id } => {
+                    let p = path.as_str().to_owned();
+                    if let Ok(vp) = Self::path(&p)
+                        && let Some(text) = self.ws.text(&vp).map(str::to_owned)
+                    {
+                        let new = delu_md::frontmatter_set(&text, "delu-id", id.as_str());
+                        drive(delu_ports::Vault::write(&self.vault, &vp, new.as_bytes()))
+                            .ok_or(BridgeError::NotReady)?
+                            .map_err(delu_core::Error::from)?;
+                        drive(self.ws.external_change(&vp, new.as_bytes()))
+                            .ok_or(BridgeError::NotReady)??;
+                    }
+                    self.file_ids.remove(&p);
+                    self.id_writes.push((p, Some(id.as_str().to_owned())));
+                    applied += 1;
+                }
+                delu_core::RepairAction::StripDeluId { path } => {
+                    let p = path.as_str().to_owned();
+                    if let Ok(vp) = Self::path(&p)
+                        && let Some(text) = self.ws.text(&vp).map(str::to_owned)
+                    {
+                        let new = delu_md::frontmatter_remove(&text, "delu-id");
+                        drive(delu_ports::Vault::write(&self.vault, &vp, new.as_bytes()))
+                            .ok_or(BridgeError::NotReady)?
+                            .map_err(delu_core::Error::from)?;
+                        drive(self.ws.external_change(&vp, new.as_bytes()))
+                            .ok_or(BridgeError::NotReady)??;
+                    }
+                    self.file_ids.remove(&p);
+                    self.id_writes.push((p, None));
+                    applied += 1;
+                }
+                delu_core::RepairAction::MoveCard {
+                    annotation,
+                    from,
+                    to,
+                } => {
+                    drive(self.ws.record_move(from, annotation, to))
+                        .ok_or(BridgeError::NotReady)??;
+                    applied += 1;
+                }
+                delu_core::RepairAction::Reattach { log, id, anchor } => {
+                    drive(self.ws.record_reattach(log, id, anchor))
+                        .ok_or(BridgeError::NotReady)??;
+                    applied += 1;
+                }
+            }
+        }
+        Ok(applied)
     }
 
-    /// One repair pass over the mirror (see
-    /// [`Workspace::repair_duplicate_note_ids`]), queued for the real files.
-    fn repair_duplicates(&mut self) -> Result<(), BridgeError> {
-        let changed = drive(self.ws.repair_duplicate_note_ids()).ok_or(BridgeError::NotReady)??;
-        for (path, _) in changed {
-            self.queue_id_write(path.as_str());
+    /// The repair inputs this bridge already holds: every log in the
+    /// vault (ours by name, full text) for off-thread planning. Note
+    /// texts come from the store in glue (the mirror is capped).
+    pub(crate) fn log_snapshots(&self) -> Vec<delu_core::LogSnapshot> {
+        let prefix = ".delu/annotations/";
+        let listed = drive(delu_ports::Vault::list(&self.vault, ".delu/annotations"))
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for p in listed {
+            let Some(stem) = p
+                .as_str()
+                .strip_prefix(prefix)
+                .and_then(|x| x.strip_suffix(".jsonl"))
+            else {
+                continue;
+            };
+            if !delu_md::is_safe_note_id(stem) {
+                continue;
+            }
+            if let Some(bytes) =
+                drive(delu_ports::Vault::read(&self.vault, &p)).and_then(Result::ok)
+                && let Ok(text) = String::from_utf8(bytes)
+            {
+                out.push(delu_core::LogSnapshot {
+                    id: delu_annot::NoteId::new(stem),
+                    text,
+                });
+            }
         }
+        out
+    }
+
+    /// The repair-checked marker from the vault, if a completed pass
+    /// left one (fingerprints in glue decide whether to plan again).
+    pub(crate) fn repair_marker(&self) -> Option<String> {
+        let p = VaultPath::new(".delu/repair-checked.txt").ok()?;
+        let bytes = drive(delu_ports::Vault::read(&self.vault, &p))?.ok()?;
+        String::from_utf8(bytes).ok().map(|t| t.trim().to_owned())
+    }
+
+    /// Records a completed repair pass fingerprint in the sidecars.
+    pub(crate) fn set_repair_marker(&self, fingerprint: &str) {
+        if let Ok(p) = VaultPath::new(".delu/repair-checked.txt") {
+            let _ = drive(delu_ports::Vault::write(
+                &self.vault,
+                &p,
+                fingerprint.as_bytes(),
+            ));
+        }
+    }
+
+    /// Plans and applies repairs from the mirror alone (tests; the app
+    /// plans over the whole library in glue).
+    #[cfg(test)]
+    pub(crate) fn repair_now(&mut self) -> Result<(), BridgeError> {
+        let notes: Vec<delu_core::NoteSnapshot> = self
+            .ws
+            .notes()
+            .map(|n| delu_core::NoteSnapshot {
+                path: n.path.clone(),
+                text: self.ws.text(&n.path).unwrap_or_default().to_owned(),
+            })
+            .collect();
+        let logs = self.log_snapshots();
+        let plan = delu_core::plan_repairs(&notes, &logs);
+        self.apply_repair_plan(&plan)?;
         Ok(())
     }
 
@@ -347,6 +462,7 @@ impl Bridge {
         let cur = self.ws.note(&vp).and_then(|n| n.id.clone());
         let queued = match (self.file_ids.get(path), &cur) {
             (None, Some(id)) => Some(Some(id.as_str().to_owned())),
+            (Some(file), Some(id)) if file != id.as_str() => Some(Some(id.as_str().to_owned())),
             (Some(_), None) => Some(None),
             _ => None,
         };
@@ -397,40 +513,26 @@ impl Bridge {
         VaultPath::new(p).map_err(|_| BridgeError::Path(p.to_owned()))
     }
 
-    /// The note's own id in `md`: `delu-id` first, then `id`, only in our
-    /// format. An author's own `id:` is not ours and is never read here.
+    /// The note's own id in `md`: its `delu-id:` value. A person's own
+    /// `id:` is never read here (see `delu_md::own_note_id`).
     fn effective_id(md: &str) -> Option<String> {
-        let ours = |k: &str| delu_md::frontmatter_get(md, k).filter(|v| delu_md::is_our_note_id(v));
-        ours("delu-id").or_else(|| ours("id"))
+        delu_md::own_note_id(md)
     }
 
-    /// `text` without either of our id keys (an author's `id:` stays).
-    fn sans_own_id(text: &str) -> String {
-        delu_md::frontmatter_remove(&delu_md::frontmatter_remove(text, "delu-id"), "id")
-    }
-
-    /// `md` with our `id` set under the right key: `delu-id` beside an
-    /// author's own `id:`, else `id`.
+    /// `md` with our id under `delu-id:` (the only key that is ours).
     fn with_effective_id(md: &str, id: &str) -> String {
-        let foreign_id =
-            delu_md::frontmatter_get(md, "id").is_some_and(|v| !delu_md::is_our_note_id(&v));
-        let key = if foreign_id || delu_md::frontmatter_get(md, "delu-id").is_some() {
-            "delu-id"
-        } else {
-            "id"
-        };
-        delu_md::frontmatter_set(md, key, id)
+        delu_md::frontmatter_set(md, "delu-id", id)
     }
 
     /// Makes the mirror's text of `path` equal `md` and tells the reader what
     /// changed. Returns false when nothing differed. The file is the truth
-    /// for identity: `md`'s own `id:` when it has one; the mirror entry's
-    /// id when `md` has none and the entry is still live (the editor
-    /// dropped the frontmatter — the entry leaves with its note on a
-    /// rename or a removal, so a freed path has no entry to keep from);
-    /// a rename the bridge did not hear, adopted by exact text. A new note
-    /// at a freed path therefore inherits nothing — no id, no annotations,
-    /// no pending reads.
+    /// for identity: `md`'s own `delu-id:` when it has one; the mirror
+    /// entry's id when `md` has none and the entry is still live (the
+    /// editor dropped the frontmatter — the entry leaves with its note
+    /// on a rename or a removal, so a freed path has no entry to keep
+    /// from). No adoption by text: a same-text note at a freed path is a
+    /// new note. A legacy rename the bridge did not hear about (no
+    /// `delu-id:` in the file yet) is recovered by the repair plan.
     pub(crate) fn sync_note(&mut self, path: &str, md: &str) -> Result<bool, BridgeError> {
         let vp = Self::path(path)?;
         let file_id = Self::effective_id(md);
@@ -445,10 +547,12 @@ impl Bridge {
         let wanted = if file_id.is_some() {
             md.to_owned()
         } else {
-            let sans = Self::sans_own_id(md);
-            let kept = self.ws.text(&vp).and_then(Self::effective_id);
-            let id = kept.or_else(|| self.adopt_id_for(&sans, &vp));
-            match id {
+            // No adoption by text: a same-text note at a freed path is a
+            // new note, not a rename. A renamed note whose file carries
+            // its delu-id needs none (the id travels); a legacy rename
+            // the bridge did not hear about is recovered by the repair
+            // plan, which sees the whole library.
+            match self.ws.text(&vp).and_then(Self::effective_id) {
                 Some(id) => Self::with_effective_id(md, &id),
                 None => md.to_owned(),
             }
@@ -488,35 +592,6 @@ impl Bridge {
         self.persist_pending(path);
         self.queue_id_write(path);
         Ok(true)
-    }
-
-    /// The id of the one other mirror note whose text is exactly `sans`
-    /// (the text without an `id:` line) — a rename the bridge did not hear
-    /// about, before its files carried ids. `None` when none or several
-    /// match (an identical copy is a duplicate for the repair to settle,
-    /// not a rename to adopt blindly).
-    fn adopt_id_for(&self, sans: &str, at: &VaultPath) -> Option<String> {
-        let mut found: Option<String> = None;
-        for n in self.ws.notes() {
-            if &n.path == at {
-                continue;
-            }
-            let Some(id) = &n.id else { continue };
-            let Some(text) = self.ws.text(&n.path) else {
-                continue;
-            };
-            if Self::sans_own_id(text) != sans {
-                continue;
-            }
-            if found.as_deref() == Some(id.as_str()) {
-                continue;
-            }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(id.as_str().to_owned());
-        }
-        found
     }
 
     /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, three
@@ -1551,8 +1626,8 @@ mod tests {
         assert_eq!(
             text.replace(
                 &format!(
-                    "---\nid: {}\n---\n",
-                    delu_md::frontmatter_get(&text, "id").unwrap()
+                    "---\ndelu-id: {}\n---\n",
+                    delu_md::frontmatter_get(&text, "delu-id").unwrap()
                 ),
                 ""
             ),
@@ -1571,10 +1646,10 @@ mod tests {
         b.finish(run, result).unwrap();
         let id = delu_md::frontmatter_get(
             b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
-            "id",
+            "delu-id",
         )
         .unwrap();
-        let with_id_text = delu_md::frontmatter_set(ESSAY, "id", &id);
+        let with_id_text = delu_md::frontmatter_set(ESSAY, "delu-id", &id);
         assert!(!b.sync_note("Cars.md", &with_id_text).unwrap());
         // The same text without its id line (the editor dropped the
         // frontmatter) keeps the id too.
@@ -1584,7 +1659,7 @@ mod tests {
                 .unwrap()
         );
         let t = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap();
-        assert_eq!(delu_md::frontmatter_get(t, "id").unwrap(), id);
+        assert_eq!(delu_md::frontmatter_get(t, "delu-id").unwrap(), id);
     }
 
     /// The leak (beta.3): a blank note is born at `Untitled.md`, gets a card there, and is
@@ -1660,6 +1735,7 @@ mod tests {
             )
             .unwrap(),
         );
+        b.repair_now().unwrap();
         b.sync_note("Inbox cmd title.md", ESSAY).unwrap();
         assert_eq!(
             b.annotations("Inbox cmd title.md").len(),
@@ -1689,6 +1765,40 @@ mod tests {
             writes.iter().any(|(p, id)| p == "Autos.md" && id.is_some()),
             "{writes:?}"
         );
+    }
+
+    /// The reviewer's sequence: the check starts, the title is typed (the
+    /// note is renamed), a new note is made at the freed path, and only
+    /// then does the check finish. The card belongs to the note it was
+    /// started on — by run identity, never by the freed path — with a
+    /// different text there, and with the same text there.
+    #[test]
+    fn a_check_finishing_after_rename_and_recreate_lands_on_the_renamed_note() {
+        for same_text in [false, true] {
+            let mut b = bridge();
+            let run = b.check_me("Cars.md").unwrap();
+            let client = b.client();
+            let result = drive(run.call(&*client)).unwrap();
+            b.rename("Cars.md", "Autos.md").unwrap();
+            b.sync_note("Autos.md", ESSAY).unwrap();
+            let recreated = if same_text {
+                ESSAY
+            } else {
+                "# Fresh\n\nBrand new words about trams, in a note of their own, saying nothing the old one said.\n"
+            };
+            b.sync_note("Cars.md", recreated).unwrap();
+            let out = b.finish(run, result).unwrap();
+            assert!(!out.created().is_empty(), "same_text={same_text}");
+            assert_eq!(
+                b.annotations("Autos.md").len(),
+                out.created().len(),
+                "lands on the renamed note (same_text={same_text})"
+            );
+            assert!(
+                b.annotations("Cars.md").is_empty(),
+                "never on the recreated note (same_text={same_text})"
+            );
+        }
     }
 
     /// A check whose note was deleted while it ran is dropped: nothing is
@@ -1731,13 +1841,13 @@ mod tests {
             b.finish(run, result).unwrap();
             delu_md::frontmatter_get(
                 b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
-                "id",
+                "delu-id",
             )
             .unwrap()
         };
         // A Finder copy of the note, edited away from the card's quote,
         // carrying the same frontmatter id.
-        let held = delu_md::frontmatter_set(ESSAY, "id", &id);
+        let held = delu_md::frontmatter_set(ESSAY, "delu-id", &id);
         let away = held.replace("Everyone hates parking", "Nobody here says anything");
         let mut b = with_mock(
             Bridge::open(
@@ -1747,7 +1857,9 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(b.ws.duplicate_note_ids().is_empty(), "repaired at open");
+        assert_eq!(b.ws.duplicate_note_ids().len(), 1, "seen before the plan");
+        b.repair_now().unwrap();
+        assert!(b.ws.duplicate_note_ids().is_empty(), "repaired by the plan");
         assert_eq!(
             b.annotations("Cars.md").len(),
             1,
@@ -1791,6 +1903,7 @@ mod tests {
             )
             .unwrap(),
         );
+        b.repair_now().unwrap();
         b.sync_note("Inbox cmd title.md", inbox).unwrap();
         b.sync_note("Smallest case one.md", smallest).unwrap();
 
@@ -1798,7 +1911,9 @@ mod tests {
         assert_eq!(inbox_anns.len(), 1, "{inbox_anns:?}");
         assert_eq!(inbox_anns[0].state, State::Open, "wrong detach undone");
         assert!(inbox_anns[0].anchor.exact.contains("Inbox cmd line one"));
-        assert_eq!(inbox_anns[0].note_id.as_str(), "00000000000009515GDCKH559V");
+        let inbox_id = inbox_anns[0].note_id.as_str().to_owned();
+        assert!(inbox_id.starts_with("mv-"), "{inbox_id}");
+        assert_ne!(inbox_id, "00000000000009515GDCKH559V");
 
         let smallest_anns = b.annotations("Smallest case one.md");
         assert_eq!(smallest_anns.len(), 1, "{smallest_anns:?}");
@@ -1809,10 +1924,7 @@ mod tests {
 
         let writes = b.drain_id_writes();
         assert!(
-            writes.contains(&(
-                "Inbox cmd title.md".to_owned(),
-                Some("00000000000009515GDCKH559V".to_owned())
-            )),
+            writes.contains(&("Inbox cmd title.md".to_owned(), Some(inbox_id))),
             "{writes:?}"
         );
         assert!(
@@ -1831,6 +1943,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The window-thread cost of deciding whether to repair at all: one
+    /// fingerprint over 5 000 entry stamps and 500 logs. Best of five.
+    #[test]
+    fn the_repair_fingerprint_over_5000_notes_and_500_logs_is_fast() {
+        let stamps: Vec<(String, u64, u64)> = (0..5000u64)
+            .map(|i| (format!("folder{i}/Note {i}.md"), 1_700_000_000_000 + i, i))
+            .collect();
+        let logs: Vec<delu_core::LogSnapshot> = (0..500u64)
+            .map(|i| delu_core::LogSnapshot {
+                id: delu_annot::NoteId::new(format!("0000000000000{i:013}")),
+                text: "{\"type\":\"created\"}\n".repeat(4),
+            })
+            .collect();
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            let fp = crate::app::Workspace::reader_repair_fingerprint(&stamps, &logs, &[]);
+            best = best.min(started.elapsed());
+            assert!(!fp.is_empty());
+        }
+        eprintln!("fingerprint 5000/500 best: {best:?}");
+        assert!(best < std::time::Duration::from_millis(10), "{best:?}");
+    }
+
     /// A minted id is queued for its file exactly once.
     #[test]
     fn a_minted_id_is_queued_for_its_file_once() {
@@ -1846,13 +1982,13 @@ mod tests {
         assert_eq!(
             delu_md::frontmatter_get(
                 b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
-                "id"
+                "delu-id"
             )
             .unwrap(),
             id
         );
         // Syncing again (the file now carries it) queues nothing more.
-        b.sync_note("Cars.md", &delu_md::frontmatter_set(ESSAY, "id", &id))
+        b.sync_note("Cars.md", &delu_md::frontmatter_set(ESSAY, "delu-id", &id))
             .unwrap();
         assert!(b.drain_id_writes().is_empty());
     }
@@ -1879,11 +2015,12 @@ mod tests {
     }
 
     /// A rename outside the app (the watcher reports a create at the new
-    /// path, the removal after): for a file without an id yet the mirror
-    /// adopts by exact text, and the removal of the old path afterwards
-    /// does not take the adopted note's cards with it.
+    /// path, the removal after): the file carries no delu-id yet, so the
+    /// mirror shows nothing at the new path until the repair plan (run
+    /// here directly) adopts the orphan log by its quote; the removal of
+    /// the old path does not take the card with it.
     #[test]
-    fn a_rename_outside_the_app_is_adopted_by_its_text() {
+    fn a_rename_outside_the_app_is_recovered_by_the_plan() {
         let mut b = bridge();
         let run = b.check_me("Cars.md").unwrap();
         let client = b.client();
@@ -1891,16 +2028,17 @@ mod tests {
         b.finish(run, result).unwrap();
         assert_eq!(b.annotations("Cars.md").len(), 1);
         b.sync_note("Autos.md", ESSAY).unwrap();
-        assert_eq!(
-            b.annotations("Autos.md").len(),
-            1,
-            "adopted at the new path"
-        );
         b.remove_note("Cars.md").unwrap();
+        assert!(
+            b.annotations("Autos.md").is_empty(),
+            "not adopted by text: a same-text recreate must look the same"
+        );
+        b.repair_now().unwrap();
+        b.sync_note("Autos.md", ESSAY).unwrap();
         assert_eq!(
             b.annotations("Autos.md").len(),
             1,
-            "the old path's removal keeps the renamed note's cards"
+            "the plan adopts the orphan log at the new path"
         );
         assert!(b.annotations("Cars.md").is_empty());
     }
@@ -1931,7 +2069,7 @@ mod tests {
                 b.ws.text(&VaultPath::new("Cars.md").unwrap())
                     .unwrap()
                     .to_owned();
-            assert!(md.contains(&format!("id: {}", writes[0].1.as_deref().unwrap())));
+            assert!(md.contains(&format!("delu-id: {}", writes[0].1.as_deref().unwrap())));
             md
         };
         let mut b = with_mock(
@@ -1984,7 +2122,7 @@ mod tests {
         let mirror = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap();
         assert!(mirror.contains("\nid: project-x\n"), "{mirror:?}");
         let ours = delu_md::frontmatter_get(mirror, "delu-id").expect("beside it");
-        assert!(delu_md::is_our_note_id(&ours), "{ours}");
+        assert!(delu_md::is_safe_note_id(&ours), "{ours}");
         let writes = b.drain_id_writes();
         assert_eq!(writes, vec![("Cars.md".to_owned(), Some(ours.clone()))]);
         // The file as the author still has it (no splice landed yet):
@@ -2083,7 +2221,7 @@ mod tests {
         assert_eq!(
             delu_md::frontmatter_remove(
                 b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
-                "id"
+                "delu-id"
             ),
             before
         );
@@ -2219,7 +2357,7 @@ mod tests {
         // other words in the mirror's text, and restoring them as they are would rewrite the quote
         let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
         let md = with_id(ESSAY, "Cars.md");
-        let id = delu_md::frontmatter_get(&md, "id").unwrap();
+        let id = delu_md::frontmatter_get(&md, "delu-id").unwrap();
         let quote = "nobody has ever shown otherwise";
         let i = ESSAY.find(quote).unwrap();
         let event = format!(
@@ -2237,6 +2375,7 @@ mod tests {
             )
             .unwrap(),
         );
+        b.repair_now().unwrap();
         assert_eq!(b.annotations("Cars.md").len(), 1);
         let merged = ESSAY.replacen("# Cars\n\nEveryone", "# CarsEveryone", 1);
         b.sync_note("Cars.md", &merged).unwrap();
@@ -2255,7 +2394,7 @@ mod tests {
     #[test]
     fn quotes_that_hold_the_front_matter_are_repaired_once() {
         let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
-        let note = "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TVX\nstatus: draft\ndraft: true\ntags:\n  - a\n  - cities\n---\n\nAlmost every new building arrives with a legal quota of parking spaces attached.\n\nSecond paragraph, which is fine.\n";
+        let note = "---\ndelu-id: 01JET5W3CQ8M2K4N6P7R9S0TVX\nstatus: draft\ndraft: true\ntags:\n  - a\n  - cities\n---\n\nAlmost every new building arrives with a legal quota of parking spaces attached.\n\nSecond paragraph, which is fine.\n";
         let id = "01JET5W3CQ8M2K4N6P7R9S0TVX";
         let ev = |n: u32,
                   kind: &str,
@@ -2688,7 +2827,7 @@ mod tests {
         let s2 = "Nobody ever rides the bus by choice and transit agencies always waste money on empty routes in every city without fail here always now again.";
         let text = format!("# Cars\n\n{s1} {s2}\n");
         let md = with_id(&text, "Cars.md");
-        let id = delu_md::frontmatter_get(&md, "id").unwrap();
+        let id = delu_md::frontmatter_get(&md, "delu-id").unwrap();
         let quote = "transit agencies always waste money";
         let start = md[..md.find(quote).unwrap()].chars().count();
         let hash = delu_annot::block_hash(&md, start);
@@ -2707,6 +2846,7 @@ mod tests {
             )
             .unwrap(),
         );
+        b.repair_now().unwrap();
         b.sync_note("Cars.md", &text).unwrap();
         assert_eq!(
             b.annotations("Cars.md").len(),
@@ -2789,7 +2929,7 @@ mod tests {
         let p2 = "The rent carries the bill for every shop on the street.";
         let text = format!("# Cars\n\n{p1}\n\n{p2}\n");
         let md = with_id(&text, "Cars.md");
-        let id = delu_md::frontmatter_get(&md, "id").unwrap();
+        let id = delu_md::frontmatter_get(&md, "delu-id").unwrap();
         let quote = "carries the bill for every shop";
         let rel = p2.find(quote).unwrap();
         let start = rel;
@@ -2810,6 +2950,7 @@ mod tests {
             )
             .unwrap(),
         );
+        b.repair_now().unwrap();
         b.sync_note("Cars.md", &text).unwrap();
         let split = format!(
             "# Cars\n\n{p1}\n\nThe rent carr\n\nies the bill for every shop on the street.\n"
@@ -2936,6 +3077,7 @@ mod tests {
             )
             .unwrap(),
         );
+        b.repair_now().unwrap();
         b.sync_note("Cars.md", &edited).unwrap();
         assert_eq!(
             b.next_wake(t0 + 1_000),

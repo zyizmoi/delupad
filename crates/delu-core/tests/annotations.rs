@@ -53,7 +53,7 @@ fn first_annotation_mints_an_id_and_writes_the_log() {
     // Only the id line was added to the frontmatter.
     assert_eq!(
         text,
-        ESSAY.replace("policy]\n", &format!("policy]\nid: {id}\n"))
+        ESSAY.replace("policy]\n", &format!("policy]\ndelu-id: {id}\n"))
     );
     assert_eq!(log(&vault, &id).lines().count(), 1);
 
@@ -88,7 +88,7 @@ fn annotating_a_note_without_frontmatter_creates_it() {
     let id = ws.note(&p("Home.md")).unwrap().id.clone().unwrap();
     assert_eq!(
         vault.get_string("Home.md").unwrap(),
-        format!("---\nid: {id}\n---\n{text}")
+        format!("---\ndelu-id: {id}\n---\n{text}")
     );
     let anns = block_on(ws.annotations(&p("Home.md"))).unwrap();
     assert_eq!(anns[0].anchor.exact, "Start with");
@@ -427,7 +427,7 @@ fn a_highlight_lives_in_the_sidecar_and_can_be_toggled_off() {
     // the note body only gained its id line
     assert_eq!(
         vault.get_string(ESSAY_PATH).unwrap(),
-        ESSAY.replace("policy]\n", &format!("policy]\nid: {note}\n"))
+        ESSAY.replace("policy]\n", &format!("policy]\ndelu-id: {note}\n"))
     );
     let anns = block_on(ws.annotations(&path)).unwrap();
     assert_eq!(
@@ -566,7 +566,7 @@ fn a_user_id_that_is_not_file_safe_is_kept_and_its_annotations_stay() {
     let after = vault.get_string("Dotted.md").unwrap();
     assert!(after.contains("\nid: my.note\n"), "{after:?}");
     let ours = delu_md::frontmatter_get(&after, "delu-id").expect("our id beside it");
-    assert!(delu_md::is_our_note_id(&ours), "{ours}");
+    assert!(delu_md::is_safe_note_id(&ours), "{ours}");
     assert_eq!(
         after.replace(&format!("delu-id: {ours}\n"), ""),
         text,
@@ -592,8 +592,18 @@ fn ten_notes_with_one_foreign_id_are_never_touched() {
         originals.push(text);
     }
     let mut ws = open(vault.clone());
-    block_on(ws.repair_duplicate_note_ids()).unwrap();
-    block_on(ws.repair_shared_logs()).unwrap();
+    let notes: Vec<delu_core::NoteSnapshot> = originals
+        .iter()
+        .enumerate()
+        .map(|(i, text)| delu_core::NoteSnapshot {
+            path: p(&format!("N{i}.md")),
+            text: text.clone(),
+        })
+        .collect();
+    assert!(
+        delu_core::plan_repairs(&notes, &[]).is_empty(),
+        "a foreign id: is never ours to repair"
+    );
     for (i, text) in originals.iter().enumerate() {
         assert_eq!(vault.get_string(&format!("N{i}.md")).unwrap(), *text);
     }
@@ -655,7 +665,7 @@ fn two_notes_with_one_id_are_reported_and_not_reanchored_over_each_other() {
 /// the older file wins; a loser mints fresh when annotated; a repair
 /// changes nothing the second time.
 #[test]
-fn repair_gives_the_id_to_the_note_holding_the_quotes() {
+fn plan_strips_the_copy_and_keeps_the_quote_holder() {
     let vault = fixture();
     let mut ws = open(vault.clone());
     annotate(&mut ws);
@@ -669,36 +679,40 @@ fn repair_gives_the_id_to_the_note_holding_the_quotes() {
     block_on(ws.external_change(&copy_path, edited.as_bytes())).unwrap();
     assert_eq!(ws.duplicate_note_ids().len(), 1);
 
-    let changed = block_on(ws.repair_duplicate_note_ids()).unwrap();
-    assert!(changed.contains(&(p(ESSAY_PATH), Some(delu_core::NoteId::new(&id)))));
-    assert!(changed.contains(&(copy_path.clone(), None)));
-    // The loser lost only the id line; the winner's log is intact.
-    assert_eq!(
-        vault.get_string("Essays/Parking Essay copy.md").unwrap(),
-        delu_md::frontmatter_remove(&edited, "id")
+    // The duplicate now shares a delu-id (annotate minted under delu-id).
+    let notes = vec![
+        delu_core::NoteSnapshot {
+            path: p(ESSAY_PATH),
+            text: vault.get_string(ESSAY_PATH).unwrap(),
+        },
+        delu_core::NoteSnapshot {
+            path: copy_path.clone(),
+            text: edited.clone(),
+        },
+    ];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new(&id),
+        text: log(&vault, &id),
+    }];
+    let plan = delu_core::plan_repairs(&notes, &logs);
+    assert!(
+        plan.actions
+            .contains(&delu_core::RepairAction::StripDeluId {
+                path: copy_path.clone()
+            }),
+        "{plan:?}"
     );
-    assert_eq!(block_on(ws.annotations(&p(ESSAY_PATH))).unwrap().len(), 1);
-    assert_eq!(block_on(ws.annotations(&copy_path)).unwrap().len(), 0);
-    assert_eq!(ws.duplicate_note_ids().len(), 0);
-    assert_eq!(
-        block_on(ws.repair_duplicate_note_ids()).unwrap().len(),
-        0,
-        "idempotent"
+    assert!(
+        !plan.actions.iter().any(
+            |a| matches!(a, delu_core::RepairAction::StripDeluId { path } if *path == p(ESSAY_PATH))
+        ),
+        "the holder keeps its id"
     );
-    // Annotating the loser mints a fresh id, not the shared one.
-    let (s, e) = span(&edited, "nothing like it");
-    block_on(ws.add_annotation(
-        &copy_path,
-        NewAnnotation::new(Kind::Comment, Author::User, s, e),
-    ))
-    .unwrap();
-    let loser_id = ws.note(&copy_path).unwrap().id.clone().unwrap();
-    assert_ne!(loser_id.as_str(), id);
-    assert_eq!(block_on(ws.annotations(&copy_path)).unwrap().len(), 1);
 }
 
+/// When no note holds the quotes, the first by path keeps the id.
 #[test]
-fn repair_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
+fn plan_falls_back_to_path_order_when_no_note_holds_the_quotes() {
     let vault = fixture();
     let mut ws = open(vault.clone());
     annotate(&mut ws);
@@ -707,34 +721,68 @@ fn repair_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
     let copy_path = p("Essays/Parking Essay copy.md");
     vault.put("Essays/Parking Essay copy.md", &copy).unwrap();
     block_on(ws.external_change(&copy_path, copy.as_bytes())).unwrap();
-    // Both texts move away from the quote: no holder remains. The original
-    // was put first (older tick), so it keeps the id.
     let away = copy.replace(QUOTE, "nothing like it at all");
     block_on(ws.external_change(&p(ESSAY_PATH), away.as_bytes())).unwrap();
     block_on(ws.external_change(&copy_path, away.as_bytes())).unwrap();
-    let changed = block_on(ws.repair_duplicate_note_ids()).unwrap();
-    assert!(changed.contains(&(p(ESSAY_PATH), Some(delu_core::NoteId::new(&id)))));
-    assert!(changed.contains(&(copy_path.clone(), None)));
-    assert_eq!(
-        ws.note(&p(ESSAY_PATH))
-            .unwrap()
-            .id
-            .as_ref()
-            .unwrap()
-            .as_str(),
-        id
+    let notes = vec![
+        delu_core::NoteSnapshot {
+            path: p(ESSAY_PATH),
+            text: away.clone(),
+        },
+        delu_core::NoteSnapshot {
+            path: copy_path.clone(),
+            text: away,
+        },
+    ];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new(&id),
+        text: log(&vault, &id),
+    }];
+    let plan = delu_core::plan_repairs(&notes, &logs);
+    assert!(
+        plan.actions
+            .contains(&delu_core::RepairAction::StripDeluId { path: copy_path }),
+        "{plan:?}"
     );
-    assert!(ws.note(&copy_path).unwrap().id.is_none());
 }
-/// One log holding two notes' cards (they once shared an id): the keeper's
-/// card stays and its wrongful Detached is undone; the other note's card
-/// moves to its own freshly minted id by appended events only — the
-/// source log keeps every original line.
+
+fn apply_plan_for_test(ws: &mut common::Ws, vault: &MemoryVault, plan: &delu_core::RepairPlan) {
+    for action in &plan.actions {
+        match action {
+            delu_core::RepairAction::AssignDeluId { path, id } => {
+                let text = vault.get_string(path.as_str()).unwrap();
+                let new = delu_md::frontmatter_set(&text, "delu-id", id.as_str());
+                vault.put(path.as_str(), &new).unwrap();
+                block_on(ws.external_change(path, new.as_bytes())).unwrap();
+            }
+            delu_core::RepairAction::StripDeluId { path } => {
+                let text = vault.get_string(path.as_str()).unwrap();
+                let new = delu_md::frontmatter_remove(&text, "delu-id");
+                vault.put(path.as_str(), &new).unwrap();
+                block_on(ws.external_change(path, new.as_bytes())).unwrap();
+            }
+            delu_core::RepairAction::MoveCard {
+                annotation,
+                from,
+                to,
+            } => {
+                block_on(ws.record_move(from, annotation, to)).unwrap();
+            }
+            delu_core::RepairAction::Reattach { log, id, anchor } => {
+                block_on(ws.record_reattach(log, id, anchor)).unwrap();
+            }
+        }
+    }
+}
+
+/// One log holding two notes' cards: the keeper's card stays (its wrong
+/// Detached re-attaches), the other card moves to its own note's mint.
+
 #[test]
-fn repair_shared_logs_splits_two_notes_cards_and_undoes_a_wrong_detach() {
+fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
     let vault = MemoryVault::new();
-    let a_text = "---\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n# A\n\nAlpha quote lives here.\n";
-    let b_text = "---\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n# B\n\nBeta quote lives here.\n";
+    let a_text = "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# A\n\nAlpha quote lives here.\n";
+    let b_text = "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# B\n\nBeta quote lives here.\n";
     vault.put("A.md", a_text).unwrap();
     vault.put("B.md", b_text).unwrap();
     let mut ws = open(vault.clone());
@@ -750,54 +798,139 @@ fn repair_shared_logs_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         NewAnnotation::new(Kind::Comment, Author::User, s, e),
     ))
     .unwrap();
-    // B's file loses the shared id line (as a repaired copy would): its
-    // card is now a foreign card in A's log.
-    let b_bare = delu_md::frontmatter_remove(b_text, "id");
+    let b_bare = delu_md::frontmatter_remove(b_text, "delu-id");
     block_on(ws.external_change(&p("B.md"), b_bare.as_bytes())).unwrap();
     assert!(ws.note(&p("B.md")).unwrap().id.is_none());
-    // A's card was detached by a re-anchor against the wrong note.
     block_on(ws.set_state(&p("A.md"), &qa, State::Detached)).unwrap();
-    let log_before = log(&vault, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    let log_before = log(&vault, "00000000000009515GDCKH559V");
 
-    block_on(ws.repair_shared_logs()).unwrap();
+    let notes = vec![
+        delu_core::NoteSnapshot {
+            path: p("A.md"),
+            text: a_text.into(),
+        },
+        delu_core::NoteSnapshot {
+            path: p("B.md"),
+            text: b_bare.clone(),
+        },
+    ];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
+        text: log_before.clone(),
+    }];
+    let plan = delu_core::plan_repairs(&notes, &logs);
+    apply_plan_for_test(&mut ws, &vault, &plan);
 
     let a_anns = block_on(ws.annotations(&p("A.md"))).unwrap();
     assert_eq!(a_anns.len(), 1);
     assert_eq!(a_anns[0].id, qa);
     assert_eq!(a_anns[0].state, State::Open, "the wrong detach is undone");
     let b_id = ws.note(&p("B.md")).unwrap().id.clone().unwrap();
-    assert_ne!(
-        b_id.as_str(),
-        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-        "B gets its own id"
-    );
+    assert!(b_id.as_str().starts_with("mv-"), "{b_id}");
     let b_anns = block_on(ws.annotations(&p("B.md"))).unwrap();
     assert_eq!(b_anns.len(), 1);
     assert_eq!(b_anns[0].id, qb);
     assert_eq!(b_anns[0].note_id, b_id);
     assert_eq!(b_anns[0].state, State::Open);
     // Append-only: the source log still holds both original Created lines.
-    let log_after = log(&vault, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    let log_after = log(&vault, "00000000000009515GDCKH559V");
     for line in log_before.lines() {
         assert!(log_after.contains(line), "kept: {line}");
     }
     assert!(log_after.contains("\"deleted\""), "{log_after}");
-    // Idempotent.
-    block_on(ws.repair_shared_logs()).unwrap();
-    assert_eq!(block_on(ws.annotations(&p("A.md"))).unwrap().len(), 1);
-    assert_eq!(block_on(ws.annotations(&p("B.md"))).unwrap().len(), 1);
+    // A second plan over the repaired state is empty.
+    let notes2 = vec![
+        delu_core::NoteSnapshot {
+            path: p("A.md"),
+            text: vault.get_string("A.md").unwrap(),
+        },
+        delu_core::NoteSnapshot {
+            path: p("B.md"),
+            text: vault.get_string("B.md").unwrap(),
+        },
+    ];
+    let logs2 = vec![
+        delu_core::LogSnapshot {
+            id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
+            text: log(&vault, "00000000000009515GDCKH559V"),
+        },
+        delu_core::LogSnapshot {
+            id: b_id.clone(),
+            text: log(&vault, b_id.as_str()),
+        },
+    ];
+    let plan2 = delu_core::plan_repairs(&notes2, &logs2);
+    assert!(plan2.is_empty(), "{plan2:?}");
 }
 
-/// The same damaged library repaired on two devices (Delu Sync): the
-/// deterministic mint gives both the identical id and identical files, so
-/// sync sees one change, not a conflict.
+/// An orphan log whose cards' words live in two notes: adoption must not
+/// attach the shared card through the keeper chosen by the other card.
 #[test]
-fn two_devices_repairing_the_same_library_converge() {
-    const K: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+fn plan_never_attaches_a_multi_home_card_by_adoption() {
+    let vault = MemoryVault::new();
+    vault
+        .put(
+            "Keeper.md",
+            "# K\n\nUnique keeper words and the shared sentence.\n",
+        )
+        .unwrap();
+    vault
+        .put("Other.md", "# O\n\nThe shared sentence lives here too.\n")
+        .unwrap();
+    // Hand-build the orphan log through a temporary holder note.
+    vault.put("Tmp.md", "---\ndelu-id: 00000000000009515GDCKH559V\n---\nUnique keeper words and the shared sentence.\n").unwrap();
+    let mut ws = open(vault.clone());
+    let t = vault.get_string("Tmp.md").unwrap();
+    let (s, e) = span(&t, "Unique keeper words");
+    block_on(ws.add_annotation(
+        &p("Tmp.md"),
+        NewAnnotation::new(Kind::Comment, Author::User, s, e),
+    ))
+    .unwrap();
+    let (s, e) = span(&t, "shared sentence");
+    block_on(ws.add_annotation(
+        &p("Tmp.md"),
+        NewAnnotation::new(Kind::Comment, Author::User, s, e),
+    ))
+    .unwrap();
+    let notes = vec![
+        delu_core::NoteSnapshot {
+            path: p("Keeper.md"),
+            text: vault.get_string("Keeper.md").unwrap(),
+        },
+        delu_core::NoteSnapshot {
+            path: p("Other.md"),
+            text: vault.get_string("Other.md").unwrap(),
+        },
+    ];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
+        text: log(&vault, "00000000000009515GDCKH559V"),
+    }];
+    let plan = delu_core::plan_repairs(&notes, &logs);
+    // No adoption: the shared card would attach to Keeper through the
+    // unique card. The unique card moves; the shared one stays orphaned.
+    assert!(
+        !plan.actions.iter().any(|a| matches!(a, delu_core::RepairAction::AssignDeluId { id, .. } if id.as_str() == "00000000000009515GDCKH559V")),
+        "{plan:?}"
+    );
+    let moves: Vec<_> = plan
+        .actions
+        .iter()
+        .filter(|a| matches!(a, delu_core::RepairAction::MoveCard { .. }))
+        .collect();
+    assert_eq!(moves.len(), 1, "{plan:?}");
+}
+
+/// The same damaged library planned on two devices: identical plans,
+/// identical splices, no conflict copies.
+#[test]
+fn two_devices_planning_the_same_library_converge() {
+    const K: &str = "00000000000009515GDCKH559V";
     let build = || {
         let vault = MemoryVault::new();
-        let a_text = format!("---\nid: {K}\n---\n# A\n\nAlpha quote lives here.\n");
-        let b_text = format!("---\nid: {K}\n---\n# B\n\nBeta quote lives here.\n");
+        let a_text = format!("---\ndelu-id: {K}\n---\n# A\n\nAlpha quote lives here.\n");
+        let b_text = format!("---\ndelu-id: {K}\n---\n# B\n\nBeta quote lives here.\n");
         vault.put("A.md", &a_text).unwrap();
         vault.put("B.md", &b_text).unwrap();
         let mut ws = open(vault.clone());
@@ -813,65 +946,69 @@ fn two_devices_repairing_the_same_library_converge() {
             NewAnnotation::new(Kind::Comment, Author::User, s, e),
         ))
         .unwrap();
-        let bare = delu_md::frontmatter_remove(&b_text, "id");
+        let bare = delu_md::frontmatter_remove(&b_text, "delu-id");
         block_on(ws.external_change(&p("B.md"), bare.as_bytes())).unwrap();
-        (vault, ws)
+        let notes = vec![
+            delu_core::NoteSnapshot {
+                path: p("A.md"),
+                text: vault.get_string("A.md").unwrap(),
+            },
+            delu_core::NoteSnapshot {
+                path: p("B.md"),
+                text: vault.get_string("B.md").unwrap(),
+            },
+        ];
+        let logs = vec![delu_core::LogSnapshot {
+            id: delu_core::NoteId::new(K),
+            text: log(&vault, K),
+        }];
+        delu_core::plan_repairs(&notes, &logs)
     };
-    let (va, mut wa) = build();
-    let (vb, mut wb) = build();
-    block_on(wa.repair_shared_logs()).unwrap();
-    block_on(wb.repair_shared_logs()).unwrap();
-    let id_a = wa.note(&p("B.md")).unwrap().id.clone().unwrap();
-    let id_b = wb.note(&p("B.md")).unwrap().id.clone().unwrap();
-    assert!(id_a.as_str().starts_with("mv-"), "{id_a}");
-    assert_eq!(id_a, id_b, "one deterministic mint, no double id");
-    assert_eq!(
-        va.get_string("B.md").unwrap(),
-        vb.get_string("B.md").unwrap()
-    );
-    assert_eq!(
-        va.get_string("A.md").unwrap(),
-        vb.get_string("A.md").unwrap()
-    );
-    assert_eq!(block_on(wa.annotations(&p("B.md"))).unwrap().len(), 1);
-    assert_eq!(block_on(wb.annotations(&p("B.md"))).unwrap().len(), 1);
-    assert_eq!(block_on(wa.annotations(&p("A.md"))).unwrap().len(), 1);
+    let (pa, pb) = (build(), build());
+    assert_eq!(pa, pb, "one deterministic plan on both devices");
+    assert!(pa.actions.iter().any(|a| matches!(a, delu_core::RepairAction::AssignDeluId { path, .. } if path.as_str() == "B.md")));
 }
 
-/// A large healthy library: both repairs run and touch nothing.
+/// A large healthy library: the plan is empty.
 #[test]
-fn repairs_on_a_large_healthy_library_touch_nothing() {
+fn plan_on_a_large_healthy_library_is_empty() {
     let vault = MemoryVault::new();
-    let mut originals = Vec::new();
-    for i in 0..2000u64 {
-        let id_line = if i % 10 == 0 {
-            format!(
-                "id: {}\n",
-                delu_ports::ulid(1_700_000_000_000 + i, u128::from(i))
-            )
-        } else {
-            String::new()
-        };
+    let mut notes = Vec::new();
+    let mut logs = Vec::new();
+    let mut ws_texts: Vec<(String, String)> = Vec::new();
+    for i in 0..5000u64 {
+        let id_line = format!(
+            "delu-id: {}\n",
+            delu_ports::ulid(1_700_000_000_000 + i, u128::from(i))
+        );
         let text = format!("---\n{id_line}---\n# N{i}\n\nUnique words number {i} for searching.\n");
         vault.put(&format!("N{i}.md"), &text).unwrap();
-        originals.push(text);
+        ws_texts.push((format!("N{i}.md"), text));
     }
     let mut ws = open(vault.clone());
-    for i in (0..2000).step_by(10) {
-        let (s, e) = span(&originals[i], "Unique words");
+    for (i, _) in ws_texts.iter().enumerate().step_by(10) {
+        let path = format!("N{i}.md");
+        let text = vault.get_string(&path).unwrap();
+        let (s, e) = span(&text, "Unique words");
         block_on(ws.add_annotation(
-            &p(&format!("N{i}.md")),
+            &p(&path),
             NewAnnotation::new(Kind::Comment, Author::User, s, e),
         ))
         .unwrap();
     }
-    block_on(ws.repair_duplicate_note_ids()).unwrap();
-    block_on(ws.repair_shared_logs()).unwrap();
-    for (i, text) in originals.iter().enumerate() {
-        assert_eq!(
-            vault.get_string(&format!("N{i}.md")).unwrap(),
-            *text,
-            "note {i}"
-        );
+    for (path, text) in &ws_texts {
+        notes.push(delu_core::NoteSnapshot {
+            path: p(path),
+            text: text.clone(),
+        });
     }
+    for i in (0..5000u64).step_by(10) {
+        let id = delu_ports::ulid(1_700_000_000_000 + i, u128::from(i));
+        logs.push(delu_core::LogSnapshot {
+            id: delu_core::NoteId::new(&id),
+            text: log(&vault, &id),
+        });
+    }
+    let plan = delu_core::plan_repairs(&notes, &logs);
+    assert!(plan.is_empty(), "{plan:?}");
 }
