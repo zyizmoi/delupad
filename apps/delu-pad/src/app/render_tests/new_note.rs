@@ -782,8 +782,10 @@ fn assert_bar_controls_fit(
 
 /// F7 (Graph): at every width 600..1600, sidebar open and closed, the close
 /// button and (with no sidebar beside the page) the pen are fully inside the
-/// window -- the wide form's switch point counts the pen, so no width band
-/// pushes the close button out (1060-1081 before the fix).
+/// window -- the wide form's switch point is the measured sum of the parts
+/// actually drawn (F8), so no width band pushes the close button out. Every
+/// mix of the variable parts: Proposed absent / 1 / 99, Tensions 0 / 99, and
+/// the scope All notes / its longest label (Edited in the last 30 days).
 #[gpui::test]
 fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -793,30 +795,65 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
         w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
         cx.notify();
     });
-    for open in [false, true] {
-        ws.update(cx, |w, cx| {
-            w.sidebar_open = open;
-            cx.notify();
-        });
-        for w in 600..=1600 {
-            let w = w as f32;
-            draw(cx, &ws, (w, 800.));
-            assert!(
-                cx.debug_bounds("graph-close").is_some(),
-                "the close button drawn at {w} (sidebar open: {open})"
-            );
-            if open && w >= 1000. {
-                assert!(
-                    cx.debug_bounds("tb-new-note").is_none(),
-                    "no pen beside the sidebar at {w}"
-                );
-            } else {
-                assert!(
-                    cx.debug_bounds("tb-new-note").is_some(),
-                    "the pen drawn at {w} (sidebar open: {open})"
-                );
+    let scopes = [
+        crate::delu_graph::ui::scope::Scope::All,
+        crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 },
+    ];
+    for scope in scopes {
+        for (props, tens) in [(0, 0), (0, 99), (1, 0), (1, 99), (99, 0), (99, 99)] {
+            ws.update(cx, |w, cx| {
+                w.gx.scope.scope = scope.clone();
+                w.gx_force_counts((props, tens));
+                cx.notify();
+            });
+            for open in [false, true] {
+                ws.update(cx, |w, cx| {
+                    w.sidebar_open = open;
+                    cx.notify();
+                });
+                for w in 600..=1600 {
+                    let w = w as f32;
+                    draw(cx, &ws, (w, 800.));
+                    let ctx = format!("props {props}, tens {tens}, sidebar open: {open}");
+                    assert!(
+                        cx.debug_bounds("graph-close").is_some(),
+                        "the close button drawn at {w} ({ctx})"
+                    );
+                    assert!(
+                        cx.debug_bounds("gx-scope").is_some(),
+                        "the scope drawn at {w} ({ctx})"
+                    );
+                    if props > 0 {
+                        assert!(
+                            cx.debug_bounds("gx-pill-tb-props").is_some(),
+                            "the Proposed chip drawn at {w} ({ctx})"
+                        );
+                    }
+                    if open && w >= 1000. {
+                        assert!(
+                            cx.debug_bounds("tb-new-note").is_none(),
+                            "no pen beside the sidebar at {w} ({ctx})"
+                        );
+                    } else {
+                        assert!(
+                            cx.debug_bounds("tb-new-note").is_some(),
+                            "the pen drawn at {w} ({ctx})"
+                        );
+                    }
+                    assert_bar_controls_fit(
+                        cx,
+                        w,
+                        &[
+                            "graph-close",
+                            "tb-new-note",
+                            "gx-scope",
+                            "gx-pill-tb-props",
+                            "gx-pill-tb-tens",
+                        ],
+                        "graph bar",
+                    );
+                }
             }
-            assert_bar_controls_fit(cx, w, &["graph-close", "tb-new-note"], "graph bar");
         }
     }
 }
