@@ -2051,16 +2051,17 @@ fn wiki_right_pad(next: Option<char>) -> f32 {
     }
 }
 
-/// Item 13: the chip fill's right extension past its last segment's rect. Mid-text
-/// the rect already ends at the shifted end position (both pads are in the glyph
-/// shift at that index), so extending again would double the right pad (10 px
-/// inside the fill against 5 px on the left). At the text's end the rect ends at
-/// the last glyph, so the pad belongs there.
+/// Item 13: the chip fill's right extension past its last segment's rect, so the
+/// fill's inside pad is WIKI_PAD on both sides. Mid-text the rect already ends at
+/// the shifted end position (the left pad and the tucked right pad are in the
+/// glyph shift at that index), so extend only what the tuck took back: before
+/// punctuation the advance tucks to 1 px but the fill stays even. At the text's
+/// end the rect ends at the last glyph, so the full pad belongs there.
 fn wiki_fill_right(next: Option<char>, at_text_end: bool) -> f32 {
     if at_text_end {
-        wiki_right_pad(next)
+        WIKI_PAD
     } else {
-        0.
+        WIKI_PAD - wiki_right_pad(next)
     }
 }
 
@@ -5155,16 +5156,18 @@ mod tests {
         assert_eq!(wiki_right_pad(None), WIKI_PAD);
     }
 
-    /// Item 13: mid-text the fill does not extend again (the rect already carries
-    /// the pad, so the inside right pad equals the 5 px left one); at the text's
-    /// end it adds the pad the rect lacks.
+    /// Item 13: the fill is even on both sides mid-text (the tuck is in the rect,
+    /// so extend back what it took: 0 before a space, 4 before a comma) and at
+    /// the text's end, punctuation or not.
     #[test]
     fn a_chip_fill_is_symmetric() {
         use super::{WIKI_PAD, wiki_fill_right};
         assert_eq!(wiki_fill_right(Some(' '), false), 0.);
-        assert_eq!(wiki_fill_right(Some(','), false), 0.);
+        assert_eq!(wiki_fill_right(Some('y'), false), 0.);
+        assert_eq!(wiki_fill_right(Some(','), false), WIKI_PAD - 1.);
+        assert_eq!(wiki_fill_right(Some('.'), false), WIKI_PAD - 1.);
         assert_eq!(wiki_fill_right(None, true), WIKI_PAD);
-        assert_eq!(wiki_fill_right(Some('.'), true), 1.);
+        assert_eq!(wiki_fill_right(Some('.'), true), WIKI_PAD);
     }
 
     #[test]
