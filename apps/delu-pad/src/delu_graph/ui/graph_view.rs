@@ -629,17 +629,12 @@ impl Workspace {
             })
             .collect();
         let total: f32 = widths.iter().sum::<f32>() + 6. * (widths.len() - 1) as f32;
-        let only_w = 6.
-            + 8.
-            + 2.
-            + 16.
-            + 6.
-            + label_w("Only tensions")
-            + count_w(
-                &self
-                    .gx_filter_count(Filter::of(delu_graph::EdgeType::PullsAgainst))
-                    .to_string(),
-            );
+        // Item 1 (follow-up): "Only tensions" carries no number. It is a filter
+        // preset, not a type: the Pulls against chip beside it counts relations
+        // (9 in the demo), while the top-right Tensions chip counts tension
+        // pairs on the Tensions page (6) — two different numbers under one word
+        // read as a bug, so the preset goes unnumbered.
+        let only_w = 6. + 8. + 2. + 16. + 6. + label_w("Only tensions");
         let more_w = 10. + 7. + 2. + label_w("More") + 3. + 14.;
         let avail_all = (pane_w - 34. - only_w - 12.).max(0.);
         let all_fit = total <= avail_all;
@@ -746,21 +741,6 @@ impl Workspace {
                     .text_color(if only { c(Token::Ink) } else { c(Token::Ink3) })
                     .child(kg_plum(16.))
                     .child("Only tensions")
-                    .when(ready, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .font_family(mono())
-                                .text_size(px(11.))
-                                .text_color(c(Token::Ink3))
-                                .child(
-                                    self.gx_filter_count(Filter::of(
-                                        delu_graph::EdgeType::PullsAgainst,
-                                    ))
-                                    .to_string(),
-                                ),
-                        )
-                    })
                     .on_click(cx.listener(|w, _, _, cx| {
                         w.gx.mask = if w.gx.only_tensions() {
                             ALL_ON
@@ -1074,7 +1054,9 @@ impl Workspace {
                     div()
                         .id(id)
                         .h(px(36.))
-                        .px(px(12.))
+                        // Item 7 (follow-up): tighter pills so View (Links, Table,
+                        // Tensions, Proposed) fits one row at 390 and 360 alike.
+                        .px(px(8.))
                         .flex()
                         .items_center()
                         .rounded(px(8.))
@@ -1085,7 +1067,7 @@ impl Workspace {
                         } else {
                             c(Token::Raised)
                         })
-                        .text_size(px(14.))
+                        .text_size(px(13.))
                         .font_weight(FontWeight(600.))
                         .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
                         .cursor_pointer()
@@ -1706,20 +1688,23 @@ impl Workspace {
                 .child(zb("z-in", "dl-plus", Some(1.3), cx))
                 .child(div().h(px(1.)).bg(c(Token::Rule)))
                 .child(zb("z-out", "dl-minus", Some(1. / 1.3), cx))
-                .child(div().h(px(1.)).bg(c(Token::Rule)))
-                .child(zb("z-fit", "dl-fit", None, cx))
+                .when(!self.gx_touch(), |d| {
+                    d.child(div().h(px(1.)).bg(c(Token::Rule)))
+                        .child(zb("z-fit", "dl-fit", None, cx))
+                })
                 .into_any_element(),
         ];
         if self.gx_touch() {
-            // A labelled way back after a pan (UI audit F11): the icon-only Fit in the zoom
-            // stack was easy to miss with the graph panned off-screen on a phone.
+            // Item 3 (follow-up): on touch the labelled Fit chip above the stack is
+            // the one Fit (the stack's icon Fit would duplicate it); the stack
+            // keeps only + and -. A labelled way back after a pan (UI audit F11).
             v.push(
                 div()
                     .id("gx-fit-chip")
                     .debug_selector(|| "gx-fit-chip".into())
                     .absolute()
                     .right(px(16.))
-                    .bottom(px(16. + zb_size * 3. + 10.))
+                    .bottom(px(16. + zb_size * 2. + 11.))
                     .occlude()
                     .h(px(44.))
                     .px(px(14.))
@@ -2522,8 +2507,10 @@ impl Workspace {
         };
         if !self.reader.consent_held {
             // when loose notes outnumber the connected ones the strip counts both sides;
-            // on a phone with a focus the short focus line is the whole strip (item 31)
-            let phone_focused = self.gx_touch_phone() && self.gx.selected.is_some();
+            // on a phone with a picked note the short focus line is the whole strip
+            // (items 31 and follow-up 2: nothing picked, nothing focused to report)
+            let phone_focused =
+                self.gx_touch_phone() && self.gx.picked && self.gx.selected.is_some();
             if loose > connected && connected > 0 && !phone_focused {
                 left.push(format!(
                     "{} connected \u{b7} {} loose",
@@ -2537,7 +2524,8 @@ impl Workspace {
                 let total = scene.map_or(0, |s| s.connections);
                 let shown = scene.map_or(0, |s| s.connections_visible(self.gx.mask));
                 let lines = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
-                let focus = self.gx.selected.as_ref().map(|sel| {
+                let focus = if phone_focused || !self.gx_touch_phone() {
+                    self.gx.selected.as_ref().map(|sel| {
                     let title = self
                         .entries
                         .iter()
@@ -2551,8 +2539,11 @@ impl Workspace {
                         .flat_map(|(_, h)| h)
                         .filter_map(|h| h.other.note().map(|k| k.as_str().to_owned()))
                         .collect();
-                    (title, self.gx.depth, conn, notes.len())
-                });
+                        (title, self.gx.depth, conn, notes.len())
+                    })
+                } else {
+                    None
+                };
                 left.extend(status_line(&StatusLineState {
                     notes: st.notes,
                     areas: st.areas,
