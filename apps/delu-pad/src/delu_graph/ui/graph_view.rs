@@ -319,6 +319,7 @@ impl Workspace {
                     )
                 })
                 .child(tabs)
+                .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
                 .child(crate::shell::chrome::close(self, "graph-close", cx));
         }
         let layout = div()
