@@ -987,6 +987,9 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         draw(cx, &ws, (1440., 900.));
         let press = caret_point(&ws, cx, block, at + 4) + point(px(1.), px(6.));
         cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         cx.simulate_mouse_move(
             press + point(px(24.), px(0.)),
             Some(gpui::MouseButton::Left),

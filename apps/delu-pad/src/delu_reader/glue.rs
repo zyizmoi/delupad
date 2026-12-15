@@ -518,7 +518,10 @@ impl Workspace {
         crate::delu_face::rest_state(nap, cx);
     }
 
-    /// Alt+] / Alt+[: selects the next or previous AI note in reading order and scrolls it into view.
+    /// Alt+] / Alt+[: selects the next or previous note in reading order and
+    /// scrolls it into view: Delu's notes first, then the detached ones at
+    /// the foot of the margin (the same way in as a card: picked, the
+    /// margin holding the keys, R and D answering there).
     pub(crate) fn reader_step(
         &mut self,
         forward: bool,
@@ -529,6 +532,7 @@ impl Workspace {
             .reader
             .live()
             .map(|c| (c.id.clone(), c.block))
+            .chain(self.reader.detached.iter().map(|d| (d.id.clone(), None)))
             .collect();
         if ids.is_empty() {
             return;
@@ -4218,10 +4222,10 @@ impl Workspace {
             return true;
         }
         let Some(b) = self.reader.bridge.as_mut() else {
-            self.reader_trouble(
-                crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned(),
-                cx,
-            );
+            let why =
+                crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
+            self.reader_trouble(why.clone(), cx);
+            self.reader.comment_failed = Some((id.clone(), why, fresh));
             return false;
         };
         let ann = AnnotationId::new(id.as_str());
@@ -4232,12 +4236,28 @@ impl Workspace {
         };
         match r {
             Ok(()) => {
+                if self
+                    .reader
+                    .comment_failed
+                    .as_ref()
+                    .is_some_and(|(failed, _, _)| *failed == id)
+                {
+                    self.reader.comment_failed = None;
+                }
                 self.reader.editing = None;
                 self.reader.fresh = false;
                 true
             }
             Err(e) => {
-                self.reader_trouble(e.friendly(), cx);
+                // The comment could not be saved: say so where a flush
+                // can act on it (its dialog), keep the field's words
+                // and the note open for another try, and still leave
+                // the reason on the note's line through `trouble`.
+                let why = e.friendly();
+                self.reader_trouble(why.clone(), cx);
+                self.reader.comment_failed = Some((id.clone(), why, fresh));
+                self.reader.editing = Some(id);
+                self.reader.fresh = fresh;
                 false
             }
         }
@@ -4258,6 +4278,26 @@ impl Workspace {
         }
     }
 
+    /// Leaving without the comment whose save failed: its words go, a
+    /// fresh one is removed from the sidecar again, and the held-back
+    /// flush (quit, switch, save) may proceed.
+    pub(crate) fn reader_discard_failed_comment(&mut self, cx: &mut Context<Self>) {
+        let Some((id, _, fresh)) = self.reader.comment_failed.take() else {
+            return;
+        };
+        self.reader.editing = None;
+        self.reader.fresh = false;
+        self.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("", cx));
+        if fresh
+            && let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut())
+        {
+            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
+        }
+        self.reader_refresh(cx);
+    }
+
     /// Esc in the note field.
     pub(crate) fn reader_note_cancel(&mut self, cx: &mut Context<Self>) {
         if self.reader_switched(cx) {
@@ -4266,6 +4306,14 @@ impl Workspace {
         let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else {
             return;
         };
+        if self
+            .reader
+            .comment_failed
+            .as_ref()
+            .is_some_and(|(failed, _, _)| *failed == id)
+        {
+            self.reader.comment_failed = None;
+        }
         if std::mem::take(&mut self.reader.fresh)
             && let Some(b) = self.reader.bridge.as_mut()
         {
@@ -4289,6 +4337,14 @@ impl Workspace {
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
+        }
+        if self
+            .reader
+            .comment_failed
+            .as_ref()
+            .is_some_and(|(failed, _, _)| failed == id)
+        {
+            self.reader.comment_failed = None;
         }
         if self.reader.selected.as_deref() == Some(id) {
             self.reader.selected = None;
