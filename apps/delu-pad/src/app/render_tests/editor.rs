@@ -4,8 +4,8 @@
 
 use super::{
     block_with_text, body_text, caret_point, draw, long_note, note_markdown, open, open_bytes_with,
-    open_files, open_with_note, open_with_text, overlap, painted_glyphs_at, quotes_of, select_text,
-    select_words, shape_of, text_block, text_blocks, utf16,
+    open_files, open_with_note, open_with_text, open_with_two_notes, overlap, painted_glyphs_at,
+    quotes_of, select_text, select_words, shape_of, text_block, text_blocks, utf16,
 };
 use crate::app::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
@@ -2838,4 +2838,126 @@ async fn split_seam_survives_sibling_window_sync(cx: &mut TestAppContext) {
         );
     })
     .expect("merged in the sibling window");
+}
+
+/// Round-3 review: a busy pause's recovery copy must not survive a later
+/// normal save. Pause busy, come back, type more (the autosave timer
+/// replaces the landed waiter), save: no copy is left to resurrect as a
+/// second note at the next open.
+#[gpui::test]
+fn busy_pause_then_return_type_and_save_leaves_no_recovery_copy(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        w.flush_on_window_inactive(window, cx);
+        assert!(w.unsaved, "pause did not settle while busy");
+        guard
+    });
+    assert_eq!(
+        recovery_files_with("CCC").len(),
+        1,
+        "one recovery copy at the busy pause"
+    );
+    drop(guard);
+    // Return and type (no executor pump in between: the landed waiter
+    // never runs), then save explicitly.
+    type_ccc_unsaved(&ws, cx);
+    ws.update_in(cx, |w, _window, cx| {
+        assert!(w.flush(cx), "the save after returning");
+    });
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the normal save discarded the pause copy (one note at reopen)"
+    );
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCCCCC"), "{saved}");
+}
+
+/// Round-3 review: two busy pauses on the same note leave one copy,
+/// replaced not added; the landed flush then discards it.
+#[gpui::test]
+fn two_busy_pauses_leave_one_recovery_copy(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        w.flush_on_window_inactive(window, cx);
+        w.flush_on_window_inactive(window, cx);
+        guard
+    });
+    assert_eq!(
+        recovery_files_with("CCC").len(),
+        1,
+        "one copy per note at a time, replaced not added"
+    );
+    drop(guard);
+    cx.run_until_parked();
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the landed save discarded the copy"
+    );
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCC"), "{saved}");
+}
+
+/// Round-3 review: pause busy on note A, switch to B and back in between;
+/// the switch save of A discards A's pause copy, so reopening later
+/// brings back one note A, not A plus a copy.
+#[gpui::test]
+fn busy_pause_copy_is_discarded_when_switching_notes_saves(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (id_a, id_b, path_a) = ws.read_with(cx, |w, _| {
+        let find = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("a note")
+        };
+        let a = find("Parking");
+        let p = w.store.file_path(&a).expect("a file");
+        (a, find("Newsletter"), p)
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        w.flush_on_window_inactive(window, cx);
+        guard
+    });
+    assert_eq!(
+        recovery_files_with("CCC").len(),
+        1,
+        "copy at the busy pause"
+    );
+    drop(guard);
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the switch save of A discarded its pause copy"
+    );
+    let saved = std::fs::read_to_string(&path_a).expect("read");
+    assert!(saved.contains("CCC"), "{saved}");
 }

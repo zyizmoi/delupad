@@ -179,7 +179,10 @@ impl Workspace {
                 let here = self.current.as_deref() == Some(job.id.as_str());
                 let clean = here && self.edits == job.edits;
                 let ed = here.then(|| self.editor.clone()).flatten();
+                let landed_id = job.id.clone();
+                let landed_edits = job.edits;
                 self.saved_ok(job.id, ed, meta, name_due, parts, clean, cx);
+                self.discard_pause_copies(&landed_id, landed_edits);
                 self.dirty_since = (self.unsaved && here).then(Instant::now);
                 cx.notify();
                 here && !clean

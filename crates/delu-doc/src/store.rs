@@ -3596,9 +3596,21 @@ impl Store {
     /// copies are restored as separate “(recovered copy)” notes at open
     /// and never overwrite the original file.
     pub fn recover_later(&self, doc: &Document) -> Result<PathBuf> {
+        self.write_recovery(&format!("{}.xml", uuid::Uuid::new_v4()), doc)
+    }
+
+    /// `recover_later` as one copy per note: the file is `<note_id>.xml`, so
+    /// a second pause copy of the same note replaces the first instead of
+    /// adding a second “(recovered copy)” at the next open. Written without
+    /// the library lock, like `recover_later`.
+    pub fn recover_later_for(&self, note_id: &str, doc: &Document) -> Result<PathBuf> {
+        self.write_recovery(&format!("{note_id}.xml"), doc)
+    }
+
+    fn write_recovery(&self, file: &str, doc: &Document) -> Result<PathBuf> {
         let dir = self.recovery_dir();
         crate::vfs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{}.xml", uuid::Uuid::new_v4()));
+        let path = dir.join(file);
         write_atomic(&path, docxml::serialize(doc).as_bytes())?;
         Ok(path)
     }
@@ -11080,6 +11092,48 @@ mod tests {
             1,
             "consumed once: no second recovered copy at the next open"
         );
+        crate::vfs::remove_dir_all(s.recovery_dir()).unwrap();
+    }
+
+    /// Round-3 review: one recovery copy per note, replaced not added.
+    /// Two per-note copies written under the batch lock leave one file;
+    /// after the process dies in the batch, reopening brings back the
+    /// original and exactly one copy, holding the latest paused text.
+    #[test]
+    fn per_note_recovery_copy_is_replaced_and_comes_back_once_after_death() {
+        let lib = Lib::new("recovery-per-note");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("disk")).unwrap();
+        let one = Document {
+            title: crate::model::RichText::plain("disk"),
+            blocks: vec![crate::model::Block::text("unsaved one")],
+            ..Default::default()
+        };
+        let two = Document {
+            title: crate::model::RichText::plain("disk"),
+            blocks: vec![crate::model::Block::text("unsaved two")],
+            ..Default::default()
+        };
+        s.begin_batch().unwrap();
+        let p1 = s.recover_later_for(&id, &one).unwrap();
+        let p2 = s.recover_later_for(&id, &two).unwrap();
+        assert_eq!(p1, p2, "the per-note copy is replaced, not added");
+        let xmls = crate::vfs::read_dir(s.recovery_dir())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "xml"))
+            .count();
+        assert_eq!(xmls, 1, "one recovery copy per note at a time");
+        drop(s);
+        let mut s = lib.open();
+        assert_eq!(s.load(&id).unwrap().title.text, "disk");
+        let copies: Vec<_> = s
+            .list()
+            .into_iter()
+            .filter(|e| e.title == "disk (recovered copy)")
+            .collect();
+        assert_eq!(copies.len(), 1, "exactly one copy comes back");
+        assert_eq!(s.load(&copies[0].id).unwrap().plain_text(), "unsaved two");
         crate::vfs::remove_dir_all(s.recovery_dir()).unwrap();
     }
 
