@@ -517,6 +517,12 @@ pub(crate) struct DeluReader {
     pub(crate) editing: Option<String>,
     /// A note just made and still empty: removed again if left empty.
     pub(crate) fresh: bool,
+    /// The note being written whose save failed at a flush (quit, switch,
+    /// save): its annotation id, why it could not be saved, and whether it
+    /// was fresh. The field keeps its words and `editing` is restored, so
+    /// Try again can resubmit and Cancel leaves the half-written note
+    /// open; only leaving without it clears them.
+    pub(crate) comment_failed: Option<(String, String, bool)>,
     pub(crate) note_field: Entity<TextField>,
     /// Every model run that is out, by the id of the note it belongs to: a check keeps its own
     /// note's line, progress and Stop.
@@ -655,6 +661,7 @@ impl DeluReader {
             reattach_pending: Vec::new(),
             editing: None,
             fresh: false,
+            comment_failed: None,
             note_field: cx.new(|cx| {
                 let mut f = TextField::new("Your note", cx);
                 f.wrap = true;
