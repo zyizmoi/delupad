@@ -182,13 +182,17 @@ const backlinks = Object.keys(benchNotes).filter((x) => x !== OPEN_AT_START && l
   </section>
 
   <section class="graph" id="graph">
-    <div class="wrap">
-      <div class="head head--night">
-        <h2 class="head__title" data-rise>What if my notes <span class="mark mark--night" data-mark>disagree?</span></h2>
-        <p class="head__body" data-rise>When two notes say opposite things, Delu points out the tension.</p>
+    <div class="wrap graph__grid">
+      <div class="graph__side">
+        <div class="head head--night">
+          <h2 class="head__title" data-rise>What if my notes <span class="mark mark--night" data-mark>disagree?</span></h2>
+          <p class="head__body" data-rise>When two notes say opposite things, Delu points out the tension.</p>
+        </div>
+        <div class="modes" role="group" aria-label="What the Graph shows">
+          <button type="button" class="modes__btn" data-gx-btn="all" aria-pressed="true" data-ev="graph_mode" data-ev-label="all">Every link</button>
+          <button type="button" class="modes__btn" data-gx-btn="ten" data-mode-btn="tensions" aria-pressed="false" data-ev="graph_mode" data-ev-label="tensions">Only tensions</button>
+        </div>
       </div>
-    </div>
-    <div class="gwrap">
       <Graph />
     </div>
   </section>
