@@ -80,7 +80,7 @@ enum Slot {
 
 /// The same gesture slop the recognizer uses for its long press (8 px): a pointer this close to
 /// the press is still home, for touch and mouse, at the lift and on the way back.
-fn home_slop() -> f64 {
+pub(super) fn home_slop() -> f64 {
     f64::from(f32::from(gpui::GestureTuning::default().touch_slop))
 }
 
@@ -3231,6 +3231,9 @@ impl Editor {
         let Some(source) = self.text_drag.as_ref().map(|d| d.source) else {
             return;
         };
+        // The press became a move: it must not open the card it started in
+        // when the pointer comes back near the press and releases.
+        self.margin_press = None;
         if source.anchor.block == source.head.block && self.start_preview(at, window, cx) {
             self.update_text_drag_target(at, window, cx);
             return;

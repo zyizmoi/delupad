@@ -1018,6 +1018,10 @@ fn text_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppCo
     );
 }
 
+/// The tester's Congestion case in the real app: a selection ending
+/// mid-word ("Extending the z") dragged later in the same paragraph,
+/// timers parked (autosave and the reader sync run), then the toast's
+/// Undo. One undo must give the exact text back.
 #[gpui::test]
 fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");

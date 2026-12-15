@@ -379,17 +379,24 @@ impl Workspace {
     /// ⌘Z / ⌘⇧Z, caught on the way down: the folders' history (创建副本, 移动, 删除…) only while the keys are
     /// in the sidebar or a folder's page. With the open document holding them it is that document's own, even
     /// with nothing left to undo there (as in Notion and 飞书: undo in a page never undoes the sidebar).
+    /// The margin over the document counts with the page: a card picked in
+    /// it leaves the keys there, and the chord is still the document's.
+    /// The editor is not on the focused path then (a sibling, not an
+    /// ancestor), so when no field in the margin holds the keys for its
+    /// own undo the chord is routed to the editor right here; a field
+    /// keeps it, as any text field does.
     pub(crate) fn capture_file_history(
         &mut self,
         redo: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let doc_keys = self.view == View::Doc
-            && self
-                .editor
-                .as_ref()
-                .is_some_and(|e| e.read(cx).holds_focus(window, cx));
+        let editor_holds = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).holds_focus(window, cx));
+        let margin_holds = self.reader.focus.contains_focused(window, cx);
+        let doc_keys = self.view == View::Doc && (editor_holds || margin_holds);
         if doc_keys {
             self.graph_undo_pending = true;
         }
@@ -402,6 +409,22 @@ impl Workspace {
         cx.stop_propagation();
         self.file_history.requests.push_back(redo);
         self.run_file_history(window, cx);
+    }
+
+    /// The open document's own undo, routed from `capture_file_history`
+    /// while the margin holds the keys and no field in it does.
+    pub(crate) fn undo_from_margin(
+        &mut self,
+        redo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.view != View::Doc || !self.reader.focus.contains_focused(window, cx) {
+            return;
+        }
+        if let Some(ed) = self.editor.clone() {
+            ed.update(cx, |e, cx| e.undo_redo_key(redo, window, cx));
+        }
     }
 
     /// The title of a note this step's undo would take to the 回收站 although the writer has

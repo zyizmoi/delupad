@@ -573,6 +573,10 @@ pub enum Confirm {
     /// The open document could not be written before it was to be replaced
     /// (another document, 新建, 退出): 重试 / 放弃修改, then carry on.
     SaveFailed,
+    /// A comment of the author's being written could not be saved before
+    /// the flush (quit, switch, save): try again, leave without the
+    /// comment, or cancel and stay. The note text is not at stake here.
+    CommentSaveFailed,
     /// The library should move to real folders, and the user is asked first
     /// (it is synced, or used from another computer): 改用文件夹 / 稍后.
     Migrate(crate::store::ConsentReason),
@@ -2643,7 +2647,7 @@ impl Workspace {
                     if this.flush(cx) {
                         this.reader_after_save(cx);
                     } else {
-                        this.confirm = Some(Confirm::SaveFailed);
+                        this.confirm = Some(this.save_failed_confirm());
                         cx.notify();
                     }
                 }
@@ -3792,7 +3796,10 @@ impl Workspace {
         if self.preview.is_some()
             || self.store.file_task_busy()
             || self.tree_writes_pending()
-            || matches!(self.confirm, Some(Confirm::SaveFailed))
+            || matches!(
+                self.confirm,
+                Some(Confirm::SaveFailed | Confirm::CommentSaveFailed)
+            )
         {
             return false;
         }
@@ -4209,6 +4216,14 @@ impl Workspace {
         // note here, where every save, switch, window close and quit
         // already funnels through.
         self.reader_submit_editing(cx);
+        // A comment whose save just failed (or an earlier failure still
+        // standing) blocks the flush on its own dialog, not the note's:
+        // Try again resubmits it, leaving without it discards it, and the
+        // note save runs after either, as `resolve_comment_failed` does.
+        if self.reader.comment_failed.is_some() {
+            cx.notify();
+            return false;
+        }
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
@@ -4373,9 +4388,52 @@ impl Workspace {
             return true;
         }
         self.after_save = Some(Box::new(then));
-        self.confirm = Some(Confirm::SaveFailed);
+        self.confirm = Some(self.save_failed_confirm());
         cx.notify();
         false
+    }
+
+    /// Which save-failed dialog a failed flush gets: the comment's own
+    /// when a comment is the blocker, the note's otherwise.
+    pub(crate) fn save_failed_confirm(&self) -> Confirm {
+        if self.reader.comment_failed.is_some() {
+            Confirm::CommentSaveFailed
+        } else {
+            Confirm::SaveFailed
+        }
+    }
+
+    /// The comment dialog's choices: try again resubmits the comment (its
+    /// editing state was restored when the save failed) and flushes on; a
+    /// still-failing comment or note reopens the dialog that now fits.
+    /// Leaving without it discards the comment, then flushes on. Either
+    /// way the held-back action runs once nothing blocks it.
+    pub(crate) fn resolve_comment_failed(
+        &mut self,
+        retry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !retry {
+            self.reader_discard_failed_comment(cx);
+        }
+        if !self.flush(cx) {
+            self.confirm = Some(self.save_failed_confirm());
+            return;
+        }
+        if let Some(then) = self.after_save.take() {
+            then(self, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Why the comment could not be saved, for its dialog.
+    pub(crate) fn comment_save_error(&self) -> String {
+        self.reader
+            .comment_failed
+            .as_ref()
+            .map(|(_, why, _)| why.clone())
+            .unwrap_or_else(|| crate::settings::text("保存失败").to_string())
     }
 
     /// The 保存失败 dialog's choices: `retry` saves again, otherwise the
@@ -4389,7 +4447,7 @@ impl Workspace {
     ) {
         if retry {
             if !self.flush(cx) {
-                self.confirm = Some(Confirm::SaveFailed);
+                self.confirm = Some(self.save_failed_confirm());
                 return;
             }
         } else {
