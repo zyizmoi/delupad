@@ -1075,6 +1075,12 @@ fn plan_on_a_large_healthy_library_is_empty() {
         ))
         .unwrap();
     }
+    // The first-open pass records each annotated lone carrier's home
+    // (first annotations on file-carried ids write no Home themselves).
+    for i in (0..5000u64).step_by(10) {
+        let id = delu_ports::ulid(1_700_000_000_000 + i, u128::from(i));
+        block_on(ws.record_home(&delu_core::NoteId::new(&id), &p(&format!("N{i}.md")))).unwrap();
+    }
     for (path, text) in &ws_texts {
         notes.push(delu_core::NoteSnapshot {
             path: p(path),
@@ -1317,6 +1323,126 @@ fn plan_lone_carrier_becomes_the_home() {
             path: p("Solo.md"),
         }],
         "{plan:?}"
+    );
+}
+
+/// A note whose file already carries a `delu-id:` but has no log yet: its
+/// first annotation must not write `Home` from the (possibly capped)
+/// mirror. The full-list plan records the home for the lone carrier.
+#[test]
+fn first_annotation_with_a_file_id_but_no_log_writes_no_home() {
+    let vault = MemoryVault::new();
+    let id = "00000000000009515GDCKH559V";
+    let text = format!("---\ndelu-id: {id}\n---\n# Solo\n\nShops should open on Sundays.\n");
+    vault.put("Solo.md", &text).unwrap();
+    let mut ws = open(vault.clone());
+    let (hs, he) = span(&text, "Shops should open");
+    block_on(ws.add_annotation(
+        &p("Solo.md"),
+        NewAnnotation::new(Kind::Highlight, Author::User, hs, he),
+    ))
+    .unwrap();
+    let raw = log(&vault, id);
+    assert_eq!(raw.lines().count(), 1, "created only, no home: {raw}");
+    assert!(!raw.contains("\"type\":\"home\""), "{raw}");
+    // The plan over the full list records the lone carrier as home.
+    let notes = vec![delu_core::NoteSnapshot {
+        path: p("Solo.md"),
+        text: text.clone(),
+        modified: 0,
+    }];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new(id),
+        text: raw,
+    }];
+    let plan = delu_core::plan_repairs(&notes, &logs);
+    assert!(
+        plan.actions.contains(&delu_core::RepairAction::RecordHome {
+            log: delu_core::NoteId::new(id),
+            path: p("Solo.md"),
+        }),
+        "{plan:?}"
+    );
+}
+
+/// Clock skew: the log's newest Home is ahead of this device's clock. A new
+/// Home must be stamped after it, so it counts — and the next plan finds
+/// the carrier already home and writes nothing more.
+#[test]
+fn record_home_stays_ahead_of_a_clock_behind_the_last_home() {
+    let vault = MemoryVault::new();
+    let id = "00000000000009515GDCKH559V";
+    let text = format!("---\ndelu-id: {id}\n---\n# Solo\n\nShops should open on Sundays.\n");
+    vault.put("Solo.md", &text).unwrap();
+    let mut ws = open(vault.clone()); // clock at 1_000
+    let (hs, he) = span(&text, "Shops should open");
+    block_on(ws.add_annotation(
+        &p("Solo.md"),
+        NewAnnotation::new(Kind::Highlight, Author::User, hs, he),
+    ))
+    .unwrap();
+    // Another device, its clock 1,000 s ahead, recorded Home(Old.md) at 2_000.
+    let ahead = delu_annot::Event::Home {
+        event_id: "01ARZ3NDEKTSV4RRFFQ69G5FBW".into(),
+        at: 2_000,
+        path: "Old.md".to_owned(),
+    };
+    let raw = format!(
+        "{}{}",
+        log(&vault, id),
+        delu_annot::to_jsonl(&[ahead]).unwrap()
+    );
+    vault
+        .put(&format!(".delu/annotations/{id}.jsonl"), &raw)
+        .unwrap();
+    let snap = |text: &str| delu_core::NoteSnapshot {
+        path: p("Solo.md"),
+        text: text.to_string(),
+        modified: 0,
+    };
+    let plan1 = delu_core::plan_repairs(
+        &[snap(&text)],
+        &[delu_core::LogSnapshot {
+            id: delu_core::NoteId::new(id),
+            text: raw,
+        }],
+    );
+    let record = plan1
+        .actions
+        .iter()
+        .find_map(|a| match a {
+            delu_core::RepairAction::RecordHome { log, path } => Some((log.clone(), path.clone())),
+            _ => None,
+        })
+        .expect("first plan records the lone carrier");
+    block_on(ws.record_home(&record.0, &record.1)).unwrap();
+    let raw = log(&vault, id);
+    let events = delu_annot::parse_jsonl(&raw).events;
+    assert_eq!(
+        delu_annot::home_path(&events),
+        Some("Solo.md"),
+        "the recording must win over the ahead-clock home: {raw}"
+    );
+    let plan2 = delu_core::plan_repairs(
+        &[snap(&text)],
+        &[delu_core::LogSnapshot {
+            id: delu_core::NoteId::new(id),
+            text: raw.clone(),
+        }],
+    );
+    assert!(
+        !plan2
+            .actions
+            .iter()
+            .any(|a| matches!(a, delu_core::RepairAction::RecordHome { .. })),
+        "second plan writes no further home: {plan2:?}"
+    );
+    assert_eq!(
+        raw.lines()
+            .filter(|l| l.contains("\"type\":\"home\""))
+            .count(),
+        2,
+        "the ahead home + this recording, no growth on the second plan: {raw}"
     );
 }
 

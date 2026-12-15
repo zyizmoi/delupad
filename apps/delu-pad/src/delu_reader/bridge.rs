@@ -175,12 +175,10 @@ pub(crate) struct Bridge {
     /// Log stems and duplicated ids already planned since this bridge
     /// opened: at most one plan per open for the rest.
     pub(crate) repair_planned: std::collections::HashSet<NoteId>,
-    /// Paths whose mirror delu-id was stripped because the id is
-    /// duplicated (a copy not yet repaired): they count as notes without
-    /// an id in the mirror until the plan settles ownership, and no
-    /// splice is queued for them meanwhile (the file line is the plan's
-    /// to settle, by quote).
-    stripped_dup: HashSet<String>,
+    /// A rename's new home, not yet in the log: typing a title renames
+    /// several times, so the Home event is written only when a sync
+    /// confirms the name final (see `flush_pending_home`).
+    pending_home: HashMap<NoteId, String>,
     /// Recorded home path per delu-id (from the logs' Home events):
     /// the one record of who had the id first.
     home_by_id: HashMap<NoteId, String>,
@@ -336,7 +334,7 @@ impl Bridge {
             file_ids,
             repair_remembered: HashMap::new(),
             repair_planned: std::collections::HashSet::new(),
-            stripped_dup: HashSet::new(),
+            pending_home: HashMap::new(),
             home_by_id: HashMap::new(),
         };
         // Repairs are planned over the whole library off the window
@@ -374,7 +372,6 @@ impl Bridge {
                         drive(self.ws.set_own_id_line(&vp, Some(id)))
                             .ok_or(BridgeError::NotReady)??;
                     }
-                    self.stripped_dup.remove(&p);
                     self.file_ids.remove(&p);
                     self.id_writes.push((p, Some(id.as_str().to_owned())));
                     applied += 1;
@@ -450,17 +447,23 @@ impl Bridge {
         out
     }
 
-    /// Every log's (stem, content hash, has cards) from the vault memory:
-    /// the only repair inputs that can move. No file is read.
-    pub(crate) fn log_states(&self) -> Vec<(NoteId, u64, bool)> {
+    /// Every log's (stem, content hash, has cards, has a Home event) from
+    /// the vault memory: the only repair inputs that can move. No file
+    /// is read.
+    pub(crate) fn log_states(&self) -> Vec<(NoteId, u64, bool, bool)> {
         self.log_snapshots()
             .iter()
             .map(|l| {
-                let anns = delu_annot::fold(&delu_annot::parse_jsonl(&l.text).events);
+                let parsed = delu_annot::parse_jsonl(&l.text);
+                let anns = delu_annot::fold(&parsed.events);
                 (
                     l.id.clone(),
                     delu_core::fnv1a64(l.text.as_bytes()),
                     !anns.is_empty(),
+                    parsed
+                        .events
+                        .iter()
+                        .any(|e| matches!(e, delu_annot::Event::Home { .. })),
                 )
             })
             .collect()
@@ -515,7 +518,6 @@ impl Bridge {
                 // event and marks nothing stale.
                 if drive(self.ws.set_own_id_line(&p, None)).and_then(Result::ok) == Some(true) {
                     self.session.close_note(&p);
-                    self.stripped_dup.insert(p.as_str().to_owned());
                 }
             }
         }
@@ -537,11 +539,14 @@ impl Bridge {
     }
 
     /// Which log stems / duplicated ids need a plan, from index-held
-    /// facts only: a log with cards no note owns (and not remembered at
-    /// this content, not already planned this open), or a delu-id two
-    /// notes carry. Pure over its inputs so tests can count decisions.
+    /// facts only: a log with cards no note owns or with no Home event
+    /// (and not remembered at this content, not already planned this
+    /// open), or a delu-id two notes carry. The owned-but-homeless case
+    /// is what records the lone carrier's home once at first open, so a
+    /// later copy crisis never has to infer it. Pure over its inputs so
+    /// tests can count decisions.
     pub(crate) fn repair_problems(
-        logs: &[(NoteId, u64, bool)],
+        logs: &[(NoteId, u64, bool, bool)],
         delu_ids: &[Option<NoteId>],
         remembered: &HashMap<NoteId, u64>,
         planned: &std::collections::HashSet<NoteId>,
@@ -560,9 +565,11 @@ impl Bridge {
                 out.push((*id).clone());
             }
         }
-        for (stem, hash, has_cards) in logs {
+        for (stem, hash, has_cards, has_home) in logs {
+            // An owned log with cards but no Home plans once (the lone
+            // carrier is recorded); duplicates above always plan anyway.
             if *has_cards
-                && !owned.contains(stem)
+                && (!owned.contains(stem) || !*has_home)
                 && remembered.get(stem) != Some(hash)
                 && !planned.contains(stem)
                 && !out.contains(stem)
@@ -645,22 +652,16 @@ impl Bridge {
     }
 
     /// Queues the splice `path`'s file needs when its mirror id and the id
-    /// its file carried at the last sync disagree by presence (minted or
-    /// adopted in the mirror, or dropped by duplicate repair). A file line
-    /// the author wrote (any value) is never rewritten.
+    /// its file carried at the last sync disagree (minted or adopted in
+    /// the mirror). Sync never queues removing a file's id line: a mirror
+    /// id dropped by duplicate stripping says nothing about ownership, so
+    /// a file line is removed only by a repair plan, never by a sync.
     fn queue_id_write(&mut self, path: &str) {
         let Ok(vp) = Self::path(path) else { return };
         let cur = self.ws.note(&vp).and_then(|n| n.id.clone());
-        // While a duplicate is stripped in the mirror, never queue a
-        // removal (the file line is the plan's to settle); a fresh mint
-        // replacing the shared line still splices.
-        if self.stripped_dup.contains(path) && cur.is_none() {
-            return;
-        }
         let queued = match (self.file_ids.get(path), &cur) {
             (None, Some(id)) => Some(Some(id.as_str().to_owned())),
             (Some(file), Some(id)) if file != id.as_str() => Some(Some(id.as_str().to_owned())),
-            (Some(_), None) => Some(None),
             _ => None,
         };
         if let Some(q) = queued {
@@ -761,6 +762,7 @@ impl Bridge {
                 self.repair_front_quotes(path, &vp);
             }
             self.queue_id_write(path);
+            self.flush_pending_home(path);
             return Ok(false);
         }
         let known = self.ws.text(&vp).is_some();
@@ -779,17 +781,6 @@ impl Bridge {
         // A duplicated delu-id (a copy synced in): every carrier counts
         // as id-less in the mirror until the plan settles ownership.
         self.strip_duplicate_carriers();
-        if let Some(fid) = &file_id
-            && self
-                .ws
-                .duplicate_note_ids()
-                .iter()
-                .all(|(id, _)| id.as_str() != fid.as_str())
-        {
-            // Unique again (the plan settled it): the mirror may carry
-            // the file's id again from the next sync.
-            self.stripped_dup.remove(path);
-        }
         if known {
             self.session.note_changed(&self.ws, &vp, now_ms())?;
             if let Some(seen) = before {
@@ -805,6 +796,7 @@ impl Bridge {
         self.restore_pending(path);
         self.persist_pending(path);
         self.queue_id_write(path);
+        self.flush_pending_home(path);
         Ok(true)
     }
 
@@ -1014,16 +1006,34 @@ impl Bridge {
         }
     }
 
+    /// Writes a rename's deferred home when a sync confirms `path` is the
+    /// note's settled name: intermediate title-typing renames supersede
+    /// each other in `pending_home` and never reach the log.
+    fn flush_pending_home(&mut self, path: &str) {
+        let Ok(vp) = Self::path(path) else { return };
+        let Some(id) = self.ws.note(&vp).and_then(|n| n.id.clone()) else {
+            return;
+        };
+        if self.pending_home.get(&id).map(|p| p.as_str()) != Some(path) {
+            return;
+        }
+        self.pending_home.remove(&id);
+        let _ = drive(self.ws.append_home(&vp));
+        self.refresh_home(&id);
+    }
+
     /// The note `from` is now at `to` (its title changed, and the file is named after the title).
     /// Annotations follow by the note's id; so do the anchors it had at its earlier texts.
     pub(crate) fn rename(&mut self, from: &str, to: &str) -> Result<(), BridgeError> {
         let (f, t) = (Self::path(from)?, Self::path(to)?);
         drive(self.ws.rename_note(&f, &t)).ok_or(BridgeError::NotReady)??;
         // The file is already saved under the new path (the store moved
-        // it): record the new home in the note's log, best-effort.
-        let _ = drive(self.ws.append_home(&t));
+        // it). Typing a title renames several times before the name is
+        // final, so the new home is only marked here; a sync at this path
+        // (`flush_pending_home`) writes it, once, when the name settles.
         if let Some(id) = self.ws.note(&t).and_then(|n| n.id.clone()) {
-            self.home_by_id.insert(id, t.as_str().to_owned());
+            self.home_by_id.insert(id.clone(), t.as_str().to_owned());
+            self.pending_home.insert(id, t.as_str().to_owned());
         }
         self.session.rename_note(&f, &t);
         if let Some(ring) = self.history.remove(from) {
@@ -1627,6 +1637,9 @@ impl Bridge {
                 self.pending_restored.remove(id);
             }
         }
+        if let Some(id) = &id {
+            self.pending_home.remove(&NoteId::new(id));
+        }
         self.ws.external_remove(&vp);
         self.session.close_note(&vp);
         self.history.remove(path);
@@ -2117,6 +2130,265 @@ mod tests {
             delu_md::own_note_id(&texts[0].1).as_deref(),
             Some(id.as_str())
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pre-Home log (cards, no `Home` event) whose note carries the id is
+    /// a repair problem: the first open's pass records the lone carrier as
+    /// home, and never again.
+    #[test]
+    fn an_owned_log_without_a_home_records_its_lone_carrier_once() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let id = {
+            let mut b = with_mock(
+                Bridge::open(
+                    &[("Cars.md".into(), ESSAY.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            let run = b.check_me("Cars.md").unwrap();
+            let client = b.client();
+            let result = drive(run.call(&*client)).unwrap();
+            b.finish(run, result).unwrap();
+            delu_md::frontmatter_get(
+                b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+                "delu-id",
+            )
+            .unwrap()
+            .to_string()
+        };
+        // As an intermediate build left it: owned log, cards, no Home.
+        let log_path = dir.join(".delu/annotations").join(format!("{id}.jsonl"));
+        let raw = std::fs::read_to_string(&log_path).unwrap();
+        let pre_home: String = raw
+            .lines()
+            .filter(|l| !l.contains("\"type\":\"home\""))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&log_path, &pre_home).unwrap();
+        let held = delu_md::frontmatter_set(ESSAY, "delu-id", &id);
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), held.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let mut texts = vec![("Cars.md".to_owned(), held)];
+        assert!(plan_once(&mut b, &mut texts), "the no-Home log plans once");
+        let after = std::fs::read_to_string(&log_path).unwrap();
+        assert_eq!(
+            delu_annot::home_path(&delu_annot::parse_jsonl(&after).events),
+            Some("Cars.md"),
+            "{after}"
+        );
+        assert!(!plan_once(&mut b, &mut texts), "recorded: never again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Sync never queues removing a file's id line. With no recorded home
+    /// and both carriers synced (the copy first, so it alone carries the
+    /// line in the mirror), the original's edited sync queues no removal:
+    /// only the plan strips a loser.
+    #[test]
+    fn sync_never_queues_removing_an_id_line() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let id = {
+            let mut b = with_mock(
+                Bridge::open(
+                    &[("Cars.md".into(), ESSAY.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            let run = b.check_me("Cars.md").unwrap();
+            let client = b.client();
+            let result = drive(run.call(&*client)).unwrap();
+            b.finish(run, result).unwrap();
+            delu_md::frontmatter_get(
+                b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
+                "delu-id",
+            )
+            .unwrap()
+            .to_string()
+        };
+        // No recorded home (pre-Home log), duplicating the review's shape.
+        let log_path = dir.join(".delu/annotations").join(format!("{id}.jsonl"));
+        let raw = std::fs::read_to_string(&log_path).unwrap();
+        let pre_home: String = raw
+            .lines()
+            .filter(|l| !l.contains("\"type\":\"home\""))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&log_path, &pre_home).unwrap();
+        let held = delu_md::frontmatter_set(ESSAY, "delu-id", &id);
+        let away = held.replace("Everyone hates parking", "Nobody here says anything");
+        let mut b = with_mock(
+            Bridge::open(
+                &[
+                    ("Cars.md".into(), held.clone()),
+                    ("Cars copy.md".into(), away.clone()),
+                ],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars copy.md", &away).unwrap();
+        let edited = held.replace("over now.\n", "over nowadays.\n");
+        b.sync_note("Cars.md", &edited).unwrap();
+        let writes = b.drain_id_writes();
+        assert!(
+            writes.iter().all(|(_, i)| i.is_some()),
+            "sync queued a removal: {writes:?}"
+        );
+        // The plan still settles ownership (sync queued nothing): the
+        // original keeps the shared id and becomes the recorded home;
+        // the copy does not keep it.
+        let mut texts = vec![
+            ("Cars.md".to_owned(), edited),
+            ("Cars copy.md".to_owned(), away),
+        ];
+        assert!(plan_once(&mut b, &mut texts), "the duplicate plans");
+        assert_eq!(
+            delu_md::own_note_id(&texts[0].1).as_deref(),
+            Some(id.as_str()),
+            "the original keeps the shared id: {:?}",
+            texts[0].1
+        );
+        assert_ne!(
+            delu_md::own_note_id(&texts[1].1).as_deref(),
+            Some(id.as_str()),
+            "the copy does not keep it: {:?}",
+            texts[1].1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Typing a title renames several times: no Home per rename. The new
+    /// home is recorded when a sync confirms the final name; intermediate
+    /// names never reach the log.
+    #[test]
+    fn renames_while_typing_a_title_record_one_home_when_settled() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user(
+            "Cars.md",
+            Kind::Highlight,
+            "Everyone hates parking",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        let id = delu_md::frontmatter_get(
+            &delu_md::frontmatter_set(
+                ESSAY,
+                "delu-id",
+                b.ws.note(&VaultPath::new("Cars.md").unwrap())
+                    .unwrap()
+                    .id
+                    .as_ref()
+                    .unwrap()
+                    .as_str(),
+            ),
+            "delu-id",
+        )
+        .unwrap()
+        .to_string();
+        let homes = |b: &Bridge| {
+            b.log_snapshots()
+                .iter()
+                .find(|l| l.id.as_str() == id)
+                .map(|l| {
+                    let events = delu_annot::parse_jsonl(&l.text).events;
+                    (
+                        events
+                            .iter()
+                            .filter(|e| matches!(e, delu_annot::Event::Home { .. }))
+                            .count(),
+                        delu_annot::home_path(&events).map(str::to_owned),
+                    )
+                })
+                .unwrap()
+        };
+        assert_eq!(homes(&b).0, 1, "the mint's home");
+        b.rename("Cars.md", "Cars b.md").unwrap();
+        b.rename("Cars b.md", "Cars bee.md").unwrap();
+        assert_eq!(homes(&b).0, 1, "intermediate renames wrote no home");
+        let text =
+            b.ws.text(&VaultPath::new("Cars bee.md").unwrap())
+                .unwrap()
+                .to_owned();
+        b.sync_note("Cars bee.md", &text).unwrap();
+        assert_eq!(
+            homes(&b),
+            (2, Some("Cars bee.md".to_owned())),
+            "one home, at the settled name"
+        );
+        b.sync_note("Cars bee.md", &text).unwrap();
+        assert_eq!(homes(&b).0, 2, "a further sync at the same name adds none");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A beta.2-shaped library: the log is named by the old path hash, the
+    /// note file has no `delu-id:` line and the log has no Home. The first
+    /// open's plan adopts the log by its quote, splices the id and records
+    /// the home. Cost at 2,000 notes: one full-snapshot plan pass at first
+    /// open (every note text read once, as any repair pass already does),
+    /// at most one appended Home line per annotated log; later opens fold
+    /// logs only.
+    #[test]
+    fn a_beta2_library_gains_a_home_for_every_annotated_note_at_first_open() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let log_dir = dir.join(".delu").join("annotations");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let stem = "00000000000009515GDCKH559V";
+        let line = include_str!("test_fixtures/leak-after/00000000000009515GDCKH559V.jsonl")
+            .lines()
+            .next()
+            .unwrap();
+        std::fs::write(log_dir.join(format!("{stem}.jsonl")), format!("{line}\n")).unwrap();
+        let text = "# Inbox\n\nInbox cmd line one and more words here.\n".to_string();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Inbox cmd title.md".into(), text.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let mut texts = vec![("Inbox cmd title.md".to_owned(), text)];
+        assert!(
+            plan_once(&mut b, &mut texts),
+            "the beta.2 log plans at first open"
+        );
+        assert_eq!(
+            delu_md::own_note_id(&texts[0].1).as_deref(),
+            Some(stem),
+            "the id is spliced: {:?}",
+            texts[0].1
+        );
+        let after = std::fs::read_to_string(log_dir.join(format!("{stem}.jsonl"))).unwrap();
+        assert_eq!(
+            delu_annot::home_path(&delu_annot::parse_jsonl(&after).events),
+            Some("Inbox cmd title.md"),
+            "and its home recorded: {after}"
+        );
+        assert!(!plan_once(&mut b, &mut texts), "once only");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
