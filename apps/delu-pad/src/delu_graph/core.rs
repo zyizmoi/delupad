@@ -134,8 +134,10 @@ pub(crate) const GROUP_ORDER: [EdgeType; 10] = [
     EdgeType::Tagged,
 ];
 
-/// The relations the Connections panel has a row for; the chip counts these and nothing else
-/// (a tag or a citation points at no note, and a proposal is listed under "Proposed").
+/// The note-to-note relations `connections` lists for the panel (a tag or a
+/// citation points at no note, so those never appear here; citations are
+/// counted and drawn per shared source through `shared_cites`, proposals
+/// through their cards).
 pub(crate) const LISTED: [EdgeType; 8] = [
     EdgeType::Supports,
     EdgeType::ExpandsOn,
@@ -147,13 +149,20 @@ pub(crate) const LISTED: [EdgeType; 8] = [
     EdgeType::SimilarTo,
 ];
 
-/// One citation source this note shares with another: both cite it, and `edge`
-/// is the other note's Cites edge to it (the panel row's pick).
+/// One other note citing a shared source, with its Cites edge to it (the
+/// panel row's pick, opened at the citation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedCiteOther {
+    pub other: NoteKey,
+    pub edge: delu_graph::EdgeId,
+}
+
+/// One citation source this note shares with one or more other notes: the
+/// panel shows one card per source, each sharing note as its own row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SharedCite {
     pub source: String,
-    pub other: NoteKey,
-    pub edge: delu_graph::EdgeId,
+    pub others: Vec<SharedCiteOther>,
 }
 
 /// The state of one library's graph.
@@ -643,8 +652,8 @@ impl GraphCore {
             .collect()
     }
 
-    /// Sources both this note and one other note cite, one row per source
-    /// (the first other note, in key order, stands for it). Cites point at no
+    /// Sources both this note and other notes cite, one card per source with
+    /// every sharing note on it. Cites point at no
     /// note, so `connections` never lists them; the panel's Related group
     /// shows them through here (review High, 15 Dec 2026).
     pub(crate) fn shared_cites(&self, path: &str) -> Vec<SharedCite> {
@@ -663,20 +672,33 @@ impl GraphCore {
                 let delu_graph::Endpoint::Source { key: source, .. } = hub else {
                     continue;
                 };
-                if out.iter().any(|c| c.source == source) {
-                    continue;
-                }
-                let Some(hop) = hops.iter().find(|h| {
-                    h.edge.ty == EdgeType::Cites
-                        && matches!(&h.other, delu_graph::Endpoint::Source { key: k, .. } if *k == source)
-                }) else {
+                // Prefer the evidenced (idea-level) cites edge: it carries the
+                // citation's anchor, so Open lands on the citation itself.
+                let hop = hops
+                    .iter()
+                    .filter(|h| {
+                        h.edge.ty == EdgeType::Cites
+                            && matches!(&h.other, delu_graph::Endpoint::Source { key: k, .. } if *k == source)
+                    })
+                    .max_by_key(|h| !h.edge.quotes.is_empty());
+                let Some(hop) = hop else {
                     continue;
                 };
-                out.push(SharedCite {
-                    source,
+                let entry = SharedCiteOther {
                     other: other.clone(),
                     edge: hop.edge.id.clone(),
-                });
+                };
+                match out.iter_mut().find(|c| c.source == source) {
+                    Some(c) => {
+                        if !c.others.iter().any(|o| o.other == other) {
+                            c.others.push(entry);
+                        }
+                    }
+                    None => out.push(SharedCite {
+                        source,
+                        others: vec![entry],
+                    }),
+                }
             }
         }
         out
