@@ -299,7 +299,11 @@ fn probe_keystore() {
     if crate::delu_settings::SESSION_ONLY_DEV {
         return;
     }
-    let store = match delu_native::NativeSecretStore::open("app.delu.pad", None) {
+    let store = match delu_native::NativeSecretStore::open_migrating(
+        delu_native::SYNC_GIT_SERVICE,
+        delu_native::SYNC_GIT_LEGACY_SERVICE,
+        None,
+    ) {
         Ok(store) => store,
         Err(e) => return log::warn!("android: keystore unavailable: {e}"),
     };

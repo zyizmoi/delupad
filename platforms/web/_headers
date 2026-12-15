@@ -1,11 +1,13 @@
 # Response headers for a static host that reads this file (Cloudflare Pages, Netlify). The page's own CSP
 # is a meta tag in index.html (build.sh fills in its script hashes); these are what a meta tag cannot carry.
 # The release build copies this file; quick dev builds do not, and no host named here is localhost.
+# microphone=() denies in-page speech capture while voice is off (guard no-voice); system-keyboard
+# dictation types into the page like any input and needs no permission.
 /*
   Content-Security-Policy: frame-ancestors 'none'
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
-  Permissions-Policy: camera=(), geolocation=(), microphone=(self), payment=(), usb=()
+  Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()
 
 # The page and its JS glue are stable URLs, so they must be revalidated on every load: a cached
 # glue outliving a release is how an old wasm and a new page ended up together (QA 57). The wasm

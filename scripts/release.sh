@@ -15,6 +15,9 @@
 # builds never set it: the updater stays off until Developer ID signing exists (owner
 # decision, 14 Dec 2026; `cargo xtask guard no-updater` proves beta/release keep it out).
 set -euo pipefail
+# Packaging preview switches must never ride into a release: unset them here, before any
+# queue re-exec, so make-dmg.sh always lays out and check-dmg.sh always gates.
+unset DMG_PLAIN DMG_BG_TIFF DMG_EXPECT_BG_TIFF
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The whole build (dist cargo, signing, packaging, notarization and the optional Android builds) is
 # one queued heavy task (docs/development/build-queue.md), like the web and Android builds: queuing
@@ -187,6 +190,10 @@ if [ "$with_updater" = 1 ]; then
 <key>SUEnableInstallerLauncherService</key><true/>
 "
 fi
+# No microphone usage description: voice capture is off in every build (the `voice`
+# feature, guard no-voice), so the app never opens the microphone. System-keyboard
+# dictation still works: macOS delivers it as committed text through the text system,
+# which needs no usage description and no audio-input entitlement.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -201,7 +208,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build_number</string>
 <key>DeluVersion</key><string>$stamp</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>NSMicrophoneUsageDescription</key><string>Delupad records a voice note when you press the microphone button.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>Delupad keeps your notes as plain files in a folder in Documents.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
@@ -316,6 +322,9 @@ PYTHON
 fi
 codesign --verify --strict --verbose=2 "$dmg"
 hdiutil verify "$dmg"
+# The installer window must carry its layout (.DS_Store, background, icon positions), never a
+# plain image: refuse to publish a disk image people would see undecorated.
+platforms/macos/check-dmg.sh "$dmg" || { echo "$dmg: the installer window layout check failed; refusing to publish it" >&2; exit 1; }
 # Mounted read-only, the copy inside must still pass the strict signature check.
 mount=$(mktemp -d)
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"

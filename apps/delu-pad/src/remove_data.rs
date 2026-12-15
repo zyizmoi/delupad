@@ -7,9 +7,16 @@
 
 use std::path::{Path, PathBuf};
 
-/// The keychain services Delupad itself writes: its AI keys and ChatGPT sign-in
-/// (`pad.delu.reader`), and its sync token, git tokens and SSH keys (`app.delu.pad`).
-pub const CREDENTIAL_SERVICES: &[&str] = &["pad.delu.reader", "app.delu.pad"];
+/// Every keychain service Delupad writes or has written: the current and legacy service
+/// for its AI keys and ChatGPT sign-in, and the current and legacy service for its sync
+/// token, git tokens and SSH keys. Removal clears all four, so a key saved by an older
+/// build can never come back after "Remove Delupad's data".
+pub const CREDENTIAL_SERVICES: &[&str] = &[
+    delu_native::AI_KEYS_SERVICE,
+    delu_native::AI_KEYS_LEGACY_SERVICE,
+    delu_native::SYNC_GIT_SERVICE,
+    delu_native::SYNC_GIT_LEGACY_SERVICE,
+];
 
 /// The folder each library keeps beside its notes: index, settings, Trash, history, graph.
 pub const SIDECAR: &str = ".delu";
@@ -539,16 +546,23 @@ mod tests {
         let t = Temp::new("creds");
         let data = t.dir("data");
         let kc = FakeKeychain::default();
-        kc.with("pad.delu.reader", &["provider/anthropic", "chatgpt/tokens"]);
-        kc.with("app.delu.pad", &["delu-sync/v1/identity"]);
+        kc.with(delu_native::AI_KEYS_SERVICE, &["provider/anthropic"]);
+        kc.with(
+            delu_native::AI_KEYS_LEGACY_SERVICE,
+            &["provider/anthropic", "chatgpt/tokens"],
+        );
+        kc.with(delu_native::SYNC_GIT_SERVICE, &["delu-sync/v1/identity"]);
+        kc.with(delu_native::SYNC_GIT_LEGACY_SERVICE, &["git-token:x"]);
         kc.with("another-app", &["secret"]);
         let plan = Plan::build([], [data]);
         let report = remove(&plan, false, &kc);
-        assert_eq!(report.credentials, 3);
+        assert_eq!(report.credentials, 5);
         assert_eq!(*kc.asked.borrow(), CREDENTIAL_SERVICES);
+        assert_eq!(CREDENTIAL_SERVICES.len(), 4);
         let items = kc.items.borrow();
-        assert!(!items.contains_key("pad.delu.reader"));
-        assert!(!items.contains_key("app.delu.pad"));
+        for service in CREDENTIAL_SERVICES {
+            assert!(!items.contains_key(*service), "{service} cleared");
+        }
         assert_eq!(items["another-app"], vec!["secret".to_owned()]);
     }
 

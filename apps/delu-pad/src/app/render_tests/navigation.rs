@@ -2,6 +2,10 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
+#[cfg_attr(
+    not(feature = "voice"),
+    allow(unused_imports, reason = "WORDS serves only the voice filing tests")
+)]
 use super::{
     SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused, long_note,
     note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note,
@@ -179,6 +183,7 @@ fn the_open_folders_come_back_after_a_reload(cx: &mut TestAppContext) {
 
 /// Files into the open note, undoes, and the file holds the original bytes again; the open editor
 /// shows them too and a later save does not put the filing back.
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn undoing_a_filing_into_the_open_note_restores_the_bytes(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -239,6 +244,7 @@ fn undoing_a_filing_into_the_open_note_restores_the_bytes(cx: &mut TestAppContex
 
 /// Filing to Inbox from a note in a subfolder writes the library's Inbox.md (spec 7.6), not a
 /// note beside the open one.
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn inbox_is_the_librarys_even_from_a_subfolder(cx: &mut TestAppContext) {
     let (ws, cx, dir) = open_in_subfolder(cx);
@@ -271,6 +277,7 @@ fn inbox_is_the_librarys_even_from_a_subfolder(cx: &mut TestAppContext) {
 
 /// Edit the filed paragraph, then Undo: the file keeps the edit and the toast says why
 /// ("You edited that paragraph, so I left it."); the filed toast itself lasts the spec's 8 s.
+#[cfg(feature = "voice")]
 #[gpui::test]
 fn undo_after_editing_the_filed_paragraph_leaves_it_and_says_so(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);

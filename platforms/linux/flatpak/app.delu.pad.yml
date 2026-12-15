@@ -41,8 +41,9 @@
 #   key needs no keychain entry; keys the user adds in Settings land in the
 #   desktop's Secret Service (gnome-keyring/KWallet), with the encrypted-file
 #   fallback inside the app's private data when no service is running.
-# - --socket=pulseaudio for voice capture (the mic), routed by the portal-less
-#   PulseAudio socket proxy; camera-free build, nothing else is shared.
+# - No audio socket: voice capture is off in every build (the `voice` feature,
+#   guard no-voice), so the app never opens the microphone. System-keyboard
+#   dictation arrives through the input method and needs no audio socket.
 # - --share=ipc is the standard companion of the display sockets.
 app-id: app.delu.pad
 runtime: org.freedesktop.Platform
@@ -54,7 +55,6 @@ finish-args:
   - --share=network
   - --socket=wayland
   - --socket=fallback-x11
-  - --socket=pulseaudio
   - --device=dri
   - --talk-name=org.freedesktop.secrets
 modules:

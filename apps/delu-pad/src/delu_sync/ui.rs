@@ -10,7 +10,7 @@ use super::EmbedPhase;
 #[cfg(not(target_family = "wasm"))]
 use super::model::Status;
 #[cfg(not(target_family = "wasm"))]
-use super::native::Secrets;
+use super::native::{shared_secrets, shared_secrets_if_opened};
 use super::prefs;
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
@@ -186,11 +186,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
                 let t = f.read(cx).text.trim().to_owned();
                 let remote = prefs::get().remote;
                 if !t.is_empty() {
-                    w.sync
-                        .native
-                        .secrets
-                        .get_or_insert_with(Secrets::open)
-                        .set_token(&remote, &t);
+                    shared_secrets(cx).set_token(&remote, &t);
                 }
                 f.update(cx, |f, cx| f.set_text("", cx));
                 cx.global_mut::<SyncUi>().editing_token = false;
@@ -228,15 +224,11 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
                         .unwrap_or_else(|| "delu-sync.example.workers.dev".to_owned());
                     #[cfg(not(target_family = "wasm"))]
                     {
-                        w.sync
-                            .native
-                            .secrets
-                            .get_or_insert_with(Secrets::open)
-                            .set_creation_secret(&host, &t);
+                        shared_secrets(cx).set_creation_secret(&host, &t);
                     }
                     #[cfg(target_family = "wasm")]
                     {
-                        let secrets = w.dsync_secrets_arc();
+                        let secrets = w.dsync_secrets_arc(cx);
                         let key = format!("delu-creation-secret:{host}");
                         let value = t.clone();
                         cx.spawn(async move |_, _| {
@@ -410,11 +402,7 @@ impl Workspace {
                 };
                 match result {
                     Ok(text) => {
-                        w.sync
-                            .native
-                            .secrets
-                            .get_or_insert_with(Secrets::open)
-                            .set_ssh_key(&remote, &text);
+                        shared_secrets(cx).set_ssh_key(&remote, &text);
                         w.sync.status = Status::Off;
                         w.show_toast("SSH key saved", cx);
                     }
@@ -450,11 +438,13 @@ impl Workspace {
             ),
         )];
         if p.enabled {
-            let secrets = self.sync.native.secrets.as_ref();
-            let saved = secrets.is_some_and(|s| s.token(&p.remote).is_some());
+            let secrets = shared_secrets_if_opened(cx);
+            let saved = secrets
+                .as_ref()
+                .is_some_and(|s| s.token(&p.remote).is_some());
             let keychain_note = if crate::delu_settings::SESSION_ONLY_DEV {
                 " This build keeps it until you quit; no keychain is used.".to_owned()
-            } else if secrets.is_some_and(|s| !s.in_keychain) {
+            } else if secrets.as_ref().is_some_and(|s| !s.in_keychain) {
                 " No keychain was found, so it is kept until you quit.".to_owned()
             } else {
                 format!(
@@ -496,8 +486,8 @@ impl Workspace {
             } else {
                 div().flex().items_center().gap(px(8.))
                     .child(div().text_size(px(12.5)).text_color(delu::color(Token::Ink3)).child(if saved { "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} saved" } else { "none yet" }))
-                    .child(crate::settings::button("sync-token-edit", if saved { "Replace" } else { "Add" }).on_click(cx.listener(|w, _, window, cx| {
-                        w.sync.native.secrets.get_or_insert_with(Secrets::open);
+                    .child(crate::settings::button("sync-token-edit", if saved { "Replace" } else { "Add" }).on_click(cx.listener(|_w, _, window, cx| {
+                        shared_secrets(cx);
                         cx.global_mut::<SyncUi>().editing_token = true;
                         let f = cx.global::<SyncUi>().token.clone();
                         window.focus(&f.read(cx).focus_handle(cx), cx);
@@ -609,7 +599,11 @@ impl Workspace {
                 .px(px(4.))
                 .text_size(px(12.))
                 .text_color(delu::color(Token::Ink3))
-                .child("Sync copies .delu/ too: Delu's notes, the relation log and any kept voice transcripts.")
+                .child(if cfg!(feature = "voice") {
+                    "Sync copies .delu/ too: Delu's notes, the relation log and any kept voice transcripts."
+                } else {
+                    "Sync copies .delu/ too: Delu's notes and the relation log."
+                })
                 .into_any_element(),
         ];
         groups.push(self.dsync_group(cx));
