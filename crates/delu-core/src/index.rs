@@ -28,30 +28,15 @@ pub struct NoteMeta {
     pub word_count: usize,
 }
 
-/// True if `id` is safe to use as a sidecar file name.
-pub(crate) fn is_valid_note_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// The note ID for a frontmatter `id:` value. A valid one is used as it is. Any other non-empty
-/// value (`my.note`, a long title) is the user's and is never overwritten: the ID is derived from
-/// it instead (`h-` and its FNV-1a hash), stable across reads, so its annotations stay reachable.
-fn note_id_of(raw: &str) -> Option<NoteId> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        None
-    } else if is_valid_note_id(raw) {
-        Some(NoteId::from(raw))
-    } else {
-        Some(NoteId::new(format!(
-            "h-{:016x}",
-            crate::hash::fnv1a64(raw.as_bytes())
-        )))
-    }
+/// The note's own id from its frontmatter: `delu-id` first, then `id`, but
+/// only a value in our format ([`delu_md::is_our_note_id`]). An author's own
+/// `id:` (`202401011200`, `project-x`, `my.note`) is never read as ours:
+/// the note simply has no reader id until Delu mints one beside it under
+/// `delu-id`, and repairing or adopting never touches the author's line.
+fn own_id(text: &str) -> Option<NoteId> {
+    let ours =
+        |key: &str| delu_md::frontmatter_get(text, key).filter(|v| delu_md::is_our_note_id(v));
+    ours("delu-id").or_else(|| ours("id")).map(NoteId::from)
 }
 
 /// The frontmatter `aliases:` names: trimmed, without blanks, sorted and unique.
@@ -75,7 +60,7 @@ impl NoteMeta {
         Self {
             path: path.clone(),
             title: delu_md::title(text, path.stem()),
-            id: delu_md::frontmatter_get(text, "id").and_then(|s| note_id_of(&s)),
+            id: own_id(text),
             tags,
             aliases: alias_names(text),
             links: delu_md::links(text),
@@ -183,13 +168,34 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_user_id_derives_a_stable_safe_id() {
-        let a = note_id_of("my.note").unwrap();
-        assert!(is_valid_note_id(a.as_str()), "{a}");
-        assert_eq!(Some(a), note_id_of("my.note"));
-        assert_eq!(note_id_of("01ABC").unwrap().as_str(), "01ABC");
-        assert_eq!(note_id_of("  "), None);
-        assert_ne!(note_id_of("a/b"), note_id_of("a.b"));
+    fn only_our_format_ids_count_as_ours() {
+        assert!(delu_md::is_our_note_id("01M9XC8J7P0001N1238K0PYGFJ"));
+        assert!(delu_md::is_our_note_id("00000000000009515GDCKH559V"));
+        assert!(delu_md::is_our_note_id("mv-0123456789abcdef"));
+        assert!(!delu_md::is_our_note_id("202401011200"));
+        assert!(!delu_md::is_our_note_id("project-x"));
+        assert!(!delu_md::is_our_note_id("my.note"));
+        assert!(!delu_md::is_our_note_id("01M9XC8J7P0001N1238K0PYGFI"));
+        assert!(!delu_md::is_our_note_id(""));
+        // An author's own id is not ours; our delu-id beside it is.
+        let foreign = NoteMeta::build(&p("a.md"), "---\nid: project-x\n---\n# A\n");
+        assert_eq!(foreign.id, None);
+        let beside = NoteMeta::build(
+            &p("a.md"),
+            "---\nid: project-x\ndelu-id: 01M9XC8J7P0001N1238K0PYGFJ\n---\n# A\n",
+        );
+        assert_eq!(
+            beside.id.as_ref().map(NoteId::as_str),
+            Some("01M9XC8J7P0001N1238K0PYGFJ")
+        );
+        let legacy_ours = NoteMeta::build(
+            &p("a.md"),
+            "---\nid: 00000000000009515GDCKH559V\n---\n# A\n",
+        );
+        assert_eq!(
+            legacy_ours.id.as_ref().map(NoteId::as_str),
+            Some("00000000000009515GDCKH559V")
+        );
     }
 
     #[test]
@@ -218,21 +224,16 @@ mod tests {
     }
 
     #[test]
-    fn id_validation() {
-        assert!(is_valid_note_id("01JF3K-abc_9"));
-        assert!(!is_valid_note_id("../x"));
-        assert!(!is_valid_note_id(""));
-        assert!(!is_valid_note_id("a b"));
-    }
-
-    #[test]
     fn meta_fields() {
         let mut ix = Index::default();
         let meta = ix.insert(
             &p("n.md"),
-            "---\nid: abc\n---\n# T\n\nSee [[x|y]] #one #one #two\n".into(),
+            "---\nid: 01M9XC8J7P0001N1238K0PYGFJ\n---\n# T\n\nSee [[x|y]] #one #one #two\n".into(),
         );
-        assert_eq!(meta.id.as_ref().map(NoteId::as_str), Some("abc"));
+        assert_eq!(
+            meta.id.as_ref().map(NoteId::as_str),
+            Some("01M9XC8J7P0001N1238K0PYGFJ")
+        );
         assert_eq!(meta.title, "T");
         assert_eq!(meta.tags, ["one", "two"]);
         assert_eq!(meta.links.len(), 1);

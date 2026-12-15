@@ -175,13 +175,13 @@ pub struct ReplyOutcome {
 /// use std::sync::Arc;
 /// use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind, ReaderSettings};
 /// use delu_core::Workspace;
-/// use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+/// use delu_ports::{FixedClock, MemoryVault, SeqUlidGen, VaultPath};
 /// use delu_reader::{BlockRef, ReaderSession};
 /// use futures::executor::block_on;
 ///
 /// let vault = MemoryVault::new();
 /// vault.put("essay.md", "# Essay\n\nDraft.\n")?;
-/// let mut ws = block_on(Workspace::open(vault, FixedClock::new(0), SeqIdGen::new("id")))?;
+/// let mut ws = block_on(Workspace::open(vault, FixedClock::new(0), SeqUlidGen::new()))?;
 /// let path = VaultPath::new("essay.md")?;
 /// let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
 /// let mut reader = ReaderSession::new(Arc::new(MockLlm::new()), model, ReaderSettings::default());
@@ -1934,9 +1934,9 @@ impl PendingReply {
 mod tests {
     use super::*;
     use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind};
-    use delu_ports::{FixedClock, MemoryVault, SeqIdGen};
+    use delu_ports::{FixedClock, MemoryVault, SeqUlidGen};
 
-    type Ws = Workspace<MemoryVault, FixedClock, SeqIdGen>;
+    type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
     type Session = ReaderSession<MockLlm>;
 
     const ENV: EnvState = EnvState {
@@ -1958,7 +1958,7 @@ mod tests {
         let ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let llm = Arc::new(MockLlm::new());
@@ -2103,7 +2103,7 @@ mod tests {
         let ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let llm = Arc::new(MockLlm::new());

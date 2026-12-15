@@ -194,14 +194,30 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
     /// # Errors
     /// [`Error::NoSuchNote`] or a port failure.
     pub async fn ensure_note_id(&mut self, path: &VaultPath) -> Result<NoteId, Error> {
-        Ok(self.ensure_note_id_shift(path).await?.0)
+        Ok(self.ensure_note_id_shift(path, None).await?.0)
+    }
+
+    /// The frontmatter key our id goes under for `text`: `delu-id` beside
+    /// an author's own `id:` (any value), else `id`. The author's line is
+    /// never changed.
+    pub(crate) fn own_id_key(text: &str) -> &'static str {
+        let foreign_id =
+            delu_md::frontmatter_get(text, "id").is_some_and(|v| !delu_md::is_our_note_id(&v));
+        if foreign_id || delu_md::frontmatter_get(text, "delu-id").is_some() {
+            "delu-id"
+        } else {
+            "id"
+        }
     }
 
     /// Like [`Self::ensure_note_id`], also returning how the edit moved text: the char offset
     /// of the change and how many chars were inserted (both 0 when nothing was written).
+    /// `mint` supplies a deterministic id (a two-device-safe repair mint);
+    /// `None` mints randomly.
     async fn ensure_note_id_shift(
         &mut self,
         path: &VaultPath,
+        mint: Option<NoteId>,
     ) -> Result<(NoteId, usize, usize), Error> {
         let note = self
             .note(path)
@@ -209,9 +225,9 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         if let Some(id) = &note.id {
             return Ok((id.clone(), 0, 0));
         }
-        let id = NoteId::new(self.ids.new_id());
+        let id = mint.unwrap_or_else(|| NoteId::new(self.ids.new_id()));
         let old = utf8(path, self.vault.read(path).await?)?;
-        let new = delu_md::frontmatter_set(&old, "id", id.as_str());
+        let new = delu_md::frontmatter_set(&old, Self::own_id_key(&old), id.as_str());
         self.vault.write(path, new.as_bytes()).await?;
         let at = common_prefix_chars(&old, &new);
         let inserted = new.chars().count().saturating_sub(old.chars().count());
@@ -244,7 +260,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
                 len,
             });
         }
-        let (note_id, at, inserted) = self.ensure_note_id_shift(path).await?;
+        let (note_id, at, inserted) = self.ensure_note_id_shift(path, None).await?;
         let shift = |o: usize| if o >= at { o + inserted } else { o };
         let text = self.text(path).unwrap_or_default();
         let mut anchor =
@@ -297,11 +313,25 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         id: &AnnotationId,
         to: &VaultPath,
     ) -> Result<NoteId, Error> {
+        self.move_annotation_minting(from, id, to, None).await
+    }
+
+    /// [`Self::move_annotation`] with a deterministic mint for a target
+    /// note that has no id yet: two devices repairing the same synced
+    /// library derive the same id, so their splices converge byte for
+    /// byte instead of conflicting. `None` mints randomly.
+    pub(crate) async fn move_annotation_minting(
+        &mut self,
+        from: &VaultPath,
+        id: &AnnotationId,
+        to: &VaultPath,
+        mint: Option<NoteId>,
+    ) -> Result<NoteId, Error> {
         let from_id = self
             .note(from)
             .and_then(|n| n.id.clone())
             .ok_or_else(|| Error::NoSuchAnnotation(id.to_string()))?;
-        let to_id = self.ensure_note_id(to).await?;
+        let to_id = self.ensure_note_id_shift(to, mint).await?.0;
         if to_id == from_id {
             return Ok(to_id);
         }

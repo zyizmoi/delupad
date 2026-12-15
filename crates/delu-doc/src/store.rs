@@ -6915,14 +6915,63 @@ impl Store {
         }
         let path = self.path(id);
         let text = crate::vfs::read_to_string(&path)?;
+        // Frontmatter that does not parse (an unclosed fence) is left
+        // alone, byte for byte: no second block is prepended above it.
+        if delu_md::frontmatter_broken(&text) {
+            return Ok(false);
+        }
         let new = match note_id {
-            Some(v) => delu_md::frontmatter_set(&text, "id", v),
-            None => delu_md::frontmatter_remove(&text, "id"),
+            // Beside an author's own `id:` (any value) ours goes under
+            // `delu-id`; the author's line is never changed.
+            Some(v) => {
+                // Ours already there: replace in place. An author's own
+                // `id:` (any other value): ours goes beside it.
+                let ours = |k: &str| {
+                    delu_md::frontmatter_get(&text, k).is_some_and(|x| delu_md::is_our_note_id(&x))
+                };
+                let foreign_id = delu_md::frontmatter_get(&text, "id").is_some() && !ours("id");
+                let key = if foreign_id || delu_md::frontmatter_get(&text, "delu-id").is_some() {
+                    "delu-id"
+                } else {
+                    "id"
+                };
+                delu_md::frontmatter_set(&text, key, v)
+            }
+            // Remove only a line that is ours, in our format.
+            None => {
+                let ours = |k: &str| {
+                    delu_md::frontmatter_get(&text, k).is_some_and(|v| delu_md::is_our_note_id(&v))
+                };
+                let key = if ours("delu-id") {
+                    "delu-id"
+                } else if ours("id") {
+                    "id"
+                } else {
+                    return Ok(false);
+                };
+                delu_md::frontmatter_remove(&text, key)
+            }
         };
         if new == text {
             return Ok(false);
         }
+        // Changed under us (an outside edit between the read and the
+        // write): leave it; the next repair pass splices again.
+        if crate::vfs::read_to_string(&path)? != text {
+            return Ok(false);
+        }
+        // The splice is metadata, not an edit: keep the file's own time
+        // so the listing's Edited does not move for a note whose times
+        // derive from the file.
+        let mtime = crate::vfs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
         self.write_file(&path, new.as_bytes())?;
+        if let Some(secs) = mtime {
+            let _ = crate::vfs::set_modified(&path, secs);
+        }
         self.gates.note_written(id, new.clone());
         if self.loaded.borrow().contains_key(id) {
             self.loaded.borrow_mut().insert(id.to_string(), new);
@@ -10041,19 +10090,122 @@ mod tests {
         let (lib, mut s) = lib_with("note-id", &[("Note.md", text)]);
         let id = id_of(&mut s, "Note.md");
         let mut d = s.load_for_edit(&id, false).unwrap();
-        assert!(s.set_note_id(&id, Some("abc123")).unwrap());
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
         let (_, now) = only_md(&lib);
-        assert_eq!(now, "---\ntags: [x]\nid: abc123\n---\n\nBody words.\n");
-        assert!(!s.set_note_id(&id, Some("abc123")).unwrap(), "idempotent");
+        assert_eq!(
+            now,
+            "---\ntags: [x]\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n\nBody words.\n"
+        );
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap(),
+            "idempotent"
+        );
         // The editor's own save after the splice: baseline followed, line kept.
         d.title = crate::model::RichText::plain("Note");
         s.save_editor(&id, &d).unwrap();
         let (_, now) = only_md(&lib);
-        assert!(now.contains("\nid: abc123\n"), "{now:?}");
+        assert!(
+            now.contains("\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n"),
+            "{now:?}"
+        );
         assert!(s.set_note_id(&id, None).unwrap());
         let (_, now) = only_md(&lib);
-        assert!(!now.contains("abc123"), "{now:?}");
+        assert!(!now.contains("01ARZ3NDEKTSV4RRFFQ69G5FAV"), "{now:?}");
         assert!(now.contains("Body words."), "{now:?}");
+    }
+
+    /// The splice preserves bytes: CRLF, BOM, no final newline, comments
+    /// and key order survive; a foreign `id:` is never touched (ours goes
+    /// beside it as `delu-id:` and removal takes only ours); frontmatter
+    /// that does not parse is left alone; the listing's Edited does not
+    /// move.
+    #[test]
+    fn set_note_id_preserves_bytes_and_never_touches_a_foreign_id() {
+        let (lib, mut s) = lib_with(
+            "note-id-bytes",
+            &[(
+                "Note.md",
+                "---\r\n# keep me\r\ntags: [x]\r\n---\r\n\r\nBody.\r\n",
+            )],
+        );
+        let id = id_of(&mut s, "Note.md");
+        let listed_before = s
+            .list()
+            .into_iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .meta
+            .modified;
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert_eq!(
+            now,
+            "---\r\n# keep me\r\ntags: [x]\r\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\r\n---\r\n\r\nBody.\r\n"
+        );
+        let listed_after = s
+            .list()
+            .into_iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .meta
+            .modified;
+        assert_eq!(listed_after, listed_before, "Edited did not move");
+        assert!(s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert_eq!(now, "---\r\n# keep me\r\ntags: [x]\r\n---\r\n\r\nBody.\r\n");
+
+        // BOM and no final newline.
+        let (lib, mut s) = lib_with("note-id-bom", &[("Note.md", "\u{feff}# T\n\nBody")]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert!(now.starts_with('\u{feff}'), "{now:?}");
+        assert!(now.ends_with("Body"), "{now:?}");
+        assert!(now.contains("id: 01ARZ3NDEKTSV4RRFFQ69G5FAV"), "{now:?}");
+
+        // Foreign id: ours goes beside it; removal takes only ours.
+        let foreign = "---\nid: project-x\n---\nBody\n";
+        let (lib, mut s) = lib_with("note-id-foreign", &[("Note.md", foreign)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert!(now.contains("\nid: project-x\n"), "{now:?}");
+        assert!(
+            now.contains("\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n"),
+            "{now:?}"
+        );
+        assert!(s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert_eq!(now, foreign);
+        assert!(
+            !s.set_note_id(&id, None).unwrap(),
+            "nothing of ours to remove"
+        );
+
+        // Frontmatter that does not parse (unclosed fence): left alone.
+        let broken = "---\nid: project-x\n\nBody without a closing fence\n";
+        let (lib, mut s) = lib_with("note-id-broken", &[("Note.md", broken)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        assert!(!s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert_eq!(now, broken);
     }
 
     /// `My Post.md` with `title: My Post` (Obsidian, Hugo, Jekyll): a rename leaves the key.

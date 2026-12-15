@@ -118,7 +118,7 @@ fn fnv(s: &str) -> u128 {
 /// `md` with this fixed frontmatter id (tests building a mirror text by hand).
 #[cfg(test)]
 pub(crate) fn with_id(md: &str, _path: &str) -> String {
-    delu_md::frontmatter_set(md, "id", "testnote")
+    delu_md::frontmatter_set(md, "id", "01ARZ3NDEKTSV4RRFFQ69G5FAV")
 }
 
 /// The reader for one library: workspace, session, and the text last mirrored per note.
@@ -279,8 +279,8 @@ impl Bridge {
             vault
                 .put_note(p, md)
                 .map_err(|_| BridgeError::Path(p.clone()))?;
-            if let Some(id) = delu_md::frontmatter_get(md, "id") {
-                file_ids.insert(p.clone(), id.to_owned());
+            if let Some(id) = Self::effective_id(md) {
+                file_ids.insert(p.clone(), id);
             }
         }
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds))
@@ -390,12 +390,36 @@ impl Bridge {
     /// The note id `path`'s pending sidecar is filed under.
     fn pending_id(&self, path: &str) -> Option<String> {
         let vp = Self::path(path).ok()?;
-        let id = delu_md::frontmatter_get(self.ws.text(&vp)?, "id")?;
-        Some(id.to_owned())
+        Self::effective_id(self.ws.text(&vp)?)
     }
 
     fn path(p: &str) -> Result<VaultPath, BridgeError> {
         VaultPath::new(p).map_err(|_| BridgeError::Path(p.to_owned()))
+    }
+
+    /// The note's own id in `md`: `delu-id` first, then `id`, only in our
+    /// format. An author's own `id:` is not ours and is never read here.
+    fn effective_id(md: &str) -> Option<String> {
+        let ours = |k: &str| delu_md::frontmatter_get(md, k).filter(|v| delu_md::is_our_note_id(v));
+        ours("delu-id").or_else(|| ours("id"))
+    }
+
+    /// `text` without either of our id keys (an author's `id:` stays).
+    fn sans_own_id(text: &str) -> String {
+        delu_md::frontmatter_remove(&delu_md::frontmatter_remove(text, "delu-id"), "id")
+    }
+
+    /// `md` with our `id` set under the right key: `delu-id` beside an
+    /// author's own `id:`, else `id`.
+    fn with_effective_id(md: &str, id: &str) -> String {
+        let foreign_id =
+            delu_md::frontmatter_get(md, "id").is_some_and(|v| !delu_md::is_our_note_id(&v));
+        let key = if foreign_id || delu_md::frontmatter_get(md, "delu-id").is_some() {
+            "delu-id"
+        } else {
+            "id"
+        };
+        delu_md::frontmatter_set(md, key, id)
     }
 
     /// Makes the mirror's text of `path` equal `md` and tells the reader what
@@ -409,7 +433,7 @@ impl Bridge {
     /// no pending reads.
     pub(crate) fn sync_note(&mut self, path: &str, md: &str) -> Result<bool, BridgeError> {
         let vp = Self::path(path)?;
-        let file_id = delu_md::frontmatter_get(md, "id");
+        let file_id = Self::effective_id(md);
         match &file_id {
             Some(id) => {
                 self.file_ids.insert(path.to_owned(), id.clone());
@@ -421,14 +445,11 @@ impl Bridge {
         let wanted = if file_id.is_some() {
             md.to_owned()
         } else {
-            let sans = delu_md::frontmatter_remove(md, "id");
-            let kept = self
-                .ws
-                .text(&vp)
-                .and_then(|t| delu_md::frontmatter_get(t, "id"));
+            let sans = Self::sans_own_id(md);
+            let kept = self.ws.text(&vp).and_then(Self::effective_id);
             let id = kept.or_else(|| self.adopt_id_for(&sans, &vp));
             match id {
-                Some(id) => delu_md::frontmatter_set(md, "id", &id),
+                Some(id) => Self::with_effective_id(md, &id),
                 None => md.to_owned(),
             }
         };
@@ -484,7 +505,7 @@ impl Bridge {
             let Some(text) = self.ws.text(&n.path) else {
                 continue;
             };
-            if delu_md::frontmatter_remove(text, "id") != sans {
+            if Self::sans_own_id(text) != sans {
                 continue;
             }
             if found.as_deref() == Some(id.as_str()) {
@@ -503,7 +524,7 @@ impl Bridge {
     /// waiting-conditions fingerprint). Hashes only, never note text, never a key.
     fn pending_file(&self, path: &str) -> Option<(VaultPath, VaultPath)> {
         let vp = Self::path(path).ok()?;
-        let id = delu_md::frontmatter_get(self.ws.text(&vp)?, "id")?;
+        let id = Self::effective_id(self.ws.text(&vp)?)?;
         let file = VaultPath::new(format!(".delu/pending/{id}.txt")).ok()?;
         Some((vp, file))
     }
@@ -629,7 +650,7 @@ impl Bridge {
             return;
         };
         let (front, body) = delu_doc::markdown::front_matter(text);
-        let Some(mark) = delu_md::frontmatter_get(text, "id")
+        let Some(mark) = Self::effective_id(text)
             .and_then(|id| VaultPath::new(format!(".delu/repairs/front-quotes/{id}")).ok())
         else {
             return;
@@ -1882,6 +1903,94 @@ mod tests {
             "the old path's removal keeps the renamed note's cards"
         );
         assert!(b.annotations("Cars.md").is_empty());
+    }
+
+    /// The healthy case end to end at the mirror: a card is stored, the
+    /// app splices the minted id into the file (simulated by syncing the
+    /// spliced text), the app quits, and on reopen the card is there with
+    /// nothing left to splice.
+    #[test]
+    fn a_healthy_card_survives_quit_and_reopen() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let spliced = {
+            let mut b = with_mock(
+                Bridge::open(
+                    &[("Cars.md".into(), ESSAY.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            let run = b.check_me("Cars.md").unwrap();
+            let client = b.client();
+            let result = drive(run.call(&*client)).unwrap();
+            b.finish(run, result).unwrap();
+            let writes = b.drain_id_writes();
+            assert_eq!(writes.len(), 1, "{writes:?}");
+            let md =
+                b.ws.text(&VaultPath::new("Cars.md").unwrap())
+                    .unwrap()
+                    .to_owned();
+            assert!(md.contains(&format!("id: {}", writes[0].1.as_deref().unwrap())));
+            md
+        };
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), spliced.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        assert!(
+            b.drain_id_writes().is_empty(),
+            "nothing to splice after a clean quit"
+        );
+        b.sync_note("Cars.md", &spliced).unwrap();
+        let anns = b.annotations("Cars.md");
+        assert_eq!(anns.len(), 1);
+        assert_eq!(anns[0].state, State::Open);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An author's own `id:` is never read as ours, changed, or removed:
+    /// the first question mints a `delu-id:` beside it, and syncing the
+    /// file as the author has it keeps the card reachable.
+    #[test]
+    fn an_authors_own_id_is_never_touched() {
+        let md = delu_md::frontmatter_set(ESSAY, "id", "project-x");
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), md.clone())],
+                None,
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            b.ws.note(&VaultPath::new("Cars.md").unwrap()).unwrap().id,
+            None
+        );
+        b.annotate_user(
+            "Cars.md",
+            Kind::Highlight,
+            "Everyone hates parking",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        let mirror = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap();
+        assert!(mirror.contains("\nid: project-x\n"), "{mirror:?}");
+        let ours = delu_md::frontmatter_get(mirror, "delu-id").expect("beside it");
+        assert!(delu_md::is_our_note_id(&ours), "{ours}");
+        let writes = b.drain_id_writes();
+        assert_eq!(writes, vec![("Cars.md".to_owned(), Some(ours.clone()))]);
+        // The file as the author still has it (no splice landed yet):
+        // syncing it keeps the card reachable under the mirror's delu-id.
+        b.sync_note("Cars.md", &md).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
     }
 
     #[test]

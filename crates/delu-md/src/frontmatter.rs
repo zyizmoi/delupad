@@ -599,6 +599,45 @@ pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
     KeyValue::Scalar(unquote(raw))
 }
 
+/// True when `v` is a note id in our own format: a 26-char Crockford ULID
+/// (what `UlidIds` mints, and what the pre-fix path hashes looked like), or
+/// a deterministic `mv-<16 lowercase hex>` from a two-device-safe repair
+/// mint. Anything else under an `id:` key (`202401011200`, `project-x`,
+/// `my.note`) is the author's own and is never read as ours, adopted, or
+/// removed.
+#[must_use]
+pub fn is_our_note_id(v: &str) -> bool {
+    let v = v.trim();
+    if v.len() == 26
+        && v.bytes().next().is_some_and(|b| b <= b'7')
+        && v.bytes().all(|b| {
+            b.is_ascii_digit()
+                || matches!(b, b'A'..=b'H' | b'J' | b'K' | b'M' | b'N' | b'P'..=b'T' | b'V'..=b'Z')
+        })
+    {
+        return true;
+    }
+    v.strip_prefix("mv-").is_some_and(|h| {
+        h.len() == 16
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// True when the note opens with a `---` fence that never closes: its front
+/// matter does not parse, and a splice must leave the file alone rather
+/// than prepend a second block above the broken one.
+#[must_use]
+pub fn frontmatter_broken(src: &str) -> bool {
+    let layout = locate(src);
+    layout.front_matter.is_none()
+        && layout
+            .body()
+            .lines()
+            .next()
+            .is_some_and(|l| l.trim_end_matches([' ', '\t', '\r']) == "---")
+}
+
 /// Removes a key and its continuation lines, touching nothing else; `src` as it was when the
 /// key is missing or there is no frontmatter.
 ///
