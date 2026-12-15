@@ -638,6 +638,8 @@ pub struct Workspace {
     /// The note this 快速笔记 window made, and the title it was given: closed
     /// as it was made, it goes to the 回收站 (设置 › 关闭时删除空白笔记).
     quick_made: Option<(String, String)>,
+    /// When a New note button last made its note (the double-press guard's memory).
+    last_new_note_press: Option<Instant>,
     pub shortcut_recording: Option<String>,
     pub shortcut_strokes: Vec<String>,
     /// The failed change: (action, message); an empty action is page-wide.
@@ -1426,6 +1428,7 @@ impl Workspace {
             quick_note: quick,
             frame,
             quick_made: None,
+            last_new_note_press: None,
             shortcut_recording: None,
             shortcut_strokes: vec![],
             shortcut_error: None,
@@ -2770,6 +2773,42 @@ impl Workspace {
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let parent = self.creation_parent();
         self.create_doc(self.quick_markdown(parent.as_deref()), parent, window, cx);
+    }
+
+    /// One press makes one note (review round 1, F1): every New note button form
+    /// comes through here with its click count, so the second press of a double
+    /// click or tap -- count above 1, or (where the platform does not count taps
+    /// on the moved key) a second press inside the double-tap window -- is
+    /// ignored and makes no second note. ⌘N itself never comes through here:
+    /// two deliberate ⌘N presses still make two notes.
+    pub(crate) fn new_note_from_button(
+        &mut self,
+        click_count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.button_new_allowed(click_count) {
+            self.new_doc(window, cx);
+        }
+    }
+
+    /// The guard itself, shared by every button form (including the empty
+    /// folder's centred primary, which creates its own way): true when this
+    /// press may make its note, recording the press when it may.
+    pub(crate) fn button_new_allowed(&mut self, click_count: usize) -> bool {
+        if click_count > 1 {
+            return false;
+        }
+        let now = Instant::now();
+        // The double-tap window: GPUI's own constant on Linux is 400 ms, and the
+        // desktop systems' double-click intervals sit in the same span.
+        if let Some(t) = self.last_new_note_press
+            && now.duration_since(t) < std::time::Duration::from_millis(400)
+        {
+            return false;
+        }
+        self.last_new_note_press = Some(now);
+        true
     }
 
     /// A 快速笔记 window's own note: in the top-level folder Settings › 文档库 picks (2.8),
@@ -5519,7 +5558,7 @@ impl Workspace {
             View::Default if compact => self.cached_mobile_library(cx),
             View::Default => self.render_empty(window, cx),
             View::Folder => self.cached_folder(cx),
-            View::Trash => self.render_trash(cx),
+            View::Trash => self.render_trash(window, cx),
             // the settings page fades in 16 px up (design/motion.md, "Settings"), on the presence
             // above so a close mid-arrival leaves from the opacity it had
             View::Settings => {
@@ -5541,7 +5580,7 @@ impl Workspace {
                 }
             }
             View::Graph => self.gx_view(window, cx),
-            View::Quick(kind) => self.render_quick_page(kind, cx),
+            View::Quick(kind) => self.render_quick_page(kind, window, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
         let refused_dlg = self.render_refused_dialog(cx);

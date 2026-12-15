@@ -818,8 +818,10 @@ impl Workspace {
             .when(!touch, |b| {
                 b.kbd(crate::shortcuts::keys("\u{2318}N").to_string())
             })
-            .on_click(cx.listener(move |w, _, window, cx| {
-                w.create_doc(true, p1.clone(), window, cx);
+            .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
+                if w.button_new_allowed(ev.click_count()) {
+                    w.create_doc(true, p1.clone(), window, cx);
+                }
             }));
         let p2 = parent.clone();
         let new_folder = crate::design::Button::ghost("folder-empty-new-folder")
@@ -914,7 +916,7 @@ impl Workspace {
 
     /// A folder's page: one header row (the path on the left, the actions on
     /// the right), then its contents in the view picked.
-    pub(crate) fn render_folder(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_folder(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = self.folder_current.clone().unwrap_or_default();
         let header = self.topbar(&id, window, cx);
         let children = self.level_entries(Some(&id));

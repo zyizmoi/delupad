@@ -85,14 +85,20 @@ impl Workspace {
         tens: usize,
         find_on: bool,
         pane_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        // the full desktop bar (find, layout, scope, tabs) needs GRAPH_BAR_MIN; a narrower pane
-        // (a docked sidebar, or a tablet) gets the compact set below. Density still comes from
-        // the pointer, not this measurement.
-        let wide_bar = crate::delu_mobile::metrics::current().docked()
-            && !crate::delu_mobile::touch_targets()
-            && pane_w >= crate::delu_mobile::size_class::GRAPH_BAR_MIN;
+        // The wide form is used only when every part drawn in it fits the pane
+        // (measured below, from the parts list itself -- F8; a fixed minimum
+        // kept being forgotten whenever a part was added). A narrower pane (a
+        // docked sidebar, or a tablet) gets the compact set below. Density
+        // still comes from the pointer, not this measurement.
+        let wide_candidate =
+            crate::delu_mobile::metrics::current().docked() && !crate::delu_mobile::touch_targets();
+        // The New note pen at the right (design-notes §11.3): a crowded bar, so
+        // the pen alone -- only with no sidebar beside the page, as everywhere.
+        let show_pen = self.layout_seen != crate::delu_mobile::Layout::Compact
+            && !crate::delu_mobile::sidebar_beside(self.layout_seen, self.sidebar_open);
         let mode = self.gx.mode;
         // Cut to the open note, the chip says how many there are in all, as the page does.
         let tens_text = match self.gx_scope() {
@@ -161,161 +167,57 @@ impl Workspace {
         };
         let scope_open = self.gx.scope.open;
         let scope_rec = self.gx.scope.bounds.clone();
-        let scope = div()
-            .id("gx-scope")
-            .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
-            .relative()
-            .cursor_pointer()
-            .when(scope_open, |d| d.bg(c(Token::Paper3)))
-            .hover(|s| s.bg(c(Token::Paper3)))
-            .no_drag()
-            .h(px(28.))
-            .px(px(10.))
-            .flex()
-            .flex_none()
-            .when(pane_w < 1060., |d| d.flex_shrink(1.).min_w_0())
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(Token::Rule2))
-            .bg(c(Token::Raised))
-            .text_size(px(12.5))
-            .font_weight(FontWeight(600.))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(self.gx.scope.scope.label()),
-            )
-            .child(icon("dl-chev-d", 16., c(Token::Ink3)))
-            .child(
-                canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            // a second press closes it (the outside-press dismissal leaves this button alone)
-            .on_click(cx.listener(|w, _, _, cx| {
-                w.gx.scope.open = !w.gx.scope.open;
-                cx.notify();
-            }));
+        // Built per form (wide parts / compact bar): the same element, drawn once either way.
+        let make_scope = |cx: &mut Context<Self>| {
+            let scope_rec = scope_rec.clone();
+            div()
+                .id("gx-scope")
+                .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
+                .relative()
+                .cursor_pointer()
+                .when(scope_open, |d| d.bg(c(Token::Paper3)))
+                .hover(|s| s.bg(c(Token::Paper3)))
+                .no_drag()
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .flex_none()
+                .when(pane_w < 1060., |d| d.flex_shrink(1.).min_w_0())
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(c(Token::Rule2))
+                .bg(c(Token::Raised))
+                .text_size(px(12.5))
+                .font_weight(FontWeight(600.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(self.gx.scope.scope.label()),
+                )
+                .child(icon("dl-chev-d", 16., c(Token::Ink3)))
+                .child(
+                    canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+                // a second press closes it (the outside-press dismissal leaves this button alone)
+                .on_click(cx.listener(|w, _, _, cx| {
+                    w.gx.scope.open = !w.gx.scope.open;
+                    cx.notify();
+                }))
+        };
         // the first segment goes back to the graph, as Esc does
         let table = mode == Mode::Table;
         let layout_class = crate::delu_mobile::metrics::current();
-        if !wide_bar {
-            let phone = layout_class.phone();
-            // The bar carries the toggle while a docked sidebar's room moves, at the lights'
-            // inset, and glides its pair and title by the bar's own delta, never into the lights
-            // (`chrome::bar_move`).
-            let toggle = crate::shell::chrome::bar_owns_toggle()
-                .then_some(crate::shell::chrome::Toggle::Library);
-            let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
-            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, group_dx, cx);
-            // the phone's view switch lives in its filter sheet, so its bar keeps the title
-            // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
-            let tabs = div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .when(!phone && props > 0, |d| {
-                    d.child(tchip(
-                        "tb-props",
-                        "Proposed",
-                        props.to_string(),
-                        pane_w >= 760.,
-                        mode == Mode::Proposed,
-                        false,
-                        Mode::Proposed,
-                        cx,
-                    ))
-                })
-                .when(!phone, |d| {
-                    d.child(tchip(
-                        "tb-tens",
-                        "Tensions",
-                        tens_text.clone(),
-                        pane_w >= 760.,
-                        mode == Mode::Tensions,
-                        true,
-                        Mode::Tensions,
-                        cx,
-                    ))
-                });
-            return div()
-                .id("gx-top")
-                .debug_selector(|| "gx-top".into())
-                .w_full()
-                .h(px(crate::shell::chrome::bar_h()))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(crate::shell::chrome::gap())
-                .pl(crate::shell::chrome::lead())
-                .pr(crate::shell::chrome::bar_pr())
-                .border_b_1()
-                .border_color(c(Token::Rule))
-                .title_bar()
-                .child(crate::shell::chrome::by(group_dx, leading))
-                .child(crate::shell::chrome::by(group_dx, crumb_touch(mode, cx)))
-                .child(div().flex_1())
-                // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
-                // in its filter sheet (design/ideas/phone-graph-filters.png)
-                .when(!phone, |d| d.child(scope))
-                .when(phone, |d| {
-                    // the relation chips live in a sheet on the phone (spec 6.13)
-                    d.child(
-                        icon_btn("gx-filters", "dl-filter")
-                            .debug_selector(|| "gx-filters".into())
-                            .size(px(44.))
-                            .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
-                            .on_click(cx.listener(|w, _, _, cx| {
-                                w.gx.filters = !w.gx.filters;
-                                cx.notify();
-                            })),
-                    )
-                })
-                .when(!phone, |d| {
-                    d.child(
-                        div()
-                            .id("gx-table-toggle")
-                            .no_drag()
-                            .debug_selector(|| "gx-pill-table".into())
-                            .h(px(if crate::delu_mobile::touch_targets() {
-                                36.
-                            } else {
-                                24.
-                            }))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(c(Token::Rule2))
-                            .bg(if table {
-                                c(Token::Paper3)
-                            } else {
-                                c(Token::Raised)
-                            })
-                            .text_size(px(if crate::delu_mobile::touch_targets() {
-                                13.
-                            } else {
-                                12.
-                            }))
-                            .font_weight(FontWeight(600.))
-                            .cursor_pointer()
-                            .child(icon("dl-table", 14., c(Token::Ink2)))
-                            .when(pane_w >= 760., |d| d.child("Table"))
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.gx_set_mode(if table { Mode::Graph } else { Mode::Table }, cx);
-                            })),
-                    )
-                })
-                .child(tabs)
-                .child(crate::shell::chrome::close(self, "graph-close", cx));
-        }
+        // The wide bar's parts, built once: each entry carries the width its
+        // element actually takes (measured from the same strings and metrics
+        // the element is drawn with), so the sum below -- the wide/compact
+        // switch -- can never forget a part (F8: three fixed-minimum bugs).
         let layout = div()
             .flex()
             .flex_none()
@@ -422,32 +324,242 @@ impl Workspace {
                 .child("Graph")
                 .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)))
         };
-        let crumb = match mode {
-            Mode::Graph | Mode::Table => div()
-                .text_size(px(13.))
-                .font_weight(FontWeight(650.))
-                .child("Graph"),
-            Mode::Tensions => div()
-                .flex()
-                .gap(px(8.))
-                .items_center()
-                .text_size(px(13.))
-                .child(back(cx))
-                .child(icon("dl-chev-r", 16., c(Token::Ink3)))
-                .child(div().font_weight(FontWeight(650.)).child("Tensions")),
-            Mode::Proposed => div()
-                .flex()
-                .gap(px(8.))
-                .items_center()
-                .text_size(px(13.))
-                .child(back(cx))
-                .child(icon("dl-chev-r", 16., c(Token::Ink3)))
-                .child(div().font_weight(FontWeight(650.)).child("Proposed")),
+        let text_w =
+            |s: &str, size: f32, w: FontWeight| crate::delu_shell::bar_text_w(window, s, size, w);
+        let (crumb_w, crumb) = match mode {
+            Mode::Graph | Mode::Table => (
+                text_w("Graph", 13., FontWeight(650.)),
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight(650.))
+                    .child("Graph")
+                    .into_any_element(),
+            ),
+            Mode::Tensions | Mode::Proposed => {
+                let label = if mode == Mode::Tensions {
+                    "Tensions"
+                } else {
+                    "Proposed"
+                };
+                // back's px(4) padding and mx(-4) margin cancel; its text is 13 regular.
+                let w = text_w("Graph", 13., FontWeight(400.))
+                    + 8.
+                    + 16.
+                    + 8.
+                    + text_w(label, 13., FontWeight(650.));
+                (
+                    w,
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .text_size(px(13.))
+                        .child(back(cx))
+                        .child(icon("dl-chev-r", 16., c(Token::Ink3)))
+                        .child(div().font_weight(FontWeight(650.)).child(label))
+                        .into_any_element(),
+                )
+            }
         };
         let toggle = crate::shell::chrome::bar_owns_toggle()
             .then_some(crate::shell::chrome::Toggle::Library);
         let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
         let leading = crate::shell::chrome::leading(self, toggle, true, true, group_dx, cx);
+        // Part widths, from the parts above: the switch tampers with none of them.
+        let num_w = |s: &str| {
+            // `num` draws mono 11.5 (advance 0.6em); the max keeps the sum honest.
+            text_w(s, 11.5, FontWeight::MEDIUM).max(s.chars().count() as f32 * 6.9)
+        };
+        let tchip_w = |label: &str, count: &str| {
+            2. + 6. + 10. + 20. + 6. + text_w(label, 12.5, FontWeight(600.)) + 6. + num_w(count)
+        };
+        let seg_w = |t: &str| 18. + text_w(t, 12., FontWeight(650.));
+        let layout_w = 2.
+            + 4.
+            + seg_w("Links")
+            + 2.
+            + seg_w("Meaning")
+            + 2.
+            + 18.
+            + 14.
+            + 5.
+            + text_w("Table", 12., FontWeight(650.));
+        let scope_label = self.gx.scope.scope.label();
+        let scope_w = 2. + 20. + text_w(&scope_label, 12.5, FontWeight(600.)) + 6. + 16.;
+        let mut parts: Vec<(f32, AnyElement)> = Vec::new();
+        if wide_candidate {
+            parts.push((
+                crate::shell::chrome::leading_w(toggle.is_some(), true),
+                crate::shell::chrome::by(group_dx, leading).into_any_element(),
+            ));
+            parts.push((
+                crumb_w,
+                crate::shell::chrome::by(group_dx, crumb).into_any_element(),
+            ));
+            if !self.gx_touch_phone() {
+                parts.push((scope_w, make_scope(cx).into_any_element()));
+            }
+            parts.push((220., find.into_any_element()));
+            parts.push((layout_w, layout.into_any_element()));
+            parts.push((0., div().flex_1().into_any_element()));
+            if props > 0 {
+                parts.push((
+                    tchip_w("Proposed", &props.to_string()),
+                    tchip(
+                        "tb-props",
+                        "Proposed",
+                        props.to_string(),
+                        true,
+                        mode == Mode::Proposed,
+                        false,
+                        Mode::Proposed,
+                        cx,
+                    )
+                    .into_any_element(),
+                ));
+            }
+            parts.push((
+                tchip_w("Tensions", &tens_text),
+                tchip(
+                    "tb-tens",
+                    "Tensions",
+                    tens_text.clone(),
+                    true,
+                    mode == Mode::Tensions,
+                    true,
+                    Mode::Tensions,
+                    cx,
+                )
+                .into_any_element(),
+            ));
+            if show_pen {
+                parts.push((28., self.new_note_compact("tb-new-note", 28., cx)));
+            }
+            parts.push((28., icon_btn("gx-more", "dots").into_any_element()));
+            parts.push((6., div().w(px(6.)).flex_none().into_any_element()));
+            parts.push((
+                crate::shell::chrome::target(),
+                self.surface_close("graph-close", cx),
+            ));
+        }
+        let wide_needed = f32::from(crate::shell::chrome::lead())
+            + f32::from(crate::shell::chrome::bar_pr())
+            + parts.iter().map(|(w, _)| *w).sum::<f32>()
+            + 10. * parts.len().saturating_sub(1) as f32;
+        let wide_bar = wide_candidate && pane_w >= wide_needed;
+        if !wide_bar {
+            let phone = layout_class.phone();
+            // The bar carries the toggle while a docked sidebar's room moves, at the lights'
+            // inset, and glides its pair and title by the bar's own delta, never into the lights
+            // (`chrome::bar_move`).
+            let toggle = crate::shell::chrome::bar_owns_toggle()
+                .then_some(crate::shell::chrome::Toggle::Library);
+            let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
+            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, group_dx, cx);
+            // the phone's view switch lives in its filter sheet, so its bar keeps the title
+            // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
+            let tabs = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .when(!phone && props > 0, |d| {
+                    d.child(tchip(
+                        "tb-props",
+                        "Proposed",
+                        props.to_string(),
+                        pane_w >= 760.,
+                        mode == Mode::Proposed,
+                        false,
+                        Mode::Proposed,
+                        cx,
+                    ))
+                })
+                .when(!phone, |d| {
+                    d.child(tchip(
+                        "tb-tens",
+                        "Tensions",
+                        tens_text.clone(),
+                        pane_w >= 760.,
+                        mode == Mode::Tensions,
+                        true,
+                        Mode::Tensions,
+                        cx,
+                    ))
+                });
+            return div()
+                .id("gx-top")
+                .debug_selector(|| "gx-top".into())
+                .w_full()
+                .h(px(crate::shell::chrome::bar_h()))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(crate::shell::chrome::gap())
+                .pl(crate::shell::chrome::lead())
+                .pr(crate::shell::chrome::bar_pr())
+                .border_b_1()
+                .border_color(c(Token::Rule))
+                .title_bar()
+                .child(crate::shell::chrome::by(group_dx, leading))
+                .child(crate::shell::chrome::by(group_dx, crumb_touch(mode, cx)))
+                .child(div().flex_1())
+                // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
+                // in its filter sheet (design/ideas/phone-graph-filters.png)
+                .when(!phone, |d| d.child(make_scope(cx)))
+                .when(phone, |d| {
+                    // the relation chips live in a sheet on the phone (spec 6.13)
+                    d.child(
+                        icon_btn("gx-filters", "dl-filter")
+                            .debug_selector(|| "gx-filters".into())
+                            .size(px(44.))
+                            .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.gx.filters = !w.gx.filters;
+                                cx.notify();
+                            })),
+                    )
+                })
+                .when(!phone, |d| {
+                    d.child(
+                        div()
+                            .id("gx-table-toggle")
+                            .no_drag()
+                            .debug_selector(|| "gx-pill-table".into())
+                            .h(px(if crate::delu_mobile::touch_targets() {
+                                36.
+                            } else {
+                                24.
+                            }))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(c(Token::Rule2))
+                            .bg(if table {
+                                c(Token::Paper3)
+                            } else {
+                                c(Token::Raised)
+                            })
+                            .text_size(px(if crate::delu_mobile::touch_targets() {
+                                13.
+                            } else {
+                                12.
+                            }))
+                            .font_weight(FontWeight(600.))
+                            .cursor_pointer()
+                            .child(icon("dl-table", 14., c(Token::Ink2)))
+                            .when(pane_w >= 760., |d| d.child("Table"))
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx_set_mode(if table { Mode::Graph } else { Mode::Table }, cx);
+                            })),
+                    )
+                })
+                .child(tabs)
+                .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
+                .child(crate::shell::chrome::close(self, "graph-close", cx));
+        }
         div()
             .id("gx-top")
             .debug_selector(|| "gx-top".into())
@@ -462,39 +574,7 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .title_bar()
-            .child(crate::shell::chrome::by(group_dx, leading))
-            .child(crate::shell::chrome::by(group_dx, crumb))
-            // The phone puts the scope in its filter sheet (design/ideas/phone-graph-filters.png);
-            // the tablet and the desktop keep it here, as the tablet frame does.
-            .when(!self.gx_touch_phone(), |d| d.child(scope))
-            .child(find)
-            .child(layout)
-            .child(div().flex_1())
-            .when(props > 0, |d| {
-                d.child(tchip(
-                    "tb-props",
-                    "Proposed",
-                    props.to_string(),
-                    true,
-                    mode == Mode::Proposed,
-                    false,
-                    Mode::Proposed,
-                    cx,
-                ))
-            })
-            .child(tchip(
-                "tb-tens",
-                "Tensions",
-                tens_text.clone(),
-                true,
-                mode == Mode::Tensions,
-                true,
-                Mode::Tensions,
-                cx,
-            ))
-            .child(icon_btn("gx-more", "dots"))
-            .child(div().w(px(6.)).flex_none())
-            .child(self.surface_close("graph-close", cx))
+            .children(parts.into_iter().map(|(_, el)| el))
     }
 
     pub(super) fn gx_filter_row(
