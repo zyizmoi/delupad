@@ -167,6 +167,7 @@ fn bottom_bar_stills() -> AnyElement {
         .child(phone_bottom_bar(
             4,
             None,
+            "",
             34.,
             390.,
             0.,
@@ -177,6 +178,7 @@ fn bottom_bar_stills() -> AnyElement {
         .child(phone_bottom_bar(
             4,
             Some(6),
+            "reading",
             34.,
             390.,
             0.,
