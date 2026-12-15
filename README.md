@@ -41,7 +41,7 @@ Write in blocks, and let Delu ask questions about what you wrote. Delu never wri
 ### Works everywhere
 
 - Use the same app on macOS, Windows, Linux, Android and in a web browser, with a phone layout on small screens.
-- Dictate a note where your device supports dictation. It is filed as a new note you can edit.
+- Type with your system keyboard's dictation where your device offers it; the words land in the editor like any other text.
 - Choose light or dark, a page theme and a text size, and hide the chrome with Focus mode when you only want to write.
 - Sync to your own git remote from desktop and Android (the closed beta has no sync yet), or use any sync tool with the notes folder.
 
@@ -55,7 +55,7 @@ Delupad has no account, no telemetry, no crash reporting, no update check and no
 - **Sync** sends this folder, including `.delu/`, to the git remote you name, or as encrypted envelopes to the Delu Sync server you name (Delupad's hosted server by default). Both syncs are off by default, off in the web build, and greyed out in the closed beta. Your own sync tool always works with the plain files.
 - **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device; matched passages can travel with a Delu read.
 - **Web images** are off by default; a click loads one.
-- **Voice** runs on the device where the browser can; cloud speech sends audio to Google or Apple only after a sheet names the maker. Groq is planned, not in this build.
+- **Voice** capture is planned, not available in this build: Delupad records no audio and no voice leaves the device. Groq transcription is likewise planned, not offered.
 - **Links and web search** open in your browser and send the address or the selected text to the site you chose.
 
 The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch.

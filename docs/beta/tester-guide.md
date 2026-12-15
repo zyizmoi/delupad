@@ -149,17 +149,25 @@ Doing it by hand (for example after the app is already gone):
      and the cache `~/.cache/delu-pad`.
    - Windows: `%LOCALAPPDATA%\delu-pad` (the logs are in its `logs` folder).
 3. Delete the saved sign-ins and keys from your keychain. Delupad keeps
-   everything under two service names: `pad.delu.reader` (AI provider keys
-   and the ChatGPT sign-in) and `app.delu.pad` (the Delu Sync token, git
-   tokens and SSH keys). On a Mac, open Keychain Access, search for each
-   name, and delete every matching item. On Linux, open your keyring app
-   (for example Seahorse on GNOME), search for the same two names under
-   Passwords, and delete the matching entries. On Windows, open
-   **Credential Manager** (in the Control Panel, under **User Accounts**),
-   choose **Windows Credentials**, and delete every entry whose target ends
-   with `.pad.delu.reader` or `.app.delu.pad` (shown as
-   `<your user name>.pad.delu.reader` and `<your user name>.app.delu.pad`).
-   Do not touch entries of other apps.
+   everything under two service names you will recognise: `Delupad AI keys`
+   (AI provider keys and the ChatGPT sign-in) and `Delupad sync and git`
+   (the Delu Sync token, git tokens and SSH keys). If you used beta.1, your
+   keys were saved under the older names `pad.delu.reader` and
+   `app.delu.pad` instead: the app moves each one to the new name the first
+   time it uses it, and the old copy goes then. Until a key has been used
+   since beta.1, it may still sit under its old name, so delete both pairs
+   of names to be sure nothing is left. On a Mac, open Keychain Access,
+   search for each name, and delete every matching item. On Linux, open
+   your keyring app (for example Seahorse on GNOME), search for the same
+   names under Passwords, and delete the matching entries. On Windows,
+   open **Credential Manager** (in the Control Panel, under **User
+   Accounts**), choose **Windows Credentials**, and delete every entry
+   whose target ends with `.Delupad AI keys` or `.Delupad sync and git`
+   (shown as `<your user name>.Delupad AI keys` and `<your user
+   name>.Delupad sync and git`), plus, from beta.1, every entry ending
+   with `.pad.delu.reader` or `.app.delu.pad` (shown as `<your user
+   name>.pad.delu.reader` and `<your user name>.app.delu.pad`). Do not
+   touch entries of other apps.
 
 Your notes folder and the `.delu` folders beside your notes are yours. If
 you delete them too, Delu's comments, the Graph data and the Trash in them
