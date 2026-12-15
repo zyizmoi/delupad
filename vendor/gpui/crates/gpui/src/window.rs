@@ -860,6 +860,11 @@ pub struct Hitbox {
     /// delu: a free touch pan starts here: GPUI's touch recognizer follows both axes for the gesture instead
     /// of locking it to its dominant one (`InteractiveElement::free_touch_pan`).
     pub free_pan: bool,
+    /// delu: the hit area expanded to a minimum size, centred on `bounds`
+    /// (`InteractiveElement::min_hit_area`; Android's 48dp touch target). Paint keeps
+    /// `bounds`; hit testing also admits a point in here when nothing painted in front of
+    /// this hitbox covers it (see `RenderedFrame::hit_test`).
+    pub expanded_bounds: Option<Bounds<Pixels>>,
     /// delu: the debug selector of the element that inserted it (`debug-selectors` builds only),
     /// so a debug API can say what a tap at a point would hit.
     #[cfg(feature = "debug-selectors")]
@@ -1222,9 +1227,16 @@ impl Frame {
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
+        // delu: the nearest hitbox holding the point only in its expanded area
+        // (id, its place in `ids`, squared distance to its painted centre). A candidate
+        // counts only when no hitbox painted in front of it covers the point painted-wise:
+        // front-to-back iteration makes that "an earlier id in `ids` already holds it".
+        let mut expanded_winner: Option<(HitboxId, usize, f32)> = None;
+        let mut front_painted_hit = false;
         for hitbox in self.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&position) {
+            let painted_hit = bounds.contains(&position);
+            if painted_hit {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
@@ -1232,12 +1244,47 @@ impl Frame {
                     hit_test.hover_hitbox_count = hit_test.ids.len();
                     set_hover_hitbox_count = true;
                 }
+                front_painted_hit = true;
                 if hitbox.behavior == HitboxBehavior::BlockMouse {
                     break;
                 }
+            } else if !front_painted_hit
+                && let Some(expanded) = hitbox.expanded_bounds
+                && expanded
+                    .intersect(&hitbox.content_mask.bounds)
+                    .contains(&position)
+            {
+                let centre = hitbox.bounds.center();
+                let dist_sq = (f32::from(position.x - centre.x)).powi(2)
+                    + (f32::from(position.y - centre.y)).powi(2);
+                // Front-to-back order breaks ties: the first candidate at a distance wins.
+                if expanded_winner.is_none_or(|(_, _, best)| dist_sq < best) {
+                    expanded_winner = Some((hitbox.id, hit_test.ids.len(), dist_sq));
+                }
+                // delu: no BlockMouse break here. Only the painted bounds occlude (above);
+                // a point held by the ring alone is outside this hitbox's painted surface,
+                // so hitboxes behind it (ancestors for bubble and scroll) stay admitted.
+                // Combining occlude() with min_hit_area is therefore safe: the painted
+                // card still breaks the walk, its ring behaves like any expanded target.
             }
         }
-        if !set_hover_hitbox_count {
+        // delu: admit the winning expanded hitbox at the place its paint order puts it,
+        // and only then recompute the hover cut (the winner may sit in front of the
+        // BlockMouseExceptScroll hitbox that set it). With no winner the cut already
+        // set above stands, which keeps hit testing O(1) when nothing is expanded.
+        if let Some((id, at, _)) = expanded_winner {
+            hit_test.ids.insert(at, id);
+            hit_test.hover_hitbox_count = hit_test
+                .ids
+                .iter()
+                .position(|id| {
+                    self.hitboxes
+                        .iter()
+                        .find(|hitbox| hitbox.id == *id)
+                        .is_some_and(|hitbox| hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll)
+                })
+                .map_or(hit_test.ids.len(), |at| at + 1);
+        } else if !set_hover_hitbox_count {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
         hit_test
@@ -7125,6 +7172,7 @@ impl Window {
             content_mask,
             behavior,
             free_pan: false,
+            expanded_bounds: None,
             #[cfg(feature = "debug-selectors")]
             debug_selector: None,
         };
@@ -7160,6 +7208,31 @@ impl Window {
             .find(|hitbox| hitbox.id == id)
         {
             hitbox.free_pan = true;
+        }
+    }
+
+    /// delu: expands hitbox `id`'s hit area to at least `min_size`, centred on its painted
+    /// bounds, without changing what is painted (`InteractiveElement::min_hit_area`).
+    pub fn set_hitbox_min_hit_area(&mut self, id: HitboxId, min_size: Size<Pixels>) {
+        if let Some(hitbox) = self
+            .next_frame
+            .hitboxes
+            .iter_mut()
+            .rev()
+            .find(|hitbox| hitbox.id == id)
+        {
+            let bounds = hitbox.bounds;
+            let size = Size {
+                width: bounds.size.width.max(min_size.width),
+                height: bounds.size.height.max(min_size.height),
+            };
+            if size != bounds.size {
+                let center = bounds.center();
+                hitbox.expanded_bounds = Some(Bounds::new(
+                    point(center.x - size.width / 2., center.y - size.height / 2.),
+                    size,
+                ));
+            }
         }
     }
 

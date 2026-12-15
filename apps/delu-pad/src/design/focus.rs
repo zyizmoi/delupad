@@ -122,6 +122,17 @@ pub fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle 
         .clone()
 }
 
+/// The least hit area a control takes on touch input, centred on its painted bounds (Android's
+/// 48dp touch target minimum; Material Design and Android accessibility guidance): the painting
+/// keeps its size, an imprecise finger still lands. Applied once here, the shared control path.
+pub(crate) fn touch_target<E: InteractiveElement>(e: E) -> E {
+    if crate::delu_mobile::touch_density() {
+        e.min_hit_area(size(px(48.), px(48.)))
+    } else {
+        e
+    }
+}
+
 /// A control's focus: in the tab order, the ring (corners `r`) while the keyboard put the focus on
 /// it (`visible`), `bordered` controls with a `ring` border too, and no focus from a pointer click
 /// (the click still runs; ↩ and space click it from the keyboard, GPUI's own). `autofocus` asks
@@ -138,6 +149,7 @@ pub fn control(
     let Some(id) = e.interactivity().element_id.clone() else {
         return e;
     };
+    let e = touch_target(e);
     let h = handle(&id, window, cx);
     if autofocus {
         self::autofocus(&h);
@@ -688,6 +700,7 @@ pub fn member(
     if off {
         return e;
     }
+    let e = touch_target(e);
     let shown = visible() && h.is_focused(window);
     let g2 = group.clone();
     let mut e = e

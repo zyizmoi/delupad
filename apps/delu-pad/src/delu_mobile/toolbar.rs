@@ -190,7 +190,8 @@ fn key_button(
             None => b,
         },
     };
-    b.into_any_element()
+    // The shared 48dp touch floor (`focus::touch_target`): these keys paint 44 wide.
+    crate::design::focus::touch_target(b).into_any_element()
 }
 
 /// The check key's state: what the reader is doing, whether a finger is on it (the touch layer

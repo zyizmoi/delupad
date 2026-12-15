@@ -671,6 +671,26 @@ impl TouchGestureRecognizer {
         self.handle_event_at(event, Instant::now())
     }
 
+    /// The tap count for a tap ending at `position` now, and the tap remembered for the next one.
+    fn next_tap_count(&mut self, position: Point<Pixels>, now: Instant) -> usize {
+        let tap_count = match &self.last_tap {
+            Some(tap)
+                if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
+                    && (position - tap.position).magnitude()
+                        <= f64::from(self.tuning.multi_tap_slop) =>
+            {
+                tap.count + 1
+            }
+            _ => 1,
+        };
+        self.last_tap = Some(CompletedTap {
+            position,
+            time: now,
+            count: tap_count,
+        });
+        tap_count
+    }
+
     fn handle_event_at(
         &mut self,
         event: &TouchEvent,
@@ -919,21 +939,7 @@ impl TouchGestureRecognizer {
             },
             TouchPhase::Ended => match mem::replace(&mut self.state, TouchGestureState::Idle) {
                 TouchGestureState::Pending { touch, .. } if touch.id == event.id => {
-                    let tap_count = match &self.last_tap {
-                        Some(tap)
-                            if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
-                                && (event.position - tap.position).magnitude()
-                                    <= f64::from(self.tuning.multi_tap_slop) =>
-                        {
-                            tap.count + 1
-                        }
-                        _ => 1,
-                    };
-                    self.last_tap = Some(CompletedTap {
-                        position: event.position,
-                        time: now,
-                        count: tap_count,
-                    });
+                    let tap_count = self.next_tap_count(event.position, now);
                     recognized.push(RecognizedTouchGesture::Tap {
                         down: MouseDownEvent {
                             button: MouseButton::Left,
@@ -959,6 +965,14 @@ impl TouchGestureRecognizer {
                     )));
                 }
                 TouchGestureState::Panning { touch, lock } if touch.id == event.id => {
+                    // delu: a touch that ends within touch slop of where it started is a tap, even if it
+                    // wandered past the slop on the way (a finger rolling and settling back before it
+                    // lifts): the pan steps already emitted net out to the end displacement, so the
+                    // content is back within slop of where it began. No fling starts (below). Android's
+                    // scaled touch slop (ViewConfiguration.getScaledTouchSlop, about 8dp) bounds a
+                    // press's travel the same way: an up within slop of the down is a tap.
+                    let ended_home = (event.position - touch.start_position).magnitude()
+                        <= f64::from(self.tuning.touch_slop);
                     // The release deliberately contributes no velocity
                     // sample: it usually repeats the last movement's position
                     // with a later timestamp, which would dilute the
@@ -989,7 +1003,7 @@ impl TouchGestureRecognizer {
                     if let Some(axis) = lock {
                         lock_delta_to_axis(&mut release_delta, axis);
                     }
-                    if speed >= self.tuning.min_fling_velocity {
+                    if !ended_home && speed >= self.tuning.min_fling_velocity {
                         let direction = point(velocity.x / speed, velocity.y / speed);
                         let speed = speed.min(MAX_FLING_VELOCITY);
                         let duration = self.tuning.scroll_physics.fling_duration(speed);
@@ -1027,6 +1041,24 @@ impl TouchGestureRecognizer {
                         release_delta,
                         TouchPhase::Ended,
                     )));
+                    if ended_home {
+                        let tap_count = self.next_tap_count(event.position, now);
+                        recognized.push(RecognizedTouchGesture::Tap {
+                            down: MouseDownEvent {
+                                button: MouseButton::Left,
+                                position: event.position,
+                                modifiers: Modifiers::default(),
+                                click_count: tap_count,
+                                first_mouse: false,
+                            },
+                            up: MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: event.position,
+                                modifiers: Modifiers::default(),
+                                click_count: tap_count,
+                            },
+                        });
+                    }
                 }
                 TouchGestureState::LongPressing(touch) if touch.id == event.id => {
                     recognized.push(RecognizedTouchGesture::LongPress(LongPressEvent {
@@ -1556,6 +1588,44 @@ mod tests {
             panic!("expected scroll, got {recognized:?}");
         };
         assert_eq!(scroll.touch_phase, TouchPhase::Ended);
+    }
+
+    #[test]
+    fn touch_that_wanders_past_slop_and_ends_home_is_a_tap() {
+        // A finger that rolls past the slop and settles back within it before lifting (delu):
+        // the pan steps net out, so the release is a tap at the up position and starts no fling.
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        let touch = TouchId(1);
+
+        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 100.), now);
+        let recognized = recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Moved, 100., 120.),
+            now + Duration::from_millis(16),
+        );
+        assert!(matches!(
+            recognized.as_slice(),
+            [RecognizedTouchGesture::Scroll(_)]
+        ));
+        recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Moved, 100., 104.),
+            now + Duration::from_millis(32),
+        );
+        let recognized = recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Ended, 100., 103.),
+            now + Duration::from_millis(40),
+        );
+        assert_eq!(recognized.len(), 2, "expected scroll end and tap, got {recognized:?}");
+        assert!(matches!(
+            &recognized[0],
+            RecognizedTouchGesture::Scroll(scroll) if scroll.touch_phase == TouchPhase::Ended
+        ));
+        let [_, RecognizedTouchGesture::Tap { down, up }] = recognized.as_slice() else {
+            panic!("expected tap after scroll end, got {recognized:?}");
+        };
+        assert_eq!(down.position, point(px(100.), px(103.)));
+        assert_eq!(up.position, point(px(100.), px(103.)));
+        assert!(!recognizer.has_momentum(), "a home tap starts no fling");
     }
 
     #[test]

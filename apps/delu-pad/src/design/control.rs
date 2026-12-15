@@ -612,6 +612,11 @@ impl RenderOnce for Slider {
                 },
             );
         }
+        // The shared 48dp touch floor (`focus::control`'s path), off while disabled: the
+        // 16pt box grows its hit area only (a wide slider's width is already past 48).
+        if !off {
+            self.base = super::focus::touch_target(self.base);
+        }
         let t = SLIDER_THUMB;
         let halo = BoxShadow {
             color: super::alpha(color::ring(), 0.5),
