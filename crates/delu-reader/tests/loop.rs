@@ -10,13 +10,13 @@ use delu_ai::{
     ReaderSettings,
 };
 use delu_core::{Author, Kind as StoredKind, NewAnnotation, State, Workspace};
-use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+use delu_ports::{FixedClock, MemoryVault, SeqUlidGen, VaultPath};
 use delu_reader::{BlockRef, ReaderError, ReaderSession, RunOutcome, ScopeWindow};
 use futures::FutureExt;
 use futures::executor::block_on;
 use serde_json::json;
 
-type Ws = Workspace<MemoryVault, FixedClock, SeqIdGen>;
+type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
 type Session = ReaderSession<MockLlm>;
 
 const ENV: EnvState = EnvState {
@@ -52,7 +52,7 @@ fn vault_with(files: &[(&str, &str)]) -> MemoryVault {
 
 /// Opens a workspace over `vault`. Opening again over the same vault is a reload from disk.
 fn open_vault(vault: MemoryVault) -> Ws {
-    Workspace::open(vault, FixedClock::new(0), SeqIdGen::new("id"))
+    Workspace::open(vault, FixedClock::new(0), SeqUlidGen::new())
         .now_or_never()
         .expect("memory vault is ready")
         .unwrap()
@@ -1046,7 +1046,7 @@ fn no_earlier_note_is_sent_when_contradiction_is_off_or_muted() {
 #[test]
 fn a_contradiction_cites_the_note_id_once_the_earlier_note_has_one() {
     block_on(async {
-        let earlier = "---\nid: 01EARLIER\n---\n\n# Earlier\n\nMinimum parking mandates raise housing costs for renters. ^claim\n";
+        let earlier = "---\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n\n# Earlier\n\nMinimum parking mandates raise housing costs for renters. ^claim\n";
         let mut ws = open(&[("Earlier.md", earlier), ("essay.md", DRAFT)]);
         let llm = Arc::new(MockLlm::new());
         let mut r = session(&llm, ReaderSettings::default());
@@ -1058,7 +1058,7 @@ fn a_contradiction_cites_the_note_id_once_the_earlier_note_has_one() {
         let src = &out.created()[0].sources[0];
         assert_eq!(
             (src.note_id.as_str(), src.block_id.as_str()),
-            ("01EARLIER", "^claim")
+            ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "^claim")
         );
     });
 }

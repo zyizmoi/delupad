@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind, ReaderSettings};
 use delu_core::Workspace;
 use delu_embed::{Embedder, LazyEmbedder};
-use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+use delu_ports::{FixedClock, MemoryVault, SeqUlidGen, VaultPath};
 use delu_reader::{BlockRef, PendingRun, ReaderSession};
 use futures::FutureExt;
 use futures::executor::block_on;
 
-type Ws = Workspace<MemoryVault, FixedClock, SeqIdGen>;
+type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
 type Session = ReaderSession<MockLlm>;
 
 const ENV: EnvState = EnvState {
@@ -93,7 +93,7 @@ fn open(files: &[(&str, &str)]) -> Ws {
     for (path, text) in files {
         vault.put(path, text).unwrap();
     }
-    Workspace::open(vault, FixedClock::new(0), SeqIdGen::new("id"))
+    Workspace::open(vault, FixedClock::new(0), SeqUlidGen::new())
         .now_or_never()
         .expect("memory vault is ready")
         .unwrap()

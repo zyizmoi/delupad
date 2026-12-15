@@ -554,17 +554,79 @@ fn a_user_id_that_is_not_file_safe_is_kept_and_its_annotations_stay() {
     vault.put("Dotted.md", text).unwrap();
     let mut ws = open(vault.clone());
     let path = p("Dotted.md");
+    assert_eq!(
+        ws.note(&path).unwrap().id,
+        None,
+        "not our format, not our id"
+    );
     let (s, e) = span(text, "worth a highlight");
     let n = NewAnnotation::new(Kind::Highlight, Author::User, s, e);
     block_on(ws.add_annotation(&path, n)).unwrap();
+    // The author's line is byte for byte, and ours sits beside it.
+    let after = vault.get_string("Dotted.md").unwrap();
+    assert!(after.contains("\nid: my.note\n"), "{after:?}");
+    let ours = delu_md::frontmatter_get(&after, "delu-id").expect("our id beside it");
+    assert!(delu_md::is_our_note_id(&ours), "{ours}");
     assert_eq!(
-        vault.get_string("Dotted.md").unwrap(),
+        after.replace(&format!("delu-id: {ours}\n"), ""),
         text,
-        "the user's id is never overwritten"
+        "nothing else changed"
     );
-    // Reading the note again (an external change) keeps the same derived id.
-    block_on(ws.external_change(&path, text.as_bytes())).unwrap();
+    // Reading the spliced note again keeps the annotations reachable.
+    block_on(ws.external_change(&path, after.as_bytes())).unwrap();
     assert_eq!(block_on(ws.annotations(&path)).unwrap().len(), 1);
+}
+
+/// Ten notes sharing one foreign `id:` (an Obsidian/Zettelkasten habit):
+/// opening, repairing, checking one and restarting leave every author's
+/// line and every other file byte for byte; only the checked note gains
+/// a `delu-id:` beside its own id.
+#[test]
+fn ten_notes_with_one_foreign_id_are_never_touched() {
+    let vault = MemoryVault::new();
+    let mut originals = Vec::new();
+    for i in 0..10 {
+        let text =
+            format!("---\nid: 202401011200\n---\n# N{i}\n\nUnique words {i} worth a highlight.\n");
+        vault.put(&format!("N{i}.md"), &text).unwrap();
+        originals.push(text);
+    }
+    let mut ws = open(vault.clone());
+    block_on(ws.repair_duplicate_note_ids()).unwrap();
+    block_on(ws.repair_shared_logs()).unwrap();
+    for (i, text) in originals.iter().enumerate() {
+        assert_eq!(vault.get_string(&format!("N{i}.md")).unwrap(), *text);
+    }
+    assert_eq!(ws.duplicate_note_ids().len(), 0);
+    // Check one (a highlight is its first question).
+    let checked = p("N3.md");
+    let (s, e) = span(&originals[3], "worth a highlight");
+    block_on(ws.add_annotation(
+        &checked,
+        NewAnnotation::new(Kind::Highlight, Author::User, s, e),
+    ))
+    .unwrap();
+    for (i, text) in originals.iter().enumerate() {
+        let now = vault.get_string(&format!("N{i}.md")).unwrap();
+        if i == 3 {
+            assert!(now.contains("\nid: 202401011200\n"), "{now:?}");
+            assert!(
+                delu_md::frontmatter_get(&now, "delu-id").is_some(),
+                "{now:?}"
+            );
+        } else {
+            assert_eq!(now, *text, "note {i} untouched");
+        }
+    }
+    // Restart: same picture.
+    let ws2 = open(vault.clone());
+    assert_eq!(block_on(ws2.annotations(&checked)).unwrap().len(), 1);
+    assert_eq!(ws2.note(&p("N4.md")).unwrap().id, None);
+    for (i, text) in originals.iter().enumerate() {
+        if i != 3 {
+            assert_eq!(vault.get_string(&format!("N{i}.md")).unwrap(), *text);
+        }
+    }
 }
 
 #[test]
@@ -671,8 +733,8 @@ fn repair_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
 #[test]
 fn repair_shared_logs_splits_two_notes_cards_and_undoes_a_wrong_detach() {
     let vault = MemoryVault::new();
-    let a_text = "---\nid: shared9\n---\n# A\n\nAlpha quote lives here.\n";
-    let b_text = "---\nid: shared9\n---\n# B\n\nBeta quote lives here.\n";
+    let a_text = "---\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n# A\n\nAlpha quote lives here.\n";
+    let b_text = "---\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n# B\n\nBeta quote lives here.\n";
     vault.put("A.md", a_text).unwrap();
     vault.put("B.md", b_text).unwrap();
     let mut ws = open(vault.clone());
@@ -695,7 +757,7 @@ fn repair_shared_logs_splits_two_notes_cards_and_undoes_a_wrong_detach() {
     assert!(ws.note(&p("B.md")).unwrap().id.is_none());
     // A's card was detached by a re-anchor against the wrong note.
     block_on(ws.set_state(&p("A.md"), &qa, State::Detached)).unwrap();
-    let log_before = log(&vault, "shared9");
+    let log_before = log(&vault, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
 
     block_on(ws.repair_shared_logs()).unwrap();
 
@@ -704,14 +766,18 @@ fn repair_shared_logs_splits_two_notes_cards_and_undoes_a_wrong_detach() {
     assert_eq!(a_anns[0].id, qa);
     assert_eq!(a_anns[0].state, State::Open, "the wrong detach is undone");
     let b_id = ws.note(&p("B.md")).unwrap().id.clone().unwrap();
-    assert_ne!(b_id.as_str(), "shared9", "B gets its own id");
+    assert_ne!(
+        b_id.as_str(),
+        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "B gets its own id"
+    );
     let b_anns = block_on(ws.annotations(&p("B.md"))).unwrap();
     assert_eq!(b_anns.len(), 1);
     assert_eq!(b_anns[0].id, qb);
     assert_eq!(b_anns[0].note_id, b_id);
     assert_eq!(b_anns[0].state, State::Open);
     // Append-only: the source log still holds both original Created lines.
-    let log_after = log(&vault, "shared9");
+    let log_after = log(&vault, "01ARZ3NDEKTSV4RRFFQ69G5FAV");
     for line in log_before.lines() {
         assert!(log_after.contains(line), "kept: {line}");
     }
@@ -720,4 +786,92 @@ fn repair_shared_logs_splits_two_notes_cards_and_undoes_a_wrong_detach() {
     block_on(ws.repair_shared_logs()).unwrap();
     assert_eq!(block_on(ws.annotations(&p("A.md"))).unwrap().len(), 1);
     assert_eq!(block_on(ws.annotations(&p("B.md"))).unwrap().len(), 1);
+}
+
+/// The same damaged library repaired on two devices (Delu Sync): the
+/// deterministic mint gives both the identical id and identical files, so
+/// sync sees one change, not a conflict.
+#[test]
+fn two_devices_repairing_the_same_library_converge() {
+    const K: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let build = || {
+        let vault = MemoryVault::new();
+        let a_text = format!("---\nid: {K}\n---\n# A\n\nAlpha quote lives here.\n");
+        let b_text = format!("---\nid: {K}\n---\n# B\n\nBeta quote lives here.\n");
+        vault.put("A.md", &a_text).unwrap();
+        vault.put("B.md", &b_text).unwrap();
+        let mut ws = open(vault.clone());
+        let (s, e) = span(&a_text, "Alpha quote");
+        block_on(ws.add_annotation(
+            &p("A.md"),
+            NewAnnotation::new(Kind::Comment, Author::User, s, e),
+        ))
+        .unwrap();
+        let (s, e) = span(&b_text, "Beta quote");
+        block_on(ws.add_annotation(
+            &p("B.md"),
+            NewAnnotation::new(Kind::Comment, Author::User, s, e),
+        ))
+        .unwrap();
+        let bare = delu_md::frontmatter_remove(&b_text, "id");
+        block_on(ws.external_change(&p("B.md"), bare.as_bytes())).unwrap();
+        (vault, ws)
+    };
+    let (va, mut wa) = build();
+    let (vb, mut wb) = build();
+    block_on(wa.repair_shared_logs()).unwrap();
+    block_on(wb.repair_shared_logs()).unwrap();
+    let id_a = wa.note(&p("B.md")).unwrap().id.clone().unwrap();
+    let id_b = wb.note(&p("B.md")).unwrap().id.clone().unwrap();
+    assert!(id_a.as_str().starts_with("mv-"), "{id_a}");
+    assert_eq!(id_a, id_b, "one deterministic mint, no double id");
+    assert_eq!(
+        va.get_string("B.md").unwrap(),
+        vb.get_string("B.md").unwrap()
+    );
+    assert_eq!(
+        va.get_string("A.md").unwrap(),
+        vb.get_string("A.md").unwrap()
+    );
+    assert_eq!(block_on(wa.annotations(&p("B.md"))).unwrap().len(), 1);
+    assert_eq!(block_on(wb.annotations(&p("B.md"))).unwrap().len(), 1);
+    assert_eq!(block_on(wa.annotations(&p("A.md"))).unwrap().len(), 1);
+}
+
+/// A large healthy library: both repairs run and touch nothing.
+#[test]
+fn repairs_on_a_large_healthy_library_touch_nothing() {
+    let vault = MemoryVault::new();
+    let mut originals = Vec::new();
+    for i in 0..2000u64 {
+        let id_line = if i % 10 == 0 {
+            format!(
+                "id: {}\n",
+                delu_ports::ulid(1_700_000_000_000 + i, u128::from(i))
+            )
+        } else {
+            String::new()
+        };
+        let text = format!("---\n{id_line}---\n# N{i}\n\nUnique words number {i} for searching.\n");
+        vault.put(&format!("N{i}.md"), &text).unwrap();
+        originals.push(text);
+    }
+    let mut ws = open(vault.clone());
+    for i in (0..2000).step_by(10) {
+        let (s, e) = span(&originals[i], "Unique words");
+        block_on(ws.add_annotation(
+            &p(&format!("N{i}.md")),
+            NewAnnotation::new(Kind::Comment, Author::User, s, e),
+        ))
+        .unwrap();
+    }
+    block_on(ws.repair_duplicate_note_ids()).unwrap();
+    block_on(ws.repair_shared_logs()).unwrap();
+    for (i, text) in originals.iter().enumerate() {
+        assert_eq!(
+            vault.get_string(&format!("N{i}.md")).unwrap(),
+            *text,
+            "note {i}"
+        );
+    }
 }
