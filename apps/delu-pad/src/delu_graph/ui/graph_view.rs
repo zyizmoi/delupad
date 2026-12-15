@@ -684,7 +684,7 @@ impl Workspace {
             .whitespace_nowrap()
             .overflow_hidden()
             .children(visible.into_iter().map(|f| {
-                self.gx_chip_button(f, keys && ready, ready, cx)
+                self.gx_chip_button(f, ready.then(|| self.gx_filter_count(f)), ready, cx)
                     .into_any_element()
             }))
             .when(!all_fit, |d| {
@@ -746,8 +746,20 @@ impl Workspace {
                     .text_color(if only { c(Token::Ink) } else { c(Token::Ink3) })
                     .child(kg_plum(16.))
                     .child("Only tensions")
-                    .when(keys, |d| {
-                        d.child(kbd_s("T", c(Token::Ink3)).border_color(gpui::transparent_black()))
+                    .when(ready, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .font_family(mono())
+                                .text_size(px(11.))
+                                .text_color(c(Token::Ink3))
+                                .child(
+                                    self.gx_filter_count(Filter::of(
+                                        delu_graph::EdgeType::PullsAgainst,
+                                    ))
+                                    .to_string(),
+                                ),
+                        )
                     })
                     .on_click(cx.listener(|w, _, _, cx| {
                         w.gx.mask = if w.gx.only_tensions() {
@@ -1148,11 +1160,14 @@ impl Workspace {
                     .child("Show these relations"),
             )
             .child(
-                div().flex().flex_wrap().gap(px(8.)).children(
-                    Filter::ALL
-                        .into_iter()
-                        .map(|f| self.gx_chip_button(f, false, ready, cx).into_any_element()),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .children(Filter::ALL.into_iter().map(|f| {
+                        self.gx_chip_button(f, ready.then(|| self.gx_filter_count(f)), ready, cx)
+                            .into_any_element()
+                    })),
             )
             .child(
                 div().mt(px(10.)).child(
@@ -2827,7 +2842,10 @@ impl Workspace {
             .left_0()
             .right_0()
             .top_0()
-            .h(px(super::page::notice_h(touch)))
+            .when(touch, |d| {
+                d.min_h(px(super::page::notice_h(touch))).py(px(6.))
+            })
+            .when(!touch, |d| d.h(px(super::page::notice_h(touch))))
             .flex()
             .items_center()
             .gap(px(12.))

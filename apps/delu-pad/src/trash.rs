@@ -59,11 +59,12 @@ fn remaining(deleted: u64, days: u64) -> String {
     if left < 86_400 {
         crate::settings::text("即将彻底删除").into()
     } else {
+        // Item 34: say how long is left, not just the setting's length.
         crate::localized_count!(
             left.div_ceil(86_400),
-            "{} 天",
-            "{} day",
-            "{} days",
+            "还剩 {} 天",
+            "{} day left",
+            "{} days left",
             left.div_ceil(86_400)
         )
     }
@@ -1283,7 +1284,12 @@ impl Workspace {
             Confirm::Restore(_) => (crate::settings::text("确认恢复？").to_string(), crate::settings::text("确认后将恢复至原位置").to_string(), crate::settings::text("恢复"), false),
             Confirm::EmptyTrash => (
                 crate::settings::text("确认清空回收站？").to_string(),
-                crate::localized_count!(self.trash.len(), "回收站中的 {} 项将被彻底删除，无法恢复", "The {} item in the Trash will be deleted permanently. This cannot be undone.", "The {} items in the Trash will be deleted permanently. This cannot be undone.", self.trash.len()),
+                // Item 34: one item reads plainly without its count ("The 1 item").
+                if self.trash.len() == 1 {
+                    crate::localized_format!("回收站中的该项将被彻底删除，无法恢复。", "The item in Trash will be deleted for good. This cannot be undone.")
+                } else {
+                    crate::localized_count!(self.trash.len(), "回收站中的 {} 项将被彻底删除，无法恢复", "The {} items in Trash will be deleted for good. This cannot be undone.", "The {} items in Trash will be deleted for good. This cannot be undone.", self.trash.len())
+                },
                 crate::settings::text("清空"),
                 true,
             ),
@@ -1582,6 +1588,14 @@ mod tests {
             )),
             RowIcon::Glyph("doc-md")
         );
+    }
+
+    /// Item 34: a trashed page says how long it has left.
+    #[test]
+    fn remaining_says_days_left() {
+        let now = crate::time::now();
+        assert_eq!(super::remaining(now - 86_400, 30), "29 days left");
+        assert_eq!(super::remaining(now, 30), "30 days left");
     }
 
     #[test]
