@@ -167,6 +167,11 @@ pub(crate) struct Flow {
     /// Set when Try again fires: the next tour render puts focus back on the
     /// local tile (the button drops out of the bare detail while searching).
     pub(crate) tile_refocus: bool,
+    /// Whether the found local row leads this opening of Meet Delu, decided
+    /// once when the page first draws (keyed by `seq`, which every entry
+    /// bumps): a search ending later changes only the row's state, never
+    /// the order under the pointer or focus. Sentinel seq on start.
+    pub(crate) local_first: std::cell::Cell<(u32, bool)>,
     /// The card's natural height at the current width, refreshed on unmeasured frames.
     nat_card_h: Option<f32>,
     /// What the card adds beyond top padding + body + footer (its borders), at rest.
@@ -230,6 +235,7 @@ impl Flow {
         self.tile_bounds.set(None);
         self.detail_bounds.set(None);
         self.tile_refocus = false;
+        self.local_first.set((u32::MAX, false));
         self.nat_card_h = None;
         self.overhead_for = None;
         self.dir = 0;

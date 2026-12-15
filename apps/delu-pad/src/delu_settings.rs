@@ -4315,7 +4315,21 @@ impl Workspace {
         // A server on this computer that answered comes first in the tour:
         // it is the row this screen exists to offer, and in a short window
         // it must not wait below the fold behind rows nobody asked for.
-        if cx.global::<ReaderUi>().local_found.is_some()
+        // Decided once per opening of the page (keyed by the step sequence):
+        // a search ending later, or Try again finding it, changes only the
+        // row's state — never the order under the pointer or keyboard focus,
+        // and never the scroll position. The next opening decides again.
+        let (snap_seq, snap_first) = self.getting_started.local_first.get();
+        let first = if snap_seq == self.getting_started.seq {
+            snap_first
+        } else {
+            let f = cx.global::<ReaderUi>().local_found.is_some();
+            self.getting_started
+                .local_first
+                .set((self.getting_started.seq, f));
+            f
+        };
+        if first
             && let Some(at) = order.iter().position(|q| *q == Provider::OnThisComputer)
             && at > 0
         {
