@@ -137,7 +137,7 @@ fn an_exact_page_name_comes_first_in_the_palette(cx: &mut TestAppContext) {
             rows.iter()
                 .map(|r| match r {
                     Row::Command(c) => COMMANDS[*c].title,
-                    Row::Note(i) => "note",
+                    Row::Note(_) => "note",
                     Row::Folder(_) => "folder",
                     Row::Tag(_) => "tag",
                 })
