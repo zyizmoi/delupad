@@ -9,7 +9,7 @@ Round 7: inferred_replacement places a pure insertion by the IME caret when the 
 Round 7 review (blockers 1-2): the caret placement now carries the full reproduces check — the slice ending at the caret, placed at the candidate start, must rebuild the snapshot exactly (prefix + inserted + suffix), with the candidate text taken from the snapshot itself so rotated multi-character insertions ("te" before "the" diffing as "et") place correctly; a caret that merely coincides with equal text (abxz -> abxabz, caret 2) falls back to plain. The newest-generation plain path places pure insertions and deletions by the caret through the same reproduces-checked `diff_with_cursor`. The editor side (apps/delu-pad, not in this patch) now trusts an explicit platform range over its live mark. Acceptance: seeded random op mix (letters, space, multi-char commits, backspace, delete, autocorrect, suggestion, tap caret, hide/show, emoji, combining marks, CJK) asserting editor == keyboard text and caret after every step — short form in the normal run, long form (64 seeds x 16384 steps = 1,048,576) ignored by default.
 
 diff --git a/crates/gpui_platform_android/src/android/ime_edit.rs b/crates/gpui_platform_android/src/android/ime_edit.rs
-index 8c2fa15c0541ce3634ec0c6a548578dc69201009..69bd10a1a2864cd1e33eaa56f3613b1cc9971b3f 100644
+index 8c2fa15c0541ce3634ec0c6a548578dc69201009..a5cd37c5434465dc5376e515863c43c2e892a9b0 100644
 --- a/crates/gpui_platform_android/src/android/ime_edit.rs
 +++ b/crates/gpui_platform_android/src/android/ime_edit.rs
 @@ -64,15 +64,60 @@ pub(crate) fn inferred_replacement(
@@ -90,7 +90,7 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..69bd10a1a2864cd1e33eaa56f3613b1c
  }
  
  /// Compute the UTF-16 range in `old` and the replacement text such that
-@@ -142,80 +187,3138 @@ pub(crate) fn utf16_len(text: &str) -> usize {
+@@ -142,80 +187,3144 @@ pub(crate) fn utf16_len(text: &str) -> usize {
      text.encode_utf16().count()
  }
  
@@ -2388,7 +2388,10 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..69bd10a1a2864cd1e33eaa56f3613b1c
 +    //! at once). Crossed edits with a diverged editor (hardware-key
 +    //! edits racing IME snapshots) stay covered by the deterministic
 +    //! dispatch tests (`crossed_edit_*`); this harness's editor never
-+    //! diverges on its own, so it cannot reach that path honestly.
++    //! diverges on its own, so it cannot reach that path honestly. Its
++    //! editor transforms (Markdown/typographic shortcuts on unmark) are
++    //! likewise not modelled, and its text is a single block, so block
++    //! splits (Enter, pasted newlines) are out of scope here.
 +    use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, utf16_len};
 +    use std::ops::Range;
 +
@@ -2715,11 +2718,14 @@ index 8c2fa15c0541ce3634ec0c6a548578dc69201009..69bd10a1a2864cd1e33eaa56f3613b1c
 +            true
 +        }
 +
-+        /// Hide then show: the composition commits (mark cleared) and the
-+        /// reconnect pushes the editor state as the new baseline
-+        /// generation; the keyboard buffer becomes the editor's.
++        /// Hide then show: the dispatch baseline is forgotten
++        /// (`ime_dispatch.hide()`) and the reconnect pushes the editor
++        /// state (always `compose: None`) as the new baseline generation;
++        /// the keyboard buffer becomes the editor's. The editor's live
++        /// mark itself survives a hide in the real window (no unmark call
++        /// at the hide sites), so it is kept here too: range-trusting
++        /// ApplyMark ignores it and the plain path's mark rules handle it.
 +        fn hide_show(&mut self) {
-+            self.editor.mark = None;
 +            let snap = ImeSnapshot {
 +                text: self.editor.text.clone(),
 +                selection: self.editor.caret..self.editor.caret,
