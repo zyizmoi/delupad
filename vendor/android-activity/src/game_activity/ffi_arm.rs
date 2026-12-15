@@ -2469,6 +2469,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     #[doc = " Set the current GameTextInput state. This state is reflected to any active\n IME.\n @param input A valid GameTextInput library handle.\n @param state The state to set. Ownership is maintained by the caller and must\n remain valid for the duration of the call."]
     pub fn GameTextInput_setState(input: *mut GameTextInput, state: *const GameTextInputState);
+    #[doc = " delu (vendored): drop queued snapshots a push overwrote before the app thread read them."]
+    pub fn GameTextInput_clearPendingTextInputStates(input: *mut GameTextInput);
 }
 #[doc = " Type of the callback needed by GameTextInput_setEventCallback that will be\n called every time the IME state changes.\n @param context User-defined context set in GameTextInput_setEventCallback.\n @param current_state Current IME state, owned by the library and valid during\n the callback."]
 pub type GameTextInputEventCallback = ::std::option::Option<
@@ -2965,6 +2967,8 @@ unsafe extern "C" {
         activity: *mut GameActivity,
         state: *const GameTextInputState,
     );
+    #[doc = " delu (vendored): drop queued GameTextInput snapshots (focus change / keyboard restart)."]
+    pub fn GameActivity_clearTextInputStateQueue(activity: *mut GameActivity);
 }
 unsafe extern "C" {
     #[doc = " Get the last-received text entry state (see documentation of the\n GameTextInputState struct in the Game Text Input library reference).\n"]

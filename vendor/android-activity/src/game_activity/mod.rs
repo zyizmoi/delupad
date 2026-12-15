@@ -377,6 +377,22 @@ impl GameActivityGlue {
         })
     }
 
+    /// delu (vendored): drop queued GameTextInput snapshots a push overwrote
+    /// before the app thread read them (focus change / keyboard restart).
+    /// Snapshots already delivered are unaffected; the store keeps the
+    /// newest state.
+    pub fn clear_text_input_state_queue(&self) {
+        self.with_locked_app(|app_ptr| {
+            if app_ptr.is_null() {
+                return;
+            }
+            unsafe {
+                let activity = (*app_ptr).activity;
+                ffi::GameActivity_clearTextInputStateQueue(activity);
+            }
+        })
+    }
+
     pub fn take_pending_editor_action(&self) -> Option<i32> {
         self.with_locked_app(|app_ptr| {
             if app_ptr.is_null() {
@@ -753,6 +769,11 @@ impl AndroidAppInner {
     // TODO: move into a trait
     pub fn set_text_input_state(&self, state: TextInputState) {
         self.game_activity.set_text_input_state(state);
+    }
+
+    // TODO: move into a trait
+    pub fn clear_text_input_state_queue(&self) {
+        self.game_activity.clear_text_input_state_queue();
     }
 
     pub fn set_ime_editor_info(
