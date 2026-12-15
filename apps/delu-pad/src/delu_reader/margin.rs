@@ -812,9 +812,17 @@ impl MarginView {
             let editor = self.editor.clone();
             window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
         }
+        // The Detached list on the gutter shapes too (a phone or tablet has no margin
+        // column for it): pinned to the pane's bottom, under the open card's sheet
+        // (one layer at a time), so a lost note of the author's is reachable here.
+        let detached_el = (layer.is_none() && !detached.is_empty()).then(|| {
+            let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
+            let top = (pane_h - detached_box_h(detached_open, detached.len())).max(14.);
             let base = (crate::delu_mobile::metrics::pane_w()
                 - crate::delu_mobile::metrics::margin_w())
             .max(0.);
+            detached_section(&detached, detached_open, (base, top), cx)
+        });
         div()
             .id("reader-margin")
             .absolute()
@@ -1564,7 +1572,13 @@ fn own_card(
     }
 }
 
+/// The detached box's height, close enough to keep its buttons inside the
+/// pane when it rests at the bottom: the head row alone when closed, and
+/// per item its label, quote, words and buttons when open.
+fn detached_box_h(open: bool, n: usize) -> f32 {
     if open { 60. + 92. * n as f32 } else { 44. }
+}
+
 /// Where the detached box starts: one gap under the lowest card (14 px from the top when there are none).
 fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
     tops.iter()
