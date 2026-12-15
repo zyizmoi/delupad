@@ -2,8 +2,10 @@
 //! model, when it reads, caps and what it looks for. Also the settings window's own chrome: the
 //! 216 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
-//! Keys are kept in the OS keychain (`Secrets::Native`, service `pad.delu.reader`), or for the
-//! session only in a [`MemorySecretStore`] where no keychain opens (the web build, and every
+//! Keys are kept in the OS keychain (`Secrets::Native`, service `Delupad AI keys`,
+//! [`delu_native::AI_KEYS_SERVICE`]; entries left under the legacy `pad.delu.reader`
+//! service migrate on first read), or for the session only in a [`MemorySecretStore`]
+//! where no keychain opens (the web build, and every
 //! debug build: a rebuild changes the ad-hoc signature, so macOS would re-prompt for items an
 //! earlier build created; Zed's development credentials provider makes the same trade,
 //! zed-industries/zed `crates/zed_credentials_provider`, behind `ZED_DEVELOPMENT_USE_KEYCHAIN`).
@@ -1300,10 +1302,13 @@ impl Secrets {
         #[cfg(not(target_family = "wasm"))]
         if !SESSION_ONLY_DEV {
             #[cfg(test)]
-            let service = test_secret_service();
+            let (service, legacy) = (test_secret_service(), test_secret_legacy_service());
             #[cfg(not(test))]
-            let service = "pad.delu.reader";
-            if let Ok(s) = delu_native::NativeSecretStore::open(service, None) {
+            let (service, legacy) = (
+                delu_native::AI_KEYS_SERVICE,
+                delu_native::AI_KEYS_LEGACY_SERVICE,
+            );
+            if let Ok(s) = delu_native::NativeSecretStore::open_migrating(service, legacy, None) {
                 return Secrets::Native(Cached::new(s));
             }
         }
@@ -5917,8 +5922,14 @@ mod tests {
     fn tests_only_open_the_throwaway_keychain_service() {
         let service = super::test_secret_service();
         assert!(service.starts_with("delu-pad-test-app-"), "{service}");
-        assert_ne!(service, "pad.delu.reader");
+        assert_ne!(service, delu_native::AI_KEYS_SERVICE);
+        assert_ne!(service, delu_native::AI_KEYS_LEGACY_SERVICE);
         assert_ne!(service, "delu-pad-dev");
+        let legacy = super::test_secret_legacy_service();
+        assert_ne!(legacy, delu_native::AI_KEYS_SERVICE);
+        assert_ne!(legacy, delu_native::AI_KEYS_LEGACY_SERVICE);
+        assert_ne!(legacy, delu_native::SYNC_GIT_SERVICE);
+        assert_ne!(legacy, delu_native::SYNC_GIT_LEGACY_SERVICE);
     }
     /// A debug build never constructs the native store: every rebuild changes the ad-hoc
     /// signature and macOS would re-prompt for keychain items an earlier build created, so

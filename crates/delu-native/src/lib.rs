@@ -5,6 +5,8 @@
 //! - [`SystemClock`]: a [`Clock`](delu_ports::Clock) that reads the system time.
 //! - [`UlidGen`]: an [`IdGen`](delu_ports::IdGen) that makes ULIDs from OS entropy.
 //! - [`KeyringSecretStore`]: a [`SecretStore`](delu_ports::SecretStore) over the OS keychain.
+//!   [`MigratingSecretStore`] reads a renamed service's legacy entries once per name and
+//!   moves each one to the current service on first read.
 //!   [`EncryptedFileStore`] is the passphrase-encrypted fallback for machines with no keychain, and
 //!   [`NativeSecretStore`] picks between them.
 //! - [`VaultWatcher`] and [`apply`]: watch the folder (`notify`, debounced) and feed edits made
@@ -78,7 +80,10 @@ pub use error::Error;
 pub use file_secrets::{EncryptedFileStore, KdfParams};
 pub use fs_vault::FsVault;
 pub use ids::UlidGen;
-pub use keychain::KeyringSecretStore;
+pub use keychain::{
+    AI_KEYS_LEGACY_SERVICE, AI_KEYS_SERVICE, KeyringSecretStore, MigratingSecretStore,
+    SYNC_GIT_LEGACY_SERVICE, SYNC_GIT_SERVICE,
+};
 pub use loopback::{LoopbackRedirect, parse_redirect_request};
 pub use random::OsRandomSource;
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};
