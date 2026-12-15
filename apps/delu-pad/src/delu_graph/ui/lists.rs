@@ -1236,4 +1236,13 @@ mod table_foot_tests {
         assert!(!super::table_key_hints(false));
         assert!(super::table_key_hints(true));
     }
+
+    /// Item 40: the compact widths fit a 360 px phone with the row's padding
+    /// (18 + 14), so From/Relation/To all show; the wide table keeps its widths.
+    #[test]
+    fn compact_table_columns_fit_a_phone() {
+        let w = super::table_widths(true);
+        assert!(w[0] + w[1] + w[2] + 32. <= 360., "{w:?}");
+        assert_eq!(super::table_widths(false), super::TABLE_WIDTHS);
+    }
 }
