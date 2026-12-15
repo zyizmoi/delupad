@@ -1182,6 +1182,34 @@ impl SharedStore {
         sh.tops.forget_owners();
         r
     }
+    /// Orphaned annotation logs brought to the note carrying their id in another
+    /// top-level folder (a note moved between tops while the app was closed):
+    /// the (top-level folder key, note id) pairs that received a log.
+    pub fn carry_orphaned_logs(&self) -> Vec<(String, String)> {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        let keys: Vec<String> = sh
+            .tops
+            .folders
+            .iter()
+            .filter(|r| r.store.is_some())
+            .map(|r| r.key.clone())
+            .collect();
+        let mut out = vec![];
+        for a in &keys {
+            for b in &keys {
+                if a == b {
+                    continue;
+                }
+                if let Some((s, d)) = sh.tops.pair(a, b)
+                    && let Ok(dids) = delu_doc::store::carry_orphaned_logs(s, d)
+                {
+                    out.extend(dids.into_iter().map(|did| (b.clone(), did)));
+                }
+            }
+        }
+        out
+    }
     /// Pages went from one top-level folder to another (taken over from writers): which holds what is looked up again.
     pub fn moved_across(&self) {
         self.0.borrow_mut().tops.forget_owners();

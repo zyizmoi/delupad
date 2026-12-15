@@ -921,6 +921,16 @@ impl Workspace {
             return;
         }
         let top = self.reader.top.clone();
+        // A note moved between top-level folders while the app was closed left
+        // its log behind in the old top: bring each orphaned log to the one
+        // note here carrying its id (exactly one, or nothing moves).
+        let carried_here: Vec<String> = self
+            .store
+            .carry_orphaned_logs()
+            .into_iter()
+            .filter(|(k, _)| Some(k.as_str()) == top.as_deref())
+            .map(|(_, did)| did)
+            .collect();
         // delu-id per top-folder note, from the parsed cache; an unparsed
         // note (new or just changed) is read once, here.
         let mut delu_ids: Vec<Option<delu_annot::NoteId>> = Vec::new();
@@ -983,6 +993,26 @@ impl Workspace {
                 b.note_outside_identity_change(was.as_ref(), now.as_ref());
             }
             delu_ids[pos] = now;
+        }
+        // Notes that just received their log from another top take it in now, so
+        // their comments show without a reopen.
+        if !carried_here.is_empty()
+            && let Some(b) = self.reader.bridge.as_mut()
+        {
+            for (i, path) in paths_in_order.iter().enumerate() {
+                let Some(did) = &delu_ids[i] else { continue };
+                if !carried_here.iter().any(|c| c == did.as_str()) {
+                    continue;
+                }
+                let Some(entry) = entry_of_path.get(path) else {
+                    continue;
+                };
+                if let Some(file) = self.store.file_path(entry)
+                    && let Ok(text) = delu_doc::vfs::read_to_string(&file)
+                {
+                    let _ = b.sync_note(path, &text);
+                }
+            }
         }
         let Some(b) = self.reader.bridge.as_mut() else {
             return;

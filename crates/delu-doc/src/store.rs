@@ -966,7 +966,7 @@ pub use save_order::Superseded;
 mod subdocs;
 #[path = "welcome_import.rs"]
 mod welcome_import;
-pub use across::Place;
+pub use across::{Place, carry_orphaned_logs};
 
 #[derive(Serialize, Deserialize)]
 struct FormatMarker {

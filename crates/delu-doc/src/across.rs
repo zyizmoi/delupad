@@ -114,6 +114,90 @@ fn remove_tree(p: &Path) -> std::io::Result<()> {
     }
 }
 
+/// One note's `.delu` sidecars in a top-level folder: its annotation log, its pending
+/// reads and its check-done mark, all named by the note's `delu-id`.
+fn sidecar_path(top: &Path, dir: &str, did: &str, ext: &str) -> PathBuf {
+    top.join(".delu").join(dir).join(format!("{did}{ext}"))
+}
+
+/// What a move carried into the target for one note id, so a failed move puts the
+/// target back exactly as it was, and a landed one may let go of the source's.
+struct Carried {
+    did: String,
+    /// The target log's text before the carry (`None`: there was none).
+    prior_log: Option<String>,
+    /// Pending reads / check-done mark copied over (absent in the target until then).
+    pending_copied: bool,
+    mark_copied: bool,
+}
+
+fn rollback_carried(carried: &[Carried], dst_top: &Path) {
+    for c in carried {
+        let log = sidecar_path(dst_top, "annotations", &c.did, ".jsonl");
+        match &c.prior_log {
+            Some(text) => {
+                let _ = write_atomic(&log, text.as_bytes());
+            }
+            None => {
+                let _ = crate::vfs::remove_file(&log);
+            }
+        }
+        if c.pending_copied {
+            let _ = crate::vfs::remove_file(sidecar_path(dst_top, "pending", &c.did, ".txt"));
+        }
+        if c.mark_copied {
+            let _ =
+                crate::vfs::remove_file(sidecar_path(dst_top, "repairs/front-quotes", &c.did, ""));
+        }
+    }
+}
+
+/// Merge `old` (the source log's text) into the target's log at `log`, and prove the
+/// result holds every event of `old`; on any failure the target log is as it was.
+fn merge_into_log(log: &Path, old: &str, prior: &Option<String>) -> Result<()> {
+    let merged = delu_annot::merge_logs(old, prior.as_deref().unwrap_or(""))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let ids = |text: &str| -> std::collections::HashSet<String> {
+        delu_annot::parse_jsonl(text)
+            .events
+            .iter()
+            .map(|e| e.event_id().to_string())
+            .collect()
+    };
+    let want = ids(old);
+    let got = ids(&merged);
+    anyhow::ensure!(want.is_subset(&got), "merging the comments lost an event");
+    if let Some(dir) = log.parent() {
+        crate::vfs::create_dir_all(dir)?;
+    }
+    write_atomic(log, merged.as_bytes())?;
+    // What landed on disk carries every source event (a torn write fails here).
+    let landed = crate::vfs::read_to_string(log)?;
+    anyhow::ensure!(
+        want.is_subset(&ids(&landed)),
+        "the carried comments did not verify"
+    );
+    Ok(())
+}
+
+/// Copy one small sidecar file when the target has none; `true` when copied.
+fn copy_sidecar(src_top: &Path, dst_top: &Path, dir: &str, did: &str, ext: &str) -> Result<bool> {
+    let from = sidecar_path(src_top, dir, did, ext);
+    if !from.fs_exists() {
+        return Ok(false);
+    }
+    let to = sidecar_path(dst_top, dir, did, ext);
+    if to.fs_exists() {
+        return Ok(false);
+    }
+    let bytes = crate::vfs::read(&from)?;
+    if let Some(parent) = to.parent() {
+        crate::vfs::create_dir_all(parent)?;
+    }
+    write_atomic(&to, &bytes)?;
+    Ok(true)
+}
+
 impl Store {
     fn moving_dir(&self) -> PathBuf {
         self.internal().join("moving")
@@ -289,6 +373,58 @@ impl Store {
             }
         };
         let (src_top, dst_top) = (self.top_dir.clone(), to.top_dir.clone());
+
+        // The annotation sidecars travel with their notes: each moving page's log (merged
+        // into any log the target top already holds for that id), its pending reads and
+        // its check-done mark are in the target, flushed and verified, before any file
+        // moves. A target note that already carries the id keeps its own log untouched
+        // (the source log stays for the home rule); a carry that cannot be written stops
+        // the move with both libraries as they were.
+        let mut carried: Vec<Carried> = vec![];
+        let carry = |carried: &mut Vec<Carried>| -> Result<()> {
+            for k in &ids {
+                if self.index[k].folder.is_some() {
+                    continue;
+                }
+                let Some(did) = self.delu_id_of(k) else {
+                    continue;
+                };
+                if to.has_carrier(&did, &ids) {
+                    continue;
+                }
+                let src_log = sidecar_path(&src_top, "annotations", &did, ".jsonl");
+                if !src_log.fs_exists() {
+                    continue;
+                }
+                let old = crate::vfs::read_to_string(&src_log)?;
+                let prior = crate::vfs::read_to_string(sidecar_path(
+                    &dst_top,
+                    "annotations",
+                    &did,
+                    ".jsonl",
+                ))
+                .ok();
+                let log = sidecar_path(&dst_top, "annotations", &did, ".jsonl");
+                merge_into_log(&log, &old, &prior)?;
+                let pending_copied = copy_sidecar(&src_top, &dst_top, "pending", &did, ".txt")?;
+                let mark_copied =
+                    copy_sidecar(&src_top, &dst_top, "repairs/front-quotes", &did, "")?;
+                carried.push(Carried {
+                    did,
+                    prior_log: prior,
+                    pending_copied,
+                    mark_copied,
+                });
+            }
+            Ok(())
+        };
+        if let Err(e) = carry(&mut carried) {
+            rollback_carried(&carried, &dst_top);
+            return Err(e).context(crate::model::tr(
+                "注释无法随笔记一起移动",
+                "The note's comments could not move with it",
+            ));
+        }
 
         // The pages that move, read here (links as ids, pictures as paths on this computer) to be written there.
         let docs: Vec<(String, String, Document)> = ids
@@ -484,6 +620,7 @@ impl Store {
         })();
         if let Err(e) = r {
             undo(to);
+            rollback_carried(&carried, &dst_top);
             let _ = remove_tree(&to.moving_dir().join(&token));
             return Err(e);
         }
@@ -501,6 +638,7 @@ impl Store {
         });
         if let Err(e) = arrived {
             undo(to);
+            rollback_carried(&carried, &dst_top);
             let _ = to.save_index();
             let _ = remove_tree(&to.moving_dir().join(&token));
             return Err(e);
@@ -598,6 +736,27 @@ impl Store {
             self.warnings
                 .push(format!("Moved to the other folder, but the original folder's index could not be updated: {e}"));
         }
+        // The source lets go of the sidecars it carried over whole, when no page left
+        // behind in this top carries the id (a crash before this leaves the log in both
+        // tops; the target's is the one its note reads, the other is inert).
+        for c in &carried {
+            if self.has_carrier(&c.did, &[]) || !self.trash.is_empty() {
+                continue;
+            }
+            let _ =
+                crate::vfs::remove_file(sidecar_path(&src_top, "annotations", &c.did, ".jsonl"));
+            if c.pending_copied {
+                let _ = crate::vfs::remove_file(sidecar_path(&src_top, "pending", &c.did, ".txt"));
+            }
+            if c.mark_copied {
+                let _ = crate::vfs::remove_file(sidecar_path(
+                    &src_top,
+                    "repairs/front-quotes",
+                    &c.did,
+                    "",
+                ));
+            }
+        }
         // Only what went over whole: a copy that failed leaves the versions where they were.
         for k in history {
             remove_history(&self.history_base(), k);
@@ -630,6 +789,31 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// The note's `delu-id:` frontmatter value: from the parsed cache, else one read
+    /// of its file (a move touches few notes, and identity must not be guessed).
+    fn delu_id_of(&self, id: &str) -> Option<String> {
+        match self.cached_note_id(id) {
+            Some(v) => v,
+            None => crate::vfs::read_to_string(self.path(id))
+                .ok()
+                .and_then(|t| delu_md::own_note_id(&t)),
+        }
+    }
+
+    /// Another page of this library (not in `excluding`) already carries `did`.
+    /// A page whose identity is not known without a read counts as a carrier:
+    /// never merge over a note that might be the log's home.
+    fn has_carrier(&self, did: &str, excluding: &[String]) -> bool {
+        self.index
+            .iter()
+            .filter(|(k, c)| c.folder.is_none() && !excluding.iter().any(|x| x == *k))
+            .any(|(k, _)| match self.cached_note_id(k) {
+                Some(Some(v)) => v == did,
+                Some(None) => false,
+                None => true,
+            })
     }
 
     /// The open editor's baseline of `id` (`load_for_edit`), handed to the library it moved to.
@@ -689,6 +873,92 @@ fn copy_history(from: &Path, to: &Path, id: &str) -> bool {
 
 fn remove_history(from: &Path, id: &str) {
     let _ = crate::vfs::remove_dir_all(from.join("history").join(id));
+}
+
+/// Bring an orphaned log in `src` to the one note in `dst` that carries its id and
+/// has no log of its own: a note moved between top-level folders while the app was
+/// closed (or before the carry in `move_across` existed) left its log behind.
+/// Exactly one candidate note and one orphaned log, or nothing moves; the carried
+/// pending reads and check-done mark come when the target has none. Returns how
+/// many logs came over. Best-effort throughout: a failure leaves the files where
+/// they were, for the next attempt. Returns the note ids that received a log.
+pub fn carry_orphaned_logs(src: &Store, dst: &Store) -> Result<Vec<String>> {
+    let mut src_ids: std::collections::HashSet<String> = Default::default();
+    for k in src.index.keys() {
+        match src.cached_note_id(k) {
+            Some(Some(d)) => {
+                src_ids.insert(d);
+            }
+            Some(None) => {}
+            // An unparsed page might carry the id: its log is not an orphan.
+            None => return Ok(vec![]),
+        }
+    }
+    let Ok(entries) = crate::vfs::read_dir(src.top_dir.join(".delu/annotations")) else {
+        return Ok(vec![]);
+    };
+    let mut carried: Vec<String> = vec![];
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(did) = name.strip_suffix(".jsonl") else {
+            continue;
+        };
+        if src_ids.contains(did)
+            || did.is_empty()
+            || !did
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            continue;
+        }
+        let dst_log = sidecar_path(&dst.top_dir, "annotations", did, ".jsonl");
+        if dst_log.fs_exists() {
+            continue;
+        }
+        // Exactly one note in the target carries the id; an ambiguous or unknown
+        // identity there leaves the log where it is.
+        let mut candidates = 0;
+        let mut unknown = false;
+        for k in dst.index.keys() {
+            match dst.cached_note_id(k) {
+                Some(Some(d)) if d == did => candidates += 1,
+                Some(_) => {}
+                None => unknown = true,
+            }
+        }
+        if candidates != 1 || unknown {
+            continue;
+        }
+        let src_log = sidecar_path(&src.top_dir, "annotations", did, ".jsonl");
+        let Ok(old) = crate::vfs::read_to_string(&src_log) else {
+            continue;
+        };
+        if delu_annot::parse_jsonl(&old).events.is_empty() {
+            continue;
+        }
+        if merge_into_log(&dst_log, &old, &None).is_err() {
+            let _ = crate::vfs::remove_file(&dst_log);
+            continue;
+        }
+        let pending =
+            copy_sidecar(&src.top_dir, &dst.top_dir, "pending", did, ".txt").unwrap_or(false);
+        let mark = copy_sidecar(&src.top_dir, &dst.top_dir, "repairs/front-quotes", did, "")
+            .unwrap_or(false);
+        let _ = crate::vfs::remove_file(&src_log);
+        if pending {
+            let _ = crate::vfs::remove_file(sidecar_path(&src.top_dir, "pending", did, ".txt"));
+        }
+        if mark {
+            let _ = crate::vfs::remove_file(sidecar_path(
+                &src.top_dir,
+                "repairs/front-quotes",
+                did,
+                "",
+            ));
+        }
+        carried.push(did.to_string());
+    }
+    Ok(carried)
 }
 
 #[cfg(test)]
@@ -758,6 +1028,25 @@ mod tests {
         crate::vfs::read_dir(l.0.join(".delu/library/moving"))
             .map(|d| d.count())
             .unwrap_or(0)
+    }
+
+    const CARRY_ID: &str = "01M9XPQR080009Q59WX2PSCK49";
+
+    fn carry_line(ev: &str, exact: &str) -> String {
+        format!(
+            "{{\"type\":\"created\",\"event_id\":\"{ev}\",\"at\":1797354342308,\"annotation\":{{\"id\":\"{ev}Q\",\"note_id\":\"{CARRY_ID}\",\"kind\":\"assumption\",\"by\":\"ai\",\"model\":\"m\",\"anchor\":{{\"exact\":\"{exact}\",\"prefix\":\"\",\"suffix\":\"\",\"start\":0,\"end\":{},\"block_hash\":\"fnv1a:4e0c307c8bdce1b2\"}},\"title\":\"t\",\"body\":\"b\",\"confidence\":\"high\",\"severity\":\"low\",\"question_for_author\":\"q\",\"at\":1797354342308}}}}",
+            exact.len()
+        )
+    }
+
+    fn put_file(lib: &Lib, rel: &str, text: &str) {
+        let p = lib.0.join(rel);
+        crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+        crate::vfs::write(&p, text).unwrap();
+    }
+
+    fn note_with_id(title: &str, body: &str) -> String {
+        format!("---\ndelu-id: {CARRY_ID}\n---\n{title}\n\n{body}\n")
     }
 
     /// The folder a page moved out of to another top-level folder, left empty, still shows.
@@ -1058,5 +1347,242 @@ mod tests {
                 || other.ends_with("/另%20一个.md#尾"),
             "{text}"
         );
+    }
+
+    fn entry_at(s: &mut Store, rel: &str) -> String {
+        s.list()
+            .into_iter()
+            .find(|e| e.meta.rel == rel)
+            .unwrap_or_else(|| panic!("no entry at {rel}"))
+            .id
+    }
+
+    fn log_path(lib: &Lib) -> PathBuf {
+        lib.0
+            .join(".delu/annotations")
+            .join(format!("{CARRY_ID}.jsonl"))
+    }
+
+    /// A note with comments moved to another top-level folder keeps its log, its
+    /// pending reads and its check-done mark; the old top's copies go only after
+    /// the move landed and no other carrier keeps the id there.
+    #[test]
+    fn move_across_carries_annotations_pending_and_marks() {
+        let (la, lb) = (Lib::new("carry-a"), Lib::new("carry-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        put_file(&la, &format!(".delu/pending/{CARRY_ID}.txt"), "read1\n");
+        put_file(&la, &format!(".delu/repairs/front-quotes/{CARRY_ID}"), "1");
+        let p = entry_at(&mut a, "甲.md");
+        a.move_across(&mut b, &p, None, Place::Before(None))
+            .unwrap();
+        let moved_log = crate::vfs::read_to_string(log_path(&lb)).unwrap();
+        assert!(
+            moved_log.contains("01M9XPQR080009Q59WX2PSCK4A"),
+            "{moved_log}"
+        );
+        assert_eq!(
+            crate::vfs::read_to_string(lb.0.join(format!(".delu/pending/{CARRY_ID}.txt"))).unwrap(),
+            "read1\n"
+        );
+        assert!(
+            lb.0.join(format!(".delu/repairs/front-quotes/{CARRY_ID}"))
+                .fs_exists()
+        );
+        assert!(lb.read("甲.md").contains(&format!("delu-id: {CARRY_ID}")));
+        assert!(!log_path(&la).fs_exists(), "old log removed after the move");
+        assert!(
+            !la.0
+                .join(format!(".delu/pending/{CARRY_ID}.txt"))
+                .fs_exists()
+        );
+    }
+
+    /// A folder move carries each annotated page inside it.
+    #[test]
+    fn move_across_folder_carries_child_logs() {
+        let (la, lb) = (Lib::new("carryf-a"), Lib::new("carryf-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "夹/甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        let f = entry_at(&mut a, "夹");
+        a.move_across(&mut b, &f, None, Place::Before(None))
+            .unwrap();
+        assert!(
+            crate::vfs::read_to_string(log_path(&lb))
+                .unwrap()
+                .contains("01M9XPQR080009Q59WX2PSCK4A")
+        );
+        assert!(!log_path(&la).fs_exists());
+    }
+
+    /// The id already lives in the new top on another note: that note and its log
+    /// are untouched, and the source log stays (the home rule settles it later).
+    #[test]
+    fn move_across_id_in_target_leaves_target_untouched() {
+        let (la, lb) = (Lib::new("carryc-a"), Lib::new("carryc-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        put_file(&lb, "乙.md", &note_with_id("# 乙", "other text here"));
+        let theirs = format!(
+            "{}\n",
+            carry_line("01M9XPQR080009Q59WX2PSCK4B", "other text here")
+        );
+        put_file(&lb, &format!(".delu/annotations/{CARRY_ID}.jsonl"), &theirs);
+        let _ = a.list();
+        let _ = b.list();
+        let p = entry_at(&mut a, "甲.md");
+        a.move_across(&mut b, &p, None, Place::Before(None))
+            .unwrap();
+        assert_eq!(crate::vfs::read_to_string(log_path(&lb)).unwrap(), theirs);
+        assert!(lb.read("乙.md").contains("other text here"));
+        assert!(
+            log_path(&la).fs_exists(),
+            "source log stays when the target kept its own"
+        );
+    }
+
+    /// The carry cannot be written (what stands at the log's path is a folder):
+    /// the move stops with the note and both tops unchanged.
+    #[test]
+    fn move_across_carry_failure_stops_the_move() {
+        let (la, lb) = (Lib::new("carryx-a"), Lib::new("carryx-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        crate::vfs::create_dir_all(log_path(&lb)).unwrap();
+        let p = entry_at(&mut a, "甲.md");
+        let r = a.move_across(&mut b, &p, None, Place::Before(None));
+        assert!(
+            r.is_err(),
+            "move must stop when the comments cannot be carried"
+        );
+        assert!(la.0.join("甲.md").fs_exists(), "note still in the source");
+        assert!(log_path(&la).fs_exists(), "source log intact");
+        assert!(
+            !lb.0.join("甲.md").fs_exists(),
+            "nothing arrived in the target"
+        );
+        assert!(!entry_at(&mut a, "甲.md").is_empty());
+    }
+
+    /// Undo side: moving back across carries the log home again.
+    #[test]
+    fn move_across_and_back_keeps_comments() {
+        let (la, lb) = (Lib::new("carryu-a"), Lib::new("carryu-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        let p = entry_at(&mut a, "甲.md");
+        a.move_across(&mut b, &p, None, Place::Before(None))
+            .unwrap();
+        assert!(log_path(&lb).fs_exists());
+        let p2 = entry_at(&mut b, "甲.md");
+        b.move_across(&mut a, &p2, None, Place::Before(None))
+            .unwrap();
+        assert!(
+            crate::vfs::read_to_string(log_path(&la))
+                .unwrap()
+                .contains("01M9XPQR080009Q59WX2PSCK4A")
+        );
+        assert!(!log_path(&lb).fs_exists());
+    }
+
+    /// A note moved between tops while the app was closed (Finder), or before the
+    /// carry existed: one logless note in this top and one orphaned log with its
+    /// id in another open top — the log comes over, once.
+    #[test]
+    fn carry_orphaned_logs_recovers_a_finder_moved_note() {
+        let (la, lb) = (Lib::new("orph-a"), Lib::new("orph-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&lb, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        put_file(&la, &format!(".delu/pending/{CARRY_ID}.txt"), "read1\n");
+        let _ = a.list();
+        let _ = b.list();
+        assert_eq!(
+            super::carry_orphaned_logs(&a, &b).unwrap(),
+            vec![CARRY_ID.to_string()]
+        );
+        assert!(
+            crate::vfs::read_to_string(log_path(&lb))
+                .unwrap()
+                .contains("01M9XPQR080009Q59WX2PSCK4A")
+        );
+        assert!(
+            lb.0.join(format!(".delu/pending/{CARRY_ID}.txt"))
+                .fs_exists()
+        );
+        assert!(!log_path(&la).fs_exists());
+        assert!(
+            super::carry_orphaned_logs(&a, &b).unwrap().is_empty(),
+            "only once"
+        );
+    }
+
+    /// Two notes in the target carry the id: no unique owner, nothing moves.
+    #[test]
+    fn carry_orphaned_logs_skips_ambiguous_ids() {
+        let (la, lb) = (Lib::new("orph2-a"), Lib::new("orph2-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&lb, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(&lb, "乙.md", &note_with_id("# 乙", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        let _ = a.list();
+        let _ = b.list();
+        assert!(super::carry_orphaned_logs(&a, &b).unwrap().is_empty());
+        assert!(log_path(&la).fs_exists());
+        assert!(!log_path(&lb).fs_exists());
     }
 }

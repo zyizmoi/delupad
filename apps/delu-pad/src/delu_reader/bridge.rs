@@ -2651,13 +2651,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// CHARACTERIZATION (known fault, addendum 7 question 2): moving an
-    /// annotated note to another top folder loses its comments today,
-    /// because the log lives in the old top's `.delu` and the new top's
-    /// bridge starts empty. This pins the loss so the fix (carry the log
-    /// with the note) is measured against it.
+    /// Moving an annotated note to another top folder carries its log with
+    /// it: the note's comments (the question and the owner's own comment)
+    /// are read back in the new top, and the old top's log is gone.
     #[test]
-    fn moving_a_note_to_another_top_folder_loses_its_comments_today() {
+    fn moving_a_note_to_another_top_folder_keeps_its_comments() {
         let root_a = std::env::temp_dir().join(format!("delu-bridge-a-{}", uuid::Uuid::new_v4()));
         let root_b = std::env::temp_dir().join(format!("delu-bridge-b-{}", uuid::Uuid::new_v4()));
         let mut a = with_mock(
@@ -2687,21 +2685,58 @@ mod tests {
                 .unwrap()
                 .as_str(),
         );
-        assert_eq!(a.annotations("Cars.md").len(), 1);
+        a.annotate_user(
+            "Cars.md",
+            Kind::Comment,
+            "Everyone hates parking",
+            "",
+            "",
+            "I disagree, see the survey on page two",
+        )
+        .unwrap();
+        assert_eq!(a.annotations("Cars.md").len(), 2);
+        let did = delu_md::frontmatter_get(&spliced, "delu-id")
+            .unwrap()
+            .to_string();
         drop(a);
-        // The note (with its delu-id line) now lives in the other top.
+        // The saved note (with its delu-id line) is in the old top; the app's
+        // cross-top move (`Store::move_across`) takes it to the new top.
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::write(root_a.join("Cars.md"), &spliced).unwrap();
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
+        let entry = sa
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Cars.md")
+            .unwrap()
+            .id;
+        sa.move_across(&mut sb, &entry, None, delu_doc::store::Place::Before(None))
+            .unwrap();
+        assert!(
+            !root_a
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl"))
+                .exists(),
+            "the old top's log went with the note"
+        );
+        let moved_text = std::fs::read_to_string(root_b.join("Cars.md")).unwrap();
         let mut b = with_mock(
             Bridge::open(
-                &[("Cars.md".into(), spliced.clone())],
+                &[("Cars.md".into(), moved_text.clone())],
                 Some(root_b.clone()),
                 ReaderSettings::default(),
             )
             .unwrap(),
         );
-        b.sync_note("Cars.md", &spliced).unwrap();
+        b.sync_note("Cars.md", &moved_text).unwrap();
+        let cards = b.annotations("Cars.md");
+        assert_eq!(cards.len(), 2, "both comments read back in the new top");
         assert!(
-            b.annotations("Cars.md").is_empty(),
-            "today: comments stay behind in the old top's log (fault pinned)"
+            cards
+                .iter()
+                .any(|c| c.body == "I disagree, see the survey on page two"),
+            "{cards:?}"
         );
         let _ = std::fs::remove_dir_all(&root_a);
         let _ = std::fs::remove_dir_all(&root_b);
