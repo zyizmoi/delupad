@@ -132,22 +132,21 @@ Annotation hues other than plum are not used on the graph. They mean "the reader
 
 ### 6.2 Connections panel (desktop, wide class, light)
 
-Right column, 340 wide, replacing the margin notes while open (the margin's underlines stay in the text; the glyph gutter returns). Top to bottom:
+Right column, 380 wide by default, replacing the margin notes while open (the margin's underlines stay in the text; the glyph gutter returns). The left edge drags (15 px hit strip, 48 dp on touch, resize cursor; ←/→ on the focused handle, Home for the default, double-click for the default), between 300 and 560 wide, kept across restarts. In a pane too narrow for the minimum panel plus a readable note the panel shrinks toward 300 first and only then becomes the phone sheet (§6.13). The Graph's side panel (§6.4) shares this width. Top to bottom:
 
-1. **Header**, 44 high: "Connections" (Bricolage 650, 14), count in mono ("12"; proposals are not counted until confirmed), a segmented control "List · Graph" (List is default; Graph here is the local graph), an "Open in the Graph" icon button (Cmd+Shift+G), close (Esc).
-2. **Local graph**, 340 × 260, only in Graph mode (§6.3).
-3. **Groups**, each a 32 px group header (Bricolage 600, 12, `--ink-3`, upper-case not used) and rows:
-   - **Proposed** (dashed sample, "by Delu · 2"), first, only when relation checks are on and something waits. The focused proposal is a **proposal card** (§6.20); the others are 36 px rows: arrow, title, "expands on · proposed".
-   - **Pulls against** (plum not-equal glyph). Each row is a card on `--well`: the other note's title (Bricolage 600, 13), date in mono, then two serif quotes, "This note:" and "Theirs:", each 2 lines max, 15 px Newsreader. Actions on hover or focus: Open (Enter), Open beside (Cmd+Enter), Confirm (A, writes `pulls_against`), Dismiss (D).
-   - **Same question**: title, then the two questions in serif.
-   - **Backs up · Expands on** ("from your keys · 2"): 36 px rows with the same mono arrow as Links, so the row says which note backs up which: ← "Shoup — The High Cost of Free Parking" backs up (this note); → means this note backs up or expands on the other. A confirmed proposal lands here.
-   - **Links**: "Links to" and "Linked from" in one group, 36 px rows: title, a mono arrow (→ or ←), folder in mono.
-   - **Similar**: rows with title, a meaning bar (40 × 3 px, `--ink-3` on `--rule`, length = score), and on expand the best matching passage pair in serif.
-   - **Cites**: shared sources, "Both cite Shoup — The High Cost of Free Parking".
-   - **Shares tags**: one row of tag chips (existing chip style), each with a count.
-4. **Footer**, 28 high, mono 11: "found on this device · updated 2 min ago".
+1. **Header**, 44 high: "Connections" (Bricolage 650, 14), count in mono ("12"), an "Open in the Graph" icon button (Cmd+Shift+G), close (Esc). The count is the number of items under All (below) — every row or card the panel lists, proposed or confirmed alike.
+2. **Filter chips**: All, Similar while you write, Tensions, Related, Links, each with its count, wrapping as needed. One list stands under them; a chip other than All keeps only its items. Every item belongs to at least one chip besides All, All is exactly the union of the chips, and the header count, the chip counts, the top bar's Links button and the Graph's side panel all read the one counting function (§6.2, "Items and counts").
+3. **Groups**, each a 30 px group header (Bricolage 600, 12, `--ink-3`, upper-case not used) and rows:
+   - **Similar while you write**: live hits for the caret paragraph (§1.6), or its state (off, downloading, indexing, failed with Try again, nothing close yet). There is no word minimum: a short paragraph queries like any other, against the same similarity floor as Similar passages.
+   - **Tensions** (plum not-equal glyph): confirmed pulls-against relations and proposed ones, proposals first as proposal cards (§6.20). A confirmed row is a card on `--well`: the other note's title (Bricolage 600, 13), date in mono, then two serif quotes, "This note:" and "Theirs:", each 2 lines max, 15 px Newsreader. Actions on hover or focus: Open (Enter), Open beside (Cmd+Enter), Confirm (A, writes `pulls_against`), Dismiss (D).
+   - **Related**: same-question rows (title, then the two questions in serif); backs up / expands on rows ("from your keys · 2", 36 px rows with the same mono arrow as Links, so the row says which note backs up which: ← means the other note backs up this one; → means this note backs up or expands on the other); proposed same-question/backs-up/expands-on relations as proposal cards. Then, under their own subheads: **Similar passages** ("by meaning", rows with title, a meaning bar (40 × 3 px, `--ink-3` on `--rule`, length = score), and on expand the best matching passage pair in serif) and **Shares tags** (one row of tag chips, each with a count).
+   - **Links**: "Links to" and "Linked from" in one group, 36 px rows: title, a mono arrow (→ or ←), folder in mono; linked-here lines under their linking notes; proposed link-shaped relations as proposal cards.
+   - There is no separate Proposed group: a proposal stands in its relation's group, under All and under its chip, always as the proposal card (§6.20) with Confirm / Not related, never as a bare row. Cites are not listed in the panel (the Graph and Table show them).
+4. **Footer**, mono 11, at least 28 high and wrapping: the engine's real state this frame — checking now (a small pulse, only while work runs and only with motion on), waiting and for what (indexing with its counts, a hold with its reason, no provider), up to date with the real time it last landed ("updated 2 min ago"), off, paused with the reason, or failed with Try again. It says which part stays on the device (the index, similar passages) and which goes to the provider (relation checks). No state is ever a fixed string.
 
-Empty groups are not shown. If the note has no connections at all, the panel says "No connections yet" and one line in sans: "Link a note with [[ or keep writing. Similar notes appear once earlier-note search is on." with a button "Turn on earlier-note search" if it's off.
+Empty groups are not shown. An empty filter says what is empty there — "No tensions in this note", "Nothing related yet", "No links here" — never "No connections yet" while other chips hold items. Under All with nothing at all, the live group's state stands in their place, and a note with no connections at all still gets the hint to link with [[ or keep writing where the list would be.
+
+**Items and counts.** An item is one row or card in the list: a confirmed relation hop, a proposal card, a Similar passages row, a shared-tag chip, a linked-here line, or a live hit for the current paragraph. A relation's chip follows its type, proposed or confirmed alike (pulls-against → Tensions; same question, backs up, expands on, similar, cites, tags → Related; links to, embeds, relates to → Links; live hits → Similar while you write). Results landing in the engine redraw the panel at once — proposals, similarity, index progress, holds and failures, confirm and dismiss — with no click and no polling.
 
 ### 6.3 Local graph (the compass)
 
@@ -162,7 +161,7 @@ Deterministic, no physics, so it never moves on its own. The current note sits i
 
 Within a sector, nodes sit on rings: ring 1 at 72 px for direct neighbours (108 px on the phone, where 72 px would put the south notes 23 px apart, under the 48 px touch target), ring 2 at 128 px for depth 2 (off by default). Order within a sector is by strength, strongest nearest the axis. West, east and north hold at most 7 nodes; south, the busiest, holds 5. The rest fold into a "+3" count node that opens the list. Labels show for every ring-1 node, wrapped to two lines beside west and east nodes (under them on the phone). A proposed neighbour sits in its relation's sector, drawn in the proposed style. Four faint axis labels in mono 10 `--ink-4` at the edges ("agrees", "pulls against", "asks", "context") show only where there is room, which is the docked Connections panel and the phone screen, and only until the user has opened the local graph three times.
 
-Sizes: 340 × 260 in the Connections panel; 340 × 250 in the Graph's side panel, which is 340 wide; 358 × 372 on the phone (§6.13). Pinch zooms the local graph (§7.2); nothing else about it moves.
+Sizes: the panel width × 250 in the Graph's side panel (380 by default, §6.2); 358 × 372 on the phone (§6.13). Pinch zooms the local graph (§7.2); nothing else about it moves.
 
 ### 6.4 Graph: full view (desktop, wide class)
 
@@ -171,12 +170,12 @@ The editor pane becomes the graph. The sidebar stays. Anatomy:
 - **Top bar**, 44: breadcrumb "Graph", then a scope button "All notes ▾" (or a folder), a search field "Find a note" (220 wide, key /), a layout switch "Links · Meaning · Table" (Meaning is v1.1 and shows disabled until then; Table is §6.18), and on the right "Proposed 3" (only when there are proposals, §6.19), "Tensions 3" and the overflow menu.
 - **Chip row**, 36: the relation filter chips (§6.8) and, at the right, "Only tensions". The row is also the legend.
 - **Canvas**, fills the pane, `--paper`.
-- **Side panel**, 340, on the right, shown when a note is selected: title (Bricolage 650, 17), path in mono, word count and dates in mono, the local graph at 340 × 250 (no axis labels here), then the Connections groups as in §6.2. Buttons: "Open note" (Enter), "Focus" (Space), "Path from here" (P).
+- **Side panel**, at the shared panel width (380 by default, §6.2), on the right, shown when a note is selected: title (Bricolage 650, 17), path in mono, word count and dates in mono, the local graph at panel width × 250 (no axis labels here), then the Connections groups as in §6.2. Buttons: "Open note" (Enter), "Focus" (Space), "Path from here" (P).
 - **Zoom controls**, bottom right, 3 stacked 32 px buttons: +, −, "fit". Mono zoom level above them only while zooming.
 - **Status strip**, 28: mono, "2,014 notes · 41 areas · 6,880 connections shown of 19,210 · on this device".
-- **Loose notes**: a note with no connection is never a dot on the canvas, at any library size. The canvas draws connected notes only and "fit" fits those. A library with areas shows the pill, bottom left, 28 high: "Loose notes 63". A library with no areas, in an expanded or wide window, shows one row along the bottom instead (§6.6); compact and medium windows use the pill. Either opens one list of the loose notes in the 340 side panel (§6.5a).
+- **Loose notes**: a note with no connection is never a dot on the canvas, at any library size. The canvas draws connected notes only and "fit" fits those. A library with areas shows the pill, bottom left, 28 high: "Loose notes 63". A library with no areas, in an expanded or wide window, shows one row along the bottom instead (§6.6); compact and medium windows use the pill. Either opens one list of the loose notes in the side panel (§6.5a).
 
-On open, the graph is at "fit": every connected note in view with 72 px margins (never past 100 %), the current note filled pear and its neighbourhood in full ink (frames `desktop-graph-10`, `desktop-graph-2000`). A big library reads as area discs there, and the area that holds the current note is open. The camera does not open zoomed on the note: that left the rest of the library off screen and the graph looked empty. Space (§6.9) is what centres on the focused note. The portrait tablet has one pane, so the selected note's panel is a 340 px drawer over a flat scrim, shown after a pick (`tablet-portrait-graph`).
+On open, the graph is at "fit": every connected note in view with 72 px margins (never past 100 %), the current note filled pear and its neighbourhood in full ink (frames `desktop-graph-10`, `desktop-graph-2000`). A big library reads as area discs there, and the area that holds the current note is open. The camera does not open zoomed on the note: that left the rest of the library off screen and the graph looked empty. Space (§6.9) is what centres on the focused note. The portrait tablet has one pane, so the selected note's panel is a drawer at the shared panel width over a flat scrim, shown after a pick (`tablet-portrait-graph`).
 
 ### 6.5 States of the Graph
 
@@ -196,7 +195,7 @@ A note with no connection is listed, never drawn. The status strip counts both s
 
 - **Row** (no areas; expanded and wide): title "Loose notes · n" in mono 11 over a hairline, then as many of the most recently edited as fit on one line, 250 px each (ring, title 13/500), then a "+n more" button (24 high, radius 6, `--raised`, 1 px `--rule-2`, 12/600 `--ink-2`).
 - **Pill** (areas, or compact and medium windows): "Loose notes n", bottom left.
-- **List**: the title, "+n more", the pill and the palette command "Loose notes" open it in the 340 side panel: 44 px head (ring, "Loose notes", count, close), one help line "Not tied to anything yet. Link one with [[ and it joins the graph.", rows 36 high (48 on touch) with the ring, the title 13/500 and the folder in mono 11, grouped by when they were last edited ("This week", the month, "Earlier in 2026"), newest first, virtualised; a 28 px foot "405 loose · newest first". The first row is selected; ↑ and ↓ move, ↵ opens the note, Esc closes the list.
+- **List**: the title, "+n more", the pill and the palette command "Loose notes" open it in the side panel: 44 px head (ring, "Loose notes", count, close), one help line "Not tied to anything yet. Link one with [[ and it joins the graph.", rows 36 high (48 on touch) with the ring, the title 13/500 and the folder in mono 11, grouped by when they were last edited ("This week", the month, "Earlier in 2026"), newest first, virtualised; a 28 px foot "405 loose · newest first". The first row is selected; ↑ and ↓ move, ↵ opens the note, Esc closes the list.
 
 ### 6.6 A 10-note library
 
@@ -273,8 +272,8 @@ A full view inside the Graph ("Tensions 3" in the top bar), also reachable from 
 
 ### 6.14 Tablet
 
-- **Portrait (820 × 1180, medium)**: the Connections panel is not a column. It opens as the in-flow card under the title (like the medium-class margin card), or as the 320 drawer from the right when invoked from the graph. The Graph is full width with the side panel as a 340 drawer over the canvas, flat scrim. The chip row scrolls sideways.
-- **Landscape (1180 × 820, expanded)**: as desktop with the library closed: graph plus 340 side panel. With the library pinned, the side panel becomes the peek sheet pattern at 480 wide, anchored bottom right.
+- **Portrait (820 × 1180, medium)**: the Connections panel is not a column. It opens as the in-flow card under the title (like the medium-class margin card), or as the 320 drawer from the right when invoked from the graph. The Graph is full width with the side panel as a shared-width drawer over the canvas, flat scrim. The chip row scrolls sideways.
+- **Landscape (1180 × 820, expanded)**: as desktop with the library closed: graph plus the shared-width side panel. With the library pinned, the side panel becomes the peek sheet pattern at 480 wide, anchored bottom right.
 - Touch metrics apply whenever the pointer is coarse (design-notes §11.5): nodes get 48 px hit areas; when two hit areas overlap, a tap opens a small chooser listing the overlapping notes. Key caps show on chips and actions only while a hardware keyboard is attached.
 
 ### 6.15 Dark theme
@@ -331,7 +330,7 @@ After a pass over the library there can be many proposals, so they have a view o
 
 ### 6.20 The proposal card, Confirm and undo
 
-**The proposal card** is the one shape a proposed relation takes: in the Connections list (340 panel), as the peek card on a proposed line (340 wide), as a card in the queue, and as a sheet on the phone. Raised surface with a **1 px dashed `--ink-4` outline** (the same "not yet confirmed" mark as the dashed tile). Top to bottom:
+**The proposal card** is the one shape a proposed relation takes: in the Connections list (the panel, 380 by default), as the peek card on a proposed line (340 wide), as a card in the queue, and as a sheet on the phone. Raised surface with a **1 px dashed `--ink-4` outline** (the same "not yet confirmed" mark as the dashed tile). Top to bottom:
 
 1. **Relation label** in sans 12.5/650 with the dashed line sample, phrased from the note you are in: "This note backs up"; at the right, mono "proposed · 2 min ago".
 2. **The other note's title** (Bricolage 650, 13.5).
@@ -927,8 +926,8 @@ Rules kept: opaque surfaces, one shadow (popovers, sheets and the toast), no gra
 | 27 | `phone-graph-filters` | 390 × 844 | Filter sheet: relation chips with line samples, scope |
 | 28 | `phone-tensions` | 390 × 844 | Tensions list, cards stacked, one mid-swipe |
 | 29 | `phone-path` | 390 × 844 | Path as a vertical chain, "See on graph" |
-| 30 | `tablet-portrait-graph` | 820 × 1180 | Graph full width, side panel as a 340 drawer with flat scrim |
-| 31 | `tablet-landscape-graph` | 1180 × 820 | Graph with the 340 side panel, library closed, key hints shown (hardware keyboard) |
+| 30 | `tablet-portrait-graph` | 820 × 1180 | Graph full width, side panel as a shared-width drawer with flat scrim |
+| 31 | `tablet-landscape-graph` | 1180 × 820 | Graph with the shared-width side panel, library closed, key hints shown (hardware keyboard) |
 | 32 | `tablet-landscape-graph-dark` | 1180 × 820 | Frame 31 in dark |
 
 The tokens, line styles and the compass are recorded in `design-notes.md` §12 and DESIGN.md §11.

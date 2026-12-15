@@ -712,6 +712,10 @@ pub struct Workspace {
     pub sidebar_width: f32,
     /// The resize handle is being dragged.
     pub sidebar_drag: bool,
+    /// Dragged Connections panel width (the default in `delu_graph::ui::panel`).
+    pub connections_width: f32,
+    /// The panel's resize handle is being dragged.
+    pub connections_drag: bool,
     /// The sidebar was open at the last render: opening it in a narrow window
     /// widens the window, narrowing the window below it hides it again.
     sidebar_was_open: bool,
@@ -1493,6 +1497,10 @@ impl Workspace {
             sidebar_auto_hidden: false,
             for_files: false,
             sidebar_drag: false,
+            connections_width: settings
+                .connections_width
+                .unwrap_or(crate::delu_graph::ui::panel::PANEL_DEFAULT_W),
+            connections_drag: false,
             folder_current: None,
             empty_focus_suppressed: false,
             create_menu: None,
@@ -5194,6 +5202,7 @@ impl Workspace {
             && !self.sidebar_progress.moving())
         .then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
+        let panel_resize_overlay = self.gx_panel_resize_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
         let file_drop = self.render_file_drop(window, cx);
         let create_menu = self.render_create_menu(window, cx);
@@ -6304,6 +6313,7 @@ impl Workspace {
             .children(network_guide)
             .children(search)
             .children(resize_overlay)
+            .children(panel_resize_overlay)
             .when(self.file_history.busy || self.store.file_task_busy(), |d| {
                 d.child(
                     deferred(

@@ -11,26 +11,36 @@ use std::rc::Rc;
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, kg_plum, mono, num, sample};
 use super::compass;
 use super::scene::Filter;
-use super::{ExpandedRow, PanelFilter, PanelPreview, UndoToast, day_month};
+use super::{
+    ExpandedRow, PanelCounts, PanelFilter, PanelPreview, UndoToast, day_month, panel_chip_of,
+};
 use crate::app::Workspace;
 use crate::delu_graph::core::ProposalCard;
 use crate::delu_theme::Token;
 use crate::design::icon;
+use crate::ui::TipExt;
 
-pub(crate) const PANEL_W: f32 = 340.;
+/// The Connections panel's default width (owner, 15 Dec 2026: wider than the first 340, so the
+/// chips, a card's heading with its "proposed · …" meta and its buttons sit comfortably).
+/// Dragging the panel's left edge sets the width between [`PANEL_MIN_W`] and [`PANEL_MAX_W`];
+/// double-clicking the edge (or Home on its keyboard handle) returns here.
+pub(crate) const PANEL_DEFAULT_W: f32 = 380.;
+pub(crate) const PANEL_MIN_W: f32 = 300.;
+pub(crate) const PANEL_MAX_W: f32 = 560.;
 
-/// The room the panel must leave beside it for the page: the 620 measure and the left pad, handle, gap
-/// and glyph gutter the desktop anatomy spends (about 848 px). Narrower than this, the panel is the
-/// sheet, as on a phone (B2-12).
-pub(crate) const PANEL_MIN_PANE: f32 = 848.;
+/// The room the note pane keeps beside the panel column. Narrower than the minimum panel plus
+/// this room, the panel is the sheet, as on a phone (B2-12); between, the panel shrinks before
+/// the note's measure does.
+pub(crate) const PANEL_MIN_CONTENT: f32 = 560.;
 
 /// The writing pause (slice D): the live query runs 1.5 s after the caret paragraph
 /// last changed, and only then. Never per keystroke, never at idle (spec §1.6).
 pub(crate) const LIVE_PAUSE_MS: u64 = 1_500;
 
-/// The paragraph gate for a live query: at least this many words, mirroring the
-/// reader's retrieval floor (`retrieve::MIN_WORDS`).
-pub(crate) const LIVE_MIN_WORDS: usize = 5;
+// No word minimum for a live query (owner, 15 Dec 2026, as for reads): a short paragraph is
+// queried like any other, and the similarity floor (the engine's `min_cosine`, the same one
+// the Similar passages edges use) is the only gate on what comes back. Only an empty
+// paragraph has nothing to compare.
 
 /// How much of a hit block is quoted, as `passage_evidence` in the engine cuts it.
 const LIVE_PASSAGE_CHARS: usize = 240;
@@ -1148,9 +1158,9 @@ impl Workspace {
             .id(SharedString::from(id.to_owned()))
             .flex()
             .flex_col()
-            .p(px(12.))
-            .pt(px(10.))
-            .pb(px(11.))
+            .p(px(14.))
+            .pt(px(12.))
+            .pb(px(13.))
             .mx(px(-4.))
             .mb(px(4.))
             .rounded(px(10.))
@@ -1162,6 +1172,7 @@ impl Workspace {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .text_size(px(12.5))
@@ -1171,6 +1182,7 @@ impl Workspace {
                     .child(label)
                     .child(
                         div()
+                            .debug_selector(|| "gx-proposal-meta".into())
                             .ml_auto()
                             .font_family(mono())
                             .font_weight(FontWeight::NORMAL)
@@ -1213,6 +1225,7 @@ impl Workspace {
                 div()
                     .mt(px(10.))
                     .flex()
+                    .flex_wrap()
                     .gap(px(6.))
                     .child(
                         btn_primary(SharedString::from(format!("{id}-ok")), "Confirm")
@@ -1285,6 +1298,7 @@ impl Workspace {
         div()
             .debug_selector(move || format!("gx-group-{slug}"))
             .h(px(30.))
+            .mt(px(10.))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -1292,7 +1306,7 @@ impl Workspace {
             .font_weight(FontWeight(600.))
             .text_color(c(Token::Ink3))
             .child(lead)
-            .child(text.to_owned())
+            .child(div().min_w_0().child(text.to_owned()))
             .child(meta_el)
     }
 
@@ -1315,24 +1329,49 @@ impl Workspace {
             self.gx.panel_filter
         };
         let show = |f: PanelFilter| filter == PanelFilter::All || filter == f;
+        // Proposals belong to their relation's chip, proposed or confirmed alike: a proposed
+        // pulls-against is a tension, the rest are related or links by type. Each renders as the
+        // proposal card (Confirm / Not related) wherever it shows.
+        let (pulls_prop, related_prop, links_prop): (
+            Vec<&ProposalCard>,
+            Vec<&ProposalCard>,
+            Vec<&ProposalCard>,
+        ) = props
+            .iter()
+            .fold((Vec::new(), Vec::new(), Vec::new()), |mut acc, p| {
+                match panel_chip_of(p.ty) {
+                    PanelFilter::Tensions => acc.0.push(p),
+                    PanelFilter::Links => acc.2.push(p),
+                    _ => acc.1.push(p),
+                }
+                acc
+            });
+        let sims = hops(&[EdgeType::SimilarTo]);
+        let tags = self.gx_shared_tags(me, cx);
+        let mut prop_id = 0usize;
         let mut out: Vec<AnyElement> = Vec::new();
         // Slice D's Similar while you write group heads the list (spec §1.2 order), under All and the Live chip.
         if show(PanelFilter::Live) {
             out.push(self.gx_live_group(me, cx));
         }
         let pulls = hops(&[EdgeType::PullsAgainst]);
-        if show(PanelFilter::Tensions) && !pulls.is_empty() {
+        if show(PanelFilter::Tensions) && (!pulls.is_empty() || !pulls_prop.is_empty()) {
             out.push(
                 self.gx_group_head(
                     Filter::Pulls,
                     "tensions",
                     "Tensions",
                     true,
-                    pulls.len(),
+                    pulls.len() + pulls_prop.len(),
                     None,
                 )
                 .into_any_element(),
             );
+            for p in &pulls_prop {
+                let id = format!("pc-{prop_id}");
+                prop_id += 1;
+                out.push(self.gx_proposal_card(p, Some(me), false, &id, cx));
+            }
             for (i, h) in pulls.iter().enumerate() {
                 let rel = h
                     .other
@@ -1366,7 +1405,14 @@ impl Workspace {
                                 .text_size(px(13.))
                                 .font_weight(FontWeight(600.))
                                 .mb(px(6.))
-                                .child(title_of(h))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(title_of(h)),
+                                )
                                 .child(
                                     div()
                                         .ml_auto()
@@ -1393,72 +1439,31 @@ impl Workspace {
                 }
             }
         }
-        if filter == PanelFilter::All && !props.is_empty() {
-            out.push(
-                self.gx_group_head(
-                    Filter::Backs,
-                    "proposed",
-                    "Proposed",
-                    false,
-                    props.len(),
-                    Some("by Delu \u{b7}"),
-                )
-                .into_any_element(),
-            );
-            for (i, p) in props.iter().enumerate() {
-                if i == 0 {
-                    out.push(self.gx_proposal_card(p, Some(me), false, &format!("pc-{i}"), cx));
-                } else {
-                    let left = p.left.as_str() == me;
-                    let rel = if left {
-                        p.right.as_str()
-                    } else {
-                        p.left.as_str()
-                    }
-                    .to_owned();
-                    let t = if left {
-                        p.right_title.clone()
-                    } else {
-                        p.left_title.clone()
-                    };
-                    let evidence = if left {
-                        p.right_quote.clone()
-                    } else {
-                        p.left_quote.clone()
-                    };
-                    let row_ref = ExpandedRow::Edge {
-                        edge: p.edge.clone(),
-                        other: rel.clone(),
-                    };
-                    out.push(self.gx_row(
-                        &format!("pr-{i}"),
-                        if left { "\u{2192}" } else { "\u{2190}" },
-                        &t,
-                        &format!("{} \u{b7} proposed", p.label),
-                        &evidence,
-                        &row_ref,
-                        cx,
-                    ));
-                    if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                        out.push(preview);
-                    }
-                }
-            }
-        }
         let qs = hops(&[EdgeType::SameQuestion]);
         let agree = hops(&[EdgeType::Supports, EdgeType::ExpandsOn]);
-        if show(PanelFilter::Related) && (!qs.is_empty() || !agree.is_empty()) {
+        if show(PanelFilter::Related)
+            && (!qs.is_empty()
+                || !agree.is_empty()
+                || !related_prop.is_empty()
+                || !sims.is_empty()
+                || !tags.is_empty())
+        {
             out.push(
                 self.gx_group_head(
                     Filter::SameQuestion,
                     "related",
                     "Related",
                     false,
-                    qs.len() + agree.len(),
+                    qs.len() + agree.len() + related_prop.len() + sims.len() + tags.len(),
                     None,
                 )
                 .into_any_element(),
             );
+            for p in &related_prop {
+                let id = format!("pc-{prop_id}");
+                prop_id += 1;
+                out.push(self.gx_proposal_card(p, Some(me), false, &id, cx));
+            }
             for (i, h) in qs.iter().enumerate() {
                 let rel = h
                     .other
@@ -1551,18 +1556,37 @@ impl Workspace {
             } else {
                 self.gx_linked_lines()
             };
-        if show(PanelFilter::Links) && (!links.is_empty() || !linked.is_empty()) {
+        let linked_count = linked
+            .iter()
+            .flat_map(|b| b.lines.iter())
+            .filter(|l| {
+                !l.line
+                    .iter()
+                    .map(|(seg, _)| seg.as_str())
+                    .collect::<String>()
+                    .trim()
+                    .is_empty()
+            })
+            .count();
+        if show(PanelFilter::Links)
+            && (!links.is_empty() || !linked.is_empty() || !links_prop.is_empty())
+        {
             out.push(
                 self.gx_group_head(
                     Filter::Links,
                     "links",
                     "Links",
                     false,
-                    links.len() + linked.len(),
+                    links.len() + linked_count + links_prop.len(),
                     None,
                 )
                 .into_any_element(),
             );
+            for p in &links_prop {
+                let id = format!("pc-{prop_id}");
+                prop_id += 1;
+                out.push(self.gx_proposal_card(p, Some(me), false, &id, cx));
+            }
             for (i, h) in links.iter().enumerate() {
                 let rel = h
                     .other
@@ -1677,8 +1701,7 @@ impl Workspace {
                 );
             }
         }
-        let sims = hops(&[EdgeType::SimilarTo]);
-        if filter == PanelFilter::All && !sims.is_empty() {
+        if show(PanelFilter::Related) && !sims.is_empty() {
             out.push(
                 self.gx_group_head(
                     Filter::Similar,
@@ -1787,50 +1810,7 @@ impl Workspace {
                 }
             }
         }
-        let cites = hops(&[EdgeType::Cites]);
-        if filter == PanelFilter::All && !cites.is_empty() {
-            out.push(
-                self.gx_group_head(Filter::Cites, "cites", "Cites", false, cites.len(), None)
-                    .into_any_element(),
-            );
-            for (i, h) in cites.iter().enumerate() {
-                out.push(
-                    div()
-                        .id(SharedString::from(format!("ci-{i}")))
-                        .flex()
-                        .flex_col()
-                        .pb(px(6.))
-                        .child(
-                            div()
-                                .h(px(32.))
-                                .flex()
-                                .items_center()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight(600.))
-                                .child(format!("Both cite {}", title_of(h))),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
-        let tags: Vec<(String, usize)> = {
-            let g = self.graph.read(cx);
-            let mut seen: Vec<(String, usize)> = Vec::new();
-            if let (Some(e), Ok(k)) = (g.engine(), NoteKey::new(me)) {
-                for (_, hubs) in e.shared(&k, EdgeType::Tagged).unwrap_or_default() {
-                    for hub in hubs {
-                        if let Endpoint::Tag { name } = hub {
-                            match seen.iter_mut().find(|(n, _)| *n == name) {
-                                Some(s) => s.1 += 1,
-                                None => seen.push((name, 2)),
-                            }
-                        }
-                    }
-                }
-            }
-            seen
-        };
-        if filter == PanelFilter::All && !tags.is_empty() {
+        if show(PanelFilter::Related) && !tags.is_empty() {
             out.push(
                 self.gx_group_head(Filter::Tags, "tags", "Shares tags", false, tags.len(), None)
                     .into_any_element(),
@@ -1843,7 +1823,7 @@ impl Workspace {
                     .pb(px(8.))
                     .font_family(mono())
                     .text_size(px(11.5))
-                    .children(tags.into_iter().map(|(t, n)| {
+                    .children(tags.iter().map(|(t, n)| {
                         div()
                             .px(px(7.))
                             .py(px(2.))
@@ -2007,7 +1987,7 @@ impl Workspace {
     /// keyed by the linking notes and their modified stamps (not the entries
     /// generation, which moves on every entries change and used to re-parse
     /// every linker in a render), so a draw never re-reads files.
-    pub(crate) fn gx_linked_lines(&mut self) -> Rc<Vec<crate::editor::links::Backlink>> {
+    pub(crate) fn gx_linked_lines(&self) -> Rc<Vec<crate::editor::links::Backlink>> {
         let Some(id) = self.current.clone() else {
             return Rc::new(Vec::new());
         };
@@ -2137,14 +2117,15 @@ impl Workspace {
     /// The filter chips under the panel header (slice B, the mockup's filter chips):
     /// All, Similar while you write, Tensions, Related and Links, wrapping at phone
     /// width. The selected chip stands ink-filled; a tap keeps only its group.
-    fn gx_filter_chips(&self, cx: &mut Context<Self>) -> Div {
+    fn gx_filter_chips(&self, counts: PanelCounts, cx: &mut Context<Self>) -> Div {
         let filter = self.gx.panel_filter;
         let one = |value: PanelFilter, name: &'static str, cx: &mut Context<Self>| {
             let on = filter == value;
+            let text = format!("{} {}", value.label(), counts.of(value));
             let chip = if on {
-                btn_primary(SharedString::from(format!("cx-chip-{name}")), value.label())
+                btn_primary(SharedString::from(format!("cx-chip-{name}")), &text)
             } else {
-                btn(SharedString::from(format!("cx-chip-{name}")), value.label())
+                btn(SharedString::from(format!("cx-chip-{name}")), &text)
             };
             chip.h(px(24.))
                 .px(px(10.))
@@ -2155,14 +2136,18 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        div()
+        let mut row = div()
             .flex()
             .flex_wrap()
             .gap(px(6.))
             .child(one(PanelFilter::All, "All", cx))
             .child(one(PanelFilter::Live, "Live", cx))
-            .child(one(PanelFilter::Tensions, "Tensions", cx))
-            .child(one(PanelFilter::Related, "Related", cx))
+            .child(one(PanelFilter::Tensions, "Tensions", cx));
+        // Two tidy rows by design at every width (owner evidence, 15 Dec 2026: "Links" alone
+        // on the second line read as a mistake wherever the counts fell — at phone width and
+        // at a dragged-wider panel alike).
+        row = row.child(div().w_full().h(px(0.)));
+        row.child(one(PanelFilter::Related, "Related", cx))
             .child(one(PanelFilter::Links, "Links", cx))
     }
 
@@ -2239,22 +2224,46 @@ impl Workspace {
     pub(crate) fn gx_panel(
         &mut self,
         pane_w: f32,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.gx.note_connections {
             return None;
         }
         let me = self.reader.path.clone()?;
-        let count = self.gx_chip(cx).map_or(0, |c| c.0);
+        let counts = self.gx_panel_counts(&me, cx);
+        let count = counts.all;
         // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
-        // and so it is wherever a column would eat into the measure (B2-12)
+        // and so it is wherever a column would eat into the measure (B2-12): the panel shrinks
+        // toward its minimum first, and only where even that leaves the note too little room
+        // does it become the sheet.
         let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
-            || pane_w - PANEL_W < PANEL_MIN_PANE;
+            || pane_w - PANEL_MIN_W < PANEL_MIN_CONTENT;
+        let panel_w = self.gx_panel_w(pane_w);
         let compare_open = !sheet && self.gx.expanded.as_ref().is_some_and(|p| p.compare);
         let groups = self.gx_groups(&me, cx);
         let body = if groups.is_empty() {
+            // An empty filter says what is empty there, never that nothing exists anywhere.
+            let (head, line) = match self.gx.panel_filter {
+                PanelFilter::Tensions => (
+                    "No tensions in this note",
+                    "Pulls-against relations, confirmed or proposed, appear here.",
+                ),
+                PanelFilter::Related => (
+                    "Nothing related yet",
+                    "Same question, backs up, expands on, similar passages and shared tags appear here.",
+                ),
+                PanelFilter::Links => (
+                    "No links here",
+                    "Links, embeds and linked-here lines appear here. Link to a note with @ or [[.",
+                ),
+                _ => (
+                    "No connections yet",
+                    "Link to a note: type @ or [[, or keep writing.",
+                ),
+            };
             div()
+                .debug_selector(|| "gx-panel-empty".into())
                 .flex()
                 .flex_col()
                 .pt(px(20.))
@@ -2263,11 +2272,12 @@ impl Workspace {
                 .text_color(c(Token::Ink2))
                 .child(
                     div()
+                        .debug_selector(|| "gx-panel-empty-head".into())
                         .font_weight(FontWeight(650.))
                         .text_color(c(Token::Ink))
-                        .child("No connections yet"),
+                        .child(head),
                 )
-                .child(div().child("Link to a note: type @ or [[, or keep writing."))
+                .child(div().child(line))
                 .into_any_element()
         } else {
             div().flex().flex_col().children(groups).into_any_element()
@@ -2292,7 +2302,9 @@ impl Workspace {
                 }))
                 .into_any_element()
         };
-        let chips = self.gx_filter_chips(cx);
+        let chips = self.gx_filter_chips(counts, cx);
+        let foot = self.gx_panel_foot(window, cx);
+        let resize_handle = self.gx_panel_resize_handle(window, cx);
         let inner = div()
             .flex()
             .flex_col()
@@ -2311,7 +2323,7 @@ impl Workspace {
                     .occlude()
             })
             .when(!compare_open && !sheet, |d| {
-                d.w(px(PANEL_W))
+                d.w(px(panel_w))
                     .h_full()
                     .border_l_1()
                     .border_color(c(Token::Rule))
@@ -2330,8 +2342,8 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .pl(px(16.))
-                            .pr(px(8.))
+                            .pl(px(18.))
+                            .pr(px(10.))
                             .child(
                                 div()
                                     .text_size(px(14.))
@@ -2359,7 +2371,7 @@ impl Workspace {
                         d.child(
                             div()
                                 .debug_selector(|| "gx-live-subline".into())
-                                .px(px(16.))
+                                .px(px(18.))
                                 .pb(px(6.))
                                 .font_family(mono())
                                 .text_size(px(11.))
@@ -2371,7 +2383,7 @@ impl Workspace {
                                 }),
                         )
                     })
-                    .child(div().px(px(16.)).pb(px(8.)).child(chips)),
+                    .child(div().px(px(18.)).pb(px(10.)).child(chips)),
             )
             .child(
                 div()
@@ -2380,23 +2392,27 @@ impl Workspace {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.gx.scroll)
-                    .pl(px(16.))
-                    .pr(px(12.))
+                    .pl(px(18.))
+                    .pr(px(16.))
+                    .pt(px(2.))
                     .child(body),
             )
             .child(
                 div()
-                    .h(px(28.))
+                    .debug_selector(|| "gx-panel-foot".into())
+                    .min_h(px(28.))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .px(px(16.))
+                    .gap(px(8.))
+                    .px(px(18.))
+                    .py(px(5.))
                     .border_t_1()
                     .border_color(c(Token::Rule))
                     .font_family(mono())
                     .text_size(px(11.))
                     .text_color(c(Token::Ink3))
-                    .child("found on this device \u{b7} updated just now"),
+                    .children(foot),
             );
         // delu 0154: a predictive Back gesture in flight carries the sheet down by
         // its progress through its own height (62% of the window); Motion Off never
@@ -2416,7 +2432,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .when(!sheet, |d| d.relative().w(px(PANEL_W)).h_full())
+                .when(!sheet, |d| d.relative().w(px(panel_w)).h_full())
                 .when(sheet, |d| {
                     d.debug_selector(|| "gx-panel-sheet".into())
                         .absolute()
@@ -2433,6 +2449,7 @@ impl Workspace {
                 })
                 .min_h_0()
                 .child(inner)
+                .when(!sheet, |d| d.child(resize_handle))
                 .into_any_element(),
         )
     }
@@ -2440,13 +2457,271 @@ impl Workspace {
 
 impl Workspace {
     /// Whether the Connections panel is drawn as the phone's sheet this frame: on a compact layout,
-    /// or where the 340 px column would take room from the text measure (B2-12).
+    /// or where even the minimum panel would take room from the text measure (B2-12).
     pub(crate) fn gx_panel_is_sheet(&self, window: &Window) -> bool {
         let layout = crate::delu_mobile::metrics::current();
         let vw = f32::from(window.viewport_size().width);
         let pane_w =
             crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
-        layout == crate::delu_mobile::Layout::Compact || pane_w - PANEL_W < PANEL_MIN_PANE
+        layout == crate::delu_mobile::Layout::Compact || pane_w - PANEL_MIN_W < PANEL_MIN_CONTENT
+    }
+
+    /// The panel column's width in a pane of `pane_w`: the dragged width clamped to
+    /// [minimum, maximum], shrunk toward the minimum before the note's measure
+    /// shrinks (the pane keeps at least [`PANEL_MIN_CONTENT`] beside it).
+    pub(crate) fn gx_panel_w(&self, pane_w: f32) -> f32 {
+        let want = self.connections_width.clamp(PANEL_MIN_W, PANEL_MAX_W);
+        let by_pane = (pane_w - PANEL_MIN_CONTENT).max(PANEL_MIN_W);
+        want.clamp(PANEL_MIN_W, PANEL_MAX_W.min(by_pane))
+    }
+
+    /// The Graph side panel's width: the same dragged width, clamped to the Graph's pane.
+    pub(crate) fn gx_side_w(&self, window: &Window) -> f32 {
+        let layout = crate::delu_mobile::metrics::current();
+        let vw = f32::from(window.viewport_size().width);
+        let pane =
+            crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
+        self.gx_panel_w(pane)
+    }
+
+    /// Persist the dragged panel width (the sidebar's pattern); a save that fails says so once.
+    fn gx_panel_save_width(&mut self, cx: &mut Context<Self>) {
+        let mut s = self.store.settings();
+        s.connections_width = Some(self.connections_width);
+        if self.store.save_settings(&s).is_err() {
+            self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                crate::settings::tr("无法保存面板宽度", "Could not save the panel width"),
+                cx,
+            );
+        }
+    }
+
+    /// The panel footer's truthful state, read off the graph engine this frame: checking now
+    /// (a calm pulse, only while work runs and motion is on), waiting for what, up to date with
+    /// the real landing time, off, paused with the reason, or failed with Try again. It says
+    /// which part stays here (the index, similar passages) and which goes to the provider
+    /// (relation checks). No fixed strings.
+    fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::delu_graph::model::Phase;
+        let st = self.graph.read(cx).status();
+        let ai_on = crate::settings::prefs().graph.ai_relations;
+        let meaning_on = crate::delu_sync::prefs::get().meaning_search;
+        let (text, working, failed) = if let Some(e) = &st.error {
+            // Provider errors arrive as whole JSON bodies; the footer takes the first line, cut.
+            let e = e.lines().next().unwrap_or_default();
+            let e = if e.chars().count() > 110 {
+                format!("{}\u{2026}", e.chars().take(110).collect::<String>())
+            } else {
+                e.to_owned()
+            };
+            (
+                format!("Couldn't update connections \u{b7} {e}"),
+                false,
+                true,
+            )
+        } else if st.checking {
+            (
+                "Checking relations with your provider".to_owned(),
+                true,
+                false,
+            )
+        } else {
+            match st.phase {
+                Phase::Building { done, total } => (
+                    if total > 0 {
+                        format!("Indexing your notes on this device \u{b7} {done}/{total}")
+                    } else {
+                        "Indexing your notes on this device".to_owned()
+                    },
+                    true,
+                    false,
+                ),
+                Phase::Loading => ("Reading your notes on this device".to_owned(), true, false),
+                Phase::Off => ("No library index yet".to_owned(), false, false),
+                Phase::Ready if !ai_on => (
+                    if meaning_on {
+                        "Relation checks off \u{b7} similar passages on this device".to_owned()
+                    } else {
+                        "Relation checks off".to_owned()
+                    },
+                    false,
+                    false,
+                ),
+                Phase::Ready if st.held == "no provider ready" => (
+                    "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
+                        .to_owned(),
+                    false,
+                    false,
+                ),
+                Phase::Ready if !st.held.is_empty() => (
+                    format!(
+                        "Paused \u{b7} {}{}",
+                        st.held,
+                        if meaning_on {
+                            " \u{b7} similar passages on this device"
+                        } else {
+                            ""
+                        }
+                    ),
+                    false,
+                    false,
+                ),
+                Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, false),
+                Phase::Ready => {
+                    let when = if st.last_ms > 0 {
+                        format!(" \u{b7} updated {}", ago(st.last_ms))
+                    } else {
+                        String::new()
+                    };
+                    let prov = if st.provider {
+                        " \u{b7} relations with your provider"
+                    } else {
+                        ""
+                    };
+                    let dev = if meaning_on {
+                        " \u{b7} similar on this device"
+                    } else {
+                        ""
+                    };
+                    (format!("Up to date{when}{prov}{dev}"), false, false)
+                }
+            }
+        };
+        let mut out: Vec<AnyElement> = Vec::new();
+        if working || failed {
+            let alpha = if working && crate::design::motion::animating() {
+                window.request_animation_frame();
+                let p = (crate::delu_reader::clock::now_ms() % 1600) as f32 / 1600.;
+                let tri = if p < 0.5 { p * 2. } else { 2. - p * 2. };
+                0.35 + 0.65 * tri
+            } else {
+                1.
+            };
+            out.push(
+                div()
+                    .debug_selector(|| "gx-foot-dot".into())
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .flex_none()
+                    .bg(c(Token::Ink3).opacity(alpha))
+                    .into_any_element(),
+            );
+        }
+        out.push(
+            div()
+                .debug_selector(|| "gx-foot-text".into())
+                .flex_1()
+                .min_w_0()
+                .child(text)
+                .into_any_element(),
+        );
+        if failed {
+            out.push(
+                btn("gx-foot-retry", "Try again")
+                    .h(px(22.))
+                    .px(px(8.))
+                    .text_size(px(11.))
+                    .debug_selector(|| "gx-foot-retry".into())
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.graph.update(cx, |g, cx| g.retry_checks(cx));
+                    }))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// The panel's left-edge resize handle: the shared strip (sidebar.rs), 15px on
+    /// mouse input and 48dp centred on the edge on touch. Drag to resize,
+    /// double-click for the default width — the second click lands on the drag
+    /// overlay, which hears it (see [`Self::gx_panel_resize_overlay`]) — and
+    /// \u{2190}/\u{2192} (Shift for a bigger step, Home for the default) once tabbed to.
+    fn gx_panel_resize_handle(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let touch = crate::delu_mobile::touch_targets();
+        let (hit, left, line_at) = if touch {
+            (48., -24., 23.)
+        } else {
+            (15., -9., 8.)
+        };
+        let el = gpui::ElementId::Name("gx-panel-resize".into());
+        let focused = crate::design::focus::showing(&el, window, cx);
+        let mut strip = crate::sidebar::resize_strip(
+            cx,
+            "gx-panel-resize",
+            left,
+            hit,
+            line_at,
+            self.connections_drag,
+            focused,
+            |ws, clicks, _, cx| {
+                if clicks >= 2 {
+                    ws.connections_width = PANEL_DEFAULT_W;
+                    cx.notify();
+                    return;
+                }
+                ws.connections_drag = true;
+                cx.notify();
+            },
+        );
+        let h = crate::design::focus::handle(&el, window, cx);
+        strip = strip
+            .track_focus(&h)
+            .tab_index(0)
+            .tip(
+                "Drag to resize \u{b7} double-click for the default width",
+                None,
+            )
+            .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.modifiers.modified() {
+                    return;
+                }
+                let step = if ev.keystroke.modifiers.shift {
+                    32.
+                } else {
+                    16.
+                };
+                let next = match ev.keystroke.key.as_str() {
+                    "left" => ws.connections_width + step,
+                    "right" => ws.connections_width - step,
+                    "home" => PANEL_DEFAULT_W,
+                    _ => return,
+                };
+                ws.connections_width = next.clamp(PANEL_MIN_W, PANEL_MAX_W);
+                ws.gx_panel_save_width(cx);
+                cx.notify();
+            }));
+        strip.into_any_element()
+    }
+
+    /// While the panel edge is dragged, the shared full-window layer: the width
+    /// follows the mouse from the window's right edge, a double-click still
+    /// resets to the default, and the release saves the width.
+    pub(crate) fn gx_panel_resize_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.connections_drag {
+            return None;
+        }
+        Some(crate::sidebar::resize_overlay(
+            cx,
+            "gx-panel-resize-overlay",
+            |ws, clicks, cx| {
+                if clicks >= 2 {
+                    ws.connections_width = PANEL_DEFAULT_W;
+                    cx.notify();
+                }
+            },
+            |ws, x, window, cx| {
+                let vw = f32::from(window.viewport_size().width);
+                ws.connections_width = (vw - x).clamp(PANEL_MIN_W, PANEL_MAX_W);
+                cx.notify();
+            },
+            |ws, cx| {
+                ws.connections_drag = false;
+                ws.gx_panel_save_width(cx);
+                cx.notify();
+            },
+        ))
     }
 
     /// The Esc ladder over the panel (slice A): a compare card, then a preview,
@@ -2583,6 +2858,13 @@ pub(crate) enum LiveState {
     Verifying,
     Loading,
     Failed(String),
+    /// Meaning search is on but the model was never downloaded (the preference defaults on;
+    /// the download waits for a tap). Nothing is running: the group offers the download
+    /// instead of claiming work (owner evidence, 15 Dec 2026: "Indexing…" for 30 minutes).
+    NeedsDownload,
+    /// No model is missing and no index is ready, but no build is running either (deferred
+    /// on battery, waiting its turn): the group waits honestly instead of claiming work.
+    Waiting,
     Indexing,
     Empty,
     Hits,
@@ -2599,6 +2881,7 @@ pub(crate) fn live_state(
     verifying: bool,
     similar_ready: bool,
     hits: usize,
+    building: bool,
 ) -> LiveState {
     use crate::delu_sync::EmbedPhase;
     use crate::delu_sync::capability::MeaningSearch;
@@ -2623,8 +2906,20 @@ pub(crate) fn live_state(
     if hits > 0 {
         return LiveState::Hits;
     }
-    if cap != MeaningSearch::Ready || !similar_ready {
-        return LiveState::Indexing;
+    if cap == MeaningSearch::NeedsDownload {
+        // On and wanted, but the model is not here and nothing is fetching it: say so and
+        // offer the download. (This read as Indexing for half an hour on a phone where the
+        // download was never tapped: a working state with no work behind it.)
+        return LiveState::NeedsDownload;
+    }
+    if !similar_ready {
+        // Indexing only while a build actually runs; a deferred build (battery, its turn)
+        // is waiting, and the group must not claim work nobody is doing.
+        return if building {
+            LiveState::Indexing
+        } else {
+            LiveState::Waiting
+        };
     }
     LiveState::Empty
 }
@@ -2845,7 +3140,7 @@ impl Workspace {
 
     /// Run the armed query behind every gate (slice D): the note view, meaning
     /// search ready, window focused, not low-power, not on battery when the reader
-    /// pref asks, and a paragraph of at least `LIVE_MIN_WORDS` words. Then query the
+    /// pref asks, and a non-empty paragraph (no word minimum). Then query the
     /// retained block table, ground each hit against a fresh parse of its note
     /// (a stale index drops silently), filter the passage-dismissed, cap at five.
     /// No model call exists on this path, so no reader token cap applies.
@@ -2866,7 +3161,7 @@ impl Workspace {
             self.gx_live_drop();
             return;
         }
-        if for_.text.split_whitespace().count() < LIVE_MIN_WORDS {
+        if for_.text.trim().is_empty() {
             self.gx_live_drop();
             return;
         }
@@ -3159,6 +3454,10 @@ impl Workspace {
             self.sync.embed_verifying,
             self.graph.read(cx).similar_ready(),
             hits.len(),
+            matches!(
+                self.graph.read(cx).status().phase,
+                crate::delu_graph::model::Phase::Building { .. }
+            ),
         );
         let count = match state {
             LiveState::Hits => hits.len(),
@@ -3358,6 +3657,51 @@ impl Workspace {
                         )
                         .into_any_element(),
                 );
+            }
+            LiveState::NeedsDownload => {
+                out.push(
+                    div()
+                        .debug_selector(|| "gx-live-needs-download".into())
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .pb(px(10.))
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(c(Token::Ink2))
+                        .child("The search model isn't downloaded yet. Download it once and Delu compares this paragraph with your notes by meaning, here on this device.")
+                        .child(
+                            div()
+                                .font_family(mono())
+                                .text_size(px(11.))
+                                .text_color(c(Token::Ink3))
+                                .child("30 MB once \u{b7} stays here \u{b7} your paragraphs never leave the device"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .mt(px(2.))
+                                .child(
+                                    btn_primary("gx-live-download", "Download (30 MB, once)")
+                                        .h(px(26.))
+                                        .px(px(8.))
+                                        .text_size(px(12.))
+                                        .debug_selector(|| "gx-live-download".into())
+                                        .on_click(cx.listener(|w, _, _, cx| {
+                                            w.sync_set_meaning_search(true, cx);
+                                        })),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
+            LiveState::Waiting => {
+                out.push(note(
+                    "gx-live-waiting",
+                    "Indexing is waiting to run on this device.".to_owned(),
+                    Some("it starts when the graph updates \u{b7} typing never waits"),
+                ));
             }
             LiveState::Indexing => {
                 out.push(note(

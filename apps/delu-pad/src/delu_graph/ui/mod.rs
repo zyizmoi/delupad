@@ -92,6 +92,56 @@ impl PanelFilter {
     }
 }
 
+/// The chip a relation type belongs to, proposed or confirmed alike: a proposed
+/// pulls-against is a tension, a proposed backs-up/expands-on/same-question is
+/// related, and anything link-shaped is a link. Similar passages are related
+/// (they are how the note relates; the Live chip is the while-you-write query
+/// over the current paragraph, a different item with its own provenance).
+pub(crate) fn panel_chip_of(ty: delu_graph::EdgeType) -> PanelFilter {
+    use delu_graph::EdgeType as Ty;
+    match ty {
+        Ty::PullsAgainst => PanelFilter::Tensions,
+        Ty::LinksTo | Ty::Embeds | Ty::RelatesTo => PanelFilter::Links,
+        Ty::Supports
+        | Ty::ExpandsOn
+        | Ty::SameQuestion
+        | Ty::SimilarTo
+        | Ty::Cites
+        | Ty::Tagged => PanelFilter::Related,
+        _ => PanelFilter::Related,
+    }
+}
+
+/// How many panel items each chip holds for one note. An item is one row or card
+/// the panel lists: a confirmed relation hop, a proposal card, a shared-tag chip,
+/// a linked-here line, or a live hit for the current paragraph. `all` is the sum
+/// of the chips (All is exactly their union, with no item in two chips), and the
+/// header, the chips, the top bar's Links button and the Graph's side panel all
+/// read these figures, so they cannot disagree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PanelCounts {
+    pub all: usize,
+    pub live: usize,
+    pub tensions: usize,
+    pub related: usize,
+    pub links: usize,
+    /// Proposals among the above (the top bar chip's third figure).
+    pub proposed: usize,
+}
+
+impl PanelCounts {
+    /// This chip's figure.
+    pub(crate) fn of(self, filter: PanelFilter) -> usize {
+        match filter {
+            PanelFilter::All => self.all,
+            PanelFilter::Live => self.live,
+            PanelFilter::Tensions => self.tensions,
+            PanelFilter::Related => self.related,
+            PanelFilter::Links => self.links,
+        }
+    }
+}
+
 /// One Connections row that can be previewed in place (slice A of the Connections
 /// redesign): ids only, never titles or text, so a snapshot can ride the navigation
 /// history (`Pos::Text.panel`) and be restored on Back.
@@ -237,6 +287,8 @@ pub(crate) struct Memo {
     neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
     /// A note's proposals.
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
+    /// A note's shared tags (tag, sharing notes), for the panel's Related group.
+    tags: Option<(String, Rc<Vec<(String, usize)>>)>,
     /// The panel's Linked here for one note, keyed by its linkers' modified stamps:
     /// @mentions plus [[wiki]] lines, the linking notes parsed once
     /// (panel.rs `gx_linked_lines`).
@@ -1107,20 +1159,87 @@ impl Workspace {
         v
     }
 
-    /// Counts for the top bar's chip: connections, tensions, proposals of the open note.
+    /// A note's shared tags (tag, how many notes share it), asked once per model change.
+    pub(crate) fn gx_shared_tags(&self, me: &str, cx: &gpui::App) -> Rc<Vec<(String, usize)>> {
+        if let Some((k, v)) = &self.gx.memo.borrow().tags
+            && k == me
+        {
+            return v.clone();
+        }
+        let g = self.graph.read(cx);
+        let mut seen: Vec<(String, usize)> = Vec::new();
+        if let (Some(e), Ok(k)) = (g.engine(), delu_graph::NoteKey::new(me)) {
+            for (_, hubs) in e
+                .shared(&k, delu_graph::EdgeType::Tagged)
+                .unwrap_or_default()
+            {
+                for hub in hubs {
+                    if let delu_graph::Endpoint::Tag { name } = hub {
+                        match seen.iter_mut().find(|(n, _)| *n == name) {
+                            Some(s) => s.1 += 1,
+                            None => seen.push((name, 2)),
+                        }
+                    }
+                }
+            }
+        }
+        let v = Rc::new(seen);
+        self.gx.memo.borrow_mut().tags = Some((me.to_owned(), v.clone()));
+        v
+    }
+
+    /// How many panel items each chip holds for `me` (see [`PanelCounts`]): the one
+    /// function the header, the chips, the top bar's Links button and the Graph's
+    /// side panel read, so every count on screen is the same count.
+    pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
+        let mut c = PanelCounts::default();
+        let add = |chip: PanelFilter, n: usize, c: &mut PanelCounts| match chip {
+            PanelFilter::Tensions => c.tensions += n,
+            PanelFilter::Related => c.related += n,
+            PanelFilter::Links => c.links += n,
+            _ => {}
+        };
+        for (ty, hops) in self.gx_connections(me, cx).iter() {
+            add(panel_chip_of(*ty), hops.len(), &mut c);
+        }
+        let props = self.gx_proposals_of(me, cx);
+        c.proposed = props.len();
+        for p in props.iter() {
+            add(panel_chip_of(p.ty), 1, &mut c);
+        }
+        c.related += self.gx_shared_tags(me, cx).len();
+        if self.view != View::Graph {
+            // The panel's Linked here lines, counted as rendered (blank lines skipped).
+            c.links += self
+                .gx_linked_lines()
+                .iter()
+                .flat_map(|b| b.lines.iter())
+                .filter(|l| {
+                    !l.line
+                        .iter()
+                        .map(|(seg, _)| seg.as_str())
+                        .collect::<String>()
+                        .trim()
+                        .is_empty()
+                })
+                .count();
+        }
+        c.live = if self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
+            self.gx.live_hits.len()
+        } else {
+            0
+        };
+        c.all = c.live + c.tensions + c.related + c.links;
+        c
+    }
+
+    /// Counts for the top bar's chip: panel items, tensions among them, proposals among them.
     pub(crate) fn gx_chip(&self, cx: &gpui::App) -> Option<(usize, usize, usize)> {
         // the reader keeps the last note's path when the open note is deleted; the chip is the open note's
         self.current.as_ref()?;
         let path = self.reader.path.as_deref()?;
-        let g = self.graph.read(cx);
-        let groups = self.gx_connections(path, cx);
-        let all: usize = groups.iter().map(|(_, h)| h.len()).sum();
-        let tens = groups
-            .iter()
-            .find(|(t, _)| *t == delu_graph::EdgeType::PullsAgainst)
-            .map_or(0, |(_, h)| h.len());
-        let prop = g.proposals(Some(path)).len();
-        Some((all, tens, prop))
+        let c = self.gx_panel_counts(path, cx);
+        Some((c.all, c.tensions, c.proposed))
     }
 
     /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path, A and D on the
@@ -1392,6 +1511,10 @@ impl Workspace {
             self.gx.note_connections = !self.gx.note_connections;
             if self.gx.note_connections {
                 self.dismiss_soft_keyboard(window, cx);
+                // Opening the panel asks for the index its live group reads, as opening the
+                // Graph does: a build deferred on battery starts now (or the group honestly
+                // waits) instead of the panel claiming indexing nobody is doing.
+                self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
                 self.gx_live_arm(cx);
             }
             cx.notify();
@@ -1516,7 +1639,12 @@ mod live_panel_tests {
                      verifying: bool,
                      ready: bool,
                      hits: usize| {
-            live_state(cap, pref, consent, phase, pct, verifying, ready, hits)
+            live_state(
+                cap, pref, consent, phase, pct, verifying, ready, hits, false,
+            )
+        };
+        let building = |cap: MeaningSearch, phase: &EmbedPhase, ready: bool, hits: usize| {
+            live_state(cap, true, false, phase, None, false, ready, hits, true)
         };
         assert_eq!(
             state(
@@ -1648,7 +1776,27 @@ mod live_panel_tests {
                 false,
                 0
             ),
-            LiveState::Indexing
+            LiveState::Waiting,
+            "no index and no build running: waiting, never a working claim"
+        );
+        assert_eq!(
+            building(MeaningSearch::Ready, &EmbedPhase::Ready, false, 0),
+            LiveState::Indexing,
+            "a build actually running is indexing"
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &off,
+                None,
+                false,
+                false,
+                0
+            ),
+            LiveState::NeedsDownload,
+            "on, but the model was never downloaded and nothing is fetching it (the phone evidence: this read as Indexing for 30 minutes)"
         );
         assert_eq!(
             state(

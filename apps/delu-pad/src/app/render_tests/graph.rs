@@ -6,6 +6,7 @@ use super::{
     GraphNoticeAndRow, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready,
     editor_focused, note_place, open, open_files, open_files_with, open_library,
     open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_graph_point,
+    plain_frame,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1129,9 +1130,9 @@ fn linked_here_in_the_panel_opens_the_linking_note_at_its_block(cx: &mut TestApp
 }
 
 /// Slice 11 (E1), as amended by Connections slice B: the panel's filter chips keep one
-/// group on screen, and at 1440 the panel is the 340 px column at the window's right
-/// edge with the note's measure intact beside it — the margin's place, never a sheet
-/// over the text. There is no Graph tab and no mini-graph compass.
+/// group on screen, and at 1440 the panel is the 380 px default column at the window's
+/// right edge with the note's measure intact beside it — the margin's place, never a
+/// sheet over the text. There is no Graph tab and no mini-graph compass.
 #[gpui::test]
 fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_a_tension(cx);
@@ -1150,8 +1151,8 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
     );
     assert!(
         (f32::from(panel.right()) - 1440.).abs() <= 1.
-            && (f32::from(panel.size.width) - 340.).abs() <= 1.,
-        "the 340 column at the window's right edge: {panel:?}"
+            && (f32::from(panel.size.width) - 380.).abs() <= 1.,
+        "the 380 column at the window's right edge: {panel:?}"
     );
     let text = cx
         .debug_bounds("page-text")
@@ -1498,6 +1499,19 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
         );
     }
     crate::delu_reader::env::set_power_for_test(None);
+    // No word minimum (owner, 15 Dec 2026, as for reads): a three-word paragraph
+    // queries like any other — before this it was dropped at the gate, so Similar
+    // while you write said nothing close while Similar passages found the note.
+    let armed = ws.update(cx, |w, cx| {
+        w.gx_live_arm_text(60_000, 1_500, &note, 0, "Short bus rides.", cx)
+    });
+    assert!(armed, "a short paragraph arms");
+    ws.update(cx, |w, cx| w.gx_live_evaluate(61_500, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        2,
+        "a short paragraph runs its query"
+    );
     crate::delu_sync::prefs::set_meaning_for_test(None);
     set_for_test(None);
 }
@@ -1560,6 +1574,38 @@ fn opt_in_default_is_off(cx: &mut TestAppContext) {
         "the off state heads the sheet at 390"
     );
     crate::delu_sync::prefs::set_meaning_for_test(None);
+}
+
+/// Slice D evidence (owner, 15 Dec 2026): meaning search on but the model never
+/// downloaded must not read as indexing — nothing is running. The group says
+/// what it needs and offers the download instead.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn live_group_needs_download_offers_the_download(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::NeedsDownload));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.sync.embed = crate::delu_sync::EmbedPhase::Off;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-needs-download").is_some(),
+        "the needs-download state heads the list"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-indexing").is_none(),
+        "never indexing when nothing runs"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-download").is_some(),
+        "the download is offered"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
 }
 
 /// Slice D: group states (indexing, hits, dot at both widths) and switch-off cleanup.
@@ -2856,6 +2902,415 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-group-tensions").is_none(),
         "Tensions filtered out in the sheet"
     );
+}
+
+/// Connections-panel fixture (counts/redraw tests): the open note carries one
+/// confirmed tension (to Why I quit tracking habits) and a [[link]] to it, a
+/// paragraph word-for-word in Heavy boots (a Similar edge under the hashing
+/// embedder), and two proposed relations in the decision log — a pulls-against
+/// to Heavy boots and a supports to Why I quit tracking habits.
+fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let ann = |event: &str, id: &str, exact: &str, src: &str, quote: &str| {
+        format!(
+            r#"{{"type":"created","event_id":"{event}","at":1,"annotation":{{"id":"{id}","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":36,"end":{}}},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{{"note_id":"{src}","block_id":"b1","quote":"{quote}"}}]}}}}"#,
+            36 + exact.len()
+        )
+    };
+    let ann1 = ann(
+        "ev1",
+        "01QA48CARD00000000000000001",
+        "Pick the dull tool and keep it for ten years.",
+        "01QA48SRC",
+        "I kept the tool for six weeks.",
+    );
+    let shared =
+        "We bought the same heavy boots and walked the same muddy lane every morning for years.";
+    let self_text = format!(
+        "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"
+    );
+    let why_text = "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned();
+    let heavy_text = format!(
+        "---\nid: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"
+    );
+    let quote = |text: &str, exact: &str, note: &str| {
+        let start = text.find(exact).expect("the quote stands in its note");
+        serde_json::json!({
+            "note": note, "block": 1,
+            "anchor": {"exact": exact, "prefix": "", "suffix": "", "start": start, "end": start + exact.len()},
+            "cut": false,
+        })
+    };
+    let proposed = |eid: &str,
+                    ty: &str,
+                    tyv: delu_graph::EdgeType,
+                    a: &str,
+                    b: &str,
+                    qa: &str,
+                    qb: &str,
+                    ta: &str,
+                    tb: &str,
+                    reason: &str| {
+        serde_json::json!({
+            "ev": "proposed", "eid": eid,
+            "edge": delu_graph::EdgeId::derive(tyv, a, b, "").as_str(),
+            "type": ty, "a": a, "b": b,
+            "evidence": [quote(ta, qa, a), quote(tb, qb, b)],
+            "by": "ai", "model": "mock", "reason": reason, "confidence": 800,
+            "basis": crate::delu_graph::build::passage_basis(
+                delu_graph::content_hash(qa), delu_graph::content_hash(qb)),
+            "at": 2,
+        })
+        .to_string()
+    };
+    let rel1 = proposed(
+        "evp1",
+        "pulls_against",
+        delu_graph::EdgeType::PullsAgainst,
+        "Essays/In defence of boring software.md",
+        "Essays/Heavy boots.md",
+        "Pick the dull tool and keep it for ten years.",
+        "I sold the boots after a week.",
+        &self_text,
+        &heavy_text,
+        "The boots paragraph pulls against the dull-tool rule.",
+    );
+    let rel2 = proposed(
+        "evp2",
+        "supports",
+        delu_graph::EdgeType::Supports,
+        "Essays/In defence of boring software.md",
+        "Essays/Why I quit tracking habits.md",
+        "Keep the heavy boots for every walk.",
+        "I kept the tool for six weeks.",
+        &self_text,
+        &why_text,
+        "The tool note backs the keep-it-for-years rule.",
+    );
+    let files = [
+        ("Essays/In defence of boring software".to_owned(), self_text),
+        ("Essays/Why I quit tracking habits".to_owned(), why_text),
+        ("Essays/Heavy boots".to_owned(), heavy_text),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{ann1}\n"),
+        ),
+        (
+            ".delu/graph/relations.jsonl".to_owned(),
+            format!("{rel1}\n{rel2}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the open note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    (ws, cx)
+}
+
+/// Filters tell the truth (owner, 15 Dec 2026): every item sits under its chip,
+/// proposed or confirmed; All is exactly their union; the header, the chips and
+/// the top bar's chip read one count function and agree.
+#[gpui::test]
+fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
+    let (ws, cx) = open_panel_fixture(cx);
+    seed_hashing_embedder(&ws, cx);
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    for _ in 0..2000 {
+        let indexed = ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            w.gx_connections(&me, cx)
+                .iter()
+                .any(|(t, hs)| *t == delu_graph::EdgeType::SimilarTo && !hs.is_empty())
+        });
+        if indexed {
+            break;
+        }
+        draw(cx, &ws, (1440., 900.));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (counts, chip) = ws.update(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        (
+            w.gx_panel_counts(&me, cx),
+            w.gx_chip(cx).expect("the top bar chip"),
+        )
+    });
+    assert_eq!(
+        counts.all,
+        counts.live + counts.tensions + counts.related + counts.links,
+        "All is the union of the chips: {counts:?}"
+    );
+    assert_eq!(
+        counts.tensions, 2,
+        "one confirmed tension + one proposed pulls-against: {counts:?}"
+    );
+    assert_eq!(counts.proposed, 2, "two proposals: {counts:?}");
+    assert_eq!(counts.live, 0, "no live query ran: {counts:?}");
+    let (sims, prop_tys) = ws.update(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let sims = w
+            .gx_connections(&me, cx)
+            .iter()
+            .filter(|(t, _)| *t == delu_graph::EdgeType::SimilarTo)
+            .map(|(_, h)| h.len())
+            .sum::<usize>();
+        let prop_tys = w
+            .gx_proposals_of(&me, cx)
+            .iter()
+            .map(|p| format!("{:?}", p.ty))
+            .collect::<Vec<_>>();
+        (sims, prop_tys)
+    });
+    assert!(
+        counts.related >= 2,
+        "the proposed supports and the similar passage: {counts:?} (similar hops {sims}, proposal types {prop_tys:?})"
+    );
+    assert_eq!(counts.links, 1, "the one written link: {counts:?}");
+    assert_eq!(
+        chip,
+        (counts.all, counts.tensions, counts.proposed),
+        "the top bar chip agrees with the header and chips"
+    );
+    for sel in [
+        "gx-group-tensions",
+        "gx-group-related",
+        "gx-group-links",
+        "gx-group-similar",
+        "gx-proposal-meta",
+        "gx-live-group",
+    ] {
+        assert!(cx.debug_bounds(sel).is_some(), "All shows {sel}");
+    }
+    let click = |cx: &mut VisualTestContext, chip: &'static str| {
+        let b = cx.debug_bounds(chip).expect("the chip");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+    };
+    click(cx, "cx-filter-Tensions");
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "tensions under Tensions"
+    );
+    assert!(
+        cx.debug_bounds("gx-proposal-meta").is_some(),
+        "the proposed pulls-against shows there, still proposed"
+    );
+    assert!(cx.debug_bounds("gx-group-links").is_none(), "links out");
+    assert!(cx.debug_bounds("gx-group-related").is_none(), "related out");
+    click(cx, "cx-filter-Related");
+    assert!(
+        cx.debug_bounds("gx-group-related").is_some(),
+        "related under Related"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-similar").is_some(),
+        "similar passages under Related"
+    );
+    assert!(
+        cx.debug_bounds("gx-proposal-meta").is_some(),
+        "the proposed supports shows there"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_none(),
+        "tensions out"
+    );
+    click(cx, "cx-filter-Links");
+    assert!(
+        cx.debug_bounds("gx-group-links").is_some(),
+        "links under Links"
+    );
+    assert!(
+        cx.debug_bounds("gx-proposal-meta").is_none(),
+        "no proposal is a link here"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_none(),
+        "tensions out"
+    );
+    click(cx, "cx-filter-Live");
+    assert!(
+        cx.debug_bounds("gx-live-group").is_some(),
+        "the live group under Live"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_none(),
+        "tensions out"
+    );
+    click(cx, "cx-filter-All");
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "All restores tensions"
+    );
+}
+
+/// An empty filter says what is empty there (owner, 15 Dec 2026), never that
+/// the note has no connections at all.
+#[gpui::test]
+fn an_empty_filter_says_what_is_empty(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let chip = cx
+        .debug_bounds("cx-filter-Related")
+        .expect("the Related chip");
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-panel-empty-head").is_some(),
+        "the empty Related state stands (the note has a tension and a link)"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-related").is_none(),
+        "no Related group"
+    );
+    let chip = cx
+        .debug_bounds("cx-filter-Tensions")
+        .expect("the Tensions chip");
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "the tension is still there under its chip"
+    );
+    assert!(
+        cx.debug_bounds("gx-panel-empty-head").is_none(),
+        "no empty state where the tension stands"
+    );
+}
+
+/// A landed result redraws the open panel with no input event (owner, 15 Dec
+/// 2026): the similarity index lands in the graph while the panel stands (the
+/// graph was visited, so an install relayouts — the path that once held its
+/// redraw for the layout), and the Similar passages group appears in the next
+/// plain frame — the frame the app draws only for views told they changed —
+/// not after the next click.
+#[gpui::test]
+fn a_landed_result_redraws_the_open_panel(cx: &mut TestAppContext) {
+    let (ws, cx) = open_panel_fixture(cx);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-tension-row-0").is_some(),
+        "the confirmed tension stands"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-similar").is_none(),
+        "no similarity index yet, so no Similar passages"
+    );
+    let before = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_panel_counts(&me, cx).related
+    });
+    // Land the index: the embedder arrives and the rebuild installs it.
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                cx,
+            );
+        });
+    });
+    let mut landed = false;
+    for _ in 0..2000 {
+        plain_frame(cx);
+        cx.run_until_parked();
+        let related = ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            w.gx_panel_counts(&me, cx).related
+        });
+        if related > before {
+            landed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    plain_frame(cx);
+    assert!(landed, "the similar passage lands in the counts");
+    assert!(
+        cx.debug_bounds("gx-group-similar").is_some(),
+        "the landed similarity redraws the panel on its own, with no click"
+    );
+    assert!(
+        cx.debug_bounds("gx-tension-row-0").is_some(),
+        "the tension still stands after the redraw"
+    );
+}
+
+/// The panel drags at its left edge and keeps the width; a double-click returns
+/// it to the default (owner, 15 Dec 2026).
+#[gpui::test]
+fn the_panel_resizes_by_its_left_edge(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let panel = cx.debug_bounds("gx-panel").expect("the panel");
+    assert!(
+        (f32::from(panel.size.width) - 380.).abs() <= 1.,
+        "the default width: {panel:?}"
+    );
+    let edge = point(panel.origin.x + px(2.), panel.origin.y + px(200.));
+    cx.simulate_mouse_down(edge, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let aim = point(px(1440. - 460.), px(200.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let panel = cx.debug_bounds("gx-panel").expect("the panel");
+    assert!(
+        (f32::from(panel.size.width) - 460.).abs() <= 2.,
+        "dragged wider: {panel:?}"
+    );
+    let saved = ws.read_with(cx, |w, _| w.store.settings().connections_width);
+    assert!(
+        saved.is_some_and(|v| (v - 460.).abs() <= 2.),
+        "the dragged width is kept: {saved:?}"
+    );
+    let edge = point(panel.origin.x + px(2.), panel.origin.y + px(200.));
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: edge,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let panel = cx.debug_bounds("gx-panel").expect("the panel");
+    assert!(
+        (f32::from(panel.size.width) - 380.).abs() <= 1.,
+        "double-click restored the default: {panel:?}"
+    );
+    cx.simulate_mouse_up(edge, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
 }
 
 /// Slice B: a tension's preview opens the side-by-side compare in the panel (wide

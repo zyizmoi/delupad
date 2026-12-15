@@ -123,6 +123,12 @@ pub(crate) struct GraphStatus {
     pub(crate) cap_micro: u64,
     pub(crate) layout_hot: bool,
     pub(crate) error: Option<String>,
+    /// A relation check is with the provider right now.
+    pub(crate) checking: bool,
+    /// A provider is connected for relation checks (the footer says which parts go where).
+    pub(crate) provider: bool,
+    /// When the installed graph or the last check landed, Unix ms (0: not yet).
+    pub(crate) last_ms: i64,
 }
 
 /// The graph of one window's library.
@@ -187,6 +193,9 @@ pub(crate) struct GraphModel {
     /// A layout runs that the screen waits for: the scene on screen stays until it is done (a tidy shows its way).
     layout_holds_scene: bool,
     error: Option<String>,
+    /// When the installed graph or the last check landed, Unix ms (0: not yet): the panel footer's
+    /// "checked … ago" reads it, and only a real landing moves it.
+    last_ms: i64,
     /// Note paths whose cached Graph excerpt is stale (saved, changed, moved): drained
     /// by the canvas input on its next draw and dropped there. A set, so repeated
     /// saves of one note are one entry, and capped: past the cap the oldest pending
@@ -300,6 +309,7 @@ impl GraphModel {
             excerpt_drops: std::collections::HashSet::new(),
             layout_holds_scene: false,
             error: None,
+            last_ms: 0,
         }
     }
 
@@ -631,6 +641,8 @@ impl GraphModel {
         let first = !core.ready();
         if saving && !force && !first {
             self.stale = true;
+            // The panel footer says the update is waiting: it must redraw now, not on the next edit.
+            cx.emit(GraphEvent::Changed);
             cx.notify();
             return;
         }
@@ -695,6 +707,8 @@ impl GraphModel {
                     Step::More { done, total } => {
                         let _ = this.update(cx, |m, cx| {
                             m.phase = Phase::Building { done, total };
+                            // Index progress is news to the panel footer, not only to the model.
+                            cx.emit(GraphEvent::Changed);
                             cx.notify();
                         });
                         cx.background_executor().timer(WEB_PAUSE).await;
@@ -772,9 +786,12 @@ impl GraphModel {
                 m.flush_cache();
             });
         }));
-        if !relayout {
-            cx.emit(GraphEvent::Changed);
-        }
+        // The installed graph is the news, layout or not: the panel and the top bar read it now.
+        // Holding the event for the layout's finish left a landed tension or proposal invisible
+        // until the next keystroke whenever that layout deferred (no engine yet, a build in
+        // flight, a plan that walks away) — the layout still emits when it lands.
+        self.last_ms = now_i64();
+        cx.emit(GraphEvent::Changed);
         cx.notify();
         if std::mem::take(&mut self.rebuild_again) {
             let force = std::mem::take(&mut self.force_next);
@@ -1032,6 +1049,9 @@ impl GraphModel {
         );
         if held != self.held {
             self.held = held;
+            // The panel footer names the hold: a hold that lands while the panel is open must
+            // redraw it, not wait for the next keystroke.
+            cx.emit(GraphEvent::Changed);
             cx.notify();
         }
         if self.checking
@@ -1068,10 +1088,14 @@ impl GraphModel {
         };
         if let Err(d) = allowed {
             self.held = checks::denied_reason(d);
+            cx.emit(GraphEvent::Changed);
             cx.notify();
             return;
         }
         self.checking = true;
+        // The footer switches to "checking now" at once, not when the reply lands.
+        cx.emit(GraphEvent::Changed);
+        cx.notify();
         let client = llm.client.clone();
         let mut req = plan.request.clone();
         let (mut model, test_double) = (llm.model.clone(), llm.test_double);
@@ -1189,6 +1213,7 @@ impl GraphModel {
                     c.write_state("usage.jsonl", &self.usage.to_text());
                     c.write_state("checked.txt", &self.checked.to_text());
                 }
+                self.last_ms = i64::try_from(now).unwrap_or(0);
                 cx.emit(GraphEvent::Changed);
                 cx.notify();
                 self.evaluate_checks(cx);
@@ -1198,6 +1223,7 @@ impl GraphModel {
                 self.error = Some(e.to_string());
                 self.check_scope.clear();
                 self.library_pass = false;
+                cx.emit(GraphEvent::Changed);
                 cx.notify();
             }
         }
@@ -1472,6 +1498,18 @@ impl GraphModel {
             cap_micro: cap,
             layout_hot: self.layout_hot,
             error: self.error.clone(),
+            checking: self.checking,
+            provider: self.llm.is_some(),
+            last_ms: self.last_ms,
         }
+    }
+
+    /// The panel footer's "Try again" after a failed check: clear the failure and ask again
+    /// through the same gates (a hold or a cap still answers for itself).
+    pub(crate) fn retry_checks(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        self.evaluate_checks(cx);
+        cx.emit(GraphEvent::Changed);
+        cx.notify();
     }
 }

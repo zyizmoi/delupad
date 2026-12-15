@@ -47,6 +47,99 @@ pub(crate) fn checkbox(state: Check, disabled: bool) -> crate::design::Checkbox 
         .disabled(disabled)
 }
 
+/// A pane-edge resize strip: `hit` wide at `left`, straddling the edge, with a 2px
+/// line at `line_at` inside it that lights while dragging, `lit`, or hovered. The
+/// one handle the sidebar and the Connections panel share; `on_down` hears the
+/// click count, so a double-click is a reset for whoever owns the width.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one strip, one place: every argument is the strip's own geometry"
+)]
+pub(crate) fn resize_strip(
+    cx: &mut Context<Workspace>,
+    id: &'static str,
+    left: f32,
+    hit: f32,
+    line_at: f32,
+    dragging: bool,
+    lit: bool,
+    on_down: impl Fn(&mut Workspace, usize, &mut Window, &mut Context<Workspace>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(left))
+        .w(px(hit))
+        .group(id)
+        .cursor(CursorStyle::ResizeLeftRight)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(line_at))
+                .w(px(2.))
+                .rounded(px(1.))
+                .when(dragging || lit, |d| d.bg(Theme::primary()))
+                .group_hover(id, |s| s.bg(Theme::primary())),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                on_down(ws, ev.click_count, window, cx);
+            }),
+        )
+}
+
+/// The drag layer for [`resize_strip`]: a transparent full-window sheet that keeps
+/// the resize cursor and reports the mouse x to `on_move` and the release to
+/// `on_end`. The release can land before this layer exists, so a move with the
+/// button already up ends the drag too.
+pub(crate) fn resize_overlay(
+    cx: &mut Context<Workspace>,
+    id: &'static str,
+    on_down: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + 'static,
+    on_move: impl Fn(&mut Workspace, f32, &mut Window, &mut Context<Workspace>) + 'static,
+    on_end: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static,
+) -> AnyElement {
+    let end = std::rc::Rc::new(on_end);
+    let end_move = end.clone();
+    let end_up = end.clone();
+    deferred(
+        div()
+            .id(id)
+            .absolute()
+            .inset_0()
+            .occlude()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
+                    on_down(ws, ev.click_count, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |ws, ev: &MouseMoveEvent, window, cx| {
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    return end_move(ws, cx);
+                }
+                on_move(ws, f32::from(ev.position.x), window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |ws, _, _, cx| end(ws, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |ws, _, _, cx| end_up(ws, cx)),
+            ),
+    )
+    .with_priority(4)
+    .into_any_element()
+}
+
 impl Workspace {
     /// The sidebar shown or hidden by hand: new main windows open as it was left (#510). A window
     /// too narrow for it, 专注模式 and a rename revealing a row change it for the moment only.
@@ -82,37 +175,22 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let w = self.sidebar_w(window);
-        let dragging = self.sidebar_drag;
-        div()
-            .id("sidebar-resize")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(w - 6.))
-            .w(px(15.))
-            .group("sidebar-resize")
-            .cursor(CursorStyle::ResizeLeftRight)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(5.))
-                    .w(px(2.))
-                    .rounded(px(1.))
-                    .when(dragging, |d| d.bg(Theme::primary()))
-                    .group_hover("sidebar-resize", |s| s.bg(Theme::primary())),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |ws, _, window, cx| {
-                    cx.stop_propagation();
-                    ws.sidebar_width = ws.sidebar_w(window);
-                    ws.sidebar_drag = true;
-                    cx.notify();
-                }),
-            )
-            .into_any_element()
+        resize_strip(
+            cx,
+            "sidebar-resize",
+            w - 6.,
+            15.,
+            5.,
+            self.sidebar_drag,
+            false,
+            |ws, _, window, cx| {
+                cx.stop_propagation();
+                ws.sidebar_width = ws.sidebar_w(window);
+                ws.sidebar_drag = true;
+                cx.notify();
+            },
+        )
+        .into_any_element()
     }
 
     /// While dragging, a transparent full-window layer keeps the resize cursor
@@ -121,48 +199,29 @@ impl Workspace {
         if !self.sidebar_drag {
             return None;
         }
-        let end = |ws: &mut Workspace, cx: &mut Context<Workspace>| {
-            ws.sidebar_drag = false;
-            let mut s = ws.store.settings();
-            s.sidebar_width = Some(ws.sidebar_width);
-            if ws.store.save_settings(&s).is_err() {
-                ws.show_toast_kind(
-                    crate::ui::ToastKind::Error,
-                    crate::settings::tr("无法保存侧栏宽度", "Could not save the sidebar width"),
-                    cx,
-                );
-            }
-            cx.notify();
-        };
-        Some(
-            deferred(
-                div()
-                    .id("sidebar-resize-overlay")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .on_mouse_move(cx.listener(move |ws, ev: &MouseMoveEvent, window, cx| {
-                        // The release can land before this layer exists.
-                        if ev.pressed_button != Some(MouseButton::Left) {
-                            return end(ws, cx);
-                        }
-                        ws.sidebar_width = f32::from(ev.position.x);
-                        ws.sidebar_width = ws.sidebar_w(window);
-                        cx.notify();
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |ws, _, _, cx| end(ws, cx)),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(move |ws, _, _, cx| end(ws, cx)),
-                    ),
-            )
-            .with_priority(4)
-            .into_any_element(),
-        )
+        Some(resize_overlay(
+            cx,
+            "sidebar-resize-overlay",
+            |_, _, _| {},
+            |ws, x, window, cx| {
+                ws.sidebar_width = x;
+                ws.sidebar_width = ws.sidebar_w(window);
+                cx.notify();
+            },
+            |ws, cx| {
+                ws.sidebar_drag = false;
+                let mut s = ws.store.settings();
+                s.sidebar_width = Some(ws.sidebar_width);
+                if ws.store.save_settings(&s).is_err() {
+                    ws.show_toast_kind(
+                        crate::ui::ToastKind::Error,
+                        crate::settings::tr("无法保存侧栏宽度", "Could not save the sidebar width"),
+                        cx,
+                    );
+                }
+                cx.notify();
+            },
+        ))
     }
 
     /// Check or uncheck a 我的文档 row (entering 批量操作 if needed); false
