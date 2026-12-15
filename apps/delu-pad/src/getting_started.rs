@@ -1339,7 +1339,7 @@ fn gs_button(
     hit.into_any_element()
 }
 
-/// The mono chip the mockup draws for `#`, `/` and `first-note.md`.
+/// The mono chip the mockup draws for `#` and `/`.
 fn mono_chip(text: &str, big: bool) -> Div {
     div()
         .flex_none()
@@ -3072,7 +3072,15 @@ impl Workspace {
                     )),
             );
         }
-        page = page.child(div().mt(px(6.)).child(mono_chip("first-note.md", false)));
+        // Plainly a file name, not a field: mono words at the sample's foot.
+        page = page.child(
+            div()
+                .mt(px(6.))
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(12.))
+                .text_color(c(Token::Ink3))
+                .child("first-note.md"),
+        );
         // One line for the palette (docs/spec/specs/empty-states.md §6): a complement to
         // the permanent labelled entries, pointer layouts only — touch has no ⌘K to teach.
         let hint = (!crate::delu_mobile::touch_targets()).then(|| {
@@ -3148,10 +3156,7 @@ impl Workspace {
                     "仅靠需求即可承担成本",
                     "if demand alone carries the cost",
                 )),
-                Some(tr(
-                    "建筑商将供应足够住房",
-                    "builders will supply enough homes",
-                )),
+                None,
                 arrival,
             ))
             .child(
@@ -4061,28 +4066,6 @@ impl Workspace {
                         ),
                         false,
                     )),
-            )
-            .child(
-                div()
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(11.))
-                    .text_color(c(Token::Ink3))
-                    .child({
-                        let theme_name = crate::themes::themes()
-                            .iter()
-                            .find(|t| t.id == current)
-                            .map(|t| t.name().to_string())
-                            .unwrap_or_else(|| current.clone());
-                        let size_label = if pr.doc_size.is_empty() || pr.doc_size == "default" {
-                            "default".to_owned()
-                        } else {
-                            format!("{} pt", crate::themes::doc_size_pt(&pr.doc_size, body))
-                        };
-                        format!(
-                            "document theme {theme_name} · text size {size_label} · dim other paragraphs {}",
-                            if fog_on { "on" } else { "off" }
-                        )
-                    }),
             );
         let body_row = if compact || medium {
             div()
