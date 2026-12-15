@@ -322,7 +322,7 @@ impl Workspace {
 
     pub(crate) fn dsync_secrets_arc(
         &mut self,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync> {
         // The platform secret store, cached per window as a clone of the one
         // app-wide store: the keychain store natively (shared_secrets), the
@@ -330,7 +330,7 @@ impl Workspace {
         #[cfg(not(target_family = "wasm"))]
         {
             if self.sync.native.delu_secrets.is_none() {
-                self.sync.native.delu_secrets = Some(shared_secrets(cx).store_arc());
+                self.sync.native.delu_secrets = Some(shared_secrets(_cx).store_arc());
             }
         }
         #[cfg(target_family = "wasm")]
