@@ -1025,7 +1025,20 @@ impl Render for TouchLayer {
                     "he",
                 ));
             }
-            let slots = selection::bar_slots(self.format_open, self.link_open);
+            let mut slots = selection::bar_slots(self.format_open, self.link_open);
+            if self.ed.read(cx).touch_selection_is_title_only() {
+                // Highlight and Note would do nothing on a title-only selection (they act
+                // on body blocks); do not offer dead controls. Copy, Copy all and Aa stay.
+                slots.retain(|s| {
+                    !matches!(
+                        s,
+                        selection::BarSlot::Item(BarItem::Highlight | BarItem::Note)
+                    )
+                });
+                while matches!(slots.first(), Some(selection::BarSlot::Sep)) {
+                    slots.remove(0);
+                }
+            }
             let (w, tight) = selection::fit(&slots, vw);
             // The bar's bounds: the editor's own viewport (below the phone top bar,
             // above the dock), its bottom cut at the on-screen keyboard when one is
