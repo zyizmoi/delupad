@@ -167,6 +167,7 @@ steps:
       scripts/test-clean-agents.sh
       scripts/test-clean-agents-auto.sh
       scripts/test-beta-host.sh
+      scripts/test-dmg-layout.sh
       scripts/test-sccache-tmpdir.sh
 
   # Off the build path like script-tests: the beta downloads Worker tests against a
