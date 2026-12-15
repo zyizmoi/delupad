@@ -979,6 +979,17 @@ impl Workspace {
                 &choice.model,
             ));
         }
+        // The spend ledger follows the provider even when the choice stands: a saved
+        // local provider at launch has had no settings change to apply yet, and its
+        // runs must record no dollars from the first read on.
+        self.reader
+            .spend
+            .borrow_mut()
+            .set_cap_cents(prefs.daily_cap_cents);
+        self.reader
+            .spend
+            .borrow_mut()
+            .set_local(prefs.provider.is_local());
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
