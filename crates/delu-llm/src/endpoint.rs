@@ -133,11 +133,12 @@ pub fn check_provider_endpoint(
 ) -> Result<Option<EndpointTrust>, EndpointError> {
     use delu_ai::ProviderKind;
     let local_url: Option<&str> = match (provider, base) {
-        (ProviderKind::Ollama, Some(b)) => Some(b),
         (ProviderKind::Ollama, None) => Some("http://127.0.0.1:11434"),
-        (ProviderKind::LmStudio, Some(b)) => Some(b),
         (ProviderKind::LmStudio, None) => Some("http://127.0.0.1:1234/v1"),
-        (ProviderKind::OpenAiCompatible { .. }, Some(b)) => Some(b),
+        (
+            ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::OpenAiCompatible { .. },
+            Some(b),
+        ) => Some(b),
         (ProviderKind::OpenAiCompatible { base_url }, None) => Some(base_url.as_str()),
         _ => None,
     };
@@ -185,7 +186,9 @@ pub fn loopback_resolution(url: &str) -> Result<(), EndpointError> {
     {
         use std::net::ToSocketAddrs;
         loopback_resolution_with(url, |name, port| {
-            (name, port).to_socket_addrs().map(|it| it.collect())
+            (name, port)
+                .to_socket_addrs()
+                .map(std::iter::Iterator::collect)
         })
     }
 }
@@ -787,6 +790,11 @@ mod tests {
             err.to_string(),
             "That address is on another computer. Delupad only connects to AI on this one."
         );
+        let dns_err = |_: &str, _: u16| Err(std::io::Error::other("no such host"));
+        assert!(matches!(
+            loopback_resolution_with("http://ollama.localhost:8080/v1", dns_err),
+            Err(EndpointError::ResolvesElsewhere(_))
+        ));
         let nowhere = |_: &str, _: u16| Ok(Vec::new());
         assert!(matches!(
             loopback_resolution_with("http://ollama.localhost:8080/v1", nowhere),
