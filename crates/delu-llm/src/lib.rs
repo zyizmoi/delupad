@@ -323,7 +323,7 @@ impl RigClient {
             let local_call = plan::call_is_loopback(&provider, self.auth.base_url.as_deref());
             let timeouts = (self.timeout, self.local_timeout);
             let task = offload(async move {
-                drive(built, provider, model, move |e| {
+                drive(built, provider, model, timeouts, local_call, move |e| {
                     counter.fetch_add(1, Ordering::SeqCst);
                     if let delu_ai::StreamEvent::Text(t) = &e {
                         text_counter.fetch_add(t.len(), Ordering::SeqCst);
@@ -698,6 +698,112 @@ mod tests {
                 delu_ai::GO_BUILTIN_KEY_MODEL
             ))
             .is_none()
+        );
+    }
+
+    /// A fake OpenAI-compatible streaming server on loopback: answers after `delay`,
+    /// then streams two chunks and finishes. Returns its base URL.
+    async fn delayed_stream_server(delay: Duration) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 8192];
+            let mut seen = Vec::new();
+            loop {
+                match sock.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        seen.extend_from_slice(&buf[..n]);
+                        if seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(delay).await;
+            let chunk = |content: &str, finish: &str, usage: &str| {
+                format!(
+                    "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{content}\"}},\"finish_reason\":{finish}}}]{usage}}}\n\n"
+                )
+            };
+            let body = format!(
+                "{}{}{}data: [DONE]\n\n",
+                chunk("Hel", "null", ""),
+                chunk("lo", "null", ""),
+                chunk(
+                    "",
+                    "\"stop\"",
+                    ",\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}"
+                ),
+            );
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(body.as_bytes()).await;
+            let _ = sock.flush().await;
+        });
+        format!("http://127.0.0.1:{port}/v1")
+    }
+
+    fn local_client(base: String, timeout: Duration, local_timeout: Duration) -> super::RigClient {
+        let auth = super::Auth {
+            base_url: Some(base),
+            ..super::Auth::default()
+        };
+        super::RigClient {
+            auth,
+            timeout,
+            local_timeout,
+        }
+    }
+
+    fn local_req() -> CompletionRequest {
+        use delu_ai::{Message, ModelRef, ProviderKind, Role};
+        CompletionRequest::new(
+            ModelRef {
+                provider: ProviderKind::LmStudio,
+                model: "test-model".into(),
+            },
+            "rules",
+            vec![Message::text(Role::User, "hi")],
+        )
+    }
+
+    #[tokio::test]
+    async fn a_slow_first_local_answer_gets_the_long_budget() {
+        let base = delayed_stream_server(Duration::from_millis(600)).await;
+        // Chunk budget 100 ms would cut this reply off; the local budget must not.
+        let client = local_client(base, Duration::from_millis(100), Duration::from_secs(10));
+        let mut texts: Vec<String> = Vec::new();
+        let mut sink = |e: delu_ai::StreamEvent| {
+            if let delu_ai::StreamEvent::Text(t) = e {
+                texts.push(t);
+            }
+        };
+        let reply = client
+            .complete_stream(local_req(), &mut sink)
+            .await
+            .expect("slow first local chunk still arrives inside the local budget");
+        assert_eq!(reply.text, "Hello");
+        assert_eq!(texts.concat(), "Hello");
+    }
+
+    #[tokio::test]
+    async fn a_local_call_past_its_budget_times_out() {
+        let base = delayed_stream_server(Duration::from_millis(600)).await;
+        let client = local_client(base, Duration::from_secs(10), Duration::from_millis(100));
+        let reply = client.complete(local_req()).await;
+        assert!(
+            matches!(reply, Err(delu_ai::LlmError::Network(_))),
+            "got {reply:?}"
         );
     }
 }

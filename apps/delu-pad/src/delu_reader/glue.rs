@@ -2396,6 +2396,9 @@ impl Workspace {
         // of the bar falling back to idle.
         match &trouble {
             Some(why) => self.reader_trouble_at(key, why.clone(), cx),
+            None if hint.is_some() => {
+                self.reader.set_line_at(key, hint);
+            }
             // A streamed reply whose cards already landed is not "nothing":
             // the finish validates zero new cards because they streamed in.
             None if empty_validated.is_some() && streamed_cards == 0 => {
@@ -2403,6 +2406,7 @@ impl Workspace {
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
                 self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
             }
+            None => self.reader.set_line_at(key, None),
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
         // on its own: a background read failing while someone writes stays on its note's line.

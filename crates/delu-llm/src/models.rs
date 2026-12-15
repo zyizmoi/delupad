@@ -398,6 +398,230 @@ pub async fn list_opencode_go_models(
     Ok(out)
 }
 
+/// One model a server on this computer offers, with what the server itself says about
+/// it. `size_bytes` and `context_length` appear only when the server reports them:
+/// Ollama's `/api/tags` reports the size on disk; LM Studio's REST list reports the
+/// loaded context length. Nothing here is guessed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalModelInfo {
+    /// The model id, exactly as the server names it.
+    pub id: String,
+    /// Size on disk in bytes, when the server reports it.
+    pub size_bytes: Option<u64>,
+    /// Context length in tokens, when the server reports it.
+    pub context_length: Option<u32>,
+}
+
+/// Which kind of server on this computer answered a probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalServerKind {
+    /// Ollama (native `/api/tags`, or its OpenAI-compatible `/v1/models`).
+    Ollama,
+    /// LM Studio (OpenAI-compatible `/v1/models`).
+    LmStudio,
+    /// Another server the person named, speaking the OpenAI API.
+    Custom,
+}
+
+/// What answered at one loopback root: the server kind, the root as probed, and its
+/// models (possibly none: a server with no model installed still counts as found).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredLocalServer {
+    /// Which server answered.
+    pub kind: LocalServerKind,
+    /// The root that was probed, without a trailing slash.
+    pub root: String,
+    /// The models it offers, in the server's order.
+    pub models: Vec<LocalModelInfo>,
+}
+
+/// Ollama's well-known loopback root.
+pub const OLLAMA_ROOT: &str = "http://127.0.0.1:11434";
+/// LM Studio's well-known loopback root.
+pub const LMSTUDIO_ROOT: &str = "http://127.0.0.1:1234";
+
+/// GETs `url` as JSON through `http`, mapping failures as [`list_models`] does. No note
+/// text is ever sent; `api_key` is the optional key of a server the person named.
+async fn get_json(
+    http: &dyn HttpClient,
+    url: &str,
+    api_key: Option<&str>,
+    timeout_ms: u64,
+) -> Result<Value, LlmError> {
+    let mut request = HttpRequest::new(HttpMethod::Get, url).timeout_ms(timeout_ms);
+    if let Some(k) = api_key.filter(|k| !k.is_empty()) {
+        request = request.header("authorization", format!("Bearer {k}"));
+    }
+    let response = http
+        .send(request)
+        .await
+        .map_err(|e| LlmError::Network(e.to_string()))?;
+    if response.status >= 500 {
+        return Err(LlmError::Unavailable {
+            status: response.status,
+        });
+    }
+    if response.status == 401 || response.status == 403 {
+        return Err(LlmError::Auth);
+    }
+    if !response.is_success() {
+        return Err(LlmError::ProviderRefused {
+            status: response.status,
+        });
+    }
+    serde_json::from_slice(&response.body).map_err(|e| LlmError::InvalidResponse(e.to_string()))
+}
+
+/// Ollama's native list (`GET /api/tags`): `{"models": [{"name": .., "size": bytes}]}`.
+fn tags_infos(value: &Value) -> Vec<LocalModelInfo> {
+    let Some(items) = value.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|m| {
+            let id = m
+                .get("name")
+                .or_else(|| m.get("model"))
+                .and_then(Value::as_str)?;
+            Some(LocalModelInfo {
+                id: id.to_owned(),
+                size_bytes: m.get("size").and_then(Value::as_u64),
+                context_length: m
+                    .get("context_length")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+            })
+        })
+        .collect()
+}
+
+/// An OpenAI-compatible list (`{"data": [{"id": ..}]}`), keeping a context length the
+/// reply happens to carry (`context_length`, or LM Studio REST's `max_context_length`).
+fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
+    let Some(items) = value.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|m| {
+            Some(LocalModelInfo {
+                id: m.get("id").and_then(Value::as_str)?.to_owned(),
+                size_bytes: m
+                    .get("size_bytes")
+                    .or_else(|| m.get("size"))
+                    .and_then(Value::as_u64),
+                context_length: m
+                    .get("context_length")
+                    .or_else(|| m.get("max_context_length"))
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+            })
+        })
+        .collect()
+}
+
+/// Probes one loopback `root` as the server kind `hint` says. Ollama answers natively
+/// first (`/api/tags`, which also reports sizes), then through its `/v1/models`; LM
+/// Studio answers `/v1/models`, and its REST list (`/api/v0/models`, when it answers)
+/// supplements context lengths. A custom root tries both shapes and reports as
+/// [`LocalServerKind::Custom`] either way. An answered-but-empty model list is a found
+/// server with no models, never an error.
+///
+/// # Errors
+/// As [`list_models`], from the last shape tried.
+pub async fn probe_local_server(
+    http: &dyn HttpClient,
+    root: &str,
+    hint: LocalServerKind,
+    api_key: Option<&str>,
+    timeout_ms: u64,
+) -> Result<DiscoveredLocalServer, LlmError> {
+    let root = root.trim().trim_end_matches('/').to_owned();
+    let bare = root.strip_suffix("/v1").unwrap_or(root.as_str()).to_owned();
+    let found = |kind, models: Vec<LocalModelInfo>| DiscoveredLocalServer {
+        kind,
+        root: root.clone(),
+        models,
+    };
+    match hint {
+        LocalServerKind::Ollama => {
+            if let Ok(v) = get_json(http, &format!("{bare}/api/tags"), None, timeout_ms).await
+                && v.get("models").is_some()
+            {
+                return Ok(found(LocalServerKind::Ollama, tags_infos(&v)));
+            }
+            let v = get_json(http, &format!("{bare}/v1/models"), None, timeout_ms).await?;
+            Ok(found(LocalServerKind::Ollama, data_infos(&v)))
+        }
+        LocalServerKind::LmStudio => {
+            let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
+            let mut models = data_infos(&v);
+            // LM Studio's REST list carries the context length each model loads with;
+            // the OpenAI-compatible list does not. Its absence changes nothing.
+            if let Ok(rest) =
+                get_json(http, &format!("{bare}/api/v0/models"), api_key, timeout_ms).await
+            {
+                for extra in data_infos(&rest) {
+                    if let Some(m) = models.iter_mut().find(|m| m.id == extra.id) {
+                        if m.context_length.is_none() {
+                            m.context_length = extra.context_length;
+                        }
+                        if m.size_bytes.is_none() {
+                            m.size_bytes = extra.size_bytes;
+                        }
+                    }
+                }
+            }
+            Ok(found(LocalServerKind::LmStudio, models))
+        }
+        LocalServerKind::Custom => {
+            if let Ok(v) = get_json(http, &format!("{bare}/api/tags"), api_key, timeout_ms).await
+                && v.get("models").is_some()
+            {
+                return Ok(found(LocalServerKind::Custom, tags_infos(&v)));
+            }
+            let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
+            Ok(found(LocalServerKind::Custom, data_infos(&v)))
+        }
+    }
+}
+
+/// The models at a loopback root whose server kind is already known (the settings
+/// picker's refresh after discovery). See [`probe_local_server`].
+///
+/// # Errors
+/// As [`probe_local_server`].
+pub async fn list_local_models(
+    http: &dyn HttpClient,
+    root: &str,
+    kind: LocalServerKind,
+    api_key: Option<&str>,
+    timeout_ms: u64,
+) -> Result<Vec<LocalModelInfo>, LlmError> {
+    Ok(probe_local_server(http, root, kind, api_key, timeout_ms)
+        .await?
+        .models)
+}
+
+/// Looks for a server on this computer at the two well-known loopback roots, Ollama
+/// first: one short probe each, no key, no note text. `None` when neither answers;
+/// a server with no models installed still answers and comes back with an empty list.
+pub async fn discover_local_server(
+    http: &dyn HttpClient,
+    timeout_ms: u64,
+) -> Option<DiscoveredLocalServer> {
+    for (root, kind) in [
+        (OLLAMA_ROOT, LocalServerKind::Ollama),
+        (LMSTUDIO_ROOT, LocalServerKind::LmStudio),
+    ] {
+        if let Ok(found) = probe_local_server(http, root, kind, None, timeout_ms).await {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Google's list: `{"models": [{"name": "models/<id>", ...}]}` (chat models only).
 fn google_ids(value: &Value) -> Vec<String> {
     let Some(items) = value.get("models").and_then(Value::as_array) else {
@@ -783,5 +1007,170 @@ mod tests {
             check(&stub, ProviderKind::OpenAi),
             Err(KeyCheckError::Unavailable)
         );
+    }
+
+    /// Answers by URL shape: (needle, status, body) routes, first match wins; 404 rest.
+    #[derive(Default)]
+    struct Router {
+        seen: Arc<Mutex<Vec<String>>>,
+        routes: Vec<(&'static str, u16, &'static str)>,
+    }
+
+    impl Router {
+        fn new(routes: Vec<(&'static str, u16, &'static str)>) -> Self {
+            Self {
+                routes,
+                ..Self::default()
+            }
+        }
+    }
+
+    impl HttpClient for Router {
+        fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            self.seen.lock().expect("lock").push(request.url.clone());
+            let (status, body) = self
+                .routes
+                .iter()
+                .find(|(needle, _, _)| request.url.contains(needle))
+                .map_or((404, "{}"), |(_, s, b)| (*s, *b));
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status,
+                    headers: Vec::new(),
+                    body: body.as_bytes().to_vec(),
+                })
+            })
+        }
+
+        fn send_with_progress(
+            &self,
+            request: HttpRequest,
+            _reporter: delu_ports::ProgressReporter,
+        ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            self.send(request)
+        }
+    }
+
+    #[test]
+    fn ollama_probe_reads_ids_and_sizes_from_tags() {
+        let http = Router::new(vec![(
+            "/api/tags",
+            200,
+            r#"{"models":[{"name":"llama3.1:8b","size":4661222400},{"name":"qwen2.5:7b","size":4683074250}]}"#,
+        )]);
+        let found = futures::executor::block_on(probe_local_server(
+            &http,
+            OLLAMA_ROOT,
+            LocalServerKind::Ollama,
+            None,
+            1_500,
+        ))
+        .expect("found");
+        assert_eq!(found.kind, LocalServerKind::Ollama);
+        assert_eq!(
+            found.models,
+            [
+                LocalModelInfo {
+                    id: "llama3.1:8b".into(),
+                    size_bytes: Some(4_661_222_400),
+                    context_length: None,
+                },
+                LocalModelInfo {
+                    id: "qwen2.5:7b".into(),
+                    size_bytes: Some(4_683_074_250),
+                    context_length: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_answered_empty_list_is_found_with_no_models() {
+        let http = Router::new(vec![("/api/tags", 200, r#"{"models":[]}"#)]);
+        let found = futures::executor::block_on(probe_local_server(
+            &http,
+            OLLAMA_ROOT,
+            LocalServerKind::Ollama,
+            None,
+            1_500,
+        ))
+        .expect("found");
+        assert_eq!(found.models, Vec::<LocalModelInfo>::new());
+    }
+
+    #[test]
+    fn lmstudio_probe_merges_the_rest_context_length() {
+        let http = Router::new(vec![
+            (
+                "/api/v0/models",
+                200,
+                r#"{"data":[{"id":"qwen2.5-7b","max_context_length":32768}]}"#,
+            ),
+            (
+                "/v1/models",
+                200,
+                r#"{"data":[{"id":"qwen2.5-7b"},{"id":"llama-3.1-8b"}]}"#,
+            ),
+        ]);
+        let found = futures::executor::block_on(probe_local_server(
+            &http,
+            LMSTUDIO_ROOT,
+            LocalServerKind::LmStudio,
+            None,
+            1_500,
+        ))
+        .expect("found");
+        assert_eq!(found.kind, LocalServerKind::LmStudio);
+        assert_eq!(found.models.len(), 2);
+        assert_eq!(found.models[0].context_length, Some(32_768));
+        assert_eq!(found.models[1].context_length, None);
+    }
+
+    #[test]
+    fn custom_probe_falls_back_to_the_openai_shape() {
+        let http = Router::new(vec![(
+            "/v1/models",
+            200,
+            r#"{"data":[{"id":"local-model"}]}"#,
+        )]);
+        let found = futures::executor::block_on(probe_local_server(
+            &http,
+            "http://127.0.0.1:8080/v1",
+            LocalServerKind::Custom,
+            None,
+            1_500,
+        ))
+        .expect("found");
+        assert_eq!(found.kind, LocalServerKind::Custom);
+        assert_eq!(found.models[0].id, "local-model");
+        let seen = http.seen.lock().expect("lock");
+        assert_eq!(seen[0], "http://127.0.0.1:8080/api/tags");
+        assert_eq!(seen[1], "http://127.0.0.1:8080/v1/models");
+    }
+
+    #[test]
+    fn discovery_finds_nothing_when_neither_port_answers() {
+        let http = Router::new(vec![]);
+        assert!(futures::executor::block_on(discover_local_server(&http, 200)).is_none());
+        let seen = http.seen.lock().expect("lock");
+        assert!(
+            seen.iter().any(|u| u.contains("11434")) && seen.iter().any(|u| u.contains("1234")),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_redirect_answer_is_not_a_found_server() {
+        // The probe client never follows redirects (NativeHttp), so a 302 here is a
+        // refused shape, never a pass-through to another host.
+        let http = Router::new(vec![("/api/tags", 302, "")]);
+        let err = futures::executor::block_on(probe_local_server(
+            &http,
+            OLLAMA_ROOT,
+            LocalServerKind::Ollama,
+            None,
+            1_500,
+        ));
+        assert!(err.is_err(), "{err:?}");
     }
 }

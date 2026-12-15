@@ -283,6 +283,21 @@ impl<'a> Host<'a> {
         }
     }
 
+    /// Loopback itself, strictly: a loopback address literal, or the name `localhost`
+    /// (with any subdomains of it, which resolve through the same local entry). LAN
+    /// addresses and `*.local` names are local for plain http, but another machine can
+    /// answer them, so they never carry the nothing-leaves promise.
+    fn is_loopback(&self) -> bool {
+        match self {
+            Self::V4(a) => a.is_loopback(),
+            Self::V6(a) => a.is_loopback() || a.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+            Self::Name(n) => {
+                let n = n.to_ascii_lowercase();
+                n == "localhost" || n.strip_suffix(".localhost").is_some()
+            }
+        }
+    }
+
     fn is_local(&self) -> bool {
         match self {
             Self::V4(a) => a.is_loopback() || a.is_private(),

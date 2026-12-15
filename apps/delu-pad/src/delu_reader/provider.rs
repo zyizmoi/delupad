@@ -100,6 +100,12 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         }
         // The alpha built-in form is the Go row's (its key is a Go key), so no
         // remapping: each OpenCode row runs its own kind, user's key or built-in.
+        // "On this computer" runs on the kind the settings resolved from its saved
+        // server (found Ollama/LM Studio, or the custom loopback address).
+        Provider::OnThisComputer => c.local_kind.clone().ok_or_else(|| {
+            "No server on this computer is set up. Open Settings \u{203a} Delu AI to find one."
+                .to_owned()
+        })?,
         p => p
             .kind()
             .ok_or_else(|| "this provider is not available".to_owned())?,
