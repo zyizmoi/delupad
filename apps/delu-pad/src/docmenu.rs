@@ -370,6 +370,11 @@ impl Workspace {
                 return;
             }
         }
+        // The note file changes name and format next: keep a half-typed
+        // note of your own in it while its path is still the current one.
+        if open {
+            self.reader_submit_editing(cx);
+        }
         if let Err(e) = self.store.convert(id, markdown) {
             return self.convert_failed(&e, cx);
         }
