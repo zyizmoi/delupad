@@ -1164,6 +1164,15 @@ pub(crate) fn test_secret_service() -> &'static str {
     S.as_str()
 }
 
+/// The legacy counterpart of [`test_secret_service`]: just as throwaway, so a
+/// release-profile test run's migration never touches the real legacy entry either.
+#[cfg(test)]
+pub(crate) fn test_secret_legacy_service() -> &'static str {
+    static S: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("delu-pad-test-app-{}-legacy", std::process::id()));
+    S.as_str()
+}
+
 /// Whether this build keeps secrets for the session only and never opens the system keychain.
 ///
 /// Every debug build (the dev channel: the `dev` and `desktop-dev` profiles) is session-only.
