@@ -1508,7 +1508,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "delu-ai"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-ai",
  "delu-ports",
@@ -1521,7 +1521,7 @@ dependencies = [
 
 [[package]]
 name = "delu-annot"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "dhat",
  "serde",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "delu-cli"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "delu-doc",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "delu-core"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-annot",
  "delu-md",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "delu-crypt"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "delu-dev-proxy"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-native",
  "delu-ports",
@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "delu-doc"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "delu-embed"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "delu-evals"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-ai",
  "delu-annot",
@@ -1643,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "delu-git"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-annot",
  "delu-ports",
@@ -1656,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "delu-graph"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-ai",
  "delu-annot",
@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "delu-llm"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "bytes",
  "delu-ai",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "delu-md"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "pulldown-cmark",
  "serde",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "delu-native"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "delu-pad"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "delu-ports"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "futures",
  "secrecy",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "delu-reader"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-ai",
  "delu-annot",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "delu-sync"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-annot",
  "delu-crypt",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "delu-sync-server"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1889,7 +1889,7 @@ dependencies = [
 
 [[package]]
 name = "delu-voice"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "delu-ai",
  "delu-embed",
@@ -9750,7 +9750,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "regex",
