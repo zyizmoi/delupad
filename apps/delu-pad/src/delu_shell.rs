@@ -368,15 +368,13 @@ fn bar_plan_for(
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
     }
-    let words = take(&mut room, words_extra);
-    // The palette trigger last: leftover room only, field form first, icon form when only
-    // that fits (widths are 0 beside the sidebar, where its field is the entry).
-    let palette_field = extras.palette_field > 0. && take(&mut room, extras.palette_field);
-    let palette_icon =
-        !palette_field && extras.palette_icon > 0. && take(&mut room, extras.palette_icon);
-    // The labelled New note last of all: its words fold before the palette
-    // trigger's and Links' (owner: a bare pen was the thing not found), while
-    // the pen alone, like Check me, never leaves.
+    // The fold order from here (owner): the status words fold first, then the
+    // labelled New note to its pen, then the palette field to its icon -- so the
+    // asks run field upgrade, then the label, then the words last. (Before the
+    // mic left the bar, its spend ahead of the words folded them for free and
+    // the icon always fit; with it gone the words took the icon's room instead.)
+    let palette_field = search_icon && take(&mut room, extras.palette_field - extras.palette_icon);
+    let palette_icon = search_icon && !palette_field;
     let new_label = extras.new_label > 0. && take(&mut room, extras.new_label);
     let words = take(&mut room, words_extra);
     BarPlan {
@@ -2322,6 +2320,13 @@ impl Workspace {
             && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open)
             && !self.empty_folder_showing();
         let new_note_w = if show_new { bh + gap } else { 0. };
+        // The search icon joins the fixed right side too (owner, 2026-12-15): with
+        // the sidebar closed it never leaves, so its width is spent here, before
+        // the plan -- at 600 the plan's own room is already gone, and an icon
+        // charged to it would vanish exactly where it is needed most.
+        let show_palette =
+            !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open);
+        let palette_icon_w = if show_palette { bh + gap } else { 0. };
         // Check me, the counter and More never leave; phones keep the mic too (with `voice`)
         let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + new_note_w
@@ -3338,13 +3343,29 @@ mod tests {
             new_label: 110.,
             ..Default::default()
         };
-        let p = bar_plan(links + 226., 0., 0., 0., links, extras);
-        assert!(p.links && p.palette_field && !p.new_label, "{p:?}");
-        let p = bar_plan(links + 226. + 110., 0., 0., 0., links, extras);
-        assert!(p.new_label, "{p:?}");
-        // the palette icon takes its 38 first, so the label needs 38 + 110
-        assert!(!bar_plan(147., 0., 0., 0., 0., extras).new_label);
-        assert!(bar_plan(148., 0., 0., 0., 0., extras).new_label);
+        let words = 90.;
+        // room for Links and the whole field, but not the label: the pen alone stays
+        let p = bar_plan(links + 226., 0., 0., words, links, extras);
+        assert!(
+            p.links && p.palette_field && !p.new_label && !p.words,
+            "{p:?}"
+        );
+        // each cumulative step, one pixel short and at the step
+        let p = bar_plan(0., 0., 0., words, 0., extras);
+        assert!(
+            p.palette_icon && !p.palette_field && !p.new_label && !p.words,
+            "{p:?}"
+        );
+        assert!(!bar_plan(187., 0., 0., words, 0., extras).palette_field);
+        assert!(bar_plan(188., 0., 0., words, 0., extras).palette_field);
+        assert!(!bar_plan(297., 0., 0., words, 0., extras).new_label);
+        let p = bar_plan(298., 0., 0., words, 0., extras);
+        assert!(p.new_label && !p.words, "{p:?}");
+        assert!(!bar_plan(387., 0., 0., words, 0., extras).words);
+        assert!(bar_plan(388., 0., 0., words, 0., extras).words);
+        // the icon survives even when the folder and Links would eat everything else
+        let p = bar_plan(0., 0., 1000., words, 500., extras);
+        assert!(p.palette_icon && !p.folder && !p.links && !p.words, "{p:?}");
     }
 
     /// QA 45 item 1: the folder is kept while it fits, the title giving up room first.
