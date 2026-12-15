@@ -287,6 +287,8 @@ pub(crate) struct Memo {
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
     /// A note's shared tags (tag, sharing notes), for the panel's Related group.
     tags: Option<(String, Rc<Vec<(String, usize)>>)>,
+    /// A note's shared citation sources, for the panel's Related group.
+    cites: Option<(String, Rc<Vec<super::core::SharedCite>>)>,
     /// The panel's Linked here for one note, keyed by its linkers' modified stamps:
     /// @mentions plus [[wiki]] lines, the linking notes parsed once
     /// (panel.rs `gx_linked_lines`).
@@ -1216,7 +1218,11 @@ impl Workspace {
             out.push(other.clone());
         }
         for (ty, hops) in self.gx_connections(me, cx).iter() {
-            if *ty == delu_graph::EdgeType::SimilarTo || panel_chip_of(*ty) != PanelFilter::Related
+            // A shared citation never suppresses a near passage from the same
+            // note (review High): cites are not related entries.
+            if *ty == delu_graph::EdgeType::SimilarTo
+                || *ty == delu_graph::EdgeType::Cites
+                || panel_chip_of(*ty) != PanelFilter::Related
             {
                 continue;
             }
@@ -1316,7 +1322,8 @@ impl Workspace {
         c.related = hop_count(&[Ty::SameQuestion, Ty::Supports, Ty::ExpandsOn])
             + self.gx_near_hits(me, cx).len()
             + self.gx_elsewhere(me, cx).len()
-            + self.gx_shared_tags(me, cx).len();
+            + self.gx_shared_tags(me, cx).len()
+            + self.gx_cites(me, cx).len();
         c.links = self.gx_link_entries(me, cx).len();
         let props = self.gx_proposals_of(me, cx);
         c.proposed = props.len();

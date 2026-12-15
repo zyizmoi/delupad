@@ -2734,6 +2734,15 @@ impl Workspace {
             self.forget_loaded(previous, cx);
         }
         self.editor = Some(editor);
+        // Another note starts its panel at the top (review Low): the previous
+        // note's panel scroll and preview do not carry over. Back/Forward apply
+        // their saved panel state after this, in the history restore.
+        if self.current.as_deref() != Some(id) {
+            self.gx
+                .scroll
+                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+            self.gx.expanded = None;
+        }
         self.current = Some(id.to_string());
         // The note's opening fade starts when it opens, not on the first frame that happens to
         // draw the editor: a tab whose first editor frame lands after a resize (or a pinned

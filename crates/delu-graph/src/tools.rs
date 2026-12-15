@@ -565,9 +565,12 @@ pub fn check_relation(
 }
 
 /// Does a reason line still name the passages by the prompt's internal letters?
-/// `b` is never an English article, so it after a verb or `passage`/`note` is
-/// internal; `a` needs `passage a`/`note a`/`a's` (a plain article "a bus" is
-/// the person's own English and stays).
+/// `b` is never an English article, so it (or its possessive) after a verb or
+/// `passage`/`note` is internal. `a` is internal after `passage`/`note`/`from`,
+/// as a possessive after such a word, in "Does a <verb> b here?", and in
+/// "a or b". A plain article stays the person's own English: "a bus depot",
+/// "vitamin a's evidence", "plan b's second step" keep their reason
+/// (review Low, 15 Dec 2026).
 pub(crate) fn reason_has_internal_name(s: &str) -> bool {
     let low = s.to_lowercase();
     let toks: Vec<&str> = low
@@ -585,7 +588,10 @@ pub(crate) fn reason_has_internal_name(s: &str) -> bool {
                     Some("passage" | "note" | "does" | "did" | "is" | "has" | "make" | "makes")
                 ))
             || (*t == "a"
-                && (next == Some("s") || matches!(prev, Some("passage" | "note" | "from"))))
+                && (next == Some("s")
+                    || matches!(prev, Some("passage" | "note" | "from"))
+                    || (matches!(prev, Some("does" | "did" | "is" | "has"))
+                        && next.is_some_and(|n| VERBS.contains(&n)))))
     })
 }
 

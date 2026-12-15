@@ -131,6 +131,10 @@ pub(crate) struct GraphStatus {
     pub(crate) provider: bool,
     /// When the installed graph or the last check landed, Unix ms (0: not yet).
     pub(crate) last_ms: i64,
+    /// Relations are still to be checked under the current prompt and model
+    /// (after a prompt change or before the first check): the footer must not
+    /// claim "Up to date" (review Medium).
+    pub(crate) pending_recheck: bool,
 }
 
 /// The graph of one window's library.
@@ -1095,6 +1099,9 @@ impl GraphModel {
             return;
         }
         self.checking = true;
+        // Starting a check clears the old failure (review Medium): the footer
+        // shows the run, and a fresh failure replaces the line if it fails too.
+        self.error = None;
         // The footer switches to "checking now" at once, not when the reply lands.
         cx.emit(GraphEvent::Changed);
         cx.notify();
@@ -1235,6 +1242,11 @@ impl GraphModel {
                     c.write_state("checked.txt", &self.checked.to_text());
                 }
                 self.last_ms = i64::try_from(now).unwrap_or(0);
+                // The last check time is kept on this device (review Medium):
+                // after a restart the footer still says when checks last landed.
+                if let Some(c) = &self.core {
+                    c.write_state("lastcheck.txt", &self.last_ms.to_string());
+                }
                 cx.emit(GraphEvent::Changed);
                 cx.notify();
                 self.evaluate_checks(cx);
@@ -1524,7 +1536,17 @@ impl GraphModel {
             checking: self.checking,
             provider: self.llm.is_some(),
             last_ms: self.last_ms,
+            pending_recheck: !self.checked.has_current_version(),
         }
+    }
+
+    /// Test hook: put the footer in a failure and/or checking state directly.
+    #[cfg(test)]
+    pub(crate) fn set_footer_state_for_test(&mut self, error: bool, checking: bool) {
+        self.error = error.then(|| {
+            delu_reader::plain_llm_failure(&LlmError::InvalidResponse(String::new()), now_ms())
+        });
+        self.checking = checking;
     }
 
     /// The panel footer's "Try again" after a failed check: clear the failure and ask again
