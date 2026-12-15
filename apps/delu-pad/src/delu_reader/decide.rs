@@ -172,17 +172,20 @@ extern "C" {
 pub(crate) fn log_drops(
     task: &'static str,
     model: &str,
-    raw_dropped: usize,
     validated: usize,
     unlocated: usize,
     stored: usize,
 ) {
+    let reasons: serde_json::Map<String, serde_json::Value> = drops
+        .iter()
+        .map(|(k, n)| ((*k).to_owned(), serde_json::json!(n)))
+        .collect();
     let line = format!(
         "delu-drops {}",
         serde_json::json!({
             "at": super::clock::now_ms(), "task": task, "model": model,
-            "raw_dropped": raw_dropped, "validated": validated,
-            "unlocated": unlocated, "stored": stored,
+            "validated": validated, "unlocated": unlocated, "stored": stored,
+            "drops": reasons,
         })
     );
     #[cfg(target_family = "wasm")]

@@ -1690,7 +1690,7 @@ fn check_me_after_adding_paragraphs_never_trips_on_blocks_without_text() {
         let all: Vec<BlockRef> = (0..n).map(BlockRef::Index).collect();
         let run = r.check_me(&ws, &path, &all, 6_000).unwrap();
         let out = r.run(&mut ws, run, 6_000).await.unwrap();
-        assert!(matches!(out, RunOutcome::Created(_)));
+        assert!(matches!(out, RunOutcome::Created { .. }));
         assert_eq!(llm.calls(), 1);
         // A block that is not in the note at all is still refused, and says so kindly.
         let err = r
@@ -1775,7 +1775,7 @@ fn a_check_me_that_only_repeats_what_is_there_reports_empty_with_the_validated_c
             RunOutcome::Empty {
                 validated: 3,
                 unlocated: 0,
-                raw_dropped: 0,
+                drops: vec![("duplicate", 3)],
             },
             "the same reply again is all duplicates, and says so"
         );
@@ -1787,7 +1787,7 @@ fn a_check_me_that_only_repeats_what_is_there_reports_empty_with_the_validated_c
             RunOutcome::Empty {
                 validated: 0,
                 unlocated: 0,
-                raw_dropped: 0,
+                drops: Vec::new(),
             },
             "nothing to flag is empty with nothing validated"
         );

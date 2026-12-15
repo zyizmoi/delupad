@@ -91,11 +91,28 @@ pub struct RigClient {
     auth: Auth,
     timeout: Duration,
     local_timeout: Duration,
+    /// Endpoints (provider + base) that refused a structured-output schema
+    /// this session: their calls go without it from the first try.
+    no_schema: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl Default for RigClient {
     fn default() -> Self {
         Self::new(Auth::default())
+    }
+}
+
+/// Whether an error reads as the server refusing the structured-output
+/// schema itself: a 400 from the provider, or a builder error naming the
+/// field. Other 4xx stay refusals of the request as a whole.
+fn schema_refused(e: &LlmError) -> bool {
+    match e {
+        LlmError::ProviderRefused { status } => *status == 400,
+        LlmError::Unsupported(m) => {
+            let m = m.to_lowercase();
+            m.contains("response_format") || m.contains("json_schema") || m.contains("format")
+        }
+        _ => false,
     }
 }
 
@@ -111,6 +128,39 @@ impl RigClient {
             auth,
             timeout,
             local_timeout,
+            no_schema: std::sync::Arc::default(),
+        }
+    }
+
+    /// Shares the schema-refusal memory (one `Configured` client = one
+    /// session): an address that refused the schema once is not offered it
+    /// again.
+    #[must_use]
+    pub fn with_schema_memory(
+        mut self,
+        memory: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    ) -> Self {
+        self.no_schema = memory;
+        self
+    }
+
+    fn schema_key(&self, req: &CompletionRequest) -> String {
+        format!(
+            "{:?}|{}",
+            req.model.provider,
+            self.auth.base_url.as_deref().unwrap_or("")
+        )
+    }
+
+    fn schema_remembered(&self, req: &CompletionRequest) -> bool {
+        self.no_schema
+            .lock()
+            .is_ok_and(|s| s.contains(&self.schema_key(req)))
+    }
+
+    fn remember_no_schema(&self, req: &CompletionRequest) {
+        if let Ok(mut s) = self.no_schema.lock() {
+            s.insert(self.schema_key(req));
         }
     }
 
@@ -132,9 +182,29 @@ impl LlmClient for RigClient {
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
         Box::pin(async move {
             let first = req.clone();
+            // This endpoint refused a schema before: do not offer it again.
+            let req = if first.json_schema.is_some() && self.schema_remembered(&first) {
+                let mut bare = first.clone();
+                bare.json_schema = None;
+                bare
+            } else {
+                first.clone()
+            };
             match self.send(&req).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, truncated_usage)) => {
+                    // The server refused the structured-output schema (a 400, or a
+                    // builder error naming the field): ask once more without it and
+                    // remember for this address, so the next call goes straight.
+                    if first.json_schema.is_some() && schema_refused(&e) {
+                        self.remember_no_schema(&first);
+                        let mut bare = first.clone();
+                        bare.json_schema = None;
+                        return match self.send(&bare).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _)) => Err(e),
+                        };
+                    }
                     // The provider refused the model itself (the free promo id withdrawn):
                     // retry this one call on the shipped model. The reply names the fallback
                     // (`CompletionResponse::model`), so the card meta line, the spend ledger
@@ -181,9 +251,12 @@ impl LlmClient for RigClient {
 
     fn complete_stream<'a>(
         &'a self,
-        req: CompletionRequest,
+        mut req: CompletionRequest,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if req.json_schema.is_some() && self.schema_remembered(&req) {
+            req.json_schema = None;
+        }
         self.stream(&req, sink)
     }
 }
@@ -762,6 +835,7 @@ mod tests {
             auth,
             timeout,
             local_timeout,
+            no_schema: std::sync::Arc::default(),
         }
     }
 
