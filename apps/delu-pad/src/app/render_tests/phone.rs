@@ -3578,6 +3578,57 @@ fn phone_palette_commands_list_move_to_folder(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Item 37: the Move dialog makes a folder, keeps the dialog open, and selects
+/// the new folder as the destination.
+#[gpui::test]
+fn move_dialog_makes_a_folder_and_selects_it(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files = [
+        ("Parking".to_owned(), "# Parking\n\nCars.\n".to_owned()),
+        (
+            "Essays/Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open_move(vec![parking], window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let nf = cx
+        .debug_bounds("move-new-folder")
+        .expect("New folder in the Move dialog");
+    cx.simulate_click(nf.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        let dlg = w.move_dlg.as_ref().expect("the dialog stays open");
+        let new_id = dlg
+            .target
+            .clone()
+            .flatten()
+            .expect("the new folder is the chosen destination");
+        let folder = w
+            .entries
+            .iter()
+            .find(|e| e.id == new_id)
+            .expect("the new folder is listed");
+        assert!(
+            folder.meta.folder.is_some(),
+            "the destination is a folder: {folder:?}"
+        );
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Sanity P10: the editor ⋯ menu's "Move to folder…" row opens the Move dialog
 /// for the open note; at phone widths (390 and 360) the dialog fits the window
 /// with 48 px targets, and choosing a folder moves the note there.

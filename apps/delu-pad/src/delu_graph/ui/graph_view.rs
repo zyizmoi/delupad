@@ -2137,7 +2137,8 @@ impl Workspace {
                             .h(px(26.))
                             .px(px(7.))
                             .text_size(px(12.))
-                            .child(kbd_s("\u{21b5}", c(Token::Paper3)))
+                            // Item 32: no key caps on touch (the sheet's own phone form).
+                            .when(keys_shown, |d| d.child(kbd_s("\u{21b5}", c(Token::Paper3))))
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx_open_note(&me_o, window, cx)
                             })),
@@ -2147,7 +2148,7 @@ impl Workspace {
                             .h(px(26.))
                             .px(px(7.))
                             .text_size(px(12.))
-                            .child(kbd_s("\u{2423}", c(Token::Ink3)))
+                            .when(keys_shown, |d| d.child(kbd_s("\u{2423}", c(Token::Ink3))))
                             .on_click(cx.listener(|w, _, _, cx| {
                                 if let (Some(s), Some(sel)) =
                                     (w.gx.scene.clone(), w.gx.selected.clone())
