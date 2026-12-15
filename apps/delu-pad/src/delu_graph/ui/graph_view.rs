@@ -2526,19 +2526,19 @@ impl Workspace {
                 let lines = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
                 let focus = if phone_focused || !self.gx_touch_phone() {
                     self.gx.selected.as_ref().map(|sel| {
-                    let title = self
-                        .entries
-                        .iter()
-                        .find(|e| e.meta.rel.eq_ignore_ascii_case(sel))
-                        .map(|e| crate::settings::display_title(&e.title))
-                        .unwrap_or_else(|| sel.clone());
-                    let groups = self.gx_connections(sel, cx);
-                    let conn: usize = groups.iter().map(|(_, h)| h.len()).sum();
-                    let notes: std::collections::HashSet<String> = groups
-                        .iter()
-                        .flat_map(|(_, h)| h)
-                        .filter_map(|h| h.other.note().map(|k| k.as_str().to_owned()))
-                        .collect();
+                        let title = self
+                            .entries
+                            .iter()
+                            .find(|e| e.meta.rel.eq_ignore_ascii_case(sel))
+                            .map(|e| crate::settings::display_title(&e.title))
+                            .unwrap_or_else(|| sel.clone());
+                        let groups = self.gx_connections(sel, cx);
+                        let conn: usize = groups.iter().map(|(_, h)| h.len()).sum();
+                        let notes: std::collections::HashSet<String> = groups
+                            .iter()
+                            .flat_map(|(_, h)| h)
+                            .filter_map(|h| h.other.note().map(|k| k.as_str().to_owned()))
+                            .collect();
                         (title, self.gx.depth, conn, notes.len())
                     })
                 } else {
