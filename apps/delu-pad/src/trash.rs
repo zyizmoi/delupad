@@ -59,11 +59,12 @@ fn remaining(deleted: u64, days: u64) -> String {
     if left < 86_400 {
         crate::settings::text("即将彻底删除").into()
     } else {
+        // Item 34: say how long is left, not just the setting's length.
         crate::localized_count!(
             left.div_ceil(86_400),
-            "{} 天",
-            "{} day",
-            "{} days",
+            "还剩 {} 天",
+            "{} day left",
+            "{} days left",
             left.div_ceil(86_400)
         )
     }
@@ -85,6 +86,7 @@ pub(crate) fn page_header(
         crate::shell::chrome::crumb_title_named(crate::settings::text(title), "trash-title"),
         false,
         true,
+        false,
         title_w,
         extra_right_w,
         window,
@@ -102,7 +104,7 @@ pub(crate) fn page_header_with(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_impl(ws, title, false, false, 0., 0., window, cx)
+    page_header_impl(ws, title, false, false, false, 0., 0., window, cx)
 }
 
 /// `page_header_with` for a quick page (Today/Inbox/Pinned): on the phone its bar
@@ -115,7 +117,7 @@ pub(crate) fn quick_page_header_with(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_impl(ws, title, true, true, title_w, 0., window, cx)
+    page_header_impl(ws, title, true, true, true, title_w, 0., window, cx)
 }
 
 /// The shared left cluster's width as the header draws it (lead, toggle and
@@ -133,6 +135,7 @@ fn page_header_impl(
     title: impl IntoElement,
     back: bool,
     new_note: bool,
+    search: bool,
     title_w: f32,
     extra_right_w: f32,
     window: &mut Window,
@@ -146,6 +149,36 @@ fn page_header_impl(
     // it, the sidebar's row is the entry), never on the phone bar. `extra_right_w`
     // is what the caller appends after it (Trash's own controls), measured whole.
     let beside = crate::delu_mobile::sidebar_beside(ws.layout_seen, ws.sidebar_open);
+    // Item 45: quick pages carry the same search trigger a note page does when
+    // the sidebar is closed (field at wide panes, icon below), so Today, Inbox
+    // and Pinned are never searchless. Its width is spent from the New note
+    // ghost's room below.
+    let gap0 = f32::from(chrome::gap());
+    let show_search = search && !beside && !phone;
+    let search_w = if show_search {
+        let pw = f32::from(window.viewport_size().width)
+            - if beside { ws.sidebar_w(window) } else { 0. };
+        (if pw >= 1000. { 216. } else { 28. }) + gap0
+    } else {
+        0.
+    };
+    let search_el = show_search.then(|| {
+        let pw = f32::from(window.viewport_size().width)
+            - if beside { ws.sidebar_w(window) } else { 0. };
+        if pw >= 1000. {
+            crate::folder_page::header::palette_trigger(cx)
+        } else {
+            crate::ui::header_icon("quick-search", "search")
+                .has_popup()
+                .debug_name("palette-trigger-icon")
+                .tip(
+                    crate::settings::tr("搜索或做任何事…", "Search or do anything…"),
+                    Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘ + K")),
+                )
+                .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
+                .into_any_element()
+        }
+    });
     let show_new = new_note && !phone && !beside;
     let new_note_el = show_new.then(|| {
         let touch = crate::delu_mobile::touch_targets();
@@ -166,6 +199,7 @@ fn page_header_impl(
             - left_w
             - title_w
             - extra_right_w
+            - search_w
             - f32::from(chrome::bar_pr())
             - 2. * gap
             - (bh + gap);
@@ -208,6 +242,7 @@ fn page_header_impl(
         )
         .child(chrome::by(group_dx, title))
         .child(div().flex_1())
+        .children(search_el)
         .children(new_note_el)
 }
 
@@ -1283,7 +1318,12 @@ impl Workspace {
             Confirm::Restore(_) => (crate::settings::text("确认恢复？").to_string(), crate::settings::text("确认后将恢复至原位置").to_string(), crate::settings::text("恢复"), false),
             Confirm::EmptyTrash => (
                 crate::settings::text("确认清空回收站？").to_string(),
-                crate::localized_count!(self.trash.len(), "回收站中的 {} 项将被彻底删除，无法恢复", "The {} item in the Trash will be deleted permanently. This cannot be undone.", "The {} items in the Trash will be deleted permanently. This cannot be undone.", self.trash.len()),
+                // Item 34: one item reads plainly without its count ("The 1 item").
+                if self.trash.len() == 1 {
+                    crate::localized_format!("回收站中的该项将被彻底删除，无法恢复。", "The item in Trash will be deleted for good. This cannot be undone.")
+                } else {
+                    crate::localized_count!(self.trash.len(), "回收站中的 {} 项将被彻底删除，无法恢复", "The {} items in Trash will be deleted for good. This cannot be undone.", "The {} items in Trash will be deleted for good. This cannot be undone.", self.trash.len())
+                },
                 crate::settings::text("清空"),
                 true,
             ),
@@ -1582,6 +1622,14 @@ mod tests {
             )),
             RowIcon::Glyph("doc-md")
         );
+    }
+
+    /// Item 34: a trashed page says how long it has left.
+    #[test]
+    fn remaining_says_days_left() {
+        let now = crate::time::now();
+        assert_eq!(super::remaining(now - 86_400, 30), "29 days left");
+        assert_eq!(super::remaining(now, 30), "30 days left");
     }
 
     #[test]

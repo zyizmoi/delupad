@@ -54,6 +54,74 @@ pub fn clipboard_html(item: Option<&gpui::ClipboardItem>) -> Option<String> {
     Some(delu_doc::clip_html::cf_html_page(html)).filter(|h| !h.trim().is_empty())
 }
 
+/// Item 43: Android's clipboard binder refuses parcels over about 1 MB, and
+/// GPUI's write then fails silently (the old clipboard stays). The limit counts
+/// what is really sent: on Android a copy carries text + HTML + DocxXML in one
+/// parcel, so past this total the copy drops to plain text only (still refused,
+/// with a message, when the plain text alone is too long).
+pub(crate) const COPY_LIMIT: Option<usize> = if cfg!(target_os = "android") {
+    Some(950_000)
+} else {
+    None
+};
+
+/// What a copy of `text_len` bytes (total parcel `total_len`) may send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyMode {
+    /// Text, HTML and DocxXML together, as copied() has always sent.
+    Full,
+    /// Plain text only: the rich parcel is over the limit, the text fits alone.
+    PlainOnly,
+    /// The plain text alone is over the limit: refuse and say so.
+    Refuse,
+}
+
+/// Decide by the real parcel size (`total_len`), plain text as the fallback.
+pub(crate) fn copy_mode(text_len: usize, total_len: usize, limit: Option<usize>) -> CopyMode {
+    let Some(limit) = limit else {
+        return CopyMode::Full;
+    };
+    if total_len <= limit {
+        CopyMode::Full
+    } else if text_len <= limit * 9 / 10 {
+        CopyMode::PlainOnly
+    } else {
+        CopyMode::Refuse
+    }
+}
+
+/// True when the plain text alone (the smallest copy) is over the limit.
+pub(crate) fn plain_too_long(text_len: usize, limit: Option<usize>) -> bool {
+    matches!(copy_mode(text_len, usize::MAX, limit), CopyMode::Refuse)
+}
+
+/// The size one string contributes to the Android parcel: UTF-16 code units
+/// at 2 bytes each (round 5: the binder parcel is UTF-16, so counting UTF-8
+/// bytes understated ASCII text by half).
+pub(crate) fn parcel_units(s: &str) -> usize {
+    s.encode_utf16().count() * 2
+}
+
+/// True when a picture parcel (text + DocxXML + the picture bytes) fits: the
+/// picture stage of the staged fallback (pictures first, then formatting).
+pub(crate) fn picture_fits(text: &str, xml: &str, pic_len: usize, limit: Option<usize>) -> bool {
+    let text_len = parcel_units(text);
+    matches!(
+        copy_mode(text_len, text_len + parcel_units(xml) + pic_len, limit),
+        CopyMode::Full
+    )
+}
+
+/// True when `blocks` copy as a picture whose bytes put the parcel over the
+/// limit (the copy_image path, which has no text fallback of its own).
+pub(crate) fn picture_too_long(text: &str, xml: &str, blocks: &[delu_doc::model::Block]) -> bool {
+    let dir = crate::store::Store::active_dir();
+    match delu_doc::clip_html::picture_only(blocks, &dir) {
+        Some((bytes, _)) => !picture_fits(text, xml, bytes.len(), COPY_LIMIT),
+        None => false,
+    }
+}
+
 /// Our copy for the clipboard: the text, the blocks as DocxXML for pasting
 /// back here and as HTML for Word, browsers and online documents (Feishu
 /// pastes the HTML): CF_HTML on Windows, a page elsewhere (`public.html`,
@@ -62,10 +130,17 @@ pub fn clipboard_html(item: Option<&gpui::ClipboardItem>) -> Option<String> {
 /// chat input takes an HTML picture as nothing. Not with text: WeChat would
 /// send the picture and drop the text.
 pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> gpui::ClipboardItem {
-    use delu_doc::clip_html::{blocks_to_html, cf_html, html_page};
     let dir = crate::store::Store::active_dir();
-    let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
+    let text_len = parcel_units(&text);
+    let xml_len = parcel_units(&xml);
+    // Round 5, staged: the picture bytes count in the parcel. A picture that
+    // does not fit is dropped and the copy continues with formatting (then
+    // plain text), never sent over the limit to fail silently.
     if let Some((bytes, mime)) = delu_doc::clip_html::picture_only(blocks, &dir) {
+        if !picture_fits(&text, &xml, bytes.len(), COPY_LIMIT) {
+            return copied_rich(text, xml, blocks, text_len, xml_len);
+        }
+        let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
         let format = match mime {
             "image/png" => gpui::ImageFormat::Png,
             "image/jpeg" => gpui::ImageFormat::Jpeg,
@@ -79,12 +154,94 @@ pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> g
         ];
         return gpui::ClipboardItem { entries };
     }
+    copied_rich(text, xml, blocks, text_len, xml_len)
+}
+
+fn copied_rich(
+    text: String,
+    xml: String,
+    blocks: &[delu_doc::model::Block],
+    text_len: usize,
+    xml_len: usize,
+) -> gpui::ClipboardItem {
+    use delu_doc::clip_html::{blocks_to_html, cf_html, html_page};
+    let dir = crate::store::Store::active_dir();
+    // Text + DocxXML alone already over: the HTML only adds, so the plain
+    // fallback is certain; skip building the (possibly multi-megabyte) HTML.
+    if matches!(
+        copy_mode(text_len, text_len + xml_len, COPY_LIMIT),
+        CopyMode::PlainOnly | CopyMode::Refuse
+    ) {
+        return gpui::ClipboardItem::new_string(text);
+    }
     let html = blocks_to_html(blocks, &dir);
     let html = if cfg!(target_os = "windows") {
         cf_html(&html)
     } else {
         html_page(&html)
     };
+    // Item 43 (follow-up): count the real parcel (text + XML + HTML), in
+    // UTF-16 units. Over the Android limit, send plain text only rather than
+    // refusing a copy whose text fits alone; the editor refuses (with a
+    // toast) only past `plain_too_long`.
+    let total = text_len + xml_len + parcel_units(&html);
+    if matches!(
+        copy_mode(text_len, total, COPY_LIMIT),
+        CopyMode::PlainOnly | CopyMode::Refuse
+    ) {
+        return gpui::ClipboardItem::new_string(text);
+    }
+    let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
     let entries = vec![gpui::ClipboardEntry::String(s.with_html(html))];
     gpui::ClipboardItem { entries }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CopyMode, copy_mode, parcel_units, picture_fits, plain_too_long};
+
+    /// The Android parcel carries UTF-16: units are 2 bytes a code unit,
+    /// surrogate pairs included.
+    #[test]
+    fn parcel_units_count_utf16() {
+        assert_eq!(parcel_units("abc"), 6);
+        assert_eq!(parcel_units("中文"), 4);
+        assert_eq!(parcel_units("\u{1f600}"), 4);
+        assert_eq!(parcel_units(""), 0);
+    }
+
+    /// Round 5: picture bytes count in the parcel. A picture that does not
+    /// fit is dropped (the staged fallback), never sent to fail silently.
+    #[test]
+    fn oversized_pictures_do_not_fit() {
+        let limit = Some(950_000);
+        assert!(picture_fits("alt", "<x/>", 100_000, limit));
+        assert!(
+            !picture_fits("alt", "<x/>", 960_000, limit),
+            "a 960 KB picture plus its text and XML is over the parcel"
+        );
+        assert!(picture_fits("alt", "<x/>", 5_000_000, None));
+    }
+
+    /// Item 43: the limit counts the whole parcel; rich over the limit drops
+    /// to plain text, and only a plain text over the limit is refused.
+    #[test]
+    fn oversized_copies_drop_to_plain_then_refuse() {
+        let limit = Some(950_000);
+        assert_eq!(copy_mode(100, 200, limit), CopyMode::Full);
+        assert_eq!(
+            copy_mode(400_000, 1_400_000, limit),
+            CopyMode::PlainOnly,
+            "400 KB of text with rich flavours over the parcel limit still copies (plain)"
+        );
+        assert_eq!(
+            copy_mode(900_000, 2_000_000, limit),
+            CopyMode::Refuse,
+            "plain text alone over the limit refuses"
+        );
+        assert_eq!(copy_mode(100_000_000, 200_000_000, None), CopyMode::Full);
+        assert!(!plain_too_long(855_000, limit));
+        assert!(plain_too_long(855_001, limit));
+        assert!(!plain_too_long(100_000_000, None));
+    }
 }

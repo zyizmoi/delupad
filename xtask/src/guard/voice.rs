@@ -34,11 +34,40 @@ const FEATURE_SETS: &[&[&str]] = &[
     &["dev-proxy", "dev-seed", "debug-api"],
 ];
 
+/// True when a line hands `voice` to a build through the `DELU_APP_FEATURES`
+/// environment variable the Linux packaging scripts forward (`DELU_APP_FEATURES=voice`,
+/// `DELU_APP_FEATURES="voice"`, `-e DELU_APP_FEATURES=beta,voice`). Forwarding the
+/// variable itself (`DELU_APP_FEATURES=$DELU_APP_FEATURES`) passes nothing by itself:
+/// the value is judged where it is set.
+fn env_passes_voice(line: &str) -> bool {
+    let mut rest = line;
+    while let Some(at) = rest.find("DELU_APP_FEATURES=") {
+        let after = &rest[at + "DELU_APP_FEATURES=".len()..];
+        let value: String = after
+            .chars()
+            .take_while(|c| !c.is_whitespace() && *c != ')' && *c != ';')
+            .collect();
+        let value = value.trim_matches(['"', '\'']);
+        if !value.starts_with('$')
+            && value
+                .split(',')
+                .any(|f| f.trim_matches(['"', '\'']) == "voice")
+        {
+            return true;
+        }
+        rest = &rest[at + "DELU_APP_FEATURES=".len()..];
+    }
+    false
+}
+
 /// True when a line passes `voice` to cargo: through `--features` or its short form
 /// `-F`, in any of the forms used in scripts (`--features voice`,
 /// `--features=voice`, `-F voice`, `-Fvoice`, `--features perf-hud,voice`,
 /// quoted), or by `--all-features`, which turns it on too. Mirrors guard/no-updater.
 fn passes_voice(line: &str) -> bool {
+    if env_passes_voice(line) {
+        return true;
+    }
     if line
         .split_whitespace()
         .any(|w| w.trim_matches(['"', '\'']) == "--all-features")
@@ -237,6 +266,28 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::passes_voice;
+
+    #[test]
+    fn finds_voice_in_env_assignments_too() {
+        for line in [
+            "DELU_APP_FEATURES=voice scripts/linux-build.sh",
+            "exec env DELU_APP_FEATURES=voice scripts/linux-build.sh \"$@\"",
+            "DELU_APP_FEATURES=\"voice\"",
+            "DELU_APP_FEATURES=beta,voice",
+            "-e DELU_APP_FEATURES=perf-hud,voice",
+            "export DELU_APP_FEATURES='voice'",
+        ] {
+            assert!(passes_voice(line), "{line}");
+        }
+        for line in [
+            "DELU_APP_FEATURES=beta",
+            "DELU_APP_FEATURES=perf-hud,updater",
+            "feature_args=(-e \"DELU_APP_FEATURES=$DELU_APP_FEATURES\")",
+            "echo \"DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant)\"",
+        ] {
+            assert!(!passes_voice(line), "{line}");
+        }
+    }
 
     #[test]
     fn finds_voice_in_every_feature_list_form() {
