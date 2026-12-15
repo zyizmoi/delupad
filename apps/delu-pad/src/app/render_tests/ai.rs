@@ -1133,6 +1133,173 @@ fn pure_split_of_a_read_paragraph_makes_no_gate_or_read_call(cx: &mut TestAppCon
     assert_eq!(read_to, Some(2), "the frontier renumbered with the split");
 }
 
+/// ⌘N from a note with live Delu annotations: the new note (titled, Enter
+/// pressed, saves and mirror syncs pumped) shows an empty panel — never the
+/// previous note's annotations as Detached — and the previous note's sidecar
+/// is untouched, so coming back finds everything attached.
+#[gpui::test]
+fn cmd_n_new_note_shows_no_detached_from_the_open_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let (a_id, a_path) = ws.read_with(cx, |w, _| {
+        (
+            w.current.clone().expect("note A open"),
+            w.reader.path.clone().expect("reader on A"),
+        )
+    });
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // Let the check get properly out, then switch notes while it is still
+    // running: a late result for A must never touch B's panel.
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.reading()),
+        "setup: A's check is still running when ⌘N lands"
+    );
+    // The real path: ⌘N, type a title, Enter.
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("f r e s h");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    let (b_id, b_path, detached, cards, a_states) = ws.read_with(cx, |w, _| {
+        let a_states: Vec<String> = w
+            .reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .map(|a| format!("{:?}", a.state))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (
+            w.current.clone(),
+            w.reader.path.clone(),
+            w.reader.detached.len(),
+            w.reader.cards.len(),
+            a_states,
+        )
+    });
+    assert_ne!(b_id.as_deref(), Some(a_id.as_str()), "⌘N opened a new note");
+    assert_eq!(
+        detached, 0,
+        "a new note shows no Detached list from the note before it \
+         (reader path {b_path:?}, A path {a_path:?}, A states {a_states:?})"
+    );
+    assert_eq!(cards, 0, "the new note's panel is empty");
+    assert!(
+        a_states.len() >= 2,
+        "A's late check landed its annotations: {a_states:?}"
+    );
+    assert!(
+        a_states.iter().all(|s| s == "Open"),
+        "A's annotations were never detached in its sidecar: {a_states:?}"
+    );
+    // Back on A: everything attached again.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let (cards, detached) =
+        ws.read_with(cx, |w, _| (w.reader.cards.len(), w.reader.detached.len()));
+    assert!(cards >= 2, "back on A its cards are back ({cards})");
+    assert_eq!(detached, 0, "and none of them detached");
+}
+
+/// The same swap, through a folder page: A has a genuinely detached note
+/// (its words deleted in A itself, so Detached belongs there). Leaving A for
+/// the folder page must swap the panel state out with the note; coming back
+/// finds the detached note still listed, in A.
+#[gpui::test]
+fn leaving_a_note_for_its_folder_page_clears_its_detached_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let a_id = ws.read_with(cx, |w, _| w.current.clone().expect("note A open"));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    // Delete the quoted words in A itself: the card whose quote goes is
+    // detached, legitimately, in A.
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.quote.clone())
+            .expect("a card to detach")
+    });
+    select_words(&ws, cx, &quote);
+    cx.simulate_input("gone");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup: deleting the words in A lists the note as Detached in A"
+    );
+    // Leaving A for a folder page swaps the panel state out with the note.
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the library has a folder page")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open_folder(&folder, window, cx));
+    });
+    cx.run_until_parked();
+    let (detached, cards) =
+        ws.read_with(cx, |w, _| (w.reader.detached.len(), w.reader.cards.len()));
+    assert_eq!(
+        detached, 0,
+        "no Detached list survives leaving the note that owns it"
+    );
+    assert_eq!(cards, 0, "no cards survive either");
+    // Back on A the detached note is listed again, in A where it belongs.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "back on A the detached note is still listed there"
+    );
+}
+
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn pure_split_of_an_unread_paragraph_and_a_seeded_card_paragraph_make_no_calls(
