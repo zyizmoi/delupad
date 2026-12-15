@@ -1862,6 +1862,15 @@ impl Workspace {
                     .children((!compact).then(|| div().w(px(190.)).child("Folder")))
                     .child(div().w(px(110.)).child("Edited")),
             );
+        // Item 2 (round 4): the phone buttons row (search, pen) overlays the
+        // page bottom; the list stops that much short of it, so the last row
+        // always scrolls clear of the buttons.
+        let bottom_room = if compact {
+            let safe = crate::delu_mobile::env(cx).safe.bottom;
+            (safe - 2.).max(8.) + crate::delu_mobile::bottom_bar::CONTROL + 8.
+        } else {
+            0.
+        };
         let scroll = self.quick_scroll.clone();
         let list: AnyElement = if n == 0 {
             // Inbox has an honest next step (specs/empty-states.md §5); Today and Pinned
@@ -1890,6 +1899,7 @@ impl Workspace {
             div()
                 .flex_1()
                 .min_h_0()
+                .mb(px(bottom_room))
                 .px(px(40.))
                 // the rows share the labels' 880, so their columns line up with Note, In and Edited
                 .child(
@@ -1921,20 +1931,31 @@ impl Workspace {
                 .into_any_element()
         };
         let slide = crate::delu_mobile::metrics::slide();
-        // Item 45 (round 3): on a phone the quick pages carry the note dock's
-        // own search button in its own place (bottom-left, the dock's padding),
-        // so Today, Inbox and Pinned are searchable with the sidebar closed,
-        // on a phone too. Wide panes already carry the header search trigger.
+        // Item 45 (round 3) and item 2 (round 4): on a phone the quick pages
+        // carry the note dock's own search button and New note pen in their
+        // places (bottom-left, the dock's padding and 8 px gap), so Today,
+        // Inbox and Pinned are searchable and writable with the sidebar
+        // closed, on a phone too. Wide panes already carry the header search
+        // trigger. On Inbox the pen makes its note there (the current place).
         let dock_search = compact.then(|| {
             let env = crate::delu_mobile::env(cx);
+            let ws = cx.entity().downgrade();
             div()
                 .absolute()
                 .left(px(crate::delu_mobile::bottom_bar::bar_pad(env.size.0)))
                 .bottom(px((env.safe.bottom - 2.).max(8.)))
+                .flex()
+                .gap(px(8.))
                 .child(crate::delu_mobile::bottom_bar::phone_search_button(
                     env.size.0,
                     std::rc::Rc::new(|window: &mut Window, cx: &mut App| {
                         window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
+                    }),
+                ))
+                .child(crate::delu_mobile::bottom_bar::phone_new_note_button(
+                    self.new_note_tip(),
+                    std::rc::Rc::new(move |window: &mut Window, cx: &mut App, n: usize| {
+                        let _ = ws.update(cx, |w, cx| w.new_note_from_button(n, window, cx));
                     }),
                 ))
                 .into_any_element()

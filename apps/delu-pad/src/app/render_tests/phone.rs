@@ -1750,6 +1750,16 @@ fn the_phone_quick_pages_carry_the_dock_search(cx: &mut TestAppContext) {
             f32::from(search.size.width) >= 40. && search.bottom() <= px(844.),
             "the search button sits at the bottom on a phone: {search:?}"
         );
+        // Item 2 (round 4): the note dock's pen stands beside search, same size.
+        let pen = cx
+            .debug_bounds("phone-new-note")
+            .expect("the dock pen on the quick page");
+        assert!(
+            (f32::from(pen.size.width) - 48.).abs() <= 1.
+                && pen.left() >= search.right()
+                && (f32::from(pen.center().y) - f32::from(search.center().y)).abs() <= 1.,
+            "the pen sits beside search at dock size: pen {pen:?} search {search:?}"
+        );
     }
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

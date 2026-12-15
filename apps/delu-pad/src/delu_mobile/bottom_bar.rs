@@ -99,6 +99,39 @@ pub(crate) fn phone_search_button(
         })
 }
 
+/// The dock's New note pen: a plain 48 px circle. Shared by the note dock and
+/// the phone quick pages (item 2 round 4), beside the search button there.
+pub(crate) fn phone_new_note_button(
+    tip: String,
+    nn: Rc<dyn Fn(&mut Window, &mut App, usize)>,
+) -> impl IntoElement {
+    crate::design::focus::focusable(
+        div()
+            .id("phone-new-note")
+            .debug_selector(|| "phone-new-note".into())
+            .aria_label(tip.clone())
+            .relative()
+            .flex_none()
+            .size(px(CONTROL))
+            .rounded_full()
+            .border_1()
+            .border_color(delu::color(Token::Rule2))
+            .bg(delu::color(Token::Raised))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .tip(&tip, None)
+            .on_click(move |ev: &gpui::ClickEvent, w, cx| nn(w, cx, ev.click_count()))
+            .child(crate::design::icon(
+                "pen-line",
+                20.,
+                delu::color(Token::Ink),
+            )),
+        24.,
+    )
+}
+
 /// The bar's callbacks.
 pub(crate) struct BottomBarActions {
     /// Search button.
@@ -215,31 +248,7 @@ pub(crate) fn phone_bottom_bar(
         // The New note pen (§11.3): a plain 48 px circle between the notes pill
         // and Check me -- one tap from any open note, never the pear accent. The
         // phone's top bar keeps its folder title whole instead of spending it here.
-        .child(crate::design::focus::focusable(
-            div()
-                .id("phone-new-note")
-                .debug_selector(|| "phone-new-note".into())
-                .aria_label(nn_tip.clone())
-                .relative()
-                .flex_none()
-                .size(px(CONTROL))
-                .rounded_full()
-                .border_1()
-                .border_color(delu::color(Token::Rule2))
-                .bg(delu::color(Token::Raised))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .tip(&nn_tip, None)
-                .on_click(move |ev: &gpui::ClickEvent, w, cx| nn(w, cx, ev.click_count()))
-                .child(crate::design::icon(
-                    "pen-line",
-                    20.,
-                    delu::color(Token::Ink),
-                )),
-            24.,
-        ))
+        .child(phone_new_note_button(nn_tip, nn))
         .when(DOCK_MIC, |d| {
             d.child(
                 div()
