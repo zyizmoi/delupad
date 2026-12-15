@@ -32,7 +32,7 @@ pub struct PendingRun {
     pub(crate) allowed: Vec<(delu_ai::BlockId, std::ops::Range<usize>)>,
     /// The request does not fit the local model's known context, even after shrinking
     /// (no earlier passages, one paragraph under review). It is never sent: `call` and
-    /// call_stream` refuse it without touching the client, and `finish` settles the
+    /// `call_stream` refuse it without touching the client, and `finish` settles the
     /// run as [`RunOutcome::TooLong`] so the paragraph is not asked about again until
     /// its text changes.
     pub(crate) too_long: bool,
