@@ -103,11 +103,16 @@ pub(crate) fn plain_too_long(text_len: usize, limit: Option<usize>) -> bool {
 /// chat input takes an HTML picture as nothing. Not with text: WeChat would
 /// send the picture and drop the text.
 pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> gpui::ClipboardItem {
-    use delu_doc::clip_html::{blocks_to_html, cf_html, html_page};
     let dir = crate::store::Store::active_dir();
-    let text_len = text.len();
-    let xml_len = xml.len();
+    let text_len = parcel_units(&text);
+    let xml_len = parcel_units(&xml);
+    // Round 5, staged: the picture bytes count in the parcel. A picture that
+    // does not fit is dropped and the copy continues with formatting (then
+    // plain text), never sent over the limit to fail silently.
     if let Some((bytes, mime)) = delu_doc::clip_html::picture_only(blocks, &dir) {
+        if !picture_fits(&text, &xml, bytes.len(), COPY_LIMIT) {
+            return copied_rich(text, xml, blocks, text_len, xml_len);
+        }
         let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
         let format = match mime {
             "image/png" => gpui::ImageFormat::Png,
@@ -122,16 +127,37 @@ pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> g
         ];
         return gpui::ClipboardItem { entries };
     }
+    copied_rich(text, xml, blocks, text_len, xml_len)
+}
+
+fn copied_rich(
+    text: String,
+    xml: String,
+    blocks: &[delu_doc::model::Block],
+    text_len: usize,
+    xml_len: usize,
+) -> gpui::ClipboardItem {
+    use delu_doc::clip_html::{blocks_to_html, cf_html, html_page};
+    let dir = crate::store::Store::active_dir();
+    // Text + DocxXML alone already over: the HTML only adds, so the plain
+    // fallback is certain; skip building the (possibly multi-megabyte) HTML.
+    if matches!(
+        copy_mode(text_len, text_len + xml_len, COPY_LIMIT),
+        CopyMode::PlainOnly | CopyMode::Refuse
+    ) {
+        return gpui::ClipboardItem::new_string(text);
+    }
     let html = blocks_to_html(blocks, &dir);
     let html = if cfg!(target_os = "windows") {
         cf_html(&html)
     } else {
         html_page(&html)
     };
-    // Item 43 (follow-up): count the real parcel (text + XML + HTML). Over the
-    // Android limit, send plain text only rather than refusing a copy whose
-    // text fits alone; the editor refuses (with a toast) only past `plain_too_long`.
-    let total = text_len + xml_len + html.len();
+    // Item 43 (follow-up): count the real parcel (text + XML + HTML), in
+    // UTF-16 units. Over the Android limit, send plain text only rather than
+    // refusing a copy whose text fits alone; the editor refuses (with a
+    // toast) only past `plain_too_long`.
+    let total = text_len + xml_len + parcel_units(&html);
     if matches!(
         copy_mode(text_len, total, COPY_LIMIT),
         CopyMode::PlainOnly | CopyMode::Refuse
@@ -145,7 +171,30 @@ pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> g
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyMode, copy_mode, plain_too_long};
+    use super::{CopyMode, copy_mode, parcel_units, picture_fits, plain_too_long};
+
+    /// The Android parcel carries UTF-16: units are 2 bytes a code unit,
+    /// surrogate pairs included.
+    #[test]
+    fn parcel_units_count_utf16() {
+        assert_eq!(parcel_units("abc"), 6);
+        assert_eq!(parcel_units("中文"), 4);
+        assert_eq!(parcel_units("\u{1f600}"), 4);
+        assert_eq!(parcel_units(""), 0);
+    }
+
+    /// Round 5: picture bytes count in the parcel. A picture that does not
+    /// fit is dropped (the staged fallback), never sent to fail silently.
+    #[test]
+    fn oversized_pictures_do_not_fit() {
+        let limit = Some(950_000);
+        assert!(picture_fits("alt", "<x/>", 100_000, limit));
+        assert!(
+            !picture_fits("alt", "<x/>", 960_000, limit),
+            "a 960 KB picture plus its text and XML is over the parcel"
+        );
+        assert!(picture_fits("alt", "<x/>", 5_000_000, None));
+    }
 
     /// Item 43: the limit counts the whole parcel; rich over the limit drops
     /// to plain text, and only a plain text over the limit is refused.
