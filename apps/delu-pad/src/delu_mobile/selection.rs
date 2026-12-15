@@ -292,17 +292,16 @@ pub(crate) fn knob_hit(p: (f32, f32), c: (f32, f32)) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
-/// The knob centres for a selection: the start knob sits above the first line, the end knob
-/// below the last. `start` and `end` are caret (x, top) and line heights.
-pub(crate) fn knob_centres(
-    start: ((f32, f32), f32),
-    end: ((f32, f32), f32),
-) -> ((f32, f32), (f32, f32)) {
-    let r = KNOB / 2.;
-    (
-        (start.0.0, start.0.1 - r - 1.),
-        (end.0.0, end.0.1 + end.1 + r + 1.),
-    )
+/// The start knob's centre for a selection end: above its line. `start` is caret (x, top)
+/// and line height.
+pub(crate) fn knob_centre_start(start: ((f32, f32), f32)) -> (f32, f32) {
+    (start.0.0, start.0.1 - KNOB / 2. - 1.)
+}
+
+/// The end knob's centre for a selection end: below its line. `end` is caret (x, top) and
+/// line height.
+pub(crate) fn knob_centre_end(end: ((f32, f32), f32)) -> (f32, f32) {
+    (end.0.0, end.0.1 + end.1 + KNOB / 2. + 1.)
 }
 
 #[cfg(test)]
@@ -514,7 +513,8 @@ mod tests {
 
     #[test]
     fn knobs_hang_outside_the_selection() {
-        let (s, e) = knob_centres(((50., 100.), 30.), ((200., 140.), 30.));
+        let s = knob_centre_start(((50., 100.), 30.));
+        let e = knob_centre_end(((200., 140.), 30.));
         assert!(s.1 < 100.);
         assert!(e.1 > 170.);
     }

@@ -731,11 +731,15 @@ impl Render for TouchLayer {
             && !ed.text_drag_is_moving()
             && !self.drawer_open(cx);
         let geo = if selecting { self.geo.get() } else { None };
+        // A selection taller than the viewport has one end off-screen (uncached): its knob
+        // is None and only the in-view handle draws.
         let knobs = geo.map(|g| {
             let f = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
-            selection::knob_centres(
-                (f(g.start.0), f32::from(g.start.1)),
-                (f(g.end.0), f32::from(g.end.1)),
+            (
+                g.start
+                    .map(|s| selection::knob_centre_start((f(s.0), f32::from(s.1)))),
+                g.end
+                    .map(|e| selection::knob_centre_end((f(e.0), f32::from(e.1)))),
             )
         });
         let (t, geo_cell, ed) = (this.clone(), self.geo.clone(), self.ed.clone());
@@ -763,9 +767,12 @@ impl Render for TouchLayer {
                         let q = (f32::from(p.x), f32::from(p.y));
                         let d =
                             |c: (f32, f32)| (q.0 - c.0) * (q.0 - c.0) + (q.1 - c.1) * (q.1 - c.1);
-                        match (selection::handle_hit(q, k.0), selection::handle_hit(q, k.1)) {
+                        let hs = k.0.is_some_and(|c| selection::handle_hit(q, c));
+                        let he = k.1.is_some_and(|c| selection::handle_hit(q, c));
+                        match (hs, he) {
                             (true, true) => {
-                                if d(k.0) <= d(k.1) {
+                                if d(k.0.expect("start knob hit")) <= d(k.1.expect("end knob hit"))
+                                {
                                     Some(Edge::Start)
                                 } else {
                                     Some(Edge::End)
@@ -842,8 +849,8 @@ impl Render for TouchLayer {
                                         f32::from(e.start_position.y),
                                     );
                                     let centre = match (edge, knobs) {
-                                        (Edge::Start, Some(k)) => Some(k.0),
-                                        (Edge::End, Some(k)) => Some(k.1),
+                                        (Edge::Start, Some((Some(c), _))) => Some(c),
+                                        (Edge::End, Some((_, Some(c)))) => Some(c),
                                         _ => None,
                                     };
                                     let on_text = ed.read(cx).touch_on_selection(e.start_position);
@@ -968,11 +975,12 @@ impl Render for TouchLayer {
             .inset_0(),
         );
 
-        // The selection: two handles and the bar.
+        // The selection: the handles that are in view, and the bar. A taller-than-viewport
+        // selection reports only its in-view end; the bar then places from the view's edge
+        // on the missing side and pins inside (place_bar's neither-side-fits path).
         if let (Some(g), Some(k)) = (geo, knobs) {
-            let (sx, sy) = (f32::from(g.start.0.x), f32::from(g.start.0.y));
-            let (ex, ey) = (f32::from(g.end.0.x), f32::from(g.end.0.y));
-            let (slh, elh) = (f32::from(g.start.1), f32::from(g.end.1));
+            let vp = self.ed.read(cx).page.viewport_bounds();
+            let view_bottom = f32::from(vp.bottom()).min(env.size.1 - env.keyboard);
             let caret = delu::color(Token::Caret);
             let handle =
                 |c: (f32, f32), stem_x: f32, stem_top: f32, stem_h: f32, id: &'static str| {
@@ -999,26 +1007,45 @@ impl Render for TouchLayer {
                             .into_any_element(),
                     ]
                 };
-            root = root
-                .children(handle(k.0, sx, sy, slh, "hs"))
-                .children(handle(k.1, ex, ey, elh, "he"));
+            if let (Some(s), Some(c)) = (g.start, k.0) {
+                root = root.children(handle(
+                    c,
+                    f32::from(s.0.x),
+                    f32::from(s.0.y),
+                    f32::from(s.1),
+                    "hs",
+                ));
+            }
+            if let (Some(e), Some(c)) = (g.end, k.1) {
+                root = root.children(handle(
+                    c,
+                    f32::from(e.0.x),
+                    f32::from(e.0.y),
+                    f32::from(e.1),
+                    "he",
+                ));
+            }
             let slots = selection::bar_slots(self.format_open, self.link_open);
             let (w, tight) = selection::fit(&slots, vw);
             // The bar's bounds: the editor's own viewport (below the phone top bar,
             // above the dock), its bottom cut at the on-screen keyboard when one is
             // up, and horizontally the text column when the bar fits there. The window
             // edges are not the bounds: against them the bar covered the top bar.
-            let vp = self.ed.read(cx).page.viewport_bounds();
             let (col_left, col_right) = self.ed.read(cx).text_column();
             let (left, right) = if col_right - col_left >= w + 2. * selection::EDGE {
                 (col_left, col_right)
             } else {
                 (f32::from(vp.left()), f32::from(vp.right()))
             };
-            let mid = if (sy - ey).abs() < 1. {
-                (sx + ex) / 2.
-            } else {
-                (left + right) / 2.
+            // Missing ends place from the view's edge: the selection runs off that side.
+            let sy = g.start.map_or(f32::from(vp.top()), |s| f32::from(s.0.y));
+            let ey = g.end.map_or(view_bottom, |e| f32::from(e.0.y));
+            let elh = g.end.map_or(0., |e| f32::from(e.1));
+            let mid = match (g.start, g.end) {
+                (Some(s), Some(e)) if (f32::from(s.0.y) - f32::from(e.0.y)).abs() < 1. => {
+                    (f32::from(s.0.x) + f32::from(e.0.x)) / 2.
+                }
+                _ => (left + right) / 2.,
             };
             let head_y = {
                 let ed = self.ed.read(cx);
@@ -1037,7 +1064,7 @@ impl Render for TouchLayer {
                     left,
                     right,
                     top: f32::from(vp.top()),
-                    bottom: f32::from(vp.bottom()).min(env.size.1 - env.keyboard),
+                    bottom: view_bottom,
                 },
             );
             let t = this.clone();
