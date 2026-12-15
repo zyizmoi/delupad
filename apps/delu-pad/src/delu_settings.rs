@@ -1431,6 +1431,31 @@ pub(crate) fn test_secret_legacy_service() -> &'static str {
 /// every native open behind this gate.
 pub(crate) const SESSION_ONLY_DEV: bool = cfg!(all(debug_assertions, not(feature = "personal")));
 
+/// The environment switch that forces session-only secrets in any build profile.
+///
+/// Scripted runs (the UI harness, devtools scripts, perf probes) set
+/// `DELU_IN_MEMORY_SECRETS=1` on the child process themselves: a run against a copied library
+/// must never open the owner's real keychain, whatever profile the binary was built with, and
+/// must never prompt for it. The switch can only turn the keychain off: unset, or any value but
+/// `1`, keeps the profile's normal store. `cargo xtask guard no-keychain-dev` holds the runner
+/// side of this contract.
+pub(crate) const IN_MEMORY_SECRETS_ENV: &str = "DELU_IN_MEMORY_SECRETS";
+
+fn env_forces_memory(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// Whether the environment forces session-only secrets (see [`IN_MEMORY_SECRETS_ENV`]).
+pub(crate) fn secrets_forced_memory() -> bool {
+    env_forces_memory(std::env::var(IN_MEMORY_SECRETS_ENV).ok().as_deref())
+}
+
+/// Whether this run keeps secrets in memory only: every debug build, or any build the
+/// environment forced (see [`IN_MEMORY_SECRETS_ENV`]).
+pub(crate) fn session_only() -> bool {
+    SESSION_ONLY_DEV || secrets_forced_memory()
+}
+
 /// Where the keys live: the OS keychain on desktop, memory for the session on the web, in
 /// every debug build, and on a desktop whose keychain cannot be opened; the settings page
 /// says which.
@@ -1553,7 +1578,7 @@ impl Secrets {
     /// [`SESSION_ONLY_DEV`]).
     pub(crate) fn open() -> Self {
         #[cfg(not(target_family = "wasm"))]
-        if !SESSION_ONLY_DEV {
+        if !session_only() {
             #[cfg(test)]
             let (service, legacy) = (test_secret_service(), test_secret_legacy_service());
             #[cfg(not(test))]
@@ -7929,6 +7954,43 @@ mod tests {
         assert!(
             !settings_consent_held(&prefs, &secrets, false),
             "signed out: not ready"
+        );
+    }
+
+    #[test]
+    fn only_the_exact_switch_value_forces_memory() {
+        assert!(env_forces_memory(Some("1")));
+        assert!(!env_forces_memory(Some("0")));
+        assert!(!env_forces_memory(Some("true")));
+        assert!(!env_forces_memory(Some("")));
+        assert!(!env_forces_memory(None));
+    }
+
+    /// A release-profile run under the harness switch keeps secrets in memory and never
+    /// constructs the native store, whatever the profile gate says. Serialized on a lock:
+    /// the switch is process-global environment.
+    #[allow(
+        unsafe_code,
+        reason = "the test sets the process-global forced-memory switch under a lock, then restores it"
+    )]
+    #[test]
+    fn forced_memory_opens_no_keychain_store() {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _hold = LOCK.lock().unwrap();
+        let previous = std::env::var(IN_MEMORY_SECRETS_ENV).ok();
+        // SAFETY: serialized by LOCK against the only other writer of this variable (this
+        // test); readers only observe the value.
+        unsafe { std::env::set_var(IN_MEMORY_SECRETS_ENV, "1") };
+        let opened = Secrets::open();
+        let forced = secrets_forced_memory();
+        match previous {
+            Some(v) => unsafe { std::env::set_var(IN_MEMORY_SECRETS_ENV, v) },
+            None => unsafe { std::env::remove_var(IN_MEMORY_SECRETS_ENV) },
+        }
+        assert!(forced, "the switch must read back as forced");
+        assert!(
+            opened.is_session_only(),
+            "a forced run must open the in-memory store in every profile"
         );
     }
 }

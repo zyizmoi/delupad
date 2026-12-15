@@ -159,8 +159,13 @@ def wait_for_quiescence(usage, pid, description, threshold_pct=0.5, consecutive=
 
 
 def run(args, scene, work, helper, usage):
+    # A probe run keeps secrets in memory in every profile and never opens the real
+    # keychain; a build without the switch is refused (guard no-keychain-dev).
+    if b'DELU_IN_MEMORY_SECRETS' not in open(args.binary, 'rb').read():
+        raise SystemExit(f'{args.binary} has no in-memory secrets switch: rebuild it from this checkout')
     library, paths = fixture(work, scene, args.prefs)
-    env = dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1')
+    env = dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1',
+               DELU_IN_MEMORY_SECRETS='1')
     for key in ('DELU_FOLDERS', 'FDL_SCRIPT', 'FDL_FRAMES', 'FDL_NOBLINK', 'FDL_ANIMATE'):
         env.pop(key, None)
     start = time.monotonic()
