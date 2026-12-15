@@ -549,7 +549,7 @@ The selected tile gets a 1.5 px outline in its line colour. Your own notes show 
 - A contradiction sits 9 px higher than other kinds, as in the mockup.
 - The leader is a 2 px horizontal line in the kind's line colour, from the text column to the open card. For your own notes it is `--hl-edge`.
 - In the flow (medium), the card is a row under the block, across text and gutter, with a vertical 2 px leader from the glyph.
-- Detached notes sit in a `--well` box at the foot of the margin.
+- Detached notes sit in a `--well` box at the foot of the margin. On a phone they are the comments sheet's last group, inside the sheet; the count pill carries their number ("4 comments · 1 detached").
 - Anchors are stored as block id plus a text-quote selector, so notes survive edits elsewhere.
 
 ---
