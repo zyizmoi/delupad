@@ -2447,12 +2447,7 @@ impl Workspace {
                         let raw_dropped: usize = drops.iter().map(|(_, n)| n).sum();
                         if validated > 0 || raw_dropped > 0 {
                             super::decide::log_drops(
-                                "critique",
-                                model,
-                                raw_dropped,
-                                validated,
-                                unlocated,
-                                0,
+                                "critique", model, validated, unlocated, 0, &drops,
                             );
                         }
                         if manual && validated == 0 && raw_dropped > 0 {
@@ -2482,12 +2477,7 @@ impl Workspace {
                     Ok(delu_reader::RunOutcome::NothingUsable { unlocated, drops }) => {
                         if unlocated > 0 || !drops.is_empty() {
                             super::decide::log_drops(
-                                "critique",
-                                model,
-                                raw_dropped,
-                                unlocated,
-                                unlocated,
-                                0,
+                                "critique", model, unlocated, unlocated, 0, &drops,
                             );
                         }
                         settled_calm = true;

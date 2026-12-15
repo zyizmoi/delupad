@@ -981,4 +981,110 @@ mod tests {
             );
         }
     }
+
+    /// A custom server that refuses `response_format` with a 400: the call is
+    /// retried once without it, the refusal is remembered for this address
+    /// and session, and the next call goes straight without it.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_schema_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{CacheTtl, CompletionRequest, Message, Role, SessionKey, Thinking};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let (_, body) = request.split_once("\r\n\r\n").expect("request");
+                seen.lock().expect("bodies").push(body.to_owned());
+                let (code, payload) = if body.contains("response_format") {
+                    (
+                        400,
+                        r#"{"error":{"message":"response_format is not supported by this server"}}"#,
+                    )
+                } else {
+                    (
+                        200,
+                        r#"{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let config = ProviderConfig::new(
+            ProviderKind::OpenAiCompatible {
+                base_url: root.clone(),
+            },
+            "m",
+        );
+        let client =
+            client_for(&config, Arc::new(MemorySecretStore::new()), "ua/1").expect("client");
+        let shaped = || {
+            let model = delu_ai::ModelRef {
+                provider: ProviderKind::OpenAiCompatible {
+                    base_url: root.clone(),
+                },
+                model: "m".into(),
+            };
+            let mut r =
+                CompletionRequest::new(model, "rules", vec![Message::text(Role::User, "hi")]);
+            r.system_cache = Some(CacheTtl::FiveMinutes);
+            r.session_key = Some(SessionKey::derive(&["note-1"]));
+            r.json_schema = Some(serde_json::json!({"type": "object"}));
+            r.thinking = Thinking::Low;
+            r.max_output_tokens = Some(200);
+            r
+        };
+        let first = client.complete(shaped()).await.expect("retry answers");
+        assert_eq!(first.text, "{}");
+        let second = client
+            .complete(shaped())
+            .await
+            .expect("remembered call answers");
+        assert_eq!(second.text, "{}");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("response_format"), "first offered it");
+        assert!(!bodies[1].contains("response_format"), "retry without it");
+        assert!(!bodies[2].contains("response_format"), "remembered");
+    }
 }
