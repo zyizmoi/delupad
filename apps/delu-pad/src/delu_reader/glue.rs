@@ -2442,8 +2442,9 @@ impl Workspace {
                     Ok(delu_reader::RunOutcome::Empty {
                         validated,
                         unlocated,
-                        raw_dropped,
+                        drops,
                     }) => {
+                        let raw_dropped: usize = drops.iter().map(|(_, n)| n).sum();
                         if validated > 0 || raw_dropped > 0 {
                             super::decide::log_drops(
                                 "critique",
@@ -2478,11 +2479,8 @@ impl Workspace {
                                 .into(),
                         );
                     }
-                    Ok(delu_reader::RunOutcome::NothingUsable {
-                        unlocated,
-                        raw_dropped,
-                    }) => {
-                        if unlocated > 0 || raw_dropped > 0 {
+                    Ok(delu_reader::RunOutcome::NothingUsable { unlocated, drops }) => {
+                        if unlocated > 0 || !drops.is_empty() {
                             super::decide::log_drops(
                                 "critique",
                                 model,
@@ -2502,6 +2500,18 @@ impl Workspace {
                                     crate::settings::prefs().reader.provider.is_local(),
                                 )
                                 .into(),
+                            );
+                        }
+                    }
+                    Ok(delu_reader::RunOutcome::Created { cards, drops }) => {
+                        if !drops.is_empty() {
+                            super::decide::log_drops(
+                                "critique",
+                                model,
+                                cards.len(),
+                                0,
+                                cards.len(),
+                                &drops,
                             );
                         }
                     }

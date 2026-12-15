@@ -20,7 +20,18 @@ macro_rules! str_enum {
             /// The wire name.
             pub fn as_str(self) -> &'static str { match self { $($name::$var => $s),+ } }
             /// Parses a wire name; `None` if unknown.
-            pub fn parse(s: &str) -> Option<$name> { match s { $($s => Some($name::$var),)+ _ => None } }
+            pub fn parse(s: &str) -> Option<$name> {
+        // Forgiving in form: case, surrounding space and space/hyphen
+        // separators all read as the wire spelling ("evidence gap",
+        // "Assumption", "EVIDENCE-GAP").
+        let n: String = s
+            .trim()
+            .chars()
+            .map(|c| if c == ' ' || c == '-' { '_' } else { c })
+            .collect::<String>()
+            .to_lowercase();
+        match n.as_str() { $($s => Some($name::$var),)+ _ => None }
+    }
         }
     };
 }
@@ -183,7 +194,7 @@ mod fallacy_name_wire {
 
 /// JSON schema of [`CritiqueResponse`]. Flat: all fields required, no
 /// `oneOf`/`anyOf`, no recursion, no length keywords (lengths are checked
-/// client side).
+/// client side). Unchanged for cloud requests.
 pub fn critique_json_schema() -> Value {
     let strs = |xs: &[&str]| xs.iter().map(|s| json!(s)).collect::<Vec<_>>();
     let mut fallacies = vec![json!("")];
@@ -205,7 +216,7 @@ pub fn critique_json_schema() -> Value {
                         "block_id": {"type": "string"},
                         "quote": {"type": "string"},
                         "kind": {"type": "string",
-                            "enum": names(Kind::ALL.iter().map(|k| k.as_str()).collect())},
+                            "enum": names(kinds.iter().map(|k| k.as_str()).collect())},
                         "fallacy_name": {"type": "string", "enum": fallacies},
                         "severity": {"type": "string",
                             "enum": names(Severity::ALL.iter().map(|k| k.as_str()).collect())},

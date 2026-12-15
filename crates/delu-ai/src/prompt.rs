@@ -15,7 +15,7 @@ use crate::client::{
     CacheTtl, CompletionRequest, Message, ModelRef, Part, Role, SessionKey, Thinking,
 };
 use crate::ids::{BlockId, NoteId};
-use crate::schema::{Kind, critique_json_schema};
+use crate::schema::{Kind, critique_json_schema, critique_json_schema_for};
 use crate::text::char_change_ratio;
 
 /// A block of plain text with its id.
@@ -334,6 +334,15 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
         }
     }
     work.push_str("Return the JSON critique now.");
+    // Small local models invent shapes without one: the exact answer shape
+    // and one short example, always in the prompt for a local kind (the
+    // schema option rides along where the server accepts it).
+    if input.model.provider.is_local() {
+        work.push_str(
+            "\nAnswer shape: {\"annotations\":[{\"block_id\":\"<review id>\",\"quote\":\"<verbatim, at most 200 chars>\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"<8 words>\",\"body\":\"<120 words>\",\"question_for_author\":\"<40 words>\",\"sources\":[]}]} \
+             Example: {\"annotations\":[{\"block_id\":\"b1\",\"quote\":\"Everyone always agrees\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"Who disagrees?\",\"body\":\"Who would change this?\",\"question_for_author\":\"Who disagrees?\",\"sources\":[]}]}",
+        );
+    }
 
     let mut req = CompletionRequest::new(
         input.model.clone(),
@@ -347,7 +356,16 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
         ],
     );
     req.system_cache = Some(ttl);
-    req.json_schema = Some(critique_json_schema());
+    // One kind list for the prompt, the schema and the later check: the
+    // `kinds` named above, already limited to the local tier for a local
+    // model, are the schema's enum too (bounded where length limits are
+    // honoured). Cloud requests keep the schema unchanged.
+    req.json_schema = Some(if input.model.provider.is_local() {
+        let local_kinds: Vec<Kind> = kinds.iter().filter_map(|s| Kind::parse(s)).collect();
+        critique_json_schema_for(&local_kinds, true)
+    } else {
+        critique_json_schema()
+    });
     req.max_output_tokens = Some(input.max_tokens);
     req.thinking = input.thinking;
     req.session_key.clone_from(&input.session_key);
@@ -419,6 +437,7 @@ fn parse_attrs(s: &str) -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use crate::client::ProviderKind;
+    use serde_json::Value;
 
     fn input() -> PromptInput {
         PromptInput {

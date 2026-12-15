@@ -11,7 +11,9 @@ use crate::feedback::Feedback;
 use crate::ids::{BlockId, ByteRange};
 use crate::prompt::{BlockText, EarlierBlock};
 use crate::schema::{Confidence, FallacyName, Kind, Severity, Source};
-use crate::text::{find_quote, fingerprint, normalise_key, strip_url_schemes, truncate_words};
+use crate::text::{
+    find_quote, fingerprint, normalise_key, short_quote, strip_url_schemes, truncate_words,
+};
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_ITEMS: usize = 50;
@@ -205,7 +207,7 @@ fn locate_in_reviewed<'a>(
     ctx: &Ctx<'a>,
     id: &str,
     quote: &str,
-) -> Option<(&'a BlockText, &'a str, (usize, usize))> {
+) -> Result<(&'a BlockText, &'a str, (usize, usize)), DropReason> {
     fn in_block<'a>(
         ctx: &Ctx<'a>,
         pb: &'a BlockText,
@@ -220,26 +222,185 @@ fn locate_in_reviewed<'a>(
         .iter()
         .find(|b| b.block_id.attr_safe() == id || b.block_id.as_str() == id);
     if let Some(found) = named.and_then(|pb| in_block(ctx, pb, quote)) {
-        return Some(found);
+        return Ok(found);
     }
     let mut hits = ctx
         .plan
         .blocks
         .iter()
         .filter_map(|pb| in_block(ctx, pb, quote));
-    let first = hits.next()?;
+    let Some(first) = hits.next() else {
+        return Err(if named.is_none() {
+            DropReason::ParagraphNotFound
+        } else {
+            DropReason::QuoteNotFound
+        });
+    };
     if hits.next().is_some() {
-        return None;
+        return Err(DropReason::ParagraphNotFound);
     }
-    Some(first)
+    Ok(first)
 }
 
-fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
-    let id = str_field(item, "block_id")?;
-    let quote_raw = str_field(item, "quote")?;
-    if quote_raw.trim().chars().count() > MAX_QUOTE_CHARS {
-        return None;
+/// Why a reply card was dropped, in the log's vocabulary (counts only; the
+/// names are the words a person debugging a small model needs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DropReason {
+    /// The quote stands nowhere in the reviewed text.
+    QuoteNotFound,
+    /// The named paragraph does not exist and the quote found no unique home.
+    ParagraphNotFound,
+    /// A short quote standing more than once in its paragraph.
+    ShortRepeat,
+    /// The kind is unknown, disabled, or beyond this tier's limit.
+    KindNotAllowed,
+    /// The card proposes wording for the user's text.
+    Wording,
+    /// A required field is absent or empty (quote, title/body/question).
+    MissingField,
+    /// Below the automatic run's confidence or severity floor.
+    Floor,
+    /// Over a cap (items, per run, per block, a quote no word break shortens).
+    Cap,
+    /// The kind is muted by feedback for this note.
+    Muted,
+    /// Already shown, already dismissed, or the same card twice.
+    Duplicate,
+}
+
+impl DropReason {
+    /// The log key for this reason.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::QuoteNotFound => "quote_not_found",
+            Self::ParagraphNotFound => "paragraph_not_found",
+            Self::ShortRepeat => "short_repeat",
+            Self::KindNotAllowed => "kind_not_allowed",
+            Self::Wording => "wording",
+            Self::MissingField => "missing_field",
+            Self::Floor => "floor",
+            Self::Cap => "cap",
+            Self::Muted => "muted",
+            Self::Duplicate => "duplicate",
+        }
     }
+}
+
+/// Drop counts by reason, sorted by key for a stable log line.
+pub type DropCounts = Vec<(&'static str, usize)>;
+
+fn sorted_counts(map: &std::collections::BTreeMap<DropReason, usize>) -> DropCounts {
+    map.iter().map(|(r, n)| (r.as_str(), *n)).collect()
+}
+
+/// Shortens an overlong quote to the cap at a word boundary (still
+/// verbatim); `None` when no word break fits inside the cap.
+fn shorten_quote(quote: &str) -> Option<String> {
+    let mut end = 0;
+    for (i, c) in quote.char_indices() {
+        if i > MAX_QUOTE_CHARS {
+            break;
+        }
+        if c.is_whitespace() {
+            end = i;
+        }
+    }
+    (end > 0).then(|| quote[..end].trim_end().to_owned())
+}
+
+/// First string field among `names` at the item's top level, then inside a
+/// nested `data` object (the shapes small models invent: `note`/`text` for
+/// the body, `data.quote`, `source` ids).
+fn field_str(item: &Value, names: &[&str]) -> Option<String> {
+    for n in names {
+        if let Some(s) = str_field(item, n) {
+            return Some(s.to_owned());
+        }
+    }
+    let data = item.get("data")?;
+    for n in names {
+        if let Some(s) = data.get(n).and_then(Value::as_str) {
+            return Some(s.to_owned());
+        }
+    }
+    None
+}
+
+/// The first block id a card names: `block_id`, else the first `source`
+/// entry (top level or inside `data`), as a string.
+fn named_block_id(item: &Value) -> Option<String> {
+    if let Some(s) = str_field(item, "block_id") {
+        return Some(s.to_owned());
+    }
+    for holder in [item, item.get("data").unwrap_or(&Value::Null)] {
+        if let Some(first) = holder
+            .get("source")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+        {
+            return Some(first.to_owned());
+        }
+    }
+    None
+}
+
+/// A card's kind as written, forgivingly: `kind`, else the first `labels`
+/// entry, else `type` when it parses.
+fn named_kind(item: &Value) -> Option<Kind> {
+    if let Some(k) = str_field(item, "kind").and_then(Kind::parse) {
+        return Some(k);
+    }
+    if let Some(k) = item
+        .get("labels")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(Value::as_str)
+        .and_then(Kind::parse)
+    {
+        return Some(k);
+    }
+    str_field(item, "type").and_then(Kind::parse)
+}
+
+/// A card's kind: as written (forgivingly spelled) when readable; a real
+/// quote with a question but no readable kind becomes a question.
+fn resolve_kind(item: &Value, question_text: Option<&str>) -> Result<Kind, DropReason> {
+    match named_kind(item) {
+        Some(k) => Ok(k),
+        None if question_text.is_some_and(|q| !q.trim().is_empty()) => Ok(Kind::Question),
+        None if str_field(item, "kind").is_some() => Err(DropReason::KindNotAllowed),
+        None => Err(DropReason::MissingField),
+    }
+}
+
+/// The title a missing title is made from: the kind's own name, no new text.
+fn kind_title(kind: Kind) -> String {
+    let name = kind.as_str().replace('_', " ");
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, DropReason> {
+    let id = named_block_id(item).ok_or(DropReason::MissingField)?;
+    let quote_owned = field_str(item, &["quote"]).ok_or(DropReason::MissingField)?;
+    let quote_raw: &str = &quote_owned;
+    if quote_raw.trim().is_empty() {
+        return Err(DropReason::MissingField);
+    }
+    // Forgiving in form: an overlong quote is shortened to a word boundary
+    // inside the cap (still verbatim), never dropped for its length alone.
+    let shortened;
+    let quote_raw: &str = if quote_raw.trim().chars().count() > MAX_QUOTE_CHARS {
+        shortened = shorten_quote(quote_raw).ok_or(DropReason::Cap)?;
+        &shortened
+    } else {
+        quote_raw
+    };
     // The named block first; if the id is misspelled or the quote sits in
     // another reviewed paragraph, a unique match anywhere in the reviewed
     // text lands the card on the paragraph it is actually in. An ambiguous
@@ -252,14 +413,18 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
             id == &plan_block.block_id && range.start() < span.end && span.start < range.end()
         })
     {
-        return None;
+        return Err(DropReason::QuoteNotFound);
     }
 
     let mut kind = Kind::parse(str_field(item, "kind")?)?;
     // A local tier never names a fallacy and never relabels one: checked on the kind as
     // written, before the unknown-fallacy downgrade below can turn it into an assumption.
     if ctx.plan.local_limit && !crate::LOCAL_TIER_KINDS.contains(&kind) {
-        return None;
+        let interrogative = !question.is_empty() || body.trim_end().ends_with('?');
+        if kind == Kind::Fallacy || !interrogative {
+            return Err(DropReason::KindNotAllowed);
+        }
+        kind = Kind::Question;
     }
     let mut fallacy_name = None;
     if kind == Kind::Fallacy {
@@ -268,33 +433,38 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
             kind = Kind::Assumption;
         }
     }
-    if !ctx.plan.kinds.contains(&kind) || ctx.feedback.is_muted(&ctx.plan.note_id, kind, ctx.now) {
-        return None;
+    if !ctx.plan.kinds.contains(&kind) {
+        return Err(DropReason::KindNotAllowed);
+    }
+    if ctx.feedback.is_muted(&ctx.plan.note_id, kind, ctx.now) {
+        return Err(DropReason::Muted);
     }
 
     let severity = str_field(item, "severity")
         .and_then(Severity::parse)
         .unwrap_or(Severity::Minor);
+    // An unrecognised confidence word defaults to medium, not the floor: a
+    // small model's "very sure" must not read as speculative.
     let confidence = str_field(item, "confidence")
         .and_then(Confidence::parse)
-        .unwrap_or(Confidence::Low);
+        .unwrap_or(Confidence::Medium);
 
     let mut title = clean(str_field(item, "title").unwrap_or_default(), TITLE_WORDS);
-    let body = clean(str_field(item, "body").unwrap_or_default(), BODY_WORDS);
-    let question = clean(
-        str_field(item, "question_for_author").unwrap_or_default(),
-        QUESTION_WORDS,
-    );
     if title.is_empty() {
-        title = truncate_words(&body, TITLE_WORDS);
+        title = kind_title(kind);
     }
-    if title.is_empty() || proposes_wording(&format!("{title} {body} {question}")) {
-        return None;
+    if proposes_wording(&format!("{title} {body} {question}")) {
+        return Err(DropReason::Wording);
+    }
+    if title.is_empty() {
+        return Err(DropReason::MissingField);
     }
 
     let sources = validate_sources(item, ctx);
     if kind == Kind::Contradiction && sources.is_empty() {
-        return None;
+        // Forgiving in form: a sourceless contradiction is shown as the
+        // question it honestly is, not dropped.
+        kind = Kind::Question;
     }
 
     let fp = fingerprint(&[
@@ -303,9 +473,9 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Option<ValidatedAnnotation> {
         plan_block.block_id.as_str(),
     ]);
     if ctx.feedback.is_dismissed(&ctx.plan.note_id, &fp) {
-        return None;
+        return Err(DropReason::Duplicate);
     }
-    Some(ValidatedAnnotation {
+    Ok(ValidatedAnnotation {
         run_id: ctx.plan.run_id,
         block_id: plan_block.block_id.clone(),
         quote,
@@ -385,14 +555,36 @@ pub fn try_process_response(
     if response_json.len() > MAX_RESPONSE_BYTES {
         return Err(ProcessError::TooLarge(response_json.len()));
     }
-    let root = extract_json(response_json)?;
-    let items = root
-        .get("annotations")
-        .and_then(Value::as_array)
-        .ok_or(ProcessError::MissingAnnotations)?;
-    if root.get("nothing_to_flag").and_then(Value::as_bool) == Some(true) {
-        return Ok(Vec::new());
-    }
+    // A reply cut off at the output limit loses the whole answer to the
+    // JSON extractor; the items that arrived whole before the cut are
+    // salvaged instead, and only an answer with none whole is unreadable.
+    let salvaged = match extract_json(response_json) {
+        Ok(root) => {
+            // A bare array is the card list itself (small models answer
+            // that way when no schema was sent).
+            let items = match root.as_array() {
+                Some(arr) => arr.clone(),
+                None => root
+                    .get("annotations")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .ok_or(ProcessError::MissingAnnotations)?,
+            };
+            if root.get("nothing_to_flag").and_then(Value::as_bool) == Some(true) {
+                return Ok((Vec::new(), Vec::new()));
+            }
+            (items, false)
+        }
+        Err(e) => {
+            let items = salvage_items(response_json);
+            if items.is_empty() {
+                return Err(e);
+            }
+            (items, true)
+        }
+    };
+    let (items_owned, truncated) = salvaged;
+    let items: &[Value] = &items_owned;
     let ctx = Ctx {
         plan,
         note_blocks,
@@ -412,21 +604,26 @@ pub fn try_process_response(
     let mut out: Vec<ValidatedAnnotation> = Vec::new();
     for (_, a) in candidates {
         if out.len() >= plan.max_per_run {
-            break;
+            bump(DropReason::Cap);
+            continue;
         }
         if !plan.manual
             && (a.confidence < plan.min_confidence_auto || a.severity < plan.min_severity_auto)
         {
+            bump(DropReason::Floor);
             continue;
         }
         if out.iter().filter(|o| o.block_id == a.block_id).count() >= plan.max_per_block {
+            bump(DropReason::Cap);
             continue;
         }
         if seen.insert(a.fingerprint.clone()) {
             out.push(a);
+        } else {
+            bump(DropReason::Duplicate);
         }
     }
-    Ok(out)
+    Ok((out, sorted_counts(&drops)))
 }
 
 #[cfg(test)]
@@ -615,6 +812,10 @@ mod tests {
         assert_eq!((out[0].range.start(), out[0].range.end()), (0, 31));
     }
 
+    /// Forgiving in form: kind spellings normalise, an overlong quote is
+    /// shortened to a word boundary, an unknown confidence word defaults
+    /// to medium (not the floor), and a sourceless contradiction relabels
+    /// to a question instead of dropping.
     #[test]
     fn accepts_exact_and_normalised_quotes() {
         let p = plan();
@@ -751,9 +952,14 @@ mod tests {
         let none = ann("b1", "It will obviously", "contradiction", "major", "high");
         let j = json!({"annotations": [ok, fake, none]}).to_string();
         let out = process_response(&p, &j, &p.blocks, &earlier, &Feedback::default(), 0);
-        assert_eq!(out.len(), 1);
+        // The sourced contradiction stands as one; the sourceless fake is
+        // shown as the question it honestly is; the third is over the
+        // per-block cap (both remaining cards share its block with the first).
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert_eq!(out[0].kind, Kind::Contradiction);
         assert_eq!(out[0].sources.len(), 1);
         assert_eq!(out[0].sources[0].quote, "plan will fail");
+        assert_eq!(out[1].kind, Kind::Question, "{out:?}");
     }
 
     #[test]

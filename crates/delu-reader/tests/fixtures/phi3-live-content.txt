@@ -1,0 +1,39 @@
+```json
+
+[
+
+  {
+
+    "source": ["b2", "b4"],
+
+    "note": "Can the author provide data on how often trees, compared to other green infrastructure, cause more damage to urban infrastructure?",
+
+    "confidence": "high",
+
+    "id": "a1",
+
+    "labels": ["assumption"],
+
+    "type": "question",
+
+    "data": {
+
+      "name": "",
+
+      "text": "Can the author provide data on how often trees, compared to other green infrastructure, cause more damage to urban infrastructure?",
+
+      "tone": "",
+
+      "type": "Socratic question",
+
+      "source": ["b2", "b4"],
+
+      "quote": "Trees are cheap infrastructure. A mature street tree shades the pavement, cools the air on a hot afternoon, and soaks up rain that would otherwise rush into the drains. Most cities still treat trees as decoration: planted when a road is built, then left to struggle. My view is simple. A city should plant a tree on every street where one can grow, and it should start with the poorest neighbourhoods, which have the least shade and the hottest summers. It should also pay for watering in the first three years, because a tree that dies in its second year was never really planted."
+
+    }
+
+  }
+
+]
+
+```

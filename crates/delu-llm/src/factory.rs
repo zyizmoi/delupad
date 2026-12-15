@@ -147,6 +147,7 @@ pub fn client_for(
         config: config.clone(),
         creds: Creds::Store(secrets),
         user_agent: user_agent.to_owned(),
+        no_schema: Arc::default(),
     }))
 }
 
@@ -167,6 +168,7 @@ pub fn client_for_dev_proxy(
         config: config.clone(),
         creds: Creds::Store(secrets),
         user_agent: user_agent.to_owned(),
+        no_schema: Arc::default(),
     }))
 }
 
@@ -186,6 +188,7 @@ pub fn client_with_bearer(
         config: config.clone(),
         creds: Creds::Bearer(source),
         user_agent: user_agent.to_owned(),
+        no_schema: Arc::default(),
     }))
 }
 
@@ -212,6 +215,9 @@ struct Configured {
     creds: Creds,
     /// What the app calls itself, e.g. `delu-pad/0.1.0`; sent where a provider's terms ask for one.
     user_agent: String,
+    /// Addresses that refused a structured-output schema this session
+    /// (shared across the per-call clones below).
+    no_schema: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 /// Headers every call to `provider` carries. `user_agent` is the caller's, so this crate needs no
@@ -294,10 +300,14 @@ impl LlmClient for Configured {
                 config: self.config.clone(),
                 creds: self.creds.clone(),
                 user_agent: self.user_agent.clone(),
+                no_schema: self.no_schema.clone(),
             };
             crate::offload(async move {
                 let auth = this.auth().await?;
-                RigClient::new(auth).complete(req).await
+                RigClient::new(auth)
+                    .with_schema_memory(this.no_schema.clone())
+                    .complete(req)
+                    .await
             })
             .await?
         })
@@ -319,9 +329,14 @@ impl LlmClient for Configured {
                 config: self.config.clone(),
                 creds: self.creds.clone(),
                 user_agent: self.user_agent.clone(),
+                no_schema: self.no_schema.clone(),
             };
+            let memory = this.no_schema.clone();
             let auth = crate::offload(async move { this.auth().await }).await??;
-            RigClient::new(auth).complete_stream(req, sink).await
+            RigClient::new(auth)
+                .with_schema_memory(memory)
+                .complete_stream(req, sink)
+                .await
         })
     }
 }
@@ -952,6 +967,17 @@ mod tests {
             assert!(
                 !body.contains("prompt_cache") && !body.contains("cache_control"),
                 "no cache option reaches a local server: {body}"
+            );
+        }
+        // The schema really goes out, in each dialect's own place: native
+        // `format` for Ollama, `response_format` for the OpenAI shapes.
+        for body in &bodies[0..3] {
+            assert!(body.contains("\"format\""), "Ollama format sent: {body}");
+        }
+        for body in &bodies[3..] {
+            assert!(
+                body.contains("response_format"),
+                "response_format sent: {body}"
             );
         }
     }
