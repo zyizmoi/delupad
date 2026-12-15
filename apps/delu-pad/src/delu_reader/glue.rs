@@ -2405,7 +2405,7 @@ impl Workspace {
                                 )
                                 .into(),
                             );
-                        } else {
+                        } else if validated > 0 || raw_dropped == 0 {
                             empty_validated = Some(validated);
                         }
                     }
