@@ -1049,6 +1049,23 @@ impl Workspace {
             }
         }
         let snapshots = b.log_snapshots();
+        // Incumbents: live registrations win, then the graph's places
+        // (last known path per id across restarts). A missing or damaged
+        // places file contributes nothing.
+        let mut incumbents = b.id_incumbents().clone();
+        if let Some(top) = self.reader.top.as_deref()
+            && let Some(top_path) = self.store.top_path(top)
+            && let Ok(text) = delu_doc::vfs::read_to_string(top_path.join(delu_graph::PLACES_PATH))
+        {
+            for (path, id) in delu_graph::Places::parse(&text).tracked_ids() {
+                if let (Some(id), Ok(vp)) = (
+                    id.filter(|i| delu_md::is_safe_note_id(i)),
+                    delu_ports::VaultPath::new(path),
+                ) {
+                    incumbents.entry(delu_annot::NoteId::new(id)).or_insert(vp);
+                }
+            }
+        }
         self.reader.repair_in_flight = true;
         let planned = cx.background_executor().spawn(async move {
             let mut notes = Vec::with_capacity(files.len());
@@ -1066,7 +1083,7 @@ impl Workspace {
                     Err(_) => return None,
                 }
             }
-            let plan = delu_core::plan_repairs(&notes, &snapshots);
+            let plan = delu_core::plan_repairs(&notes, &snapshots, &incumbents);
             Some((problems, snapshots, plan))
         });
         cx.spawn(async move |this, cx| {

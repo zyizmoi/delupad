@@ -118,6 +118,35 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             .collect()
     }
 
+    /// Sets or removes a note's `delu-id:` line (mirror-side, for repair
+    /// application) WITHOUT re-anchoring: an id line coming or going must
+    /// never write a log event or mark a card stale by itself. Returns
+    /// whether the text changed.
+    ///
+    /// # Errors
+    /// [`Error::NoSuchNote`] or a port failure.
+    pub async fn set_own_id_line(
+        &mut self,
+        path: &VaultPath,
+        id: Option<&NoteId>,
+    ) -> Result<bool, Error> {
+        let text = self
+            .text(path)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
+        let new = match id {
+            Some(id) => delu_md::frontmatter_set(&text, "delu-id", id.as_str()),
+            None => delu_md::frontmatter_remove(&text, "delu-id"),
+        };
+        if new == text {
+            return Ok(false);
+        }
+        self.vault.write(path, new.as_bytes()).await?;
+        self.index.insert(path, new.clone());
+        self.index.forget_unfiled_if_parses(path, &new);
+        Ok(true)
+    }
+
     /// A note's current text, as last read or written.
     pub fn text(&self, path: &VaultPath) -> Option<&str> {
         self.index.get(path).map(|e| e.text.as_str())

@@ -107,9 +107,11 @@ fn move_mint(source: &NoteId, home: &VaultPath) -> NoteId {
 /// the library read successfully — the caller guarantees this).
 ///
 /// Rules, all by quoted text:
-/// - notes sharing one `delu-id:`: the holder of the log's quoted words
-///   (else the older file, then path order) keeps it; the others lose
-///   the line.
+/// - notes sharing one `delu-id:`: a unique holder of the log's quoted
+///   words keeps it; else the incumbent (the path that already had the
+///   id before any copy arrived); else the older file; else a copy name
+///   (`x copy`, `x copy 2`, `x (1)`, `x - Copy`) loses to its base name;
+///   else path order. The others lose the line.
 /// - a held log: a card whose words live in exactly one other note moves
 ///   there (that note's own id, minted deterministically when it has
 ///   none); a card in several notes stays and is never attached through
@@ -120,8 +122,12 @@ fn move_mint(source: &NoteId, home: &VaultPath) -> NoteId {
 ///   one note; otherwise its single-home cards move out under their own
 ///   notes' ids and the rest stays in the orphan log, unattached.
 #[must_use]
-pub fn plan_repairs(notes: &[NoteSnapshot], logs: &[LogSnapshot]) -> RepairPlan {
-    let mut ctx = PlanCtx::new(notes);
+pub fn plan_repairs<S: std::hash::BuildHasher>(
+    notes: &[NoteSnapshot],
+    logs: &[LogSnapshot],
+    incumbents: &HashMap<NoteId, VaultPath, S>,
+) -> RepairPlan {
+    let mut ctx = PlanCtx::new(notes, incumbents);
     ctx.plan_duplicates(logs);
     for log in logs {
         if delu_md::is_safe_note_id(log.id.as_str()) {
@@ -132,7 +138,58 @@ pub fn plan_repairs(notes: &[NoteSnapshot], logs: &[LogSnapshot]) -> RepairPlan 
     ctx.finish()
 }
 
-struct PlanCtx<'a> {
+/// True for Finder/Explorer copy names: `x copy`, `x copy 2`, `x (1)`,
+/// `x - Copy`, `x - Copy (2)` (the `.md` suffix is already off).
+fn is_copy_name(path: &VaultPath) -> bool {
+    let stem = path
+        .as_str()
+        .rsplit('/')
+        .next()
+        .unwrap_or(path.as_str())
+        .strip_suffix(".md")
+        .unwrap_or(path.as_str());
+    let mut s = stem;
+    if let Some(i) = s.rfind(" (")
+        && s.ends_with(')')
+        && !s[i + 2..s.len() - 1].is_empty()
+        && s[i + 2..s.len() - 1].chars().all(|c| c.is_ascii_digit())
+    {
+        s = &s[..i];
+    }
+    let trimmed = s.trim_end_matches(|c: char| c.is_ascii_digit());
+    let trimmed = trimmed.trim_end();
+    trimmed.ends_with(" copy") || trimmed.ends_with(" - Copy") || trimmed.ends_with(" - copy")
+}
+
+/// Who keeps a duplicated id among `group` (all carrying it): a unique
+/// holder of every quoted word first (content evidence), then the
+/// incumbent path, then the older file, then a non-copy name, then path.
+fn dup_keeper<'a>(
+    group: &[&'a NoteSnapshot],
+    quotes: &[String],
+    incumbent: Option<&VaultPath>,
+) -> &'a NoteSnapshot {
+    let holders: Vec<&NoteSnapshot> = group
+        .iter()
+        .filter(|n| !quotes.is_empty() && quotes.iter().all(|q| n.text.contains(q.as_str())))
+        .copied()
+        .collect();
+    if let [only] = holders.as_slice() {
+        return only;
+    }
+    if let Some(p) = incumbent
+        && let Some(n) = group.iter().find(|n| &n.path == p)
+    {
+        return n;
+    }
+    group
+        .iter()
+        .min_by_key(|n| (n.modified, is_copy_name(&n.path), n.path.as_str()))
+        .copied()
+        .unwrap_or(group[0])
+}
+
+struct PlanCtx<'a, S> {
     notes: &'a [NoteSnapshot],
     by_path: BTreeMap<&'a VaultPath, &'a NoteSnapshot>,
     cache: HashMap<String, Vec<VaultPath>>,
@@ -140,10 +197,11 @@ struct PlanCtx<'a> {
     stripped: Vec<VaultPath>,
     assigned: HashMap<VaultPath, NoteId>,
     actions: Vec<RepairAction>,
+    incumbents: &'a HashMap<NoteId, VaultPath, S>,
 }
 
-impl<'a> PlanCtx<'a> {
-    fn new(notes: &'a [NoteSnapshot]) -> Self {
+impl<'a, S: std::hash::BuildHasher> PlanCtx<'a, S> {
+    fn new(notes: &'a [NoteSnapshot], incumbents: &'a HashMap<NoteId, VaultPath, S>) -> Self {
         Self {
             by_path: notes.iter().map(|n| (&n.path, n)).collect(),
             notes,
@@ -152,6 +210,7 @@ impl<'a> PlanCtx<'a> {
             stripped: Vec::new(),
             assigned: HashMap::new(),
             actions: Vec::new(),
+            incumbents,
         }
     }
 
@@ -221,15 +280,7 @@ impl<'a> PlanCtx<'a> {
                 })
                 .filter(|q| !q.is_empty())
                 .collect();
-            let keeper = group
-                .iter()
-                .find(|n| !quotes.is_empty() && quotes.iter().all(|q| n.text.contains(q.as_str())))
-                .unwrap_or_else(|| {
-                    group
-                        .iter()
-                        .min_by_key(|n| (n.modified, n.path.as_str()))
-                        .unwrap_or(&group[0])
-                });
+            let keeper = dup_keeper(group, &quotes, self.incumbents.get(id));
             self.keepers.insert(id.clone(), keeper.path.clone());
             for n in group {
                 if n.path != keeper.path && !delu_md::frontmatter_broken(&n.text) {
@@ -263,7 +314,9 @@ impl<'a> PlanCtx<'a> {
     }
 
     fn reattach_action(&mut self, log: &NoteId, a: &Annotation, text: &str) {
-        if a.state != State::Detached {
+        // Detached and stale both mean "not attached, words may be back":
+        // either re-attaches onto the quote as it now sits.
+        if !matches!(a.state, State::Detached | State::Stale) {
             return;
         }
         let Some(byte) = text.find(&a.anchor.exact) else {
