@@ -3007,7 +3007,7 @@ impl Workspace {
         }
         let rows: Vec<AnyElement> = order
             .into_iter()
-            .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, cx))
+            .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, false, cx))
             .collect();
         let held = settings_consent_held(&prefs, &secrets, signed_in);
         // Tier 1 (ux-simplify slice 10): the privacy line and the daily-limit
@@ -3309,6 +3309,7 @@ impl Workspace {
         prefs: &ReaderPrefs,
         secrets: &Secrets,
         signed_in: bool,
+        flow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = q == prefs.provider;
@@ -3500,27 +3501,59 @@ impl Workspace {
         let picked = effective_provider(&prefs);
         let mut out: Vec<AnyElement> = Vec::new();
         for q in order {
-            out.push(self.provider_row(q, &prefs, &secrets, signed_in, cx));
+            // Two columns on wider cards, one on a phone (the 230 px minimum
+            // is what wraps it); an opened row's detail takes the full width.
+            out.push(
+                div()
+                    .flex_1()
+                    .min_w(px(230.))
+                    .child(self.provider_row(q, &prefs, &secrets, signed_in, true, cx))
+                    .into_any_element(),
+            );
             if q == picked && picked != Provider::NotConnected {
                 out.push(
                     div()
-                        .id("reader-gs-detail")
-                        .debug_selector(|| "reader-gs-detail".into())
-                        .pt(px(10.))
-                        .pb(px(6.))
+                        .w_full()
                         .child(
-                            crate::design::motion::arrive(
-                                format!("gs-ai-detail-{q:?}"),
-                                self.gs_connect_detail(window, cx),
-                            )
-                            .from(0., 0.)
-                            .over(crate::design::motion::SHORT),
+                            div()
+                                .id("reader-gs-detail")
+                                .debug_selector(|| "reader-gs-detail".into())
+                                .pt(px(10.))
+                                .pb(px(6.))
+                                .child(
+                                    crate::design::motion::arrive(
+                                        format!("gs-ai-detail-{q:?}"),
+                                        self.gs_connect_detail(window, cx),
+                                    )
+                                    .from(0., 0.)
+                                    .over(crate::design::motion::SHORT),
+                                )
+                                .into_any_element(),
                         )
                         .into_any_element(),
                 );
             }
         }
         out
+    }
+
+    /// A key typed into the open connect field but not saved yet: the field is
+    /// being edited and still holds text (Enter submits it, Paste replaces it).
+    /// Only API-key fields hold a typed secret; sign-in and local rows have none.
+    /// Getting started's last screen names this instead of discarding it on
+    /// Start writing (spec §5.5).
+    pub(crate) fn gs_unsaved_key(&self, cx: &mut Context<Self>) -> bool {
+        let Some(ui) = cx.try_global::<ReaderUi>() else {
+            return false;
+        };
+        if !ui.editing {
+            return false;
+        }
+        let p = effective_provider(&crate::settings::prefs().reader);
+        if !matches!(p.caps().auth, Auth::ApiKey) {
+            return false;
+        }
+        !ui.field.read(cx).text.trim().is_empty()
     }
 
     /// Getting started's connection control for the effective provider: the Settings

@@ -47,10 +47,9 @@ const PAGE_THEMES: [(&str, &str); 4] = [
 pub(crate) enum ScreenId {
     Welcome,
     Typing,
-    Asks,
     Graph,
-    Ai,
     Looks,
+    Delu,
 }
 
 struct Screen {
@@ -60,18 +59,10 @@ struct Screen {
     bundled: bool,
 }
 
-/// The index of the screen with `id` in [`SCREENS`].
-fn screen_index(id: ScreenId) -> usize {
-    SCREENS
-        .iter()
-        .position(|s| s.id == id)
-        .unwrap_or(LAST_SCREEN)
-}
-
-const SCREENS: [Screen; 6] = [
+const SCREENS: [Screen; 5] = [
     Screen {
         id: ScreenId::Welcome,
-        title: || tr("开始使用", "Getting started"),
+        title: || tr("笔记存放处", "Where your notes live"),
         bundled: false,
     },
     Screen {
@@ -80,25 +71,21 @@ const SCREENS: [Screen; 6] = [
         bundled: false,
     },
     Screen {
-        id: ScreenId::Asks,
-        title: || tr("它问，你答", "It asks, you answer"),
-        bundled: false,
-    },
-    Screen {
         id: ScreenId::Graph,
         title: || tr("你的笔记，连成图", "Your notes, connected"),
-        bundled: false,
-    },
-    Screen {
-        // Screen 5: connect in place, reusing Settings › Delu AI's controls (spec §5.4).
-        id: ScreenId::Ai,
-        title: || tr("添加 AI", "Add AI"),
         bundled: false,
     },
     Screen {
         id: ScreenId::Looks,
         title: || tr("界面外观", "How it looks"),
         bundled: true,
+    },
+    Screen {
+        // Last: the one AI screen (spec §5.5): the question sample, then the
+        // same connect rows as Settings › Delu AI, or the connected line.
+        id: ScreenId::Delu,
+        title: || tr("认识 Delu", "Meet Delu"),
+        bundled: false,
     },
 ];
 const SCREEN_COUNT: usize = SCREENS.len();
@@ -137,6 +124,17 @@ pub(crate) struct Flow {
     pub heading_seq: u32,
     pub menu_seq: u32,
     pub link_seq: u32,
+    /// Graph screen sample: the picker is open, and the note was picked (the line draws).
+    pub graph_pick_on: bool,
+    pub graph_linked: bool,
+    pub graph_link_seq: u32,
+    graph_link_at: Option<Instant>,
+    /// Opened by reopening (Settings or palette), not by the first-run offer: the
+    /// eyebrow and dots count only the screens shown, starting at Write (spec §5.2).
+    pub reopened: bool,
+    /// Start writing was pressed with a typed, unsaved key: the note naming the
+    /// fix is showing on the last screen (spec §5.5).
+    pub unsaved_note: bool,
     /// Screen 3's sample card.
     pub sample_end: SampleEnd,
     /// Bumped on every open and screen change: arrival element ids key off it.
@@ -202,6 +200,11 @@ impl Flow {
         self.heading_on = false;
         self.menu_on = false;
         self.link_on = false;
+        self.graph_pick_on = false;
+        self.graph_linked = false;
+        self.graph_link_at = None;
+        self.unsaved_note = false;
+        self.reopened = !first_run;
         self.sample_end = SampleEnd::Open;
         self.pending_folder = None;
         self.awaiting_create = false;
@@ -234,25 +237,25 @@ impl Flow {
         }
     }
 
-    /// Advances to just past the screen with `id` (the reopen-skip over Add AI):
-    /// keyed by screen id, never a step index, so inserting a screen ahead of it
-    /// cannot retarget the skip. False when already past it or closed.
-    pub(crate) fn next_past(&mut self, id: ScreenId) -> bool {
-        let target = screen_index(id) + 1;
-        if self.open && self.step < target && target < SCREEN_COUNT {
-            self.prev_step = Some(self.step);
-            self.step = target;
-            self.dir = 1;
-            self.seq = self.seq.wrapping_add(1);
-            true
-        } else {
-            false
-        }
+    /// The screens this opening shows, in order: every screen on a first run;
+    /// on a reopen, from Write on (Welcome is the first-run folder choice).
+    /// The eyebrow and dots count this list, never the full flow (spec §5.2).
+    pub(crate) fn shown_steps(&self) -> Vec<usize> {
+        let first = if self.reopened { 1 } else { 0 };
+        (first..SCREEN_COUNT).collect()
     }
 
-    /// Steps back one screen. False on the first screen.
+    /// This step's place in [`Self::shown_steps`] (0-based), for the eyebrow, dots and Back.
+    pub(crate) fn shown_pos(&self, step: usize) -> usize {
+        self.shown_steps()
+            .iter()
+            .position(|&s| s == step)
+            .unwrap_or(0)
+    }
+
+    /// Steps back one screen. False on the first shown screen.
     pub(crate) fn back(&mut self) -> bool {
-        if self.open && self.step > 0 {
+        if self.open && self.step > 0 && !(self.reopened && self.step <= 1) {
             self.prev_step = Some(self.step);
             self.step -= 1;
             self.dir = -1;
@@ -767,6 +770,13 @@ impl Workspace {
             return;
         }
         if self.getting_started.step >= LAST_SCREEN {
+            // Start writing is the last screen's only finish: a key typed but
+            // not yet saved (Enter or Paste saves it) is named, not discarded.
+            if self.gs_unsaved_key(cx) {
+                self.getting_started.unsaved_note = true;
+                cx.notify();
+                return;
+            }
             self.gs_end(window, cx);
             return;
         }
@@ -777,24 +787,10 @@ impl Workspace {
         {
             return;
         }
-        // Reopen skip (spec §5.4), keyed by screen id (review H2): when the next
-        // screen is Add AI and the user already connected a provider themselves,
-        // step straight past it to How it looks. An alpha built-in key does not
-        // skip: that screen shows OpenCode connected instead. No step index is
-        // compared, so inserting a screen ahead of Add AI cannot retarget this.
-        let next_is_ai = SCREENS
-            .get(self.getting_started.step + 1)
-            .is_some_and(|s| s.id == ScreenId::Ai);
-        let connected = next_is_ai && {
-            let prefs = crate::settings::prefs().reader;
-            let p = crate::delu_settings::effective_provider(&prefs);
-            p.is_remote() && crate::delu_settings::user_connected(cx, p)
-        };
-        let advanced = if connected {
-            self.getting_started.next_past(ScreenId::Ai)
-        } else {
-            self.getting_started.next()
-        };
+        // No connected-skip (spec §5.5): the AI screen is last and always
+        // shown; when a provider is already connected it draws its sample
+        // and the connected line instead of the rows.
+        let advanced = self.getting_started.next();
         if advanced {
             self.gs_stepped(cx);
             if SCREENS[self.getting_started.step].bundled {
@@ -1169,6 +1165,14 @@ impl Workspace {
         if !self.gs_shown(cx, cx.entity_id()) {
             return false;
         }
+        // A text field owns its keys outright (typed characters reach it only
+        // while the event still propagates to the input handler); the same for
+        // a focused control's arrows, which its bubble handler takes first
+        // (segmented groups, roving rows) — the card handler then walks the
+        // flow for a plain button that left the arrow untaken.
+        if crate::design::focus::typing(window) {
+            return false;
+        }
         match key {
             "escape" => {
                 self.gs_end(window, cx);
@@ -1335,15 +1339,18 @@ fn mono_chip(text: &str, big: bool) -> Div {
 
 /// One labelled point of the Graph screen's fixed sample, in the sample's own
 /// coordinates (scaled to the canvas bounds at paint time, as the mockup's
-/// 640×262 desktop and 340×195 phone spaces).
+/// 640×240 desktop and 340×210 phone spaces). Every disc is named; there are
+/// no idea discs in this sample (owner, 15 Dec 2026).
 struct GsNode {
     p: [f32; 2],
     r: f32,
-    /// 0 the note you are in, 1 an idea, 2 the selected idea, 3 another note.
+    /// 0 the note you are in, 3 another note.
     kind: u8,
     /// Settle step (× 45 ms at Playful, in reading order from the top).
     delay: i64,
     label: Option<GsLabel>,
+    /// The shared tag's words under this note, when it carries the tag.
+    tag_at: Option<[f32; 2]>,
 }
 
 struct GsLabel {
@@ -1359,177 +1366,114 @@ struct GsLabel {
 fn gs_label_text(key: u8) -> &'static str {
     match key {
         1 => tr("停车与账单", "Parking and the bill"),
-        2 => tr("账单每月都来…", "The bill arrives…"),
-        3 => tr("租金才是诚实的比较", "Rent is the honest comparison"),
-        4 => tr("卖车省下的钱", "Selling the car frees"),
         5 => tr("租金管制，实话实说", "Rent control"),
         _ => tr("城市预算", "City budget"),
     }
 }
 
-/// The desktop sample: "Parking and the bill" opened into its ideas (the
-/// approved idea-nodes mockup's words), linked to two other notes. Labels sit
-/// in clear lanes: above or below their disc, never across a line (tested).
+/// The desktop sample: three named notes and nothing else. "Parking and the
+/// bill" (the note you are in) carries `#housing` with "City budget"; the
+/// hand-made link to "Rent control" draws only once picked. Labels sit above
+/// or below their disc, clear of every line (tested).
 const GS_DESKTOP_NODES: &[GsNode] = &[
     GsNode {
-        p: [200., 131.],
+        p: [150., 120.],
         r: 13.,
         kind: 0,
         delay: 0,
         label: Some(GsLabel {
             key: 1,
-            at: [200., 175.],
+            at: [128., 158.],
             serif: false,
             bold: true,
         }),
+        tag_at: Some([150., 182.]),
     },
     GsNode {
-        p: [200., 60.],
-        r: 5.,
-        kind: 2,
+        p: [490., 60.],
+        r: 7.,
+        kind: 3,
         delay: 1,
         label: Some(GsLabel {
-            key: 2,
-            at: [200., 40.],
-            serif: true,
-            bold: true,
-        }),
-    },
-    GsNode {
-        p: [272., 131.],
-        r: 4.4,
-        kind: 1,
-        delay: 2,
-        label: None,
-    },
-    GsNode {
-        p: [200., 202.],
-        r: 4.4,
-        kind: 1,
-        delay: 3,
-        label: None,
-    },
-    GsNode {
-        p: [128., 131.],
-        r: 4.4,
-        kind: 1,
-        delay: 4,
-        label: None,
-    },
-    GsNode {
-        p: [480., 66.],
-        r: 7.,
-        kind: 3,
-        delay: 2,
-        label: Some(GsLabel {
             key: 5,
-            at: [480., 46.],
+            at: [490., 38.],
             serif: false,
             bold: false,
         }),
+        tag_at: None,
     },
     GsNode {
-        p: [480., 196.],
+        p: [490., 190.],
         r: 7.,
         kind: 3,
-        delay: 3,
+        delay: 2,
         label: Some(GsLabel {
             key: 6,
-            at: [480., 218.],
+            at: [490., 214.],
             serif: false,
             bold: false,
         }),
+        tag_at: Some([490., 170.]),
     },
 ];
 
-/// The phone sample: the same picture on a narrower canvas, secondary idea
-/// labels dropped (spec §5.3).
+/// The phone sample: the same picture on a narrower canvas (spec §5.3).
 const GS_PHONE_NODES: &[GsNode] = &[
     GsNode {
-        p: [90., 105.],
+        p: [110., 102.],
         r: 11.,
         kind: 0,
         delay: 0,
         label: Some(GsLabel {
             key: 1,
-            at: [90., 144.],
+            at: [110., 152.],
             serif: false,
             bold: true,
         }),
+        tag_at: Some([110., 172.]),
     },
     GsNode {
-        p: [90., 50.],
-        r: 4.4,
-        kind: 2,
+        p: [268., 44.],
+        r: 6.,
+        kind: 3,
         delay: 1,
         label: Some(GsLabel {
-            key: 2,
-            at: [90., 32.],
-            serif: true,
-            bold: true,
-        }),
-    },
-    GsNode {
-        p: [140., 105.],
-        r: 4.4,
-        kind: 1,
-        delay: 2,
-        label: None,
-    },
-    GsNode {
-        p: [40., 170.],
-        r: 4.4,
-        kind: 1,
-        delay: 3,
-        label: None,
-    },
-    GsNode {
-        p: [30., 105.],
-        r: 4.4,
-        kind: 1,
-        delay: 4,
-        label: None,
-    },
-    GsNode {
-        p: [268., 40.],
-        r: 6.,
-        kind: 3,
-        delay: 2,
-        label: Some(GsLabel {
             key: 5,
-            at: [268., 22.],
+            at: [268., 24.],
             serif: false,
             bold: false,
         }),
+        tag_at: None,
     },
     GsNode {
-        p: [268., 160.],
+        p: [268., 168.],
         r: 6.,
         kind: 3,
-        delay: 3,
+        delay: 2,
         label: Some(GsLabel {
             key: 6,
-            at: [268., 182.],
+            at: [268., 192.],
             serif: false,
             bold: false,
         }),
+        tag_at: Some([268., 138.]),
     },
 ];
 
-/// The sample's lines by node index: a solid link from an idea to the note it
-/// cites, a dashed expansion, and the parent note's own link underneath.
-const GS_EDGES: [(usize, usize, crate::delu_graph::ui::scene::EdgeStyle, i64); 3] = [
-    (2, 5, crate::delu_graph::ui::scene::EdgeStyle::LinkFocus, 2),
-    (3, 6, crate::delu_graph::ui::scene::EdgeStyle::Expands, 3),
-    (0, 6, crate::delu_graph::ui::scene::EdgeStyle::Link, 3),
-];
+/// The sample's always-on line: the shared tag between the two notes that
+/// carry it, in the shipped Tag style (fine dots).
+const GS_TAG_EDGE: (usize, usize, crate::delu_graph::ui::scene::EdgeStyle, i64) =
+    (0, 2, crate::delu_graph::ui::scene::EdgeStyle::Tag, 2);
 
-/// The two same-thing lines the switch draws in: a dotted Similar line to one
-/// note and a solid Question line to the other (over the parent's own link).
-const GS_SAME_EDGES: [(usize, usize, crate::delu_graph::ui::scene::EdgeStyle); 2] = [
-    (0, 5, crate::delu_graph::ui::scene::EdgeStyle::Similar),
-    (0, 6, crate::delu_graph::ui::scene::EdgeStyle::Question),
-];
+/// The hand-made link: drawn only once Rent control is picked in the sample
+/// sentence above the graph (spec §5.4).
+const GS_LINK_EDGE: (usize, usize, crate::delu_graph::ui::scene::EdgeStyle) =
+    (0, 1, crate::delu_graph::ui::scene::EdgeStyle::LinkFocus);
+
+/// The switch's dotted Similar line to Rent control, offset above the hand
+/// link so the two never run on top of each other (spec §5.4).
+const GS_SAME_EDGE: (usize, usize, crate::delu_graph::ui::scene::EdgeStyle) =
+    (0, 1, crate::delu_graph::ui::scene::EdgeStyle::Similar);
 
 /// The switch's hand on the picture: 0 off, 1 on, the download's percent while it
 /// lands, so the same-thing lines fade in as the model arrives.
@@ -1660,17 +1604,32 @@ fn gs_settle_pos(n: &GsNode, parent: [f32; 2], t: f32) -> [f32; 2] {
     [n.p[0] + dx / len * 7. * k, n.p[1] + dy / len * 7. * k]
 }
 
+/// The hand link's hand: 0 before the pick, then a 240 ms fade (`--dur-medium`
+/// token) as the line draws itself; settled at once when not Playful.
+fn gs_link_t(linked: bool, age_ms: i64, playful: bool) -> f32 {
+    if !linked {
+        return 0.;
+    }
+    if !playful {
+        return 1.;
+    }
+    let t = (age_ms as f32 / 240.).clamp(0., 1.);
+    crate::design::motion::ease_out(t)
+}
+
 /// Paints the Graph sample into `bounds`: lines underneath (the Graph paint's
 /// own `line_path`/`stroke_of`), then discs, then labels. `similar` (0 off, 1 on)
-/// is the switch's hand: the dotted Similar and solid Question lines fade in with
-/// it, so the download's progress lands them as it arrives. Positions follow each
-/// disc's settle progress, so the lines ride in with their ends.
+/// is the switch's hand: the dotted Similar line fades in with it, so the
+/// download's progress lands it as it arrives. `link` is the hand-made link's
+/// hand (see [`gs_link_t`]). Positions follow each disc's settle progress, so
+/// the lines ride in with their ends.
 fn paint_gs_graph(
     bounds: Bounds<Pixels>,
     compact: bool,
     age_ms: i64,
     playful: bool,
     similar: f32,
+    link: f32,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1681,7 +1640,7 @@ fn paint_gs_graph(
     } else {
         GS_DESKTOP_NODES
     };
-    let (lw, lh) = if compact { (340., 195.) } else { (640., 262.) };
+    let (lw, lh) = if compact { (340., 210.) } else { (640., 240.) };
     let bw = f32::from(bounds.size.width);
     let bh = f32::from(bounds.size.height);
     let s = (bw / lw).min(bh / lh);
@@ -1698,13 +1657,13 @@ fn paint_gs_graph(
         let settled = gs_settle_pos(n, parent, t);
         cur[i] = [settled[0] * s, settled[1] * s];
     }
-    let draw_edge = |window: &mut Window, ia: usize, ib: usize, style, a: f32| {
-        if a <= 0. {
+    let draw_at = |window: &mut Window, a: [f32; 2], b: [f32; 2], style, alpha: f32| {
+        if alpha <= 0. {
             return;
         }
         let edge = DrawEdge {
-            a: cur[ia],
-            b: cur[ib],
+            a,
+            b,
             style,
             proposed: false,
             arrow: false,
@@ -1713,17 +1672,32 @@ fn paint_gs_graph(
             src: None,
             vis: true,
         };
-        let st = paint::stroke_of(style, false, 1).faded(a);
+        let st = paint::stroke_of(style, false, 1).faded(alpha);
         if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
             window.paint_path(p, st.color());
         }
     };
-    for &(ia, ib, style, delay) in GS_EDGES.iter() {
-        draw_edge(window, ia, ib, style, gs_edge_t(age_ms, delay, playful));
-    }
-    for &(ia, ib, style) in GS_SAME_EDGES.iter() {
-        draw_edge(window, ia, ib, style, similar.clamp(0., 1.));
-    }
+    let (tia, tib, tstyle, tdelay) = GS_TAG_EDGE;
+    draw_at(
+        window,
+        cur[tia],
+        cur[tib],
+        tstyle,
+        gs_edge_t(age_ms, tdelay, playful),
+    );
+    let (lia, lib, lstyle) = GS_LINK_EDGE;
+    draw_at(window, cur[lia], cur[lib], lstyle, link.clamp(0., 1.));
+    // The similar line runs offset above the hand link (its ends lifted toward
+    // the top of each disc) so the two stay apart at every scale.
+    let (sia, sib, sstyle) = GS_SAME_EDGE;
+    let off = [-6. * s, -10. * s];
+    draw_at(
+        window,
+        [cur[sia][0] + off[0], cur[sia][1] + off[1]],
+        [cur[sib][0] - 6. * s, cur[sib][1] - 6. * s],
+        sstyle,
+        similar.clamp(0., 1.),
+    );
     for (i, n) in nodes.iter().enumerate() {
         let t = prog[i];
         gs_disc(window, o, cur[i], n.r * s * (0.9 + 0.1 * t), n.kind, t);
@@ -1736,12 +1710,12 @@ fn paint_gs_graph(
         }
         let text = gs_label_text(label.key);
         let p = [label.at[0] * s, label.at[1] * s];
-        // Note labels at the Graph paint's 12 px, idea labels at the mockup's 12.5 px;
-        // never under 11, the size the phone layout is tested to keep apart.
+        // Note labels never under 12 px, the app's small UI text size, so the
+        // names stay readable at the card's scale (owner, 15 Dec 2026).
         let size = if label.serif {
-            (12.5 * s).max(11.)
+            (12.5 * s).max(12.)
         } else {
-            (12. * s).max(11.)
+            (12. * s).max(12.)
         };
         let color = (if label.bold {
             c(Token::Ink)
@@ -1760,6 +1734,20 @@ fn paint_gs_graph(
             color,
             label.serif,
         );
+        if let Some(tag) = n.tag_at {
+            let tp = [tag[0] * s, tag[1] * s];
+            gs_label(
+                window,
+                cx,
+                o,
+                tp,
+                "#housing",
+                (11.5 * s).max(11.),
+                400.,
+                c(Token::Ink3).opacity(t),
+                false,
+            );
+        }
     }
 }
 
@@ -2335,6 +2323,13 @@ impl Workspace {
                     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
                         return;
                     }
+                    // Arrows and Enter belong to a focused control or text
+                    // field first (a segment group, a roving row, the key
+                    // field): only with no control holding the keys do they
+                    // walk the flow. The focused control's own handler runs
+                    // first (bubble order) and stops the event when it takes
+                    // an arrow; a text field's caret keys are guarded here.
+                    let typing = crate::design::focus::typing(window);
                     match k.key.as_str() {
                         "escape" => {
                             w.gs_end(window, cx);
@@ -2342,11 +2337,11 @@ impl Workspace {
                         }
                         "left" | "right" | "up" | "down"
                             if w.getting_started.step == LAST_SCREEN => {}
-                        "right" => {
+                        "right" if !typing => {
                             w.gs_next(window, cx);
                             cx.stop_propagation();
                         }
-                        "left" => {
+                        "left" if !typing => {
                             w.gs_back(cx);
                             cx.stop_propagation();
                         }
@@ -2358,7 +2353,12 @@ impl Workspace {
                             if w.getting_started.step == LAST_SCREEN
                                 && crate::design::focus::on_button(window) => {}
                         "tab" => {}
-                        _ => cx.stop_propagation(),
+                        // Other keys are the page's danger (Graph single-key
+                        // shortcuts): stop them unless a field is typing, whose
+                        // characters reach it through the input handler only
+                        // while the event still propagates.
+                        _ if !typing => cx.stop_propagation(),
+                        _ => {}
                     }
                 }))
                 .child(card),
@@ -2433,7 +2433,11 @@ impl Workspace {
             .line_height(px(15.))
             .text_color(c(Token::Ink3))
             .mb(px(if short_head { 4. } else { 12. }))
-            .child(format!("{} of {SCREEN_COUNT}", step + 1));
+            .child(format!(
+                "{} of {}",
+                self.getting_started.shown_pos(step) + 1,
+                self.getting_started.shown_steps().len()
+            ));
         let title = (SCREENS[step].title)();
         let head = div().relative().child(eyebrow).child(
             div()
@@ -2450,10 +2454,9 @@ impl Workspace {
         col = match SCREENS[step].id {
             ScreenId::Welcome => col.child(self.gs_screen1(compact, live, window, cx)),
             ScreenId::Typing => col.child(self.gs_screen2(live, window, cx)),
-            ScreenId::Asks => col.child(self.gs_screen3(compact, live, window, cx)),
             ScreenId::Graph => col.child(self.gs_graph(compact, live, window, cx)),
-            ScreenId::Ai => col.child(self.gs_ai_screen(compact, live, window, cx)),
             ScreenId::Looks => col.child(self.gs_screen4(compact, medium, live, window, cx)),
+            ScreenId::Delu => col.child(self.gs_meet_del(compact, live, window, cx)),
         };
         col.into_any_element()
     }
@@ -2474,12 +2477,17 @@ impl Workspace {
             }
             _ => 1.,
         };
-        let from_step = self.getting_started.flight.map(|fl| fl.from_step);
+        let shown = self.getting_started.shown_steps();
+        let pos = self.getting_started.shown_pos(step);
+        let from_pos = self
+            .getting_started
+            .flight
+            .map(|fl| self.getting_started.shown_pos(fl.from_step));
         let mut dots = div().flex().items_center().gap(px(6.)).mr_auto();
-        for i in 0..SCREEN_COUNT {
-            let col = if i == step {
+        for i in 0..shown.len() {
+            let col = if i == pos {
                 mix(rest, ink, dot_t)
-            } else if Some(i) == from_step {
+            } else if Some(i) == from_pos {
                 mix(ink, rest, dot_t)
             } else {
                 rest
@@ -2498,7 +2506,7 @@ impl Workspace {
             .flex_wrap()
             .mt(px(if btn_h >= 48. { 16. } else { 24. }));
         row = row.child(dots);
-        row = row.child(gs_button(
+        let skip = gs_button(
             cx,
             "gs-skip",
             tr("跳过", "Skip"),
@@ -2507,10 +2515,21 @@ impl Workspace {
             false,
             false,
             false,
-            false,
+            step == LAST_SCREEN,
             live,
             |w, window, cx| w.gs_skip(window, cx),
-        ));
+        );
+        // Last screen: no Skip (Start writing does the same thing) — the slot
+        // stays reserved so the row never shifts, invisible and inert.
+        let skip = if step == LAST_SCREEN {
+            crate::design::motion::paint_shift(0., 0., 0., skip)
+                .muted()
+                .into_any_element()
+        } else {
+            skip
+        };
+        row = row.child(skip);
+        let first_shown = shown.first().copied().unwrap_or(0);
         let back = gs_button(
             cx,
             "gs-back",
@@ -2520,13 +2539,13 @@ impl Workspace {
             false,
             false,
             false,
-            step == 0,
+            step == first_shown,
             live,
             |w, _, cx| w.gs_back(cx),
         );
-        // Screen 1: the slot is reserved (the row's geometry never changes) but Back is
-        // not shown and takes no press or tab stop (spec §12.2).
-        let back = if step == 0 {
+        // First shown screen (Welcome on a first run, Write on a reopen): the slot
+        // is reserved but Back is not shown and takes no press or tab stop (§12.2).
+        let back = if step == first_shown {
             crate::design::motion::paint_shift(0., 0., 0., back)
                 .muted()
                 .into_any_element()
@@ -2555,7 +2574,7 @@ impl Workspace {
         &self,
         compact: bool,
         live: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let line = div()
@@ -2564,63 +2583,56 @@ impl Workspace {
             .text_color(c(Token::Ink2))
             .mt(px(8.))
             .child(tr(
-                "你写。Delupad 提问。",
-                "You write. Delupad asks questions.",
+                "一款写作应用。你的笔记是放在自选文件夹中的纯文本文件。",
+                "A writing app. Your notes are plain files in a folder you choose.",
             ));
-        let arrival = self.gs_arrival(window);
-        let sample = div()
-            .flex_1()
-            .min_w_0()
-            .bg(c(Token::Paper))
-            .border_1()
-            .border_color(c(Token::Rule))
-            .rounded(px(10.))
-            .p(px(if compact { 16. } else { 24. }))
+        // The folder, shown as the sidebar draws it: notes as plain files.
+        let mut files = div()
+            .when(live, |d| d.debug_selector(|| "gs-files-sample".into()))
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(sample_para(
-                tr(
-                    "大多数配额源于对郊区的抽样调查，却被称为整座城市。",
-                    "Most quotas trace back to surveys that sample suburbs and call it the city.",
-                ),
-                Some(tr(
-                    "对郊区的抽样调查，却被称为整座城市",
-                    "sample suburbs and call it the city",
-                )),
-                None,
-                arrival,
-            ))
-            .child(sample_para(
-                tr(
-                    "样本虽小，却也是数据。",
-                    "The samples are small, but they are data.",
-                ),
-                None,
-                None,
-                arrival,
-            ));
-        // The mark wraps the live pad: at Playful it peeks as the flow arrives, at rest it
-        // is four flat layers and asks for nothing.
-        let mark = div()
-            .flex_1()
-            .min_w_0()
-            .bg(c(Token::Paper))
+            .gap(px(2.))
+            .mt(px(20.))
+            .p(px(8.))
+            .rounded(px(10.))
             .border_1()
             .border_color(c(Token::Rule))
-            .rounded(px(10.))
-            .p(px(if compact { 16. } else { 24. }))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(crate::delu_face::face(110., window));
-        let grid = div()
-            .flex()
-            .when(compact, |d| d.flex_col().gap(px(16.)))
-            .when(!compact, |d| d.flex_row().gap(px(24.)).items_stretch())
-            .mt(px(24.))
-            .child(mark)
-            .child(sample);
+            .bg(c(Token::Paper2));
+        files = files.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .pb(px(6.))
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(11.5))
+                .text_color(c(Token::Ink3))
+                .child(crate::design::icon("folder", 14., c(Token::Ink3)))
+                .child(tr("笔记文件夹", "notes")),
+        );
+        for (i, name) in ["first-note.md", "morning-pages.md", "Welcome to Delupad.md"]
+            .iter()
+            .enumerate()
+        {
+            files = files.child(
+                div()
+                    .px(px(8.))
+                    .py(px(if compact { 9. } else { 6. }))
+                    .rounded(px(6.))
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(12.5))
+                    .when(i == 0, |d| {
+                        d.bg(c(Token::Paper3))
+                            .text_color(c(Token::Ink))
+                            .font_weight(FontWeight(650.))
+                    })
+                    .when(i != 0, |d| d.text_color(c(Token::Ink2)))
+                    .child(name.to_string()),
+            );
+        }
+        let grid = files;
         // Where notes live: one plain line, one link-style button, no gate on Begin.
         let mut folder = div()
             .flex()
@@ -2687,14 +2699,14 @@ impl Workspace {
                 .text_color(c(Token::Ink3))
                 .child(tr(
                     if self.getting_started.awaiting_create {
-                        "Delupad 将在你继续时创建笔记文件夹。或选择已存放 Markdown（.md）笔记的文件夹；Delupad 将原位打开，不复制任何内容。"
+                        "Delupad 会在你继续时创建文件夹，或打开你选择的文件夹；不会复制任何内容。"
                     } else {
-                        "选择存放 Markdown（.md）笔记的文件夹。Delupad 将原位打开，不复制任何内容。"
+                        "Delupad 会原位打开你选择的文件夹；不会复制任何内容。"
                     },
                     if self.getting_started.awaiting_create {
-                        "Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied."
+                        "Delupad creates it when you continue, or opens a folder you pick; nothing is copied."
                     } else {
-                        "Pick the folder that holds your Markdown (.md) notes. Delupad opens it where it is. Nothing is copied."
+                        "Delupad opens a folder you pick where it is; nothing is copied."
                     },
                 )),
         );
@@ -3067,22 +3079,34 @@ impl Workspace {
             .children(hint)
     }
 
-    /// Screen 3: the reader underlines and asks; it never writes.
-    fn gs_screen3(
+    /// The last screen (spec §5.5): the reader underlines and asks; it never
+    /// writes. The sample says what needs your AI before the connect rows
+    /// (or, when one is already connected, the connected line instead).
+    fn gs_meet_del(
         &self,
         compact: bool,
         live: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let line = div()
-            .text_size(px(if compact { 15. } else { 16. }))
+        let line_size = px(if compact { 15. } else { 16. });
+        let line1 = div()
+            .text_size(line_size)
             .line_height(px(22.))
             .text_color(c(Token::Ink2))
             .mt(px(8.))
             .child(tr(
                 "Delupad 就你的文字提问，但绝不替你写。",
-                "Delupad asks questions about your writing. It never writes for you.",
+                "Delu asks questions about your writing. It never writes for you.",
+            ));
+        let line2 = div()
+            .text_size(line_size)
+            .line_height(px(22.))
+            .text_color(c(Token::Ink2))
+            .mt(px(2.))
+            .child(tr(
+                "这部分需要你的 AI。之前的一切无需 AI 即可使用。",
+                "This part needs your AI. Everything so far works without it.",
             ));
         let arrival = self.gs_arrival(window);
         let page = div()
@@ -3267,10 +3291,66 @@ impl Workspace {
             .flex()
             .when(compact, |d| d.flex_col().gap(px(16.)))
             .when(!compact, |d| d.flex_row().gap(px(24.)).items_start())
-            .mt(px(24.))
+            .mt(px(20.))
             .child(page)
             .child(card);
-        div().flex().flex_col().child(line).child(demo)
+        // Below the sample: the connect rows (none open at first), or, when a
+        // provider is already connected, one line naming it and no rows. The
+        // primary control is Start writing either way.
+        let connected = {
+            let prefs = crate::settings::prefs().reader;
+            let p = crate::delu_settings::effective_provider(&prefs);
+            (p.is_remote() && crate::delu_settings::user_connected(cx, p))
+                .then(|| p.name().to_owned())
+        };
+        let mut tail = div().flex().flex_col();
+        if let Some(name) = connected {
+            tail = tail.child(
+                div()
+                    .when(live, |d| d.debug_selector(|| "gs-connected-line".into()))
+                    .mt(px(16.))
+                    .text_size(px(15.))
+                    .line_height(px(21.))
+                    .text_color(c(Token::Ink))
+                    .child(format!("{}: {}", tr("已连接", "Connected"), name)),
+            );
+        } else {
+            let rows = self.gs_connect_list(window, cx);
+            let list = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(8.))
+                .w_full()
+                .when(live, |d| d.debug_selector(|| "gs-connect-rows".into()))
+                .children(rows);
+            tail = tail.child(
+                div()
+                    .mt(px(16.))
+                    .child(crate::design::focus::Roving::new("gs-connect", list)),
+            );
+        }
+        if live && self.getting_started.unsaved_note && self.gs_unsaved_key(cx) {
+            tail = tail.child(
+                div()
+                    .debug_selector(|| "gs-unsaved-key-note".into())
+                    .mt(px(12.))
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(c(Token::Ink2))
+                    .child(tr(
+                        "你输入的密钥尚未保存。先保存它，或清空输入框，再点击开始写作。",
+                        "A key you typed is not saved yet. Save it, or clear the field, to finish.",
+                    )),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(line1)
+            .child(line2)
+            .child(demo)
+            .child(tail)
     }
 
     /// The merged Graph and similar-notes screen (spec screen 4): notes and the ideas
@@ -3297,8 +3377,8 @@ impl Workspace {
             .text_color(c(Token::Ink2))
             .mt(px(8.))
             .child(tr(
-                "你的笔记和其中的想法，都用你自己的话画出来。",
-                "Your notes and their ideas, drawn in your own words.",
+                "亲手链接笔记。无需 AI。",
+                "Link notes yourself. No AI needed.",
             ));
         let line2 = if compact {
             div()
@@ -3321,8 +3401,8 @@ impl Workspace {
                 .text_color(c(Token::Ink2))
                 .mt(px(2.))
                 .child(div().mr(px(4.)).child(tr(
-                    "在侧边栏的 Graph 行打开，或按",
-                    "Open it from the sidebar's Graph row, or",
+                    "在 Graph 中查看全部，快捷键",
+                    "See them all in the Graph",
                 )))
                 .child(mono_chip(
                     crate::shortcuts::hint("workspace::ShowGraph", "\u{21e7}\u{2318}G"),
@@ -3373,7 +3453,7 @@ impl Workspace {
             },
         )
         .w_full()
-        .h(px(if compact { 185. } else { 230. }));
+        .h(px(if compact { 195. } else { 210. }));
         let panel = div()
             .when(live, |d| d.debug_selector(|| "gs-graph-canvas".into()))
             .mt(px(if compact { 16. } else { 20. }))
@@ -3383,19 +3463,125 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .rounded(px(10.))
             .child(graph);
-        // A tiny two-item key, shown only while its lines are: the line style beside
-        // plain words, no "?" code.
-        let legend_item = |dotted: bool, words: &'static str| {
-            let swatch = if dotted {
+        // The hand-link demo over the graph: the sentence carries `@`; pressing
+        // it opens the same picker the editor opens; picking Rent control lands
+        // the chip in the sentence and draws the one line below. Sample only:
+        // it reads no library and makes no call (spec §5.4).
+        let (font, size, lh) = prose_face();
+        let btn_h = if compact { 48. } else { 36. };
+        let mut sentence = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.))
+            .font_family(font.clone())
+            .text_size(px(size))
+            .line_height(px(lh))
+            .text_color(c(Token::Ink));
+        sentence = sentence.child(tr(
+            "这些规则决定谁能住在这里，",
+            "These rules shape who can live here, as",
+        ));
+        if self.getting_started.graph_linked {
+            sentence = sentence.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .children(
-                        (0..3).map(|_| div().size(px(2.5)).rounded_full().bg(c(Token::Rule3))),
-                    )
-                    .into_any_element()
-            } else {
+                    .when(live, |d| d.debug_selector(|| "gs-graph-link-chip".into()))
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(c(Token::Paper3))
+                    .font_family(crate::theme::ui_family())
+                    .text_size(px(13.))
+                    .font_weight(FontWeight(650.))
+                    .child(tr("租金管制，实话实说", "Rent control")),
+            );
+        } else {
+            sentence = sentence.child(gs_button(
+                cx,
+                "gs-graph-at",
+                "@",
+                2,
+                btn_h,
+                false,
+                self.getting_started.graph_pick_on,
+                true,
+                false,
+                live,
+                |w, _, cx| w.gs_toggle_graph_pick(cx),
+            ));
+        }
+        sentence = sentence.child(tr("所示。", " shows."));
+        let mut demo = div()
+            .when(live, |d| d.debug_selector(|| "gs-graph-link-demo".into()))
+            .flex()
+            .flex_col()
+            .mt(px(if compact { 16. } else { 20. }))
+            .p(px(if compact { 12. } else { 16. }))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .bg(c(Token::Paper))
+            .child(sentence);
+        if self.getting_started.graph_pick_on && !self.getting_started.graph_linked {
+            let picker = div()
+                .when(live, |d| d.debug_selector(|| "gs-graph-picker".into()))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .w(px(240.))
+                .max_w(px(272.))
+                .mt(px(12.))
+                .p(px(6.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(c(Token::Rule2))
+                .bg(c(Token::Raised))
+                .shadow(crate::design::shadow::sm())
+                .child(
+                    div()
+                        .px(px(8.))
+                        .pb(px(4.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight(650.))
+                        .text_color(c(Token::Ink3))
+                        .child(tr("链接到笔记", "Link to a note")),
+                )
+                .child(gs_button(
+                    cx,
+                    "gs-graph-pick-rent",
+                    tr("租金管制，实话实说", "Rent control"),
+                    2,
+                    btn_h,
+                    false,
+                    false,
+                    true,
+                    false,
+                    live,
+                    |w, _, cx| w.gs_pick_graph_rent(cx),
+                ))
+                .child(
+                    div()
+                        .px(px(8.))
+                        .py(px(if compact { 12. } else { 7. }))
+                        .text_size(px(13.5))
+                        .text_color(c(Token::Ink2))
+                        .child(tr("城市预算", "City budget")),
+                );
+            let picker = crate::design::motion::arrive(
+                format!("gs-graph-picker-{}", self.getting_started.graph_link_seq),
+                picker,
+            )
+            .from(0., crate::design::motion::SHIFT_S)
+            .over(crate::design::motion::SHORT)
+            .into_any_element();
+            demo = demo.child(picker);
+        }
+        // A tiny key under the picture, naming only the lines that are on
+        // screen: the hand link once picked, the shared tag always, and the
+        // dotted similar line only while the switch draws it.
+        let legend_item = |kind: u8, words: &'static str| {
+            let swatch = if kind == 0 {
                 div()
                     .w(px(14.))
                     .h(px(1.5))
@@ -3435,11 +3621,11 @@ impl Workspace {
             EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
             EmbedPhase::Ready => tr("已在此设备上", "On this device").to_owned(),
             EmbedPhase::Off if present && pref_on => {
-                tr("已在此设备上", "On this device").to_owned()
+                tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()
             }
             EmbedPhase::Off => tr(
-                "30 MB，仅一次。在此设备上运行。",
-                "30 MB, once. Runs on this device.",
+                "30 MB，仅一次。在此设备上运行。无需密钥。",
+                "30 MB, once. Runs on this device. No key needed.",
             )
             .to_owned(),
         };
@@ -3496,42 +3682,10 @@ impl Workspace {
             .flex_col()
             .child(line1)
             .child(line2)
+            .child(demo)
             .child(panel)
-            .children(legend)
+            .child(legend)
             .child(row)
-    }
-
-    /// Screen 5 (spec §5.4): Add AI — the same connect rows and connection control as
-    /// Settings › Delu AI, in place under the picked row. Picking saves the credential
-    /// only: no AI call, no consent sheet, no model picker, cadence or caps here.
-    fn gs_ai_screen(
-        &self,
-        compact: bool,
-        live: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let line = div()
-            .text_size(px(if compact { 15. } else { 16. }))
-            .line_height(px(22.))
-            .text_color(c(Token::Ink2))
-            .mt(px(8.))
-            .child(tr(
-                "之后可在设置中更改。现在尚未发送任何内容。",
-                "Pick one now, or later in Settings. Nothing is sent yet.",
-            ));
-        let rows = self.gs_connect_list(window, cx);
-        let list = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .when(live, |d| d.debug_selector(|| "gs-connect-rows".into()))
-            .children(rows);
-        div().flex().flex_col().child(line).child(
-            div()
-                .mt(px(20.))
-                .child(crate::design::focus::Roving::new("gs-connect", list)),
-        )
     }
 
     /// Screen 6: Look, Page, Text size and Dim other paragraphs, picked by eye against one
@@ -3950,9 +4104,21 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 #[cfg(test)]
 mod gs_graph_tests {
     use super::{
-        GS_DESKTOP_NODES, GS_EDGES, GS_PHONE_NODES, GS_SAME_EDGES, GsNode, gs_label_text,
-        gs_settle_pos, similar_hand,
+        GS_DESKTOP_NODES, GS_LINK_EDGE, GS_PHONE_NODES, GS_SAME_EDGE, GS_TAG_EDGE, GsNode,
+        gs_label_text, gs_link_t, gs_settle_pos, similar_hand,
     };
+
+    /// The hand link's hand: nothing before the pick, a settled line at once
+    /// when not Playful, and a 240 ms ease-out draw at Playful.
+    #[test]
+    fn getting_started_link_hand_follows_the_pick() {
+        assert_eq!(gs_link_t(false, 0, true), 0.);
+        assert_eq!(gs_link_t(false, 9_999, true), 0.);
+        assert_eq!(gs_link_t(true, 0, false), 1.);
+        assert_eq!(gs_link_t(true, 0, true), 0.);
+        assert_eq!(gs_link_t(true, 240, true), 1.);
+        assert!(gs_link_t(true, 120, true) > 0.5 && gs_link_t(true, 120, true) < 1.);
+    }
 
     /// The picture's fade follows the one switch and the one download: off is
     /// links only, a download lands the same-thing lines with its percent, and a
@@ -3994,9 +4160,9 @@ mod gs_graph_tests {
     fn label_rect(n: &GsNode, s: f32) -> Option<[f32; 4]> {
         let l = n.label.as_ref()?;
         let size = if l.serif {
-            (12.5 * s).max(11.)
+            (12.5 * s).max(12.)
         } else {
-            (12. * s).max(11.)
+            (12. * s).max(12.)
         };
         let text = gs_label_text(l.key);
         let per = if l.serif { 0.62 } else { 0.60 };
@@ -4004,6 +4170,17 @@ mod gs_graph_tests {
         let h = size * 1.25 + 2.;
         let x0 = l.at[0] * s - w / 2.;
         Some([x0, l.at[1] * s - h / 2., x0 + w, l.at[1] * s + h / 2.])
+    }
+
+    /// The shared tag's painted box under its note, halo included (mono words
+    /// at the painter's clamped size, estimated wide like `label_rect`).
+    fn tag_rect(n: &GsNode, s: f32) -> Option<[f32; 4]> {
+        let at = n.tag_at?;
+        let size = (11.5 * s).max(11.);
+        let w = "#housing".chars().count() as f32 * size * 0.60 + 4.;
+        let h = size * 1.25 + 2.;
+        let x0 = at[0] * s - w / 2.;
+        Some([x0, at[1] * s - h / 2., x0 + w, at[1] * s + h / 2.])
     }
 
     fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -4046,12 +4223,21 @@ mod gs_graph_tests {
     #[test]
     fn getting_started_graph_labels_never_touch_a_line_disc_or_label() {
         for (nodes, lw, lh, scales) in [
-            (GS_DESKTOP_NODES, 640., 262., &[0.72f32, 0.85, 1.0, 1.1][..]),
-            (GS_PHONE_NODES, 340., 195., &[0.85f32, 1.0, 1.1][..]),
+            (GS_DESKTOP_NODES, 640., 240., &[0.72f32, 0.85, 1.0, 1.1][..]),
+            (GS_PHONE_NODES, 340., 210., &[0.85f32, 1.0, 1.1][..]),
         ] {
             let parent = nodes[0].p;
             for &s in scales {
-                let rects: Vec<[f32; 4]> = nodes.iter().filter_map(|n| label_rect(n, s)).collect();
+                let mut rects: Vec<[f32; 4]> =
+                    nodes.iter().filter_map(|n| label_rect(n, s)).collect();
+                rects.extend(nodes.iter().filter_map(|n| tag_rect(n, s)));
+                // Tag boxes stay on the canvas like the labels do.
+                for r in rects.iter().skip(3) {
+                    assert!(
+                        r[0] >= 0. && r[1] >= 0. && r[2] <= lw * s + 0.01 && r[3] <= lh * s + 0.01,
+                        "tag label leaves the {lw}x{lh} canvas at scale {s}: {r:?}"
+                    );
+                }
                 for (i, r) in rects.iter().enumerate() {
                     assert!(
                         r[0] >= 0. && r[1] >= 0. && r[2] <= lw * s + 0.01 && r[3] <= lh * s + 0.01,
@@ -4078,26 +4264,33 @@ mod gs_graph_tests {
                             );
                         }
                     }
-                    for (a, b, _, _) in GS_EDGES.iter() {
-                        assert!(
-                            !segment_hits(
-                                [nodes[*a].p[0] * s, nodes[*a].p[1] * s],
-                                [nodes[*b].p[0] * s, nodes[*b].p[1] * s],
-                                *r
-                            ),
-                            "label {i} sits on edge {a}->{b} at scale {s}: {r:?}"
-                        );
-                    }
-                    for (a, b, _) in GS_SAME_EDGES.iter() {
-                        assert!(
-                            !segment_hits(
-                                [nodes[*a].p[0] * s, nodes[*a].p[1] * s],
-                                [nodes[*b].p[0] * s, nodes[*b].p[1] * s],
-                                *r
-                            ),
-                            "label {i} sits on same-thing edge {a}->{b} at scale {s}: {r:?}"
-                        );
-                    }
+                    let (a, b, _, _) = GS_TAG_EDGE;
+                    assert!(
+                        !segment_hits(
+                            [nodes[a].p[0] * s, nodes[a].p[1] * s],
+                            [nodes[b].p[0] * s, nodes[b].p[1] * s],
+                            *r
+                        ),
+                        "label {i} sits on tag edge {a}->{b} at scale {s}: {r:?}"
+                    );
+                    let (a, b, _) = GS_LINK_EDGE;
+                    assert!(
+                        !segment_hits(
+                            [nodes[a].p[0] * s, nodes[a].p[1] * s],
+                            [nodes[b].p[0] * s, nodes[b].p[1] * s],
+                            *r
+                        ),
+                        "label {i} sits on the hand link at scale {s}: {r:?}"
+                    );
+                    let (a, b, _) = GS_SAME_EDGE;
+                    assert!(
+                        !segment_hits(
+                            [(nodes[a].p[0] - 6.) * s, (nodes[a].p[1] - 10.) * s],
+                            [(nodes[b].p[0] - 6.) * s, (nodes[b].p[1] - 6.) * s],
+                            *r
+                        ),
+                        "label {i} sits on the similar line at scale {s}: {r:?}"
+                    );
                 }
             }
         }
