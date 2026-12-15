@@ -326,28 +326,65 @@ pub(crate) fn find_quote_fuzzy(hay: &str, needle: &str) -> Option<(usize, usize)
     if enough || half { Some((a, b)) } else { None }
 }
 
-/// Cuts a model text field where JSON rubbish starts: the remains of the
-/// reply skeleton (`”}]`, `"}]`, `_]to_flag`, the annotations key) or a
-/// short piece repeated three times running. Local models only.
+/// Cuts a model text field where the reply's JSON skeleton leaks in, and
+/// only then: (a) a quote mark (straight or curly) followed by `}` and
+/// `]` (spaces between allowed), or the literal `_to_flag` directly
+/// after a digit or a punctuation character; or (b) the same piece of at
+/// least 8 characters containing one of `= : { } [ ] _` repeated three
+/// times running. Without a hit the field is returned byte for byte as
+/// it came. Local models only.
 pub(crate) fn cut_json_rubbish(s: &str) -> String {
-    const MARKERS: [&str; 6] = [
-        "\u{201d}}]",
-        "\"}]",
-        "}]",
-        "_to_flag",
-        "nothing_to_flag",
-        "\"annotations\"",
-    ];
-    let mut cut = s.len();
-    for marker in MARKERS {
-        if let Some(at) = s.find(marker) {
-            cut = cut.min(at);
+    let mut cut: Option<usize> = None;
+    let mut consider = |at: usize| {
+        cut = Some(cut.map_or(at, |c| c.min(at)));
+    };
+    // (a) quote, spaces, }, spaces, ].
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    for (idx, (byte, c)) in chars.iter().enumerate() {
+        if !matches!(c, '"' | '\u{201d}' | '\u{2019}' | '\'') {
+            continue;
+        }
+        let mut j = idx + 1;
+        while chars.get(j).is_some_and(|(_, c)| *c == ' ') {
+            j += 1;
+        }
+        if chars.get(j).is_some_and(|(_, c)| *c == '}') {
+            j += 1;
+            while chars.get(j).is_some_and(|(_, c)| *c == ' ') {
+                j += 1;
+            }
+            if chars.get(j).is_some_and(|(_, c)| *c == ']') {
+                consider(*byte);
+            }
         }
     }
-    // A short piece repeated three times running is the model looping.
-    let bytes = s.as_bytes();
-    'outer: for len in 4..=48usize {
-        if len * 3 > bytes.len() {
+    // (a) _to_flag right after a digit or punctuation (never after a
+    // letter: the plain word `nothing_to_flag` in prose is not rubbish).
+    let mut search = 0usize;
+    while let Some(rel) = s[search..].find("_to_flag") {
+        let at = search + rel;
+        let prev = s[..at].chars().last();
+        if prev.is_some_and(|p| p.is_ascii_digit() || (!p.is_alphabetic() && !p.is_whitespace())) {
+            // A digit right before the marker is part of the rubbish token
+            // (`0_to_flag`): the cut starts before the digit run.
+            let mut start = at;
+            while start > 0
+                && s[..start]
+                    .chars()
+                    .last()
+                    .is_some_and(|p| p.is_ascii_digit())
+            {
+                start -= 1;
+            }
+            consider(start);
+            break;
+        }
+        search = at + "_to_flag".len();
+    }
+    // (b) A piece of at least 8 characters carrying a skeleton character,
+    // repeated three times running: the model looping on its own syntax.
+    'outer: for len in 8..=64usize {
+        if len * 3 > s.len() {
             break;
         }
         for start in 0..=s.len().saturating_sub(len * 3) {
@@ -355,16 +392,19 @@ pub(crate) fn cut_json_rubbish(s: &str) -> String {
                 continue;
             }
             let piece = &s[start..start + len];
+            if !piece
+                .chars()
+                .any(|c| matches!(c, '=' | ':' | '{' | '}' | '[' | ']' | '_'))
+            {
+                continue;
+            }
             if s[start + len..].starts_with(piece) && s[start + 2 * len..].starts_with(piece) {
-                // Only a cut inside the kept prefix matters.
-                if start < cut {
-                    cut = start;
-                }
+                consider(start);
                 break 'outer;
             }
         }
     }
-    s[..cut].trim_end().to_owned()
+    cut.map_or_else(|| s.to_owned(), |at| s[..at].trim_end().to_owned())
 }
 
 /// Lowercased, whitespace-collapsed, quote-folded text used in fingerprints.
@@ -757,6 +797,51 @@ mod tests {
         assert_eq!(unescape_line_breaks("End.\\n"), "End.\n");
         assert_eq!(unescape_line_breaks("`a\\nb`"), "`a\\nb`");
         assert_eq!(unescape_line_breaks("```\na\\nb\n```"), "```\na\\nb\n```");
+    }
+
+    /// The rubbish cut fires only on the reply skeleton itself: a quote
+    /// then `}` then `]`, `_to_flag` after a digit or punctuation, or a
+    /// skeleton-carrying piece of 8+ characters three times running.
+    /// Everything else comes back byte for byte.
+    #[test]
+    fn rubbish_cut_is_strict() {
+        let intact: [&str; 14] = [
+            "The syntax uses }] in prose about braces.",
+            "very very very big claims need evidence.",
+            "no no no is not an answer here.",
+            "Trailing space kept here. ",
+            "The \"annotations\" key holds the cards.",
+            "The word nothing_to_flag appears in code reviews.",
+            "Und und und geht das nicht so weiter.",
+            "这是一个测试这是一个测试这是一个测试。",
+            "The reply was {\"annotations\": []} shaped, roughly.",
+            "Use { and } in Rust blocks, and a[0] indexing.",
+            "x = a[0}] is not valid here at all.",
+            "Ein Satz mit Ende und Abstand. ",
+            "这是一个很长的中文句子这是一个很长的中文句子这是一个很长的中文句子。",
+            "Plain prose with no skeleton at all here.",
+        ];
+        for input in intact {
+            assert_eq!(
+                cut_json_rubbish(input),
+                input,
+                "must stay byte-identical: {input:?}"
+            );
+        }
+        // Real skeleton tails cut at the marker.
+        assert_eq!(
+            cut_json_rubbish("What is everyone?”}]} 0_to_flag=true"),
+            "What is everyone?"
+        );
+        assert_eq!(
+            cut_json_rubbish("A fine claim.\"}] garbage after"),
+            "A fine claim."
+        );
+        assert_eq!(cut_json_rubbish("value=42;value=42;value=42; tail"), "");
+        assert_eq!(
+            cut_json_rubbish("Keep this. 0_to_flag=true 0_to_flag=true"),
+            "Keep this."
+        );
     }
 
     /// Abbreviations, initials and titles are not sentence ends; a cut
