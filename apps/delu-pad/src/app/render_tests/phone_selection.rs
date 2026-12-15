@@ -1294,6 +1294,9 @@ fn mouse_home_lift_with_a_sub_slop_move_changes_nothing(cx: &mut TestAppContext)
         let before = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.)));
         let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
         cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         // Past ARM_PX, inside the shared 8 px home slop: the lift is home.
         cx.simulate_mouse_move(
             press + point(px(5.), px(2.)),
