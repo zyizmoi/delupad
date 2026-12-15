@@ -899,6 +899,97 @@ impl Workspace {
         // A note opened after an App was torn down may hold the manual check that App had in
         // flight: send it once, as the startup path on Android does.
         self.reader_resume_interrupted(cx);
+        self.reader_maybe_repair(cx, &[]);
+    }
+
+    /// Plans library repairs off the window thread when the fingerprint
+    /// moved since the last completed pass (see `Bridge::apply_repair_plan`):
+    /// the snapshot is every note of this top folder read in full (no cap)
+    /// plus every log; any read failure aborts the pass (nothing is
+    /// applied, the next open or sync tries again). When nothing changed
+    /// since the marked pass this costs one fingerprint over the entry
+    /// stamps and the log hashes — nothing is read.
+    pub(crate) fn reader_maybe_repair(&mut self, cx: &mut Context<Self>, extra: &[String]) {
+        if self.reader.repair_in_flight || self.reader.bridge.is_none() {
+            return;
+        }
+        let top = self.reader.top.clone();
+        let mut files: Vec<(delu_ports::VaultPath, std::path::PathBuf)> = Vec::new();
+        let mut stamps: Vec<(String, u64, u64)> = Vec::new();
+        for e in &self.entries {
+            if Some(e.top.as_str()) != top.as_deref()
+                || !e.meta.markdown
+                || e.meta.local()
+                || !e.meta.kind.is_doc()
+            {
+                continue;
+            }
+            let rp = reader_path(e);
+            if rp.starts_with(".delu/") {
+                continue; // trashed: not part of the living library
+            }
+            stamps.push((rp.clone(), e.meta.modified, e.meta.created));
+            if let Some(p) = self.store.file_path(&e.id)
+                && let Ok(vp) = delu_ports::VaultPath::new(&rp)
+            {
+                files.push((vp, p));
+            }
+        }
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        let logs = b.log_snapshots();
+        let fp = Self::reader_repair_fingerprint(&stamps, &logs, extra);
+        if b.repair_marker().as_deref() == Some(fp.as_str()) {
+            return;
+        }
+        self.reader.repair_in_flight = true;
+        let planned = cx.background_executor().spawn(async move {
+            let mut notes = Vec::with_capacity(files.len());
+            for (vp, path) in &files {
+                match delu_doc::vfs::read_to_string(path) {
+                    Ok(text) => notes.push(delu_core::NoteSnapshot {
+                        path: vp.clone(),
+                        text,
+                    }),
+                    Err(_) => return None,
+                }
+            }
+            Some((fp, delu_core::plan_repairs(&notes, &logs)))
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = planned.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reader.repair_in_flight = false;
+                if let Some((fp, plan)) = outcome {
+                    this.reader_apply_repair(&fp, &plan, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Applies a finished repair plan on the store's own path: log events
+    /// and mirror splices in the bridge, real files through the store
+    /// drain, then the marker. An empty plan only marks the fingerprint.
+    pub(crate) fn reader_apply_repair(
+        &mut self,
+        fingerprint: &str,
+        plan: &delu_core::RepairPlan,
+        cx: &mut Context<Self>,
+    ) {
+        let applied = match self.reader.bridge.as_mut() {
+            Some(b) => {
+                let n = b.apply_repair_plan(plan).unwrap_or(0);
+                b.set_repair_marker(fingerprint);
+                n
+            }
+            None => 0,
+        };
+        if applied > 0 {
+            self.reader_drain_id_writes();
+            self.reader_refresh(cx);
+        }
     }
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
@@ -3116,6 +3207,38 @@ impl Workspace {
             )
         });
         ids.get(id).cloned()
+    }
+
+    /// The library fingerprint a completed repair pass is marked with:
+    /// entry stamps of the top folder, every log's content hash, and any
+    /// changed-path stamps the caller already paid for. A mismatch means
+    /// plan again; a match means the last pass still describes the
+    /// library byte for byte where it matters.
+    pub(crate) fn reader_repair_fingerprint(
+        stamps: &[(String, u64, u64)],
+        logs: &[delu_core::LogSnapshot],
+        extra: &[String],
+    ) -> String {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut mix = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x100_0000_01b3);
+            }
+        };
+        for (path, modified, created) in stamps {
+            mix(path.as_bytes());
+            mix(&modified.to_le_bytes());
+            mix(&created.to_le_bytes());
+        }
+        for log in logs {
+            mix(log.id.as_str().as_bytes());
+            mix(&delu_core::fnv1a64(log.text.as_bytes()).to_le_bytes());
+        }
+        for e in extra {
+            mix(e.as_bytes());
+        }
+        format!("{h:016x}")
     }
 
     /// Splices the mirror's queued note ids into the real files (a minted

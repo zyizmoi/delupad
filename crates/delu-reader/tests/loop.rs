@@ -1046,7 +1046,7 @@ fn no_earlier_note_is_sent_when_contradiction_is_off_or_muted() {
 #[test]
 fn a_contradiction_cites_the_note_id_once_the_earlier_note_has_one() {
     block_on(async {
-        let earlier = "---\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n\n# Earlier\n\nMinimum parking mandates raise housing costs for renters. ^claim\n";
+        let earlier = "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n\n# Earlier\n\nMinimum parking mandates raise housing costs for renters. ^claim\n";
         let mut ws = open(&[("Earlier.md", earlier), ("essay.md", DRAFT)]);
         let llm = Arc::new(MockLlm::new());
         let mut r = session(&llm, ReaderSettings::default());
@@ -1163,6 +1163,41 @@ fn a_streamed_card_counts_against_its_paragraphs_cap() {
         let out = r.finish(&mut ws, run, result, 1_003).await.unwrap();
         assert!(out.created().is_empty(), "{:?}", out.created());
         assert_eq!(ws.annotations(&path).await.unwrap().len(), 1);
+    });
+}
+
+/// A streamed card finishing after the note was renamed and a new note
+/// made at the freed path (same text there) lands on the renamed note:
+/// resolution is by the run in flight, never by the starting path.
+#[test]
+fn a_streamed_card_after_rename_and_recreate_lands_on_the_renamed_note() {
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let path = p("essay.md");
+        let renamed = p("autos.md");
+        let id = first_block_id(&ws, &path, 1);
+        let a = json!({"block_id": id, "quote": "Everyone always agrees", "kind": "question",
+            "fallacy_name": "", "severity": "moderate", "confidence": "high", "title": "Who agrees",
+            "body": "Which people did you ask?", "question_for_author": "", "sources": []});
+        let llm = Arc::new(MockLlm::with_responses([critique(&id, &[])]));
+        let mut r = session(&llm, ReaderSettings::default());
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+        let run = r
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 1_001)
+            .unwrap();
+        // Title typed: renamed. A new note takes the freed path, same text.
+        ws.rename_note(&path, &renamed).await.unwrap();
+        r.rename_note(&path, &renamed);
+        ws.external_change(&path, DRAFT.as_bytes()).await.unwrap();
+        r.open_note(&ws, &path).unwrap();
+        let shown = r
+            .finish_card(&mut ws, &run, &a.to_string(), 1_002)
+            .await
+            .unwrap();
+        assert_eq!(shown.len(), 1, "the card is shown");
+        assert_eq!(ws.annotations(&renamed).await.unwrap().len(), 1);
+        assert_eq!(ws.annotations(&path).await.unwrap().len(), 0);
     });
 }
 

@@ -599,17 +599,27 @@ pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
     KeyValue::Scalar(unquote(raw))
 }
 
-/// True when `v` is a note id in our own format: a 26-char Crockford ULID
-/// (what `UlidIds` mints, and what the pre-fix path hashes looked like), or
-/// a deterministic `mv-<16 lowercase hex>` from a two-device-safe repair
-/// mint. Anything else under an `id:` key (`202401011200`, `project-x`,
-/// `my.note`) is the author's own and is never read as ours, adopted, or
-/// removed.
+/// True when `v` is safe to carry as a note id (a sidecar file name):
+/// non-empty, at most 64 chars, alphanumerics, `-` and `_`.
 #[must_use]
-pub fn is_our_note_id(v: &str) -> bool {
+pub fn is_safe_note_id(v: &str) -> bool {
+    let v = v.trim();
+    !v.is_empty()
+        && v.len() <= 64
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// True when `v` names an annotation log Delupad provably wrote: a
+/// timestamp-0 ULID (the pre-fix path hashes — `UlidIds` never mints
+/// those) or a deterministic `mv-<16 lowercase hex>` repair mint. A
+/// person's own `id:` value is never read, adopted, or removed, whatever
+/// its shape; only `delu-id:` is ours (see `own_note_id`).
+#[must_use]
+pub fn is_our_log_id(v: &str) -> bool {
     let v = v.trim();
     if v.len() == 26
-        && v.bytes().next().is_some_and(|b| b <= b'7')
+        && v.starts_with("0000000000")
         && v.bytes().all(|b| {
             b.is_ascii_digit()
                 || matches!(b, b'A'..=b'H' | b'J' | b'K' | b'M' | b'N' | b'P'..=b'T' | b'V'..=b'Z')
@@ -624,6 +634,14 @@ pub fn is_our_note_id(v: &str) -> bool {
     })
 }
 
+/// The note's own id from `text`: the `delu-id:` value when it is a safe
+/// note id. Delupad has never written `id:` into a file, so `id:` is the
+/// author's own key and is not read here at all.
+#[must_use]
+pub fn own_note_id(text: &str) -> Option<String> {
+    frontmatter_get(text, "delu-id").filter(|v| is_safe_note_id(v))
+}
+
 /// True when the note opens with a `---` fence that never closes: its front
 /// matter does not parse, and a splice must leave the file alone rather
 /// than prepend a second block above the broken one.
@@ -636,6 +654,25 @@ pub fn frontmatter_broken(src: &str) -> bool {
             .lines()
             .next()
             .is_some_and(|l| l.trim_end_matches([' ', '\t', '\r']) == "---")
+}
+
+/// How many times `key` appears as a top-level key in the frontmatter
+/// (0 when there is no frontmatter). Splices that touch only the first
+/// occurrence refuse to act when this is above 1 for their key.
+#[must_use]
+pub fn frontmatter_key_count(src: &str, key: &str) -> usize {
+    let layout = locate(src);
+    let Some(fm) = &layout.front_matter else {
+        return 0;
+    };
+    let _ = fm;
+    let Some(inner) = src.get(layout.open_end()..layout.close_start()) else {
+        return 0;
+    };
+    inner
+        .lines()
+        .filter(|line| split_key(trim_eol(line)).is_some_and(|(k, _)| k == key))
+        .count()
 }
 
 /// Removes a key and its continuation lines, touching nothing else; `src` as it was when the
