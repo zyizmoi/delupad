@@ -545,7 +545,13 @@ needs no key, and neither does a model running on this computer.
   screen is open is found by that same Try again; Try again and
   the model choice are tab stops after the tile (Enter and
   Space work them, and focus returns to the tile when Try again
-  drops out while a search runs). The state is
+  drops out while a search runs). A found local server's row
+  comes first in the tour list. In low windows (height 800 or
+  less, not phone) the sample above the rows shrinks — tighter
+  lines, smaller card text, less room around the demo — so at
+  900x700 every row fits or nearly fits, and what still
+  overflows is reachable by wheel and Tab under the shared
+  sticky scrollbar and the head/foot hairlines. The state is
   said once, on the tile: below it stands only what the tile
   cannot show — the model choice when more than one model
   answered, or the try-again guidance when nothing usable did;
@@ -822,7 +828,17 @@ tour; the consent and selection-bar suites must stay green untouched.
     Settings then reads the same state. Below the tile the state
     is not repeated: one found model leaves it empty, more than
     one shows only the model choice.
-27. `meet_delu_detail_scrolls_into_view_mouse`,
+27. `step5_wheel_reaches_on_this_computer_at_low_sizes`,
+    `step5_tab_arrows_scroll_focused_row_into_view`,
+    `step5_found_local_row_comes_first` and
+    `step5_low_window_sample_leaves_short_scroll_at_900x700` —
+    at 900x700 and 360x640 wheel events (negative delta, as a
+    pointer wheel delivers) and Tab/arrows bring every provider
+    row, On this computer included, into view; a found server's
+    row comes first; the low-window sample shrink leaves only a
+    short scroll at 900x700 (harness fonts wrap wider than the
+    app's, so the bound is on the overflow, not zero).
+28. `meet_delu_detail_scrolls_into_view_mouse`,
     `meet_delu_detail_scrolls_into_view_keyboard`,
     `meet_delu_local_detail_open_on_arrival_scrolls_into_view`,
     `meet_delu_zen_detail_scrolls_into_view`,

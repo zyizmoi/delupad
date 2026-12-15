@@ -1812,8 +1812,10 @@ fn sample_para(
     underlined: Option<&'static str>,
     filled: Option<&'static str>,
     arrival: (f32, f32),
+    scale: f32,
 ) -> Div {
     let (font, size, line) = prose_face();
+    let (size, line) = (size * scale, line * scale);
     let mut marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
     if let Some(f) = filled
         && let Some(i) = text.find(f)
@@ -2402,7 +2404,7 @@ impl Workspace {
                         )
                     }),
             )
-            .child(
+            .child(crate::design::scroll::make_room(
                 div()
                     .id("gs-scroll")
                     .flex_1()
@@ -2412,8 +2414,19 @@ impl Workspace {
                     .track_scroll(&crate::design::scroll::handle("gs-scroll"))
                     .px(px(pad))
                     .pb(px(pad))
-                    .child(screened),
-            )
+                    .child(screened)
+                    // The shared scrollbar, sticky like the settings pages': the
+                    // thumb stays while the body overflows, so clipped rows
+                    // announce the scroll at rest (no text needed).
+                    .child(crate::design::scroll::bar_corners_sticky(
+                        "gs-scroll",
+                        &crate::design::scroll::handle("gs-scroll"),
+                        0.,
+                        0.,
+                    )),
+                "gs-scroll",
+                pad,
+            ))
             .child(
                 div()
                     .flex_none()
@@ -2564,17 +2577,28 @@ impl Workspace {
     /// (review L1).
     fn gs_head(&self, step: usize, compact: bool, live: bool, window: &mut Window) -> AnyElement {
         let (font_big, font_line) = if compact { (24., 20.) } else { (30., 33.6) };
-        // Screen 6 alone compacts its header at short phone heights (beta.2 QA F3).
+        // Screen 6 alone compacts its header at short phone heights (beta.2 QA F3);
+        // Meet Delu's header tightens a little in low windows too (its sample
+        // shrinks there, see gs_meet_del).
         let short_head = compact
             && SCREENS[step].id == ScreenId::Looks
             && f32::from(window.viewport_size().height) <= 650.;
+        let low_head = !compact
+            && SCREENS[step].id == ScreenId::Delu
+            && f32::from(window.viewport_size().height) <= 800.;
         let eyebrow = div()
             .when(live, |d| d.debug_selector(|| "gs-eyebrow".into()))
             .font_family(crate::theme::MONO_FONT)
             .text_size(px(11.))
             .line_height(px(15.))
             .text_color(c(Token::Ink3))
-            .mb(px(if short_head { 4. } else { 12. }))
+            .mb(px(if short_head {
+                4.
+            } else if low_head {
+                8.
+            } else {
+                12.
+            }))
             .child(format!(
                 "{} of {}",
                 self.getting_started.shown_pos(step) + 1,
@@ -3267,19 +3291,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let line_size = px(if compact { 15. } else { 16. });
+        // Low windows shrink the sample above the rows (the short-head
+        // precedent on Looks), so the provider rows fit without scrolling
+        // where they can: at 900x700 every row is in view at rest.
+        let low = !compact && f32::from(window.viewport_size().height) <= 800.;
+        let line_size = px(if compact || low { 15. } else { 16. });
         let line1 = div()
             .text_size(line_size)
-            .line_height(px(22.))
+            .line_height(px(if low { 19. } else { 22. }))
             .text_color(c(Token::Ink2))
-            .mt(px(8.))
+            .mt(px(if low { 2. } else { 8. }))
             .child(tr(
                 "Delupad 就你的文字提问，但绝不替你写。",
                 "Delu asks questions about your writing. It never writes for you.",
             ));
         let line2 = div()
             .text_size(line_size)
-            .line_height(px(22.))
+            .line_height(px(if low { 19. } else { 22. }))
             .text_color(c(Token::Ink2))
             .mt(px(2.))
             .child(tr(
@@ -3294,10 +3322,10 @@ impl Workspace {
             .border_1()
             .border_color(c(Token::Rule))
             .rounded(px(10.))
-            .p(px(if compact { 16. } else { 24. }))
+            .p(px(if compact || low { 16. } else { 24. }))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(if low { 4. } else { 12. }))
             .child(sample_para(
                 tr(
                     "废除强制政策，建筑商将供应足够住房；仅靠需求即可承担成本。",
@@ -3309,6 +3337,7 @@ impl Workspace {
                 )),
                 None,
                 arrival,
+                if low { 0.75 } else { 1. },
             ))
             .child(
                 div()
@@ -3380,15 +3409,15 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(if low { 12.5 } else { 13.5 }))
                             .font_weight(FontWeight(650.))
                             .text_color(if fair { c(Token::Ink3) } else { c(Token::Ink) })
                             .child(tr("由谁承担成本？", "Who carries the cost?")),
                     )
                     .child(
                         div()
-                            .text_size(px(13.5))
-                            .line_height(px(19.))
+                            .text_size(px(if low { 12.5 } else { 13.5 }))
+                            .line_height(px(if low { 17. } else { 19. }))
                             .text_color(body_color)
                             .child(tr(
                                 "这只有在开发商承担全部建造成本时才成立。你是否认为路边停车也应收费？",
@@ -3446,7 +3475,7 @@ impl Workspace {
                 let card = div()
                     .flex_1()
                     .min_w_0()
-                    .p(px(16.))
+                    .p(px(if low { 12. } else { 16. }))
                     .rounded(px(10.))
                     .border_1()
                     .border_color(c(Token::Rule2))
@@ -3465,7 +3494,7 @@ impl Workspace {
             .flex()
             .when(compact, |d| d.flex_col().gap(px(16.)))
             .when(!compact, |d| d.flex_row().gap(px(24.)).items_start())
-            .mt(px(20.))
+            .mt(px(if low { 10. } else { 20. }))
             .child(page)
             .child(card);
         // Below the sample: the connect rows (none open at first), or, when a
@@ -3500,7 +3529,7 @@ impl Workspace {
                 .children(rows);
             tail = tail.child(
                 div()
-                    .mt(px(16.))
+                    .mt(px(if low { 10. } else { 16. }))
                     .child(crate::design::focus::Roving::new("gs-connect", list)),
             );
         }
