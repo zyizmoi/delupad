@@ -2488,6 +2488,7 @@ impl Workspace {
             count,
             reading,
             &bare.word,
+            self.reader.detached.len(),
             safe,
             super::env(cx).size.0,
             self.shell.check_hop(window),

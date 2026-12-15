@@ -271,7 +271,10 @@ pub(crate) struct Hl {
 /// An annotation whose text could not be found again: listed in the margin, never dropped.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Detached {
+    /// The note this entry stands for (the comment when a highlight shares its words).
     pub(crate) id: String,
+    /// Further notes folded into this entry (a highlight on the comment's words).
+    pub(crate) also: Vec<String>,
     pub(crate) kind: Kind,
     pub(crate) label: &'static str,
     pub(crate) quote: String,
@@ -287,6 +290,7 @@ impl Detached {
         };
         Self {
             id: a.id.to_string(),
+            also: Vec::new(),
             kind: a.kind,
             label,
             quote: a.anchor.exact.clone(),
@@ -539,6 +543,9 @@ pub(crate) struct DeluReader {
     pub(crate) jump_to: Option<String>,
     /// The margin shown although the window is narrow.
     pub(crate) margin_open: bool,
+    /// On a phone, the comments sheet open on the Detached list alone (no
+    /// living card to open it on): the notes pill asked for it.
+    pub(crate) detached_sheet: bool,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
     pub(crate) reserve: Rc<Cell<f32>>,
     /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
@@ -629,6 +636,7 @@ impl DeluReader {
             highlights: Vec::new(),
             detached: Vec::new(),
             detached_open: true,
+            detached_sheet: false,
             editing: None,
             fresh: false,
             note_field: cx.new(|cx| {

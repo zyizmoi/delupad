@@ -127,9 +127,10 @@ impl Render for MarginView {
             r.reply_field.clone(),
             r.heights.clone(),
         );
-        let (detached, detached_open, editing, note_field) = (
+        let (detached, detached_open, detached_sheet, editing, note_field) = (
             r.detached.clone(),
             r.detached_open,
+            r.detached_sheet,
             r.editing.clone(),
             r.note_field.clone(),
         );
@@ -243,7 +244,7 @@ impl Render for MarginView {
                 (calm, replying.is_some()),
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
-                (detached.clone(), detached_open),
+                (detached.clone(), detached_open, detached_sheet),
                 window,
                 cx,
             );
@@ -693,7 +694,7 @@ impl MarginView {
             std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>,
             i64,
         ),
-        (detached, detached_open): (Vec<super::state::Detached>, bool),
+        (detached, detached_open, detached_sheet): (Vec<super::state::Detached>, bool, bool),
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -812,17 +813,6 @@ impl MarginView {
             let editor = self.editor.clone();
             window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
         }
-        // The Detached list on the gutter shapes too (a phone or tablet has no margin
-        // column for it): pinned to the pane's bottom, under the open card's sheet
-        // (one layer at a time), so a lost note of the author's is reachable here.
-        let detached_el = (layer.is_none() && !detached.is_empty()).then(|| {
-            let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
-            let top = (pane_h - detached_box_h(detached_open, detached.len())).max(14.);
-            let base = (crate::delu_mobile::metrics::pane_w()
-                - crate::delu_mobile::metrics::margin_w())
-            .max(0.);
-            detached_section(&detached, detached_open, (base, top), cx)
-        });
         div()
             .id("reader-margin")
             .absolute()
@@ -837,7 +827,6 @@ impl MarginView {
                     .child(glyph_gutter(&items, width, pick)),
             )
             .children(layer.map(|l| l.el))
-            .children(detached_el)
             .into_any_element()
     }
 }
@@ -1596,6 +1585,24 @@ fn detached_section(
     (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
+    div()
+        .absolute()
+        .top(px(top))
+        .left(px(base))
+        .w(px(margin_w()))
+        // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(detached_group(items, open, cx))
+        .into_any_element()
+}
+
+/// The Detached list itself, in flow: the margin's foot box above, and the
+/// phone comments sheet's last group (`touch_card`), drawings of one list.
+pub(super) fn detached_group(
+    items: &[super::state::Detached],
+    open: bool,
+    cx: &mut Context<MarginView>,
+) -> AnyElement {
     let head = div()
         .id("detached-head")
         .flex()
@@ -1624,25 +1631,19 @@ fn detached_section(
         );
     let mut sec = div()
         .id("detached")
-        // tests: the Detached list is drawn (the phone gutter shape included)
+        // tests: the Detached list is drawn (at the margin foot, in the phone sheet)
         .when(cfg!(test), |d| d.debug_selector(|| "detached-list".into()))
-        .absolute()
-        .top(px(top))
-        .left(px(base))
-        .w(px(margin_w()))
         .p(px(10.))
         .rounded(px(10.))
         .bg(ink(Token::Well))
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(head)
-        // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        .child(head);
     if open {
         sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Their text is gone. Select new words in the note to re-attach, or delete them."));
         for d in items {
-            let (r, x) = (d.id.clone(), d.id.clone());
+            let (r, x) = (d.all_ids(), d.all_ids());
             let mut item = div()
                 .flex()
                 .flex_col()

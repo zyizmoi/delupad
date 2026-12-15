@@ -26,20 +26,28 @@ pub(crate) const DOCK_MIC: bool = cfg!(feature = "voice");
 /// the reader has one: "9 comments · waiting", "9 comments · reading",
 /// "9 comments · stopped", "4 comments" at rest. With no comments a
 /// nothing-new read is just "nothing new" (never "0 comments"). The hold
-/// is the banner's news, never the dock's.
-pub(crate) fn pill_text(count: usize, word: &str) -> String {
-    if count == 0 && word == "nothing new" {
+/// is the banner's news, never the dock's. Detached notes (their text
+/// gone) add their segment after the count — "4 comments · 1 detached" —
+/// so the pill says when the sheet's last group is waiting; the state
+/// word follows it.
+pub(crate) fn pill_text(count: usize, word: &str, detached: usize) -> String {
+    if count == 0 && word == "nothing new" && detached == 0 {
         return "nothing new".to_owned();
     }
-    let count = match count {
+    let mut text = match count {
         1 => "1 comment".to_owned(),
         n => format!("{n} comments"),
     };
-    if word.is_empty() {
-        count
-    } else {
-        format!("{count} \u{b7} {word}")
+    if detached > 0 {
+        text.push_str(&match detached {
+            1 => " \u{b7} 1 detached".to_owned(),
+            n => format!(" \u{b7} {n} detached"),
+        });
     }
+    if !word.is_empty() {
+        text.push_str(&format!(" \u{b7} {word}"));
+    }
+    text
 }
 
 /// The design's phone frame: below it the dock gives up its marks before its words.
@@ -85,6 +93,7 @@ pub(crate) fn phone_bottom_bar(
     count: usize,
     reading: Option<usize>,
     word: &str,
+    detached: usize,
     safe_bottom: f32,
     width: f32,
     check_dy: f32,
@@ -106,8 +115,15 @@ pub(crate) fn phone_bottom_bar(
     let sp_up2 = sp_up.clone();
     // Below 360 the state word gives way, then the word "comments" too:
     // the number alone stands. At 390 and 360: "9 comments · waiting" whole.
+    // A detached count outranks the state word where the pill is narrow:
+    // "4 · 1 detached" whole at 390, where the full text would ellipsize
+    // the very segment that says the sheet's last group is waiting.
     let label = if width >= TIGHT_BELOW {
-        pill_text(count, word)
+        if detached > 0 && width < 430. {
+            format!("{count} \u{b7} {detached} detached")
+        } else {
+            pill_text(count, word, detached)
+        }
     } else {
         count.to_string()
     };
@@ -342,7 +358,7 @@ mod tests {
     /// The hold is the banner's news; the dock and its pill keep stating the count.
     #[test]
     fn the_dock_shows_the_count_while_held() {
-        assert_eq!(pill_text(5, ""), "5 comments");
-        assert_eq!(pill_text(0, ""), "0 comments");
+        assert_eq!(pill_text(5, "", 0), "5 comments");
+        assert_eq!(pill_text(0, "", 0), "0 comments");
     }
 }

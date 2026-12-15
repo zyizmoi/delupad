@@ -4873,10 +4873,10 @@ fn quit_waits_bounded_for_a_file_task_then_quits(cx: &mut TestAppContext) {
 }
 
 /// On the phone shape (the glyph gutter, no margin column) the Detached
-/// list is drawn too: a lost note of the author's keeps its way back
-/// (Re-attach or Delete) at 390 px, not only on the desktop column.
+/// list is the comments sheet's last group: nothing floats over the
+/// writing, and the group is drawn inside the sheet (390 px).
 #[gpui::test]
-fn the_detached_list_draws_on_the_phone_shape(cx: &mut TestAppContext) {
+fn the_detached_list_is_the_phone_sheets_last_group(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -4890,12 +4890,12 @@ fn the_detached_list_draws_on_the_phone_shape(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     assert!(
-        ws.read_with(cx, |w, _| w.reader.detached.iter().any(|d| d.id == id)),
+        ws.read_with(cx, |w, _| w.reader.detached.iter().any(|d| d.id == lost)),
         "setup: the comment is detached in state"
     );
     assert!(
-        cx.debug_bounds("detached-list").is_some(),
-        "and its Detached list is drawn on the phone shape"
+        cx.debug_bounds("detached-list").is_none(),
+        "no floating Detached box over the writing on the gutter shape"
     );
 }
 
