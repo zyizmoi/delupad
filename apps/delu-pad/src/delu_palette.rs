@@ -1081,6 +1081,35 @@ impl Workspace {
             cmds
         };
         rows.extend(tail.into_iter().map(Row::Command));
+        // Item 46: an exact page or command name comes first. "Go to Today" is
+        // the Today page, so typing Today (or Inbox) puts that command ahead of
+        // loosely matching notes ("October", "Inbox thoughts") that Enter would
+        // otherwise open. Exact-titled notes and folders follow, ahead of the rest.
+        if !q.is_empty() {
+            let exact_cmd = |i: &usize| {
+                let t = COMMANDS[*i].title.to_lowercase();
+                t == q
+                    || t.strip_prefix("go to ") == Some(q.as_str())
+                    || t.strip_prefix("open ") == Some(q.as_str())
+            };
+            let exact_place = |r: &Row| match r {
+                Row::Note(i) | Row::Folder(i) => self.entries[*i].title.to_lowercase() == q,
+                Row::Command(_) | Row::Tag(_) => false,
+            };
+            let mut front: Vec<Row> = Vec::new();
+            let mut exact: Vec<Row> = Vec::new();
+            let mut rest: Vec<Row> = Vec::new();
+            for r in rows {
+                match &r {
+                    Row::Command(i) if exact_cmd(i) => front.push(r),
+                    _ if exact_place(&r) => exact.push(r),
+                    _ => rest.push(r),
+                }
+            }
+            front.extend(exact);
+            front.extend(rest);
+            return front;
+        }
         rows
     }
 
@@ -1482,7 +1511,8 @@ impl Workspace {
                     .gap(px(14.))
                     .child(foot_item(vec![">"], "commands"))
                     .child(foot_item(vec!["#"], "tags"))
-                    .child(foot_item(vec!["esc"], "close")),
+                    // Item 32: no "esc close" on a phone (compact): touch has no Esc.
+                    .when(!pm.compact(), |d| d.child(foot_item(vec!["esc"], "close"))),
             );
 
         let footer = pm.hints.then_some(footer);

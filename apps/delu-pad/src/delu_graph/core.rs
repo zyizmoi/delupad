@@ -41,12 +41,13 @@ pub(crate) struct Confirmation {
 }
 
 impl Confirmation {
-    /// "Added `supports` to this note's frontmatter" for the toast.
+    /// Item 19: the toast in plain words ("Link saved in this note"); the
+    /// frontmatter key is how, not what the person needs to hear.
     pub(crate) fn toast(&self) -> String {
         if self.wrote {
-            format!("Added `{}` to this note's frontmatter", self.key)
+            "Link saved in this note".to_owned()
         } else {
-            format!("`{}` was already in this note's frontmatter", self.key)
+            "This link is already saved in this note".to_owned()
         }
     }
 }
@@ -64,9 +65,9 @@ impl std::fmt::Display for ActionError {
 fn frontmatter_failure(e: &GraphError) -> ActionError {
     match e {
         GraphError::Frontmatter(_) => {
-            ActionError("Couldn't add to the frontmatter: the header isn't valid YAML.".into())
+            ActionError("Couldn't save this link: the header isn't valid YAML.".into())
         }
-        other => ActionError(format!("Couldn't add to the frontmatter: {other}")),
+        other => ActionError(format!("Couldn't save this link: {other}")),
     }
 }
 
@@ -982,12 +983,10 @@ impl GraphCore {
             &self.resolver,
             &req,
         ))
-        .ok_or_else(|| {
-            ActionError("Couldn't add to the frontmatter: the file did not answer.".into())
-        })?
+        .ok_or_else(|| ActionError("Couldn't save this link: the file did not answer.".into()))?
         .map_err(|e| frontmatter_failure(&e))?;
         let RelationEvent::Confirmed { wrote, .. } = &done.event else {
-            return Err(ActionError("Couldn't add to the frontmatter.".into()));
+            return Err(ActionError("Couldn't save this link.".into()));
         };
         let out = Confirmation {
             edge: edge.clone(),
@@ -1460,10 +1459,7 @@ pub(crate) mod tests {
         let edge = propose(&mut core, EdgeType::Supports);
         std::fs::remove_file(dir.join("Essay.md")).unwrap();
         let err = core.confirm(&edge, None, 30).unwrap_err();
-        assert!(
-            err.0.starts_with("Couldn't add to the frontmatter"),
-            "{err}"
-        );
+        assert!(err.0.starts_with("Couldn't save this link"), "{err}");
         assert!(!dir.join("Essay.md").exists());
         assert!(
             !std::fs::read_to_string(dir.join(".delu/graph/relations.jsonl"))
