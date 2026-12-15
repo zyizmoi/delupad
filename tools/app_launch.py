@@ -24,6 +24,17 @@ def _is_release(binary: Path) -> bool:
     return "release" in binary.parts or "release" in binary.name
 
 
+def bundle_exe(path) -> Path:
+    """The executable for a bundle path (or the path itself): a `.app` bundle
+    anywhere in the path maps to its `Contents/MacOS/delu-pad`, so packaged
+    builds (tools/perf/launch) launch by the same rules as a bare binary."""
+    parts = Path(path).expanduser().parts
+    for i, part in enumerate(parts):
+        if part.endswith(".app"):
+            return Path(*parts[: i + 1]) / "Contents" / "MacOS" / "delu-pad"
+    return Path(path).expanduser()
+
+
 def resolve_binary(explicit=None, allow_release: bool = False) -> Path:
     """The app binary to run: `explicit`, else $FDL_BIN, else the debug build.
 
@@ -32,7 +43,7 @@ def resolve_binary(explicit=None, allow_release: bool = False) -> Path:
     `allow_release` or `DELU_ALLOW_RELEASE_BINARY=1`.
     """
     chosen = explicit or os.environ.get("FDL_BIN") or str(REPO / "target" / "debug" / "delu-pad")
-    binary = Path(chosen).expanduser().resolve()
+    binary = bundle_exe(chosen).resolve()
     if not binary.is_file():
         sys.exit(f"no app binary at {binary}: build it with `cargo build --features devtools -p delu-pad`")
     if SWITCH not in binary.read_bytes():

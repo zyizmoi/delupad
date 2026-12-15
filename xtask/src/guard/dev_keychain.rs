@@ -15,11 +15,11 @@
 //! sources must be in one of the three gated stores below, behind the session-only gate
 //! (`SESSION_ONLY_DEV` or `session_only`) earlier in the same file, and each gated store must
 //! still hold its open (a missing open means the guard proves nothing). Remove-data's
-//! keychain delete must sit behind the forced-memory switch. Every script that launches
-//! the app directly under `tools/`, `scripts/` or `cicd/` goes through the one shared
-//! launcher (`tools/app_launch.py`), which sets the switch itself, defaults to the debug
-//! binary, refuses a binary without the switch, and needs an explicit acknowledgement
-//! for a release one.
+//! keychain delete must sit behind the forced-memory switch. One rule for launches:
+//! only `tools/app_launch.py` may start the app; any other file under `tools/`,
+//! `scripts/` or `cicd/` that names the app binary or bundle on a launch line fails,
+//! unless it is on the short allow list in `run` (packaging steps that never run a
+//! scripted launch on a copied library, each with its reason).
 
 use crate::util::{self, Report, git_files};
 use anyhow::Result;
@@ -148,8 +148,43 @@ pub fn run() -> Result<()> {
         "app_launch",
         "the idle probe does not launch through the shared launcher",
     );
+    // The one launch rule: only tools/app_launch.py starts the app. A file
+    // under tools/, scripts/ or cicd/ that names the app binary or bundle on
+    // a launch line fails, unless it is allow-listed here for a reason that
+    // is not a scripted launch on a copied library:
+    // - tools/perf/perf_run.py: builds/copies the release binary, launches
+    //   only idle_probe.py/run.py (python), never the binary itself.
+    // - tools/harness/npe_matrix.py: runs cargo test binaries only
+    //   (cfg(test) secret stores in every profile).
+    // - scripts/mac-app.sh: packaging; the scratch-library launch carries
+    //   DELU_IN_MEMORY_SECRETS=1 inline, and the real-library open is the
+    //   owner's explicit launch of their own build.
+    // - scripts/components.sh: owner-interactive component gallery; its
+    //   launch carries DELU_IN_MEMORY_SECRETS=1 inline.
+    // - scripts/perf-startup.sh: hyperfine wrapper; launches only
+    //   startup_probe.py, which goes through the shared launcher (the
+    //   release acknowledgement is exported there).
+    // - tools/perf/launch/mkbundle.sh: packaging; copies a built binary
+    //   into a bundle, never runs it.
+    // - scripts/mac-dev.sh: owner-interactive dev launcher (own build, own
+    //   library), like mac-app.sh.
+    // - scripts/vm-test.sh: VM test harness; locally it launches only the
+    //   dev-proxy binary, the app runs inside the guest.
+    // - scripts/xtask.sh: launches the xtask binary itself, never the app.
+    const LAUNCH_ALLOW: &[&str] = &[
+        "tools/perf/perf_run.py",
+        "tools/harness/npe_matrix.py",
+        "scripts/mac-app.sh",
+        "scripts/components.sh",
+        "scripts/perf-startup.sh",
+        "tools/perf/launch/mkbundle.sh",
+        "scripts/mac-dev.sh",
+        "scripts/vm-test.sh",
+        "scripts/xtask.sh",
+    ];
     for file in git_files(false, &["tools", "scripts", "cicd"])? {
         if file == "tools/app_launch.py"
+            || LAUNCH_ALLOW.contains(&file.as_str())
             || !["py", "sh", "yaml", "yml"]
                 .into_iter()
                 .any(|ext| file.ends_with(ext))
@@ -157,32 +192,54 @@ pub fn run() -> Result<()> {
             continue;
         }
         let source = util::read(&file)?;
-        if launches_app_directly(&source) && !source.contains("app_launch") {
+        if source.contains("app_launch") {
+            continue;
+        }
+        if let Some(line) = source.lines().find(|l| launch_line(l)) {
             report.bad(format!(
-                "{file}: launches the app directly; route it through tools/app_launch.py \
-                 (switch set, debug default, release needs an explicit acknowledgement)"
+                "{file}: starts the app outside tools/app_launch.py ({line}); route it \
+                 through the shared launcher, or allow-list it in the guard with a reason"
             ));
         }
     }
     report.finish("debug and scripted runs never open the system keychain")
 }
 
-/// Textual shape of starting the app binary oneself (as opposed to driving
-/// `run.py`/`idle_probe.py`, which launch through the shared helper).
-fn launches_app_directly(source: &str) -> bool {
-    [
-        "subprocess.run(binary",
-        "Popen(binary",
-        "Popen([binary",
-        "Popen([str(binary)",
-    ]
-    .iter()
-    .any(|p| source.contains(p))
+/// One launch line: a process-start verb and the app binary/bundle named as
+/// what starts, in any spelling (a binary variable, a path variable, a
+/// bundle path, a shell `"$exe"`/`"$bin"` at command position). Driving
+/// `run.py` or a probe script as the child (the verb aims at `python3`/a
+/// script) does not count: those launch through the shared helper
+/// themselves. Mentions (existence tests, `rm`, `ps`/`pgrep` observers)
+/// are not launches.
+fn launch_line(line: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "Popen(",
+        "subprocess.run(",
+        "subprocess.call(",
+        "os.system(",
+        "hyperfine",
+    ];
+    const NAMES: &[&str] = &["delu-pad", ".app", "binary", "argv", "$exe", "$bin"];
+    if line.contains("pgrep") {
+        return false;
+    }
+    // The child is a Python interpreter running a script (run.py, a probe,
+    // a test of a script): those launch through the shared helper themselves.
+    if line.contains("sys.executable") && !line.contains("delu-pad") && !line.contains(".app") {
+        return false;
+    }
+    let t = line.trim_start();
+    let shell_launch =
+        (t.starts_with("\"$exe\"") || t.starts_with("\"$bin\"") || t.starts_with("env "))
+            && (line.contains("\"$exe\"") || line.contains("\"$bin\""));
+    (VERBS.iter().any(|v| line.contains(v)) || shell_launch)
+        && NAMES.iter().any(|n| line.contains(n))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{before, gated, launches_app_directly};
+    use super::{before, gated, launch_line};
 
     #[test]
     fn an_open_behind_the_gate_passes() {
@@ -210,14 +267,25 @@ mod tests {
 
     #[test]
     fn direct_launches_are_recognised() {
-        assert!(launches_app_directly("subprocess.run(binary, env=env)"));
-        assert!(launches_app_directly(
-            "Popen([str(binary), '-ApplePersistenceIgnoreState'])"
+        assert!(launch_line("subprocess.run(binary, env=env)"));
+        assert!(launch_line("Popen(argv, env=env)"));
+        assert!(launch_line(
+            "p = subprocess.Popen([str(binary), '-ApplePersistenceIgnoreState'])"
         ));
-        assert!(!launches_app_directly(
-            "subprocess.run([sys.executable, run_py])"
+        assert!(launch_line(
+            "env DELU_HOME=\"$DELU_HOME\" \"$exe\" >log 2>&1 &"
         ));
-        assert!(!launches_app_directly("client_for(&config)"));
+        assert!(launch_line("\"$bin\" --components >log 2>&1 &"));
+        assert!(!launch_line(
+            "subprocess.run([\"pgrep\", \"-fl\", \"delu-pad\"])"
+        ));
+        assert!(!launch_line("[ -x \"$bin\" ] || exit 127"));
+        assert!(!launch_line("rm -f \"$exe\""));
+        assert!(!launch_line("subprocess.run([sys.executable, run_py])"));
+        assert!(!launch_line("client_for(&config)"));
+        assert!(!launch_line(
+            "cargo build --release -p delu-pad --bin delu-pad"
+        ));
     }
 
     #[test]
