@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, UNDO_SECS};
+use super::state::{Card, Detached, Hl, NOTHING_MS, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -32,9 +32,17 @@ fn first_in_path_order<T>(mut items: Vec<T>, path: impl Fn(&T) -> &str, n: usize
     items
 }
 const MIRROR_BYTES: u64 = 200_000;
-/// Slow re-check while a power or spending gate holds automatic runs back (no event says the
-/// battery was plugged in on every platform).
-const HELD_RECHECK: Duration = Duration::from_secs(60);
+/// Cheap re-check while a battery or low-power hold blocks automatic runs:
+/// five minutes, reading only the cached power state (the web's
+/// `chargingchange` event evaluates sooner; native has no notice).
+const HELD_RECHECK: Duration = Duration::from_secs(300);
+
+/// The next local midnight after `now` (the daily cap's day end), ms epoch.
+fn day_end_ms(now: u64, tz_offset_ms: i64) -> u64 {
+    let local = i128::from(now) + i128::from(tz_offset_ms);
+    let next = (local.div_euclid(86_400_000) + 1) * 86_400_000;
+    u64::try_from(next - i128::from(tz_offset_ms)).unwrap_or(u64::MAX)
+}
 
 /// Dev-only (`debug-api`, web): one `delu-reader …` console line, so a QA run can attribute
 /// a model call to the blocks a run covers and see whether a scheduled wake fired (beta.2
@@ -743,6 +751,7 @@ impl Workspace {
             Ok(b) => {
                 self.reader.read_only = b.access().is_read_only();
                 self.reader.bridge = Some(b);
+                self.reader_stamp_bridge(cx);
                 self.reader.top = Some(top);
                 self.sync_embed_attach();
                 self.graph_push_annotations(cx);
@@ -794,8 +803,9 @@ impl Workspace {
                 Ok(b) => {
                     self.reader.read_only = b.access().is_read_only();
                     self.reader.bridge = Some(b);
+                    self.reader_stamp_bridge(cx);
                     if let Some(key) = self.current.clone() {
-                        self.reader.set_line_at(&key, None);
+                        self.reader.clear_hint_at(&key);
                     }
                     self.reader.choice = None;
                     self.sync_embed_attach();
@@ -852,6 +862,88 @@ impl Workspace {
         self.reader_evaluate(cx);
     }
 
+    /// The fingerprint a restored pending read must still match (provider,
+    /// model, mode, consent, key): a hash, never the key itself.
+    pub(crate) fn reader_stamp_now(&self, cx: &mut Context<Self>) -> String {
+        let choice = crate::delu_settings::reader_choice(cx);
+        let prefs = crate::settings::prefs().reader;
+        let held = crate::delu_settings::consent_held(&prefs, Some(&choice));
+        pending_stamp(&choice, &prefs, held)
+    }
+
+    fn reader_stamp_bridge(&mut self, cx: &mut Context<Self>) {
+        let stamp = self.reader_stamp_now(cx);
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.set_pending_stamp(stamp);
+        }
+    }
+
+    /// Clears the stopped state here and in the device-local preferences.
+    fn reader_clear_stopped(&mut self, cx: &mut Context<Self>) {
+        self.reader.stopped = None;
+        self.reader.stopped_open = false;
+        self.set_pref(
+            |p| {
+                p.reader.stopped_line = None;
+                p.reader.stopped_action = None;
+                p.reader.stopped_until_ms = None;
+                p.reader.stopped_reset_ms = None;
+                p.reader.stopped_stamp.clear();
+            },
+            cx,
+        );
+    }
+
+    /// Remembers the stopped state on this device (never in the synced
+    /// library), under the current choice fingerprint.
+    pub(crate) fn reader_persist_stopped(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.reader.stopped.clone() else {
+            return;
+        };
+        let stamp = self.reader_stamp_now(cx);
+        self.set_pref(
+            |p| {
+                p.reader.stopped_line = Some(s.line.clone());
+                p.reader.stopped_action = Some(match s.action {
+                    delu_reader::FailureAction::ChangeModel => "change-model".to_owned(),
+                    delu_reader::FailureAction::TryAgain => "try-again".to_owned(),
+                    _ => "try-again".to_owned(),
+                });
+                p.reader.stopped_until_ms = Some(s.until_ms);
+                p.reader.stopped_reset_ms = s.reset_ms;
+                p.reader.stopped_stamp = stamp;
+            },
+            cx,
+        );
+    }
+
+    /// Restores a remembered stop that still belongs to this choice (a
+    /// model or key change clears it instead, in `reader_sync_client`).
+    pub(crate) fn reader_restore_stopped(&mut self, stamp: &str, cx: &mut Context<Self>) {
+        if self.reader.stopped.is_some() {
+            return;
+        }
+        let prefs = crate::settings::prefs().reader;
+        let Some(line) = prefs.stopped_line.clone() else {
+            return;
+        };
+        let now = super::clock::now_ms();
+        if prefs.stopped_stamp == stamp && prefs.stopped_until_ms.is_some_and(|t| t > now) {
+            self.reader.stopped = Some(super::state::Stopped {
+                line,
+                action: if prefs.stopped_action.as_deref() == Some("try-again") {
+                    delu_reader::FailureAction::TryAgain
+                } else {
+                    delu_reader::FailureAction::ChangeModel
+                },
+                until_ms: prefs.stopped_until_ms.unwrap_or(now),
+                reset_ms: prefs.stopped_reset_ms,
+            });
+        } else {
+            self.reader_clear_stopped(cx);
+        }
+    }
+
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
     pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         let choice = crate::delu_settings::reader_choice(cx);
@@ -868,6 +960,12 @@ impl Workspace {
                 .update(cx, |g, cx| g.set_disclosure_held(held, cx));
             cx.notify();
         }
+        // The stamp follows consent/mode changes even when the choice stands.
+        let stamp = pending_stamp(&choice, &prefs, held);
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.set_pending_stamp(stamp.clone());
+        }
+        self.reader_restore_stopped(&stamp, cx);
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
@@ -900,6 +998,19 @@ impl Workspace {
             if switched {
                 b.hold_unread();
             }
+        }
+        if switched {
+            // The old provider's used-up plan says nothing about this one.
+            self.reader_clear_stopped(cx);
+        }
+        // A remembered gate refusal for this same choice silences the gate
+        // again (a toggle away and back does not re-ask).
+        if switched
+            && crate::settings::prefs().reader.gate_refused_stamp == stamp
+            && let Some(d) = self.reader.decider.as_mut()
+        {
+            let until = crate::settings::prefs().reader.gate_refused_until_ms;
+            d.set_refused_until(until);
         }
         self.graph_push_llm(
             crate::delu_graph::LlmHandle {
@@ -951,6 +1062,16 @@ impl Workspace {
             return;
         }
         let now = super::clock::now_ms();
+        // A stopped plan whose reset time passed may be tried again: the
+        // next automatic run is that try, and a fresh refusal stops it anew.
+        if self
+            .reader
+            .stopped
+            .as_ref()
+            .is_some_and(|s| s.until_ms <= now)
+        {
+            self.reader_clear_stopped(cx);
+        }
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
         // Cheap: Secrets caches every keychain read (delu_settings::Cached).
@@ -963,6 +1084,8 @@ impl Workspace {
             "on battery"
         } else if !self.reader.spend.borrow().allows_auto(now) {
             "daily limit reached"
+        } else if self.reader.stopped_active(now) {
+            "stopped"
         } else if self.reader.consent_held {
             "held until you choose"
         } else if self.reader.refusal.is_some() {
@@ -975,6 +1098,20 @@ impl Workspace {
             self.reader_rest_delu(cx);
             cx.notify();
         }
+        // Cache the bar's waiting words before any gate ask: a paragraph
+        // finished just now already reads as waiting, not idle. Under a
+        // battery hold the look hashes every pending block: skip it.
+        if !matches!(held, "on battery" | "low-power mode") {
+            self.reader.wake_at = self.reader.bridge.as_ref().and_then(|b| b.next_wake(now));
+        }
+        let gate_was = self.reader.gate_nothing;
+        self.reader.gate_nothing = match (&self.reader.path, &self.reader.bridge) {
+            (Some(p), Some(b)) => b
+                .gate_skips(p)
+                .iter()
+                .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
+            _ => false,
+        };
         if held == "held until you choose"
             && !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id())
@@ -1007,14 +1144,49 @@ impl Workspace {
                 self.reader_start(run, cx);
             }
         }
-        let next = self
-            .reader
-            .bridge
-            .as_ref()
-            .and_then(|b| b.next_wake(super::clock::now_ms()));
+        // Battery / low-power holds: the cheap re-check hashes nothing, so
+        // the due-time look (which hashes every pending block) is skipped
+        // and the cached wake stands until the hold lifts.
+        let power_held = matches!(held, "on battery" | "low-power mode");
+        let next = if power_held {
+            None
+        } else {
+            self.reader
+                .bridge
+                .as_ref()
+                .and_then(|b| b.next_wake(super::clock::now_ms()))
+        };
+        // Stopped with a reset time: the wake waits for the later of the
+        // pending read's due time and the reset, never a busy recheck.
+        let next = match (held, next, self.reader.stopped.as_ref().map(|s| s.until_ms)) {
+            ("stopped", n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
+            _ => next,
+        };
+        // The bar's waiting and nothing-to-ask words read this cache: the
+        // engine's next wake and gate verdicts, as of this look.
+        if !power_held {
+            self.reader.wake_at = next;
+        }
+        self.reader.gate_nothing = match (&self.reader.path, &self.reader.bridge) {
+            (Some(p), Some(b)) => b
+                .gate_skips(p)
+                .iter()
+                .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
+            _ => false,
+        };
+        // A fresh gate skip starts its "nothing new" seconds; a skip record
+        // that merely persists does not restart them on every look.
+        if self.reader.gate_nothing && !gate_was {
+            self.reader.nothing_until = now + NOTHING_MS;
+        }
+        if self.reader.wake_at.is_some() || self.reader.gate_nothing {
+            cx.notify();
+        }
         let sheet_may_open = !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id());
-        let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open) else {
+        let day_end =
+            (held == "daily limit reached").then(|| day_end_ms(now, super::env::tz_offset_ms()));
+        let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open, day_end) else {
             reader_dbg!(
                 "delu-reader evaluate: no wake (held={held:?} next={next:?} ticked={ticked})"
             );
@@ -1251,8 +1423,10 @@ impl Workspace {
             .map(|b| b.sync_note_with_map(&path, &md, &updates));
         match changed {
             Some(Ok(true)) => {
+                // A failure stays on the line through later edits; only a
+                // hint (or nothing) clears here.
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
-                    self.reader.set_line_at(&key, None);
+                    self.reader.clear_hint_at(&key);
                 }
                 self.reader_follow_move();
                 self.reader_refresh(cx);
@@ -1517,6 +1691,11 @@ impl Workspace {
             return;
         }
         self.reader_sync_client(cx);
+        // H1: the on-save path is automatic — a used-up plan stops it too
+        // (Check me, in `reader_check_from`, is the only exception).
+        if self.reader.stopped_active(super::clock::now_ms()) {
+            return;
+        }
         if self.reader.consent_held {
             if crate::delu_consent::auto_allowed(cx, cx.entity_id()) {
                 crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx);
@@ -1700,6 +1879,16 @@ impl Workspace {
         // The one path that sends a reader run: none may start while the consent sheet is open.
         if self.reader.consent_held {
             forget_interrupted(&check);
+            return;
+        }
+        // Every automatic path knows "stopped" here (tick and on-save above
+        // already hold; this is the last gate): the run goes back unstarted
+        // so its blocks stay pending, and no call is sent. Check me
+        // (`manual`) is the only exception.
+        if !run.plan().manual && self.reader.stopped_active(super::clock::now_ms()) {
+            forget_interrupted(&check);
+            self.reader_unstarted(run, "stopped");
+            self.reader_evaluate(cx);
             return;
         }
         if run.plan().manual {
@@ -2079,6 +2268,10 @@ impl Workspace {
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
+        let streamed_cards = run_ui
+            .as_ref()
+            .and_then(|r| r.progress.as_ref())
+            .map_or(0, |p| p.cards);
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
         let first_card_ms = run_ui.as_ref().and_then(|r| r.first_card_ms);
         forget_interrupted(&CheckKey {
@@ -2114,6 +2307,29 @@ impl Workspace {
             self.reader_note_model_refused(e, cx);
         }
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
+        // A used-up plan stops automatic calls until a manual try works or
+        // the provider's reset time passes; Check me itself is never blocked.
+        // Only the picked model's limit stops Delu. A limit on the decision
+        // gate alone never lands here (gate failures fail open in
+        // `reader_decided`), so reads keep working through it.
+        let stopped_now = result.as_ref().err().and_then(|e| {
+            let now = super::clock::now_ms();
+            match e {
+                delu_ai::LlmError::QuotaExceeded(_)
+                | delu_ai::LlmError::PlanRefused(_)
+                | delu_ai::LlmError::RateLimited { .. } => {
+                    let plain = delu_reader::plain_llm_failure(e, now, super::env::tz_offset_ms());
+                    Some(super::state::Stopped::from_failure(
+                        &plain,
+                        delu_reader::stopped_until_ms(e, now),
+                    ))
+                }
+                _ => None,
+            }
+        });
+        if result.is_ok() {
+            self.reader_clear_stopped(cx);
+        }
         let mut trouble = None;
         let mut empty_validated: Option<usize> = None;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
@@ -2139,10 +2355,23 @@ impl Workspace {
         {
             trouble = Some(why.to_owned());
         }
+        if let Some(s) = stopped_now {
+            self.reader.stopped = Some(s);
+            self.reader_persist_stopped(cx);
+        }
         // The line is the run's own note's: a failure waits for that note on return, and a note
-        // that is not on screen never shows this run as its own.
+        // that is not on screen never shows this run as its own. A read that
+        // landed nothing says so on the line (until the next edit), instead
+        // of the bar falling back to idle.
         match &trouble {
             Some(why) => self.reader_trouble_at(key, why.clone(), cx),
+            // A streamed reply whose cards already landed is not "nothing":
+            // the finish validates zero new cards because they streamed in.
+            None if empty_validated.is_some() && streamed_cards == 0 => {
+                self.reader
+                    .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
+                self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+            }
             None => self.reader.set_line_at(key, None),
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
@@ -2198,11 +2427,22 @@ impl Workspace {
         // the whole of it (no phrase is left on the note); an automatic read stays silent,
         // as BRIEF section 5.4 says. A check whose note is not on screen says nothing here:
         // its cards, or lack of them, are on its own note when it opens.
-        if manual && open && live && trouble.is_none() && !added && empty_validated.is_some() {
-            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
-        }
         self.reader.prune_parked();
         self.reader_evaluate(cx);
+        // Not while another read is already running (the pill says so), and
+        // not when the note has no comments yet: the bar's "nothing new"
+        // already says it there, and a toast on top would double it.
+        if manual
+            && open
+            && live
+            && trouble.is_none()
+            && !added
+            && empty_validated.is_some()
+            && !self.reader.busy()
+            && self.reader.live().count() > 0
+        {
+            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
+        }
     }
 
     /// Test seam: settle a run the engine has already dropped, to pin the failure line.
@@ -2554,6 +2794,11 @@ impl Workspace {
         if d.busy {
             return true;
         }
+        // The gate's plan limit is remembered until its reset: ask nothing
+        // meanwhile and let the read run fail-open without it.
+        if d.refused(now) {
+            return false;
+        }
         let pending: Vec<delu_ai::BlockText> = b
             .remote_blocks(&path, now)
             .into_iter()
@@ -2626,8 +2871,23 @@ impl Workspace {
                     None
                 }
                 delu_ai::RemoteOutcome::FailedOpen(why) => {
+                    let stamp = self.reader_stamp_now(cx);
+                    let mut refused_until = None;
                     if let Some(d) = self.reader.decider.as_mut() {
                         d.fail(a.block_id.as_str(), &a.text);
+                        d.refuse(&why, super::clock::now_ms());
+                        refused_until = d.refused_until();
+                    }
+                    // The refusal survives a restart and a decider rebuild,
+                    // device-local, under this choice's fingerprint.
+                    if let Some(until) = refused_until {
+                        self.set_pref(
+                            |p| {
+                                p.reader.gate_refused_until_ms = Some(until);
+                                p.reader.gate_refused_stamp = stamp;
+                            },
+                            cx,
+                        );
                     }
                     Some(why)
                 }
@@ -3577,6 +3837,41 @@ impl Workspace {
     }
 }
 
+/// "Try the free model in Settings" when a paid pick hit its limit and
+/// this provider lists a free model the key could use instead. The picked
+/// model's own limit is the only thing that stops Delu; a gate-only limit
+/// never reaches here.
+/// The waiting-conditions fingerprint for pending sidecars and the stopped
+/// record: provider, model, mode, consent and a hash of the key (never the
+/// key itself), so a changed key or model never inherits either.
+fn pending_stamp(
+    choice: &super::provider::Choice,
+    prefs: &crate::delu_settings::ReaderPrefs,
+    held: bool,
+) -> String {
+    let key_hash = choice
+        .key
+        .as_ref()
+        .map_or_else(|| "none".to_owned(), |k| stamp_hash(k.expose()));
+    format!(
+        "{:?}|{}|{:?}|{}|{}|{key_hash}",
+        choice.provider,
+        choice.model,
+        prefs.to_settings().mode,
+        u8::from(held),
+        u8::from(choice.builtin_key),
+    )
+}
+
+fn stamp_hash(s: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
 /// When the reader looks at the engine again, given why automatic runs are held (`held`), the
 /// engine's next due time and whether the consent sheet could still open by itself. `None`: no
 /// timer at all, because only an event (an edit, focus, a key save, the sheet's answer) can change
@@ -3587,10 +3882,21 @@ fn wake_delay(
     now: u64,
     ticked: bool,
     sheet_may_open: bool,
+    day_end: Option<u64>,
 ) -> Option<Duration> {
     Some(match (held, next) {
+        // Battery / low power: a cheap 5-minute re-check (cached power only,
+        // nothing hashed); the web also evaluates on `chargingchange`.
+        ("on battery" | "low-power mode", _) => HELD_RECHECK,
+        // Daily cap: sleep to the day's end, when the cap resets.
+        ("daily limit reached", _) => {
+            Duration::from_millis(day_end.map_or(300_000, |t| t.saturating_sub(now)))
+        }
         // A key save or a provider pick evaluates again (reader_apply_prefs): no recheck needed.
-        (_, None) | ("no provider ready", _) => return None,
+        // Stopped with nothing owed and no reset time: only a manual try reopens it.
+        (_, None) if held != "stopped" => return None,
+        ("no provider ready", _) => return None,
+        ("stopped", None) => return None,
         ("", Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
             Duration::from_secs(1)
         } else {
@@ -3603,6 +3909,10 @@ fn wake_delay(
         // window evaluates at once (as the consent hold below relies on its answer).
         // One shot only — a recheck loop here would be polling while unfocused.
         ("window not focused", Some(t)) if t > now => Duration::from_millis(t - now),
+        // Stopped on a used-up plan: wake when the pending read falls due
+        // and, with a reset time, when it passes; with neither, a successful
+        // Check me (which evaluates again) is the way back.
+        ("stopped", Some(t)) => Duration::from_millis(t.saturating_sub(now)),
         ("window not focused", _) => return None,
         // Nothing ticks under the hold, so a due read stays due: waking for it again would poll.
         // The sheet is the first send, so wake once when a read falls due in the future (the
@@ -3854,53 +4164,119 @@ mod wake_tests {
     fn the_consent_hold_never_polls() {
         let now = 1_000_000;
         // due now, sheet already open or Not now pressed: no timer
-        assert_eq!(wake_delay(HOLD, Some(now), now, false, false), None);
+        assert_eq!(wake_delay(HOLD, Some(now), now, false, false, None), None);
         // due now and the sheet may open: the evaluate that found it due asked for the sheet
-        assert_eq!(wake_delay(HOLD, Some(now - 5), now, false, true), None);
+        assert_eq!(
+            wake_delay(HOLD, Some(now - 5), now, false, true, None),
+            None
+        );
         // due later: one wake when it falls due, so the sheet opens then
         assert_eq!(
-            wake_delay(HOLD, Some(now + 7_000), now, false, true),
+            wake_delay(HOLD, Some(now + 7_000), now, false, true, None),
             Some(Duration::from_millis(7_000))
         );
         // due later but the sheet may not open by itself: nothing to wake for
-        assert_eq!(wake_delay(HOLD, Some(now + 7_000), now, false, false), None);
+        assert_eq!(
+            wake_delay(HOLD, Some(now + 7_000), now, false, false, None),
+            None
+        );
+    }
+
+    /// Stopped on a used-up plan: wake when the pending read falls due (the
+    /// evaluate clamps that to the reset time); with nothing owed, only a
+    /// manual try reopens it, so no timer.
+    #[test]
+    fn stopped_wakes_at_the_due_time_and_never_polls_without_one() {
+        assert_eq!(
+            wake_delay("stopped", Some(70_000), 10_000, false, true, None),
+            Some(Duration::from_millis(60_000))
+        );
+        assert_eq!(wake_delay("stopped", None, 10_000, false, true, None), None);
+    }
+
+    #[test]
+    fn quota_reset_reads_an_epoch_from_the_body() {
+        let now = 1_800_000_000_000_u64;
+        let e = delu_ai::LlmError::QuotaExceeded(
+            "{\"error\":\"limit\",\"resets_at\":1893456000}".into(),
+        );
+        assert_eq!(
+            delu_reader::quota_reset_ms(&e, now),
+            Some(1_893_456_000_000)
+        );
+        let e = delu_ai::LlmError::QuotaExceeded("{\"reset_ms\":1893456000000}".into());
+        assert_eq!(
+            delu_reader::quota_reset_ms(&e, now),
+            Some(1_893_456_000_000)
+        );
+        let e = delu_ai::LlmError::QuotaExceeded(
+            "OpenCode Go usage limit reached (monthly, resets in 7d 7h). To keep going".into(),
+        );
+        assert_eq!(
+            delu_reader::quota_reset_ms(&e, now),
+            Some(now + 7 * 86_400_000 + 7 * 3_600_000)
+        );
+        let e = delu_ai::LlmError::QuotaExceeded("usage limit reached".into());
+        assert_eq!(delu_reader::quota_reset_ms(&e, now), None);
+        assert_eq!(
+            delu_reader::quota_reset_ms(&delu_ai::LlmError::Auth, now),
+            None,
+            "only a quota body carries a reset"
+        );
     }
 
     /// No provider ready waits for a key save or a provider pick, which evaluate again.
     #[test]
     fn no_provider_ready_sets_no_recheck() {
         assert_eq!(
-            wake_delay("no provider ready", Some(5), 10, false, true),
+            wake_delay("no provider ready", Some(5), 10, false, true, None),
             None
         );
     }
 
-    /// The power and spending gates keep their slow re-check (Article 2 names them).
+    /// Battery/low-power re-check cheaply every 5 minutes; the daily cap
+    /// sleeps to the day's end instead of polling.
     #[test]
     fn power_and_spend_gates_keep_the_slow_recheck() {
-        for held in ["on battery", "low-power mode", "daily limit reached"] {
+        for held in ["on battery", "low-power mode"] {
             assert_eq!(
-                wake_delay(held, Some(5), 10, false, true),
+                wake_delay(held, Some(5), 10, false, true, None),
                 Some(HELD_RECHECK)
             );
+            assert_eq!(HELD_RECHECK, Duration::from_secs(300));
         }
+        let day_end = 10 + 86_400_000;
+        assert_eq!(
+            wake_delay(
+                "daily limit reached",
+                Some(5),
+                10,
+                false,
+                true,
+                Some(day_end)
+            ),
+            Some(Duration::from_millis(86_400_000))
+        );
+        assert_eq!(day_end_ms(10, 0), 86_400_000);
+        assert_eq!(day_end_ms(86_400_000, 0), 172_800_000);
+        assert_eq!(day_end_ms(0, -8 * 3_600_000), 8 * 3_600_000);
         // Window not focused: a read due later keeps its one-shot wake (the blur's own
         // evaluate must not lose it, beta.2 QA F5); one already due gets no timer at
         // all — the focus event re-evaluates, so no polling loop runs while unfocused.
         assert_eq!(
-            wake_delay("window not focused", Some(7_000), 10, false, true),
+            wake_delay("window not focused", Some(7_000), 10, false, true, None),
             Some(Duration::from_millis(6_990))
         );
         assert_eq!(
-            wake_delay("window not focused", Some(5), 10, false, true),
+            wake_delay("window not focused", Some(5), 10, false, true, None),
             None
         );
         assert_eq!(
-            wake_delay("", Some(15), 10, true, true),
+            wake_delay("", Some(15), 10, true, true, None),
             Some(Duration::from_secs(1))
         );
         assert_eq!(
-            wake_delay("", Some(15), 10, false, true),
+            wake_delay("", Some(15), 10, false, true, None),
             Some(Duration::from_millis(5))
         );
     }

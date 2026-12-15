@@ -145,6 +145,17 @@ pub(crate) struct Bridge {
     /// The notes whose stored quotes were checked for front matter this session (see
     /// `repair_front_quotes`).
     repaired: HashSet<String>,
+    /// Notes whose persisted pending read was restored this session (once each,
+    /// by note id so a rename does not restore twice: restoring again after
+    /// the read lands would spend a second call).
+    pending_restored: HashSet<String>,
+    /// The pending-read file content last written per note id, so an unchanged
+    /// pending set is not rewritten on every sync.
+    pending_saved: HashMap<String, String>,
+    /// What a restored pending read must still match (provider, model, mode,
+    /// consent — a fingerprint, never a key) to be sent: set by the app when
+    /// the choice is known. `None` (tests) matches any stamp.
+    pending_stamp: Option<String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -286,7 +297,22 @@ impl Bridge {
             history: HashMap::new(),
             history_tick: 0,
             repaired: HashSet::new(),
+            pending_restored: HashSet::new(),
+            pending_saved: HashMap::new(),
+            pending_stamp: None,
         })
+    }
+
+    /// Sets what a restored pending read must match to be sent (see the field).
+    pub(crate) fn set_pending_stamp(&mut self, stamp: String) {
+        self.pending_stamp = Some(stamp);
+    }
+
+    /// The note id `path`'s pending sidecar is filed under.
+    fn pending_id(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        let id = delu_md::frontmatter_get(self.ws.text(&vp)?, "id")?;
+        Some(id.to_owned())
     }
 
     fn path(p: &str) -> Result<VaultPath, BridgeError> {
@@ -309,6 +335,7 @@ impl Bridge {
         };
         if self.ws.text(&vp) == Some(wanted.as_str()) {
             self.session.open_note(&self.ws, &vp)?;
+            self.restore_pending(path);
             if self.repaired.insert(path.to_owned()) {
                 self.repair_front_quotes(path, &vp);
             }
@@ -336,7 +363,112 @@ impl Bridge {
         if self.repaired.insert(path.to_owned()) {
             self.repair_front_quotes(path, &vp);
         }
+        self.restore_pending(path);
+        self.persist_pending(path);
         Ok(true)
+    }
+
+    /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, three
+    /// comma-separated lines (owed block hashes, recent run starts, and the
+    /// waiting-conditions fingerprint). Hashes only, never note text, never a key.
+    fn pending_file(&self, path: &str) -> Option<(VaultPath, VaultPath)> {
+        let vp = Self::path(path).ok()?;
+        let id = delu_md::frontmatter_get(self.ws.text(&vp)?, "id")?;
+        let file = VaultPath::new(format!(".delu/pending/{id}.txt")).ok()?;
+        Some((vp, file))
+    }
+
+    /// Restores the note's persisted pending read once (see
+    /// `ReaderSession::restore_pending`): a paragraph finished inside the
+    /// gap still reads when the gap ends, even across a restart.
+    fn restore_pending(&mut self, path: &str) {
+        let Some(id) = self.pending_id(path) else {
+            return;
+        };
+        if !self.pending_restored.insert(id) {
+            return;
+        }
+        let Some((vp, file)) = self.pending_file(path) else {
+            return;
+        };
+        let Some(Ok(bytes)) = drive(delu_ports::Vault::read(&self.vault, &file)) else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines();
+        let parse = |s: Option<&str>| -> Vec<u64> {
+            s.map_or_else(Vec::new, |l| {
+                l.split(',')
+                    .filter_map(|p| p.trim().parse::<u64>().ok())
+                    .collect()
+            })
+        };
+        let hashes = parse(lines.next());
+        let runs = parse(lines.next());
+        let stamp = lines.next().unwrap_or_default().trim();
+        let matches = self
+            .pending_stamp
+            .as_deref()
+            .is_none_or(|want| want == stamp);
+        if matches {
+            let _ = self
+                .session
+                .restore_pending(&self.ws, &vp, &hashes, &runs, now_ms());
+        } else {
+            // The conditions it waited under moved (provider, model, mode or
+            // consent): hold it like an in-session switch — the run starts
+            // still count toward the library cap.
+            let _ = self
+                .session
+                .restore_pending(&self.ws, &vp, &[], &runs, now_ms());
+            let _ = self
+                .session
+                .hold_pending_hashes(&self.ws, &vp, &hashes, now_ms());
+        }
+    }
+
+    /// Writes the note's owed reads and run starts to its sidecar when they
+    /// changed, so leaving the note or closing the app loses nothing.
+    /// Best-effort: a read-only vault simply keeps the session-local state.
+    fn persist_pending(&mut self, path: &str) {
+        let Some((vp, file)) = self.pending_file(path) else {
+            return;
+        };
+        let Some(id) = self.pending_id(path) else {
+            return;
+        };
+        let now = now_ms();
+        let (hashes, mut runs) = self.session.pending_reads(&vp, now);
+        // The library's recent starts ride along, so the hourly cap counts
+        // across notes after a reopen too (merged and deduped on restore).
+        runs.extend(self.session.library_run_starts(now));
+        runs.sort_unstable();
+        runs.dedup();
+        let num = |v: &[u64]| v.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        let stamp = self.pending_stamp.clone().unwrap_or_default();
+        let content = format!("{}\n{}\n{stamp}", num(&hashes), num(&runs));
+        if self.pending_saved.get(&id).is_some_and(|c| c == &content) {
+            return;
+        }
+        // Nothing owed and nothing ever written this session: absence reads
+        // as empty on restore, so leave no file behind.
+        if hashes.is_empty() && runs.is_empty() && !self.pending_saved.contains_key(&id) {
+            return;
+        }
+        self.pending_saved.insert(id, content.clone());
+        let _ = drive(delu_ports::Vault::write(
+            &self.vault,
+            &file,
+            content.as_bytes(),
+        ));
+    }
+
+    /// Why the gate is skipping this note's blocks right now (status line).
+    pub(crate) fn gate_skips(&self, path: &str) -> Vec<delu_ai::GateReason> {
+        match Self::path(path) {
+            Ok(vp) => self.session.gate_skips(&vp),
+            Err(_) => Vec::new(),
+        }
     }
 
     /// A move writes the notes the frame mapped, not a diff of the note text.
@@ -579,6 +711,7 @@ impl Bridge {
             if !now.is_empty() && old.starts_with(now) {
                 self.session
                     .cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+                self.persist_pending(path);
                 return Ok(());
             }
         }
@@ -590,6 +723,7 @@ impl Bridge {
         };
         self.session
             .cursor_left_block(&vp, &BlockRef::Index(i), now_ms())?;
+        self.persist_pending(path);
         Ok(())
     }
 
@@ -671,12 +805,21 @@ impl Bridge {
         env: EnvState,
     ) -> Result<Option<PendingRun>, BridgeError> {
         let vp = Self::path(path)?;
-        Ok(self.session.on_save(&self.ws, &vp, now_ms(), env)?)
+        let run = self.session.on_save(&self.ws, &vp, now_ms(), env)?;
+        if run.is_some() {
+            self.persist_pending(path);
+        }
+        Ok(run)
     }
 
     /// Runs that should start at `now`: settled paragraphs, when every gate is open.
     pub(crate) fn tick_at(&mut self, now: u64, env: EnvState) -> Vec<PendingRun> {
-        self.session.tick(&self.ws, now, env)
+        let runs = self.session.tick(&self.ws, now, env);
+        for run in &runs {
+            let path = run.path().as_str().to_owned();
+            self.persist_pending(&path);
+        }
+        runs
     }
 
     /// When an automatic run could next start (see `ReaderEngine::next_wake`).
@@ -708,8 +851,11 @@ impl Bridge {
         result: Result<CompletionResponse, LlmError>,
     ) -> Result<RunOutcome, BridgeError> {
         let now = now_ms();
-        Ok(drive(self.session.finish(&mut self.ws, run, result, now))
-            .ok_or(BridgeError::NotReady)??)
+        let path = run.path().as_str().to_owned();
+        let out = drive(self.session.finish(&mut self.ws, run, result, now))
+            .ok_or(BridgeError::NotReady)??;
+        self.persist_pending(&path);
+        Ok(out)
     }
 
     /// Shows one card of a reply that is still arriving. Returns how many notes it made (0 when
@@ -962,6 +1108,17 @@ impl Bridge {
     )]
     pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
+        // The note's pending-read sidecar goes with it (ids and hashes only,
+        // never text, so a leftover would be inert; deleting keeps the
+        // folder honest and stops a recreated note inheriting stale hashes).
+        let id = self.pending_id(path);
+        if let Some((_, file)) = self.pending_file(path) {
+            let _ = drive(delu_ports::Vault::remove(&self.vault, &file));
+        }
+        if let Some(id) = &id {
+            self.pending_saved.remove(id);
+            self.pending_restored.remove(id);
+        }
         self.ws.external_remove(&vp);
         Ok(())
     }
@@ -2107,6 +2264,252 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_read_survives_reopening_the_library() {
+        // A paragraph finished inside the gap must not be lost when the app
+        // (here: the bridge) is closed and reopened over the same library.
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n\n{PARA_C_EDITED}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let t0: u64;
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &by_name(ESSAY),
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            // The first paragraph is finished and read now (the proven `written` shape).
+            written(&mut b, 1);
+            t0 = now_ms();
+            let run = b
+                .tick_at(t0, env(true, false, false))
+                .into_iter()
+                .next()
+                .expect("the finished paragraph reads in this session");
+            let result = drive(run.call(&*b.client())).unwrap();
+            b.finish(run, result).unwrap();
+            // A new paragraph is finished inside the 90 s gap: it waits.
+            b.sync_note("Cars.md", &edited).unwrap();
+            b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+            assert_eq!(
+                b.next_wake(t0 + 1_000),
+                Some(t0 + 90_000),
+                "in this session the waiting paragraph wakes at the gap's end"
+            );
+        }
+        // Reopen over the same on-disk library with the edited text in place:
+        // the waiting paragraph is still owed, at the gap's end.
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(&edited),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &edited).unwrap();
+        assert_eq!(
+            b.next_wake(t0 + 1_000),
+            Some(t0 + 90_000),
+            "the reopened session wakes when the gap ends"
+        );
+        assert!(
+            b.tick_at(t0 + 89_999, env(true, false, false)).is_empty(),
+            "still inside the gap after reopening"
+        );
+        let runs = b.tick_at(t0 + 90_000, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the waiting paragraph reads after reopening");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_restored_pending_read_held_when_the_stamp_moved_reads_only_after_an_edit() {
+        // M2: the sidecar's fingerprint (provider|model|mode|consent|key hash)
+        // must still match on reopen. A moved stamp holds the paragraph like
+        // an in-session switch: no send, until its text changes.
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let stamp_a = "OpenCodeGo|muse-ember-1.1-free|AfterParagraph|0|0|aaaa";
+        let stamp_b = "Anthropic|claude-x|AfterParagraph|0|0|bbbb";
+        let t0: u64;
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &by_name(ESSAY),
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            b.set_pending_stamp(stamp_a.to_owned());
+            written(&mut b, 1);
+            t0 = now_ms();
+            let run = b
+                .tick_at(t0, env(true, false, false))
+                .into_iter()
+                .next()
+                .unwrap();
+            let result = drive(run.call(&*b.client())).unwrap();
+            b.finish(run, result).unwrap();
+            b.sync_note("Cars.md", &edited).unwrap();
+            b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+        }
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(&edited),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.set_pending_stamp(stamp_b.to_owned());
+        b.sync_note("Cars.md", &edited).unwrap();
+        assert!(
+            b.tick_at(t0 + 90_000, env(true, false, false)).is_empty(),
+            "a moved stamp holds the restored read"
+        );
+        assert!(
+            b.tick_at(t0 + 300_000, env(true, false, false)).is_empty(),
+            "still held until the text changes"
+        );
+        let edited2 = edited.replace(PARA_B, &format!("{PARA_B} truly"));
+        b.sync_note("Cars.md", &edited2).unwrap();
+        b.leave("Cars.md", None, Some(&format!("{PARA_B} truly")))
+            .unwrap();
+        let runs = b.tick_at(t0 + 300_000, env(true, false, false));
+        assert_eq!(runs.len(), 1, "an edit releases the held paragraph");
+        assert!(
+            runs[0]
+                .plan()
+                .blocks
+                .iter()
+                .any(|x| x.text.contains("truly")),
+            "the edited text reads"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_note_does_not_restore_pending_twice() {
+        // L5: pending restore is keyed by note id, so a rename cannot restore
+        // a second time (re-marking a paragraph the author re-entered).
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &by_name(ESSAY),
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            written(&mut b, 1);
+            let t0 = now_ms();
+            let run = b
+                .tick_at(t0, env(true, false, false))
+                .into_iter()
+                .next()
+                .unwrap();
+            let result = drive(run.call(&*b.client())).unwrap();
+            b.finish(run, result).unwrap();
+            b.sync_note("Cars.md", &edited).unwrap();
+            b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+        }
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(&edited),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &edited).unwrap();
+        // The author re-enters paragraph B and edits it: it owes a read only
+        // after it settles again, never at once.
+        let edited2 = edited.replace(PARA_B, &format!("{PARA_B} truly"));
+        b.sync_note("Cars.md", &edited2).unwrap();
+        let edited_at = now_ms();
+        // Point the sidecar at the edited B: a second restore (the bug) would
+        // mark it cursor-left again and read it at once.
+        let pending_dir = dir.join(".delu").join("pending");
+        let sidecar = std::fs::read_dir(&pending_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .next()
+            .expect("one sidecar")
+            .path();
+        std::fs::write(
+            &sidecar,
+            format!("{}\n\n", delu_ai::content_hash(&format!("{PARA_B} truly"))),
+        )
+        .unwrap();
+        b.rename("Cars.md", "Autos.md").unwrap();
+        b.sync_note("Autos.md", &edited2).unwrap();
+        let runs = b.tick_at(edited_at, env(true, false, false));
+        assert!(
+            runs.is_empty(),
+            "no second restore after rename: {:?}",
+            runs.iter()
+                .map(|r| r.plan().blocks.len())
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_pending_sidecar_holds_hashes_only_and_an_removed_note_takes_it() {
+        // The sidecar is `.delu/pending/<id>.txt`: two comma-separated lines of
+        // numbers (owed block hashes, recent run starts), never note text.
+        // Removing the note removes its sidecar with it.
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n\n{PARA_C_EDITED}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(ESSAY),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        written(&mut b, 1);
+        let t0 = now_ms();
+        let run = b
+            .tick_at(t0, env(true, false, false))
+            .into_iter()
+            .next()
+            .expect("the finished paragraph reads");
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        b.sync_note("Cars.md", &edited).unwrap();
+        b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+        let pending_dir = dir.join(".delu").join("pending");
+        let files: Vec<_> = std::fs::read_dir(&pending_dir)
+            .expect("the pending sidecar was written")
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(files.len(), 1, "one sidecar per note: {files:?}");
+        let content = std::fs::read_to_string(files[0].path()).unwrap();
+        assert!(
+            content
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == ',' || c == '\n'),
+            "hashes and run starts only, never note text: {content:?}"
+        );
+        b.remove_note("Cars.md").unwrap();
+        assert!(
+            !files[0].path().exists(),
+            "removing the note removes its pending sidecar"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_hourly_cap_blocks_until_an_hour_has_passed() {
         let mut b = bridge();
         b.apply_settings(ReaderSettings {
@@ -2130,6 +2533,139 @@ mod tests {
         );
         assert_eq!(b.next_wake(now + 1_000), Some(now + 3_600_000));
         assert_eq!(b.tick_at(now + 3_600_000, env(true, false, false)).len(), 1);
+    }
+
+    /// The 10-minute typing session (owner shape): fifteen paragraphs, one
+    /// every 40 s, short and long mixed, each finished with Enter (leave).
+    /// Counts reader calls and mock tokens over the session. Before the
+    /// no-minimum change this session made 3 calls and 4421 tokens (only
+    /// the >=25-word paragraphs read); after it, 6 calls and 9183 tokens
+    /// (the 90 s gap coalesces the rest, the hourly cap still binds).
+    #[test]
+    fn ten_minute_typing_session_call_and_token_measurement() {
+        const PARAS: [&str; 15] = [
+            "Parking minimums are a land tax.", // 6
+            "The council voted for the minimums in secret last winter without telling shoppers anything at all.", // 16
+            "Everyone hates parking and nobody has ever shown otherwise in any town so the matter is settled for good and the argument is over now for every street.", // 28
+            "Shoppers circle the corner garage daily.", // 6
+            "The mayor promised office rents would fall by springtime for shoppers near the new station.", // 16
+            "Nobody checks those numbers.", // 4
+            "The minutes say the fee was copied from a survey of suburban malls beside the highway interchange last winter near the station and nobody checked the numbers at all.", // 29
+            "Cafes open anyway.",                             // 3
+            "Developers build exactly what tenants pay for.", // 7
+            "Meanwhile the evidence keeps piling up against that view in every district court filing.", // 14
+            "Rents carry the bill.", // 4
+            "A second paragraph also has enough words for any reader to consider it settled and finished now for good in every town before the rent goes up.", // 27
+            "The corner lot stayed empty.", // 5
+            "Every new cafe opens with more spaces than seats and the rent carries the bill.", // 16
+            "Cities keep copying the same parking quota and nobody checks the numbers, so every garage opens full.", // 18
+        ];
+        for (i, p) in PARAS.iter().enumerate() {
+            let n = p.split_whitespace().count();
+            assert!((3..=30).contains(&n), "para {i} has {n} words");
+        }
+        assert!(
+            PARAS[2].split_whitespace().count() >= 25,
+            "one long paragraph"
+        );
+        assert!(
+            PARAS[6].split_whitespace().count() >= 25,
+            "one long paragraph"
+        );
+        assert!(
+            PARAS[11].split_whitespace().count() >= 25,
+            "one long paragraph"
+        );
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let mut calls = 0_usize;
+        let mut tokens = 0_u64;
+        let run_all = |b: &mut Bridge, now: u64, calls: &mut usize, tokens: &mut u64| {
+            for run in b.tick_at(now, env(true, false, false)) {
+                *calls += 1;
+                let result = drive(run.call(&*b.client())).unwrap();
+                if let Ok(r) = &result {
+                    *tokens += u64::from(r.usage.input) + u64::from(r.usage.output);
+                }
+                b.finish(run, result).unwrap();
+            }
+        };
+        for (i, p) in PARAS.iter().enumerate() {
+            let now = u64::try_from(i).unwrap() * 40_000;
+            let text = format!("# Cars\n\n{}\n", PARAS[..=i].join("\n\n"));
+            b.sync_note("Cars.md", &text).unwrap();
+            b.leave("Cars.md", None, Some(p)).unwrap();
+            run_all(&mut b, now, &mut calls, &mut tokens);
+        }
+        // Let the last gap end inside the 10 minutes.
+        run_all(&mut b, 600_000, &mut calls, &mut tokens);
+        eprintln!("MEASURE 10min session: calls={calls} tokens={tokens}");
+        assert_eq!(calls, 6, "one call per gap window, paragraphs coalesced");
+        assert_eq!(
+            tokens, 9_183,
+            "pinned after-numbers (before: 3 calls, 4421 tokens, measured on the old rule)"
+        );
+    }
+
+    #[test]
+    fn enter_in_the_middle_reads_the_edited_halves() {
+        // Enter inside a newly typed paragraph: the paragraph was typed
+        // (and synced) whole, then Enter splits it. Both halves carry the
+        // typed words as pending and read, however short; a split of an
+        // untouched paragraph would read nothing (structural only).
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let first = "Parking minimums are a land tax";
+        let second = "dressed as safety rules for everyone.";
+        let whole = format!("# Cars\n\n{first} {second}\n");
+        b.sync_note("Cars.md", &whole).unwrap();
+        let text = format!("# Cars\n\n{first}\n\n{second}\n");
+        b.sync_note("Cars.md", &text).unwrap();
+        let now = now_ms();
+        b.leave("Cars.md", None, Some(first)).unwrap();
+        let runs = b.tick_at(now, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the first half reads when left");
+        assert_eq!(runs[0].plan().blocks.len(), 1);
+        assert_eq!(runs[0].plan().blocks[0].text, first);
+        let run = runs.into_iter().next().unwrap();
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        // The second half reads when the caret leaves it, after the gap.
+        b.leave("Cars.md", None, Some(second)).unwrap();
+        assert!(b.tick_at(now + 89_999, env(true, false, false)).is_empty());
+        let runs = b.tick_at(now + 90_000, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the second half reads after the gap");
+        assert_eq!(runs[0].plan().blocks[0].text, second);
+    }
+
+    #[test]
+    fn a_list_item_and_a_save_read_short_text() {
+        // A list item is a reviewable block like a paragraph; an explicit
+        // save (on_save on) reads a short paragraph still being edited.
+        let mut b = bridge();
+        b.sync_note("Cars.md", ESSAY).ok();
+        let item = "- Parking minimums are a land tax dressed as safety.";
+        let text = format!("# Cars\n\n{item}\n");
+        b.sync_note("Cars.md", &text).unwrap();
+        let now = now_ms();
+        b.leave("Cars.md", None, Some(item.trim_start_matches("- ")))
+            .unwrap();
+        let runs = b.tick_at(now, env(true, false, false));
+        assert_eq!(runs.len(), 1, "the list item reads when left");
+        let run = runs.into_iter().next().unwrap();
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        // Save by hand: a short new paragraph, never left, reads on save.
+        b.apply_settings(ReaderSettings {
+            on_save: true,
+            cooldown_ms: 0,
+            ..ReaderSettings::default()
+        });
+        let para = "Nobody checks the numbers before the rent goes up.";
+        let text = format!("# Cars\n\n{item}\n\n{para}\n");
+        b.sync_note("Cars.md", &text).unwrap();
+        let saved = b.saved("Cars.md", env(true, false, false)).unwrap();
+        assert!(saved.is_some(), "the saved short paragraph reads");
     }
 
     #[test]

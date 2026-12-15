@@ -1987,7 +1987,7 @@ mod tests {
         let guard = delu_doc::store::library_write_lock(&dir).expect("hold the write lock");
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            delu_doc::app_dirs::set_test_root(state_root);
+            delu_doc::app_dirs::adopt_test_root(state_root);
             let _ = tx.send(history.finish_sync_removed(delu_doc::time::now_ms()));
         });
         assert!(
