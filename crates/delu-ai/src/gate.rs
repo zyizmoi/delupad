@@ -210,15 +210,18 @@ pub fn automatic_kinds(kinds: &[Kind]) -> Vec<Kind> {
 
 fn is_trivial(text: &str) -> bool {
     let t = text.trim();
-    if t.is_empty() || t.chars().filter(|c| c.is_alphabetic()).count() < 12 {
+    // No word minimum: a short paragraph with a letter or number is prose
+    // worth a gate decision; only empty or symbol-only text is trivial here.
+    if !crate::text::has_alphanumeric(t) {
         return true;
     }
     if t.starts_with("```") || t.starts_with("~~~") || t.starts_with('|') || t.starts_with('#') {
         return true;
     }
-    // A bare link or path: one token with no spaces.
+    // A bare link or path: one token with no spaces. Prose in a script
+    // written without spaces is never a bare path, slash or not.
     let one_token = t.split_whitespace().nth(1).is_none();
-    one_token && (t.contains("://") || t.contains('/'))
+    one_token && !crate::text::has_spaceless_script(t) && (t.contains("://") || t.contains('/'))
 }
 
 /// Stage-1 heuristics: no network, no model, deterministic.
@@ -291,8 +294,7 @@ mod tests {
         for t in [
             "",
             "   \n ",
-            "ok",
-            "12345 67890 !!!",
+            "!!! ??? ...",
             "```js\nlet x = 1;\n```",
             "| a | b |\n|---|---|",
             "# A heading that is long enough to count as words",
@@ -302,6 +304,17 @@ mod tests {
             let d = HeuristicGate.decide(&input(&n, &b, t));
             assert!(!d.run, "{t:?}");
             assert_eq!(d.reason, GateReason::Trivial, "{t:?}");
+        }
+        // No word minimum: a two-letter word and a numbers-only line are
+        // prose a gate may pass; the decision model judges the rest.
+        for t in ["ok", "12345 67890 !!!", "Parking minimums are a land tax."] {
+            let d = HeuristicGate.decide(&input(&n, &b, t));
+            assert!(d.run, "{t:?}");
+        }
+        // Prose in a spaceless script is never a bare path, slash or not.
+        for t in ["天气和交通都很糟糕", "天气和交通都很糟糕/拥堵"] {
+            let d = HeuristicGate.decide(&input(&n, &b, t));
+            assert!(d.run, "spaceless prose with a slash reads: {t:?}");
         }
     }
 

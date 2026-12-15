@@ -2246,7 +2246,8 @@ impl Workspace {
         let reading = self.reader.busy();
         let status = self.reader.status_text();
         // the worried mark while the status says that something Delu tried went wrong
-        let delu_mark = crate::delu_face::mark(self.reader.troubled());
+        let bare = self.reader.bar_status();
+        let delu_mark = crate::delu_face::mark(bare.worried);
         let status = if touch && !long_status {
             status
                 .split_once(" \u{b7} ")
@@ -2417,23 +2418,39 @@ impl Workspace {
         } else {
             0.
         };
-        // The status words beyond the folded counter, measured at their own size.
+        // The status words beyond the counter, measured at their own size. The
+        // counter is always reserved (COUNTER_W in the room), so the fold drops
+        // the state word first and the count stays; a held bar's words never
+        // fold (the fixed cost applied below).
         let words_extra = if reader {
-            let n = self.reader.live().count();
-            let counter = if n == 1 {
-                "1 note".to_owned()
-            } else {
-                format!("{n} notes")
-            };
-            let full = if long_status {
-                format!("Delu \u{b7} {status}")
-            } else {
-                status.clone()
-            };
             let size = if touch { 13.5 } else { 12.5 };
-            (bar_text_w(window, &full, size, FontWeight(600.))
-                - bar_text_w(window, &counter, size, FontWeight(600.)))
-            .max(0.)
+            if held {
+                let n = self.reader.live().count();
+                let counter = if n == 1 {
+                    "1 comment".to_owned()
+                } else {
+                    format!("{n} comments")
+                };
+                let full = if long_status {
+                    format!("Delu \u{b7} {status}")
+                } else {
+                    status.clone()
+                };
+                (bar_text_w(window, &full, size, FontWeight(600.))
+                    - bar_text_w(window, &counter, size, FontWeight(600.)))
+                .max(0.)
+            } else if bare.word.is_empty() {
+                0.
+            } else {
+                let extra = if self.reader.live().count() > 0 {
+                    format!("\u{b7} {}", bare.word)
+                } else if long_status {
+                    format!("Delu \u{b7} {}", bare.word)
+                } else {
+                    bare.word.clone()
+                };
+                bar_text_w(window, &extra, size, FontWeight(600.))
+            }
         } else {
             0.
         };
@@ -2466,10 +2483,71 @@ impl Workspace {
         }
         let mic_label = plan.mic_label;
         let (show_folder, show_status) = (plan.folder && folder_can_show, plan.words || held);
-        // folded: the number of notes beside the mark, as the tablet frame draws it
-        let counter = (!show_status)
+        // The count always stands beside the mark, state word or no: the fold
+        // drops the word, never the count, and the face is the last thing left.
+        let counter = reader
             .then(|| self.reader.live().count())
             .filter(|n| *n > 0);
+        // The stopped line's popover: the reason in one plain line (the shared
+        // words) and the button that helps, hung from the status cluster.
+        let stopped_pop: Option<AnyElement> = if bare.word == "stopped" && self.reader.stopped_open
+        {
+            self.reader.stopped.as_ref().and_then(|s| {
+                let b = (*self.reader.status_bounds.borrow())?;
+                let close = |w: &mut Self, cx: &mut Context<Self>| {
+                    w.reader.stopped_open = false;
+                    cx.notify();
+                };
+                let change_model = s.action == delu_reader::FailureAction::ChangeModel;
+                let mut pop = crate::design::menu::Popover::new("reader-stopped")
+                    .debug_selector("reader-stopped")
+                    .padded()
+                    .w(px(320.))
+                    .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
+                    .keyboard(crate::docmenu::on_ws(cx, close))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .text_color(ink)
+                            .child(crate::delu_reader::state::stopped_line(
+                                s,
+                                crate::delu_reader::env::tz_offset_at_ms(s.until_ms),
+                            )),
+                    );
+                pop = pop.child(div().flex().justify_end().child(if change_model {
+                    crate::design::Button::primary("reader-stopped-change")
+                        .label("Change model")
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.reader.stopped_open = false;
+                            w.dismiss_soft_keyboard(window, cx);
+                            w.open_reader_settings(false, window, cx);
+                        }))
+                } else {
+                    crate::design::Button::primary("reader-stopped-retry")
+                        .label("Try again")
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.reader.stopped_open = false;
+                            w.dismiss_soft_keyboard(window, cx);
+                            w.reader_check_me(cx);
+                        }))
+                }));
+                let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+                Some(
+                    deferred(
+                        anchored()
+                            .anchor(corner)
+                            .position(pos)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(pop),
+                    )
+                    .with_priority(2)
+                    .into_any_element(),
+                )
+            })
+        } else {
+            None
+        };
         // The Links button: 26 high, pill, --paper-3, the graph glyph and the word "Links" —
         // no counts, no tension tile. Open, it keeps an inset 1.5 px --rule-3 outline so
         // nothing moves; pressed, it sits 1 px lower. A narrow bar drops it whole.
@@ -2650,6 +2728,7 @@ impl Workspace {
                     div()
                         .id("reader-status")
                         .debug_selector(|| "reader-status".into())
+                        .relative()
                         .flex_none()
                         .flex()
                         .items_center()
@@ -2663,44 +2742,88 @@ impl Workspace {
                                 .font_weight(FontWeight(600.))
                                 .text_color(ink2)
                                 .child(if n == 1 {
-                                    "1 note".to_string()
+                                    "1 comment".to_string()
                                 } else {
-                                    format!("{n} notes")
+                                    format!("{n} comments")
                                 })
                         }))
                         .child(
                             div()
                                 .flex()
-                                .gap(px(4.))
-                                // folded to the counter, the name is left out: "5 notes", not "5  Delu"
-                                .children((long_status && show_status).then(|| {
-                                    div()
-                                        .font_weight(FontWeight(600.))
-                                        .text_color(ink2)
-                                        .child("Delu")
-                                }))
-                                .children(show_status.then(|| {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .when(held, |d| d.debug_selector(|| "reader-held".into()))
-                                        .children(
-                                            held.then(|| crate::design::icon("lock", 12., ink3)),
-                                        )
-                                        .child(if long_status {
-                                            format!("\u{b7} {status}")
-                                        } else {
-                                            status.clone()
-                                        })
-                                })),
+                                .gap(px(8.))
+                                .items_center()
+                                .min_w_0()
+                                // with cards the count carries the line ("9 comments · waiting");
+                                // the name shows only with no cards ("Delu · waiting")
+                                .children(
+                                    (long_status && show_status && counter.is_none() && !held)
+                                        .then(|| {
+                                            div()
+                                                .font_weight(FontWeight(600.))
+                                                .text_color(ink2)
+                                                .child("Delu")
+                                        }),
+                                )
+                                .children((show_status && (held || !bare.word.is_empty())).then(
+                                    || {
+                                        div()
+                                            .debug_selector(|| "reader-state-word".into())
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .when(held, |d| {
+                                                d.debug_selector(|| "reader-held".into())
+                                            })
+                                            .children(
+                                                held.then(|| {
+                                                    crate::design::icon("lock", 12., ink3)
+                                                }),
+                                            )
+                                            // Even gaps around the dot: gap, dot, gap, word.
+                                            .children(
+                                                (if held {
+                                                    long_status
+                                                } else {
+                                                    counter.is_some() || long_status
+                                                })
+                                                .then(|| div().child("\u{b7}")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .child(if held {
+                                                        status.clone()
+                                                    } else {
+                                                        bare.word.clone()
+                                                    }),
+                                            )
+                                    },
+                                )),
                         )
-                        .when(!wide, |d| {
+                        .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
+                        .when(!wide && bare.word != "stopped", |d| {
                             d.cursor_pointer().on_click(
                                 cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
                             )
+                        })
+                        .when(bare.word == "stopped", |d| {
+                            d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
+                                w.reader.stopped_open = !w.reader.stopped_open;
+                                cx.notify();
+                            }))
+                        })
+                        .child({
+                            let cell = self.reader.status_bounds.clone();
+                            canvas(move |b, _, _| *cell.borrow_mut() = Some(b), |_, _, _, _| {})
+                                .absolute()
+                                .inset_0()
                         }),
                 )
+                .children(stopped_pop)
                 // the design's order: status, Links, Check me, more (the schedule lives in
                 // Settings and the palette; a non-default choice rides the status words)
                 .children(links_el)

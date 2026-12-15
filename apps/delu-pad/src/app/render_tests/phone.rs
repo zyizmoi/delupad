@@ -2641,15 +2641,14 @@ fn phone_tap_on_the_toast_does_not_reach_beneath_it(cx: &mut TestAppContext) {
     let search = cx
         .debug_bounds("bb-search")
         .expect("the dock search button");
-    // a point inside both the toast card and the search button beneath it, away from Undo
-    let point = gpui::point(
-        toast.left().max(search.left()) + px(6.),
-        toast.top().max(search.top()) + px(6.),
-    );
+    // On a phone the toast sits above the dock now, never over its buttons
+    // (the dock's search top is below the toast's bottom).
     assert!(
-        point.x < search.right() && point.y < search.bottom() && point.y < toast.bottom(),
-        "the tap point sits on both: toast {toast:?}, search {search:?}, at {point:?}"
+        toast.bottom() <= search.top(),
+        "the toast clears the dock: toast {toast:?}, search {search:?}"
     );
+    // a point on the toast card, away from its Undo button
+    let point = gpui::point(toast.right() - px(10.), toast.center().y);
     cx.simulate_click(point, gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
@@ -3654,6 +3653,17 @@ fn phone_move_to_folder_from_the_more_menu_moves_the_note(cx: &mut TestAppContex
     let cancel = cx
         .debug_bounds("move-cancel")
         .expect("the Cancel button at 360");
+    // B1: while the dialog is open the toast sits at the top, never over
+    // its buttons.
+    if let Some(toast) = cx.debug_bounds("toaster") {
+        assert!(
+            toast.bottom() <= cancel.top()
+                || toast.top() >= cancel.bottom()
+                || toast.right() <= cancel.left()
+                || toast.left() >= cancel.right(),
+            "the toast clears Cancel while the dialog is open: toast {toast:?}, cancel {cancel:?}"
+        );
+    }
     cx.simulate_click(cancel.center(), gpui::Modifiers::none());
     draw(cx, &ws, (360., 640.));
     assert!(

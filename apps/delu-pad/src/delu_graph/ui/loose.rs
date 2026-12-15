@@ -222,8 +222,14 @@ impl Workspace {
         }
     }
 
-    /// The list in the side panel (340 wide): head, one line of help, the notes by when they were edited, a foot.
-    pub(crate) fn gx_loose_panel(&mut self, scene: &Scene, cx: &mut Context<Self>) -> AnyElement {
+    /// The list in the side panel (the shared panel width): head, one line of help, the notes by when they were edited, a foot.
+    pub(crate) fn gx_loose_panel(
+        &mut self,
+        scene: &Scene,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let side_w = self.gx_side_w(window);
         let rows = self.gx_loose_rows(scene);
         let ls = Rc::new(lines(&rows, now_secs()));
         let touch = self.gx_touch();
@@ -253,7 +259,7 @@ impl Workspace {
             .min_h_0()
             .bg(c(Token::Paper))
             .when(!drawer, |d| {
-                d.w(px(super::panel::PANEL_W))
+                d.w(px(side_w))
                     .h_full()
                     .border_l_1()
                     .border_color(c(Token::Rule))
@@ -263,7 +269,7 @@ impl Workspace {
                     .top_0()
                     .right_0()
                     .bottom_0()
-                    .w(px(super::panel::PANEL_W))
+                    .w(px(side_w))
                     .shadow(crate::design::shadow::popover())
                     .occlude()
             })

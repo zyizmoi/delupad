@@ -141,7 +141,7 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 /* --- graph view --- */
 .graphmain{display:grid;grid-template-rows:44px 36px minmax(0,1fr) 28px;min-width:0;min-height:0}
 .graphbody{display:grid;grid-template-columns:minmax(0,1fr);min-height:0;position:relative}
-.graphbody.has-sp{grid-template-columns:minmax(0,1fr) 340px}
+.graphbody.has-sp{grid-template-columns:minmax(0,1fr) 380px}
 .canvas{position:relative;background:var(--g-canvas);overflow:hidden;min-height:0}
 .canvas>svg.g{position:absolute;left:0;top:0}
 .zoom{position:absolute;right:16px;bottom:16px;display:grid;border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--raised);overflow:hidden}
@@ -178,15 +178,15 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .empty .btn{margin-top:14px}
 
 /* --- connections list (panel, graph side panel, sheets) --- */
-.cxp{position:absolute;right:0;top:0;bottom:0;width:340px;background:var(--paper);border-left:1px solid var(--rule);display:flex;flex-direction:column;min-height:0}
+.cxp{position:absolute;right:0;top:0;bottom:0;width:380px;background:var(--paper);border-left:1px solid var(--rule);display:flex;flex-direction:column;min-height:0}
 .sp{background:var(--paper);border-left:1px solid var(--rule);display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
 .cx-h{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;border-bottom:1px solid var(--rule)}
 .cx-h b{font-size:14px;font-weight:650}
 .cx-h .num{font:500 11.5px var(--font-mono);color:var(--ink-3)}
 .cx-h .end{margin-left:auto;display:flex;align-items:center;gap:2px}
-.cx-b{flex:1;min-height:0;overflow:hidden;padding:0 12px 0 16px}
-.cx-f{height:28px;flex:none;display:flex;align-items:center;padding:0 16px;border-top:1px solid var(--rule);font:400 11px var(--font-mono);color:var(--ink-3);background:var(--paper)}
-.cg-h{height:30px;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ink-3)}
+.cx-b{flex:1;min-height:0;overflow:hidden;padding:2px 16px 0 18px}
+.cx-f{min-height:28px;flex:none;display:flex;align-items:center;padding:5px 18px;border-top:1px solid var(--rule);font:400 11px var(--font-mono);color:var(--ink-3);background:var(--paper)}
+.cg-h{height:30px;margin-top:10px;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ink-3)}
 .cg-h .kg{width:18px;height:18px;border-radius:5px}
 .cg-h .kg svg{width:12px;height:12px}
 .cg-h .num{margin-left:auto;font:400 11px var(--font-mono);color:var(--ink-3);font-weight:400}
@@ -199,7 +199,7 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .cr.is-kf{outline:2px solid var(--focus);outline-offset:-2px}
 .bar{display:inline-block;width:40px;height:3px;background:var(--rule);border-radius:2px;position:relative;flex:none}
 .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--ink-3);border-radius:2px}
-.tcard{background:var(--well);border-radius:var(--r-md);padding:9px 12px 10px;margin:0 -4px 0}
+.tcard{background:var(--well);border-radius:var(--r-md);padding:12px 14px;margin:0 -4px 0}
 .tcard.is-kf{outline:2px solid var(--focus);outline-offset:1px}
 .tcard .th{display:flex;align-items:baseline;gap:8px;font-size:13px;font-weight:600;margin-bottom:6px}
 .tcard .th .d{margin-left:auto;font:400 11px var(--font-mono);color:var(--ink-3);flex:none}
@@ -249,9 +249,9 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .pctl .chips{display:flex;flex-wrap:wrap;gap:6px}
 
 /* --- relations Delu proposes: dashed outline until you confirm --- */
-.pcard{background:var(--raised);border:1px dashed var(--ink-4);border-radius:var(--r-md);padding:10px 12px 11px;margin:0 -4px 4px}
+.pcard{background:var(--raised);border:1px dashed var(--ink-4);border-radius:var(--r-md);padding:12px 14px 13px;margin:0 -4px 4px}
 .pcard.is-kf{outline:2px solid var(--focus);outline-offset:2px}
-.ph{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:650;color:var(--ink-2)}
+.ph{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;font-weight:650;color:var(--ink-2)}
 .ph .o{margin-left:auto;font:400 11px var(--font-mono);color:var(--ink-3)}
 .pcard .pt{font-size:13.5px;font-weight:650;margin:5px 0 8px}
 .pcard .q{-webkit-line-clamp:3}
@@ -261,12 +261,12 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .why{display:flex;gap:8px;align-items:flex-start;margin-top:9px;padding-top:9px;border-top:1px solid var(--rule);font-size:13px;line-height:1.42;color:var(--ink-2)}
 .why svg.i{flex:none;margin-top:2px;color:var(--ink-3)}
 .why small{display:block;font:400 11px var(--font-mono);color:var(--ink-3);margin-top:3px}
-.pcard .acts{display:flex;gap:6px;margin-top:10px}
+.pcard .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .pcard .acts .btn{height:26px;padding:0 8px;font-size:12px}
 .pcard .acts .kbd{padding:2px 4px}
 .wr{margin-top:9px;font:400 11px var(--font-mono);color:var(--ink-3)}
 .wr code,.toast code,.tg-on code{font:500 11.5px var(--font-mono);color:var(--ink-2)}
-.card.pk{width:340px}
+.card.pk{width:380px}
 .card.pk .ph{margin-bottom:8px;font-size:14px;font-weight:700;color:var(--ink)}
 .card.pk .q{-webkit-line-clamp:3}
 .card.pk .chk{margin-top:8px}
@@ -382,7 +382,7 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .dev .cx-b{padding:0 14px 0 18px}
 .dev .cx-f{height:calc(28px + var(--safe-b));padding:0 18px var(--safe-b);font-size:11.5px}
 .dev .card{font-size:14.5px}
-.mdrawer{position:absolute;right:0;top:0;bottom:0;width:340px;z-index:310;box-shadow:var(--shadow-pop);border-left:1px solid var(--rule-2)}
+.mdrawer{position:absolute;right:0;top:0;bottom:0;width:380px;z-index:310;box-shadow:var(--shadow-pop);border-left:1px solid var(--rule-2)}
 .dev .sheet .cx-h{border:0;padding:0;height:48px}
 .dev .sheet .cx-b{padding:0}
 .sheet.tall{padding-bottom:0}
@@ -839,8 +839,8 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
           <span class="cchip is-open">${ic('i-graph')}${chip}</span>
           <button class="btn btn--ghost">After each paragraph ${ic('i-chev-d')}</button><button class="btn btn--hl">Check me ${kbd('⌘↵')}</button><button class="btn btn--ghost btn--icon" aria-label="More">${ic('i-more')}</button></div></header>`;
   const writeSt = `<footer class="st"><span class="path">~/Notes/Essays/stop-making-cities-build-parking.md</span><span class="saved">saved</span><span class="end"><span><span class="dot"></span>Delu reads again when you finish a paragraph</span><span>270 words</span><span class="saved">Markdown</span></span></footer>`;
-  const cxFoot = `<div class="cx-f">found on this device · updated 2 min ago</div>`;
-  const writing = (id, theme, panel, o = {}) => G.win(id, theme, G.sidebar('field', { cx: true, cxn: o.cxn }), `<div class="main">${writeTop(o.chip)}<div style="position:relative;min-height:0;overflow:hidden">${G.essayDoc(o)}${o.toast ? G.toast('left:calc((100% - 340px) / 2);transform:translateX(-50%)') : ''}<aside class="cxp" aria-label="Connections">${panel}</aside></div>${writeSt}</div>`);
+  const cxFoot = `<div class="cx-f">Up to date · checked 2 min ago · relations with your provider · similar on this device</div>`;
+  const writing = (id, theme, panel, o = {}) => G.win(id, theme, G.sidebar('field', { cx: true, cxn: o.cxn }), `<div class="main">${writeTop(o.chip)}<div style="position:relative;min-height:0;overflow:hidden">${G.essayDoc(o)}${o.toast ? G.toast('left:calc((100% - 380px) / 2);transform:translateX(-50%)') : ''}<aside class="cxp" aria-label="Connections">${panel}</aside></div>${writeSt}</div>`);
 
   frame('desktop-connections', 'Connections, beside the note', 'The list comes first. Every row is a note title or a passage you wrote; the app only supplies the group names. The margin folds to its glyph gutter while the panel is open, and the underlines stay in the text.',
     writing('desktop-connections', 'light', G.cxHead('List') + `<div class="cx-b">${G.cxGroups({})}</div>` + cxFoot),
@@ -877,8 +877,8 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
     <div class="src">found by meaning · 0.62</div><div class="acts"><button class="btn">Not related ${kbd('D')}</button><button class="btn">Open note ${kbd('↵')}</button></div></div>`;
   frame('desktop-graph-focus', 'Graph, one note in focus', 'Selecting a note keeps its neighbours in full ink and dims the rest in place, so the surroundings still orient you. Similar lines appear only now, around the focused note. Pointing at a line asks it why: two passages of yours, where the link came from, and a way to say it is wrong.',
     G.win('desktop-graph-focus', 'light', G.sidebar('field', { graph: true }), graphMain(G.graphTop(), G.chips(), `<div class="canvas">${world('focus', CWS, { hot: 'M', lp: { FH: 't' } })}${peek}${G.zoom('100%')}</div>`, G.st(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1', '12 connections · 9 notes']),
-      `<aside class="sp" aria-label="Selected note">${spHead}<div class="compass">${G.compass({ w: 339, h: 248, cy: 108, items: G.essayItems(), axis: false })}</div><div class="cx-b">${G.cxGroups({ acts: false, only: ['tension', 'sameq', 'agree', 'links'] })}</div></aside>`)),
-    '<b>Side panel graph:</b> the panel is 340 wide, so its compass is 340 × 250. The four axis words show only in the docked Connections panel and on the phone.');
+      `<aside class="sp" aria-label="Selected note">${spHead}<div class="compass">${G.compass({ w: 379, h: 248, cy: 108, items: G.essayItems(), axis: false })}</div><div class="cx-b">${G.cxGroups({ acts: false, only: ['tension', 'sameq', 'agree', 'links'] })}</div></aside>`)),
+    '<b>Side panel graph:</b> the panel is 380 wide by default (its left edge drags, 300–560), so its compass is 380 × 250. The four axis words show only in the docked Connections panel and on the phone.');
   const peekProp = `<div class="card pk" style="left:440px;top:606px" role="dialog" aria-label="Proposed relation"><div class="ph">${G.smp('prop')}<span>Backs up</span><span class="o">proposed · 2 min ago</span></div>
     <div class="who">Stop making cities build parking</div><p class="q" style="color:var(--ink)">${G.PROP.qa}</p>
     <div class="who" style="margin-top:8px">${G.PROP.other}</div><p class="q" style="color:var(--ink)">${G.PROP.qb}</p>
@@ -1170,11 +1170,11 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
   const tbT = (o = {}) => `<header class="tb"><span class="ib">${ic('i-sidebar')}</span><div class="crumb"><b>Graph</b></div><button class="btn" style="margin-left:4px">All notes ${ic('i-chev-d')}</button><div class="find">${ic('i-search')}<span>Find a note</span>${kbd('/')}</div>${o.seg ? `<span class="mseg"><span class="is-on">Links</span><span class="is-na">Meaning</span><span>${ic('i-table')}Table</span></span>` : ''}
     <div class="tb-right">${o.seg ? `<span class="tchip">${G.pg()}Proposed <span class="num">3</span></span>` : ''}<span class="tchip">${kg()}Tensions <span class="num">3</span></span><span class="ib">${ic('i-more')}</span></div></header>`;
   const stT = (l) => `<footer class="st">${l.map(s => `<span>${s}</span>`).join('')}<span class="end"><span>on this device</span></span></footer>`;
-  const panelT = (ch) => `${spHeadT()}<div class="compass">${G.compass({ w: 339, h: ch, cy: ch / 2 - 14, items: G.essayItems(), axis: false })}</div><div class="cx-b">${G.cxGroups({ touch: true, only: ['tension', 'sameq', 'agree', 'links'] })}</div>`;
-  frame('tablet-portrait-graph', 'Tablet portrait: graph with the panel as a drawer', 'Medium width has one pane, so the graph takes all of it and the selected note’s panel slides over from the right as a 340 px drawer on the flat scrim. The chip row scrolls sideways.',
+  const panelT = (ch) => `${spHeadT()}<div class="compass">${G.compass({ w: 379, h: ch, cy: ch / 2 - 14, items: G.essayItems(), axis: false })}</div><div class="cx-b">${G.cxGroups({ touch: true, only: ['tension', 'sameq', 'agree', 'links'] })}</div>`;
+  frame('tablet-portrait-graph', 'Tablet portrait: graph with the panel as a drawer', 'Medium width has one pane, so the graph takes all of it and the selected note’s panel slides over from the right as a 380-default drawer on the flat scrim. The chip row scrolls sideways.',
     dev('tablet-portrait-graph', 'tp', 'light', `<div class="graphmain">${tbT()}${G.chips({ keys: false })}<div class="graphbody"><div class="canvas">${G.graph412({ w: 820, h: 1000, s: 0.86, cx: 300, cy: 90, mode: 'focus', lp: { FH: 't' } })}</div></div>${stT(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1'])}</div><div class="scrim"></div><aside class="sp mdrawer" aria-label="Selected note">${panelT(206)}</aside>`));
   const tl = (id, theme) => dev(id, 'tl', theme, `<div class="graphmain">${tbT({ seg: true })}${G.chips()}<div class="graphbody has-sp"><div class="canvas">${G.graph412({ w: 840, h: 640, s: 0.74, cx: 235, cy: -75, mode: 'focus', lp: { FH: 't' } })}${G.zoom()}</div><aside class="sp" aria-label="Selected note">${panelT(230)}</aside></div>${stT(['412 notes · 9 areas', 'focus: Stop making cities build parking · depth 1', '12 connections · 9 notes'])}</div>`, 'has-hw');
-  frame('tablet-landscape-graph', 'Tablet landscape: graph and panel', 'Expanded width, library closed: the graph and the 340 px panel side by side, as on desktop but at touch size. A hardware keyboard is attached, so key caps show on the chips and the panel’s actions.',
+  frame('tablet-landscape-graph', 'Tablet landscape: graph and panel', 'Expanded width, library closed: the graph and the 380-default panel side by side, as on desktop but at touch size. A hardware keyboard is attached, so key caps show on the chips and the panel’s actions.',
     tl('tablet-landscape-graph', 'light'), '<b>Key hints:</b> key caps show only while a hardware keyboard is attached.');
   frame('tablet-landscape-graph-dark', 'Tablet landscape: graph and panel, dark', 'Dimmed notes sit just above the paper; the focused neighbourhood and its labels carry the contrast.', tl('tablet-landscape-graph-dark', 'dark'));
 })(G);
@@ -1224,10 +1224,10 @@ ${G.css}
     <span style="display:inline-flex;gap:8px;align-items:center">${G.svg(22, 22, G.node(11, 11, 9, 'cur'))}<span>The note you are in<small style="display:inline;margin-left:6px">pear means yours, here</small></span></span>
   </div>
   <div class="sizes">
-    <div><b>Desktop</b><code>1440 × 1100, wide class</code><br>Sidebar, graph or editor, 340 panel.</div>
+    <div><b>Desktop</b><code>1440 × 1100, wide class</code><br>Sidebar, graph or editor, 380-default panel.</div>
     <div><b>Phone</b><code>390 × 844, compact</code><br>List first. Sheets and pushed screens.</div>
     <div><b>Tablet portrait</b><code>820 × 1180, medium</code><br>Graph full width, panel as a drawer.</div>
-    <div><b>Tablet landscape</b><code>1180 × 820, expanded</code><br>Graph plus the 340 panel, library closed.</div>
+    <div><b>Tablet landscape</b><code>1180 × 820, expanded</code><br>Graph plus the 380-default panel, library closed.</div>
   </div>
 ${G.frames.map(fig).join('\n')}
 </main>

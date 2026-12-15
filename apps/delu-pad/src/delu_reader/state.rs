@@ -6,7 +6,7 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use delu_annot::{Annotation, Author, Kind, State};
-use gpui::{AppContext, Context, Entity, FocusHandle, Subscription, Task};
+use gpui::{AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Subscription, Task};
 
 use super::bridge::Bridge;
 use super::kinds;
@@ -102,6 +102,95 @@ impl Progress {
         self.shown = t;
         changed
     }
+}
+
+/// A used-up plan (or a provider that asked Delu to slow down): automatic
+/// reads stop until a manual try works again or the try-again time passes.
+/// The line and the helping action come from the one shared failure mapping
+/// (`delu_reader::plain_llm_failure`); `until_ms` is when automatic calls
+/// may resume (the provider's named reset, or the one-hour fallback).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stopped {
+    /// The plain failure line, lower case ("plan limit used up until 22 Dec").
+    pub(crate) line: String,
+    /// The button that helps beside it.
+    pub(crate) action: delu_reader::FailureAction,
+    /// When automatic calls may resume, ms on the app clock.
+    pub(crate) until_ms: u64,
+    /// The provider-named future reset, when it gave one (its date is
+    /// already in `line` for quota failures).
+    pub(crate) reset_ms: Option<u64>,
+}
+
+impl Stopped {
+    /// Builds the stopped state from a failed call's plain failure.
+    pub(crate) fn from_failure(plain: &delu_reader::PlainFailure, until_ms: u64) -> Self {
+        Stopped {
+            line: plain.line.clone(),
+            action: plain.action,
+            until_ms,
+            reset_ms: plain.reset_ms,
+        }
+    }
+}
+
+/// How long "nothing new" stays on the bar after a read that found nothing
+/// (and after a gate skip): a few seconds, then the count alone.
+pub(crate) const NOTHING_MS: u64 = 6_000;
+
+/// The stopped reason in one plain line, shared by the bar's popover and the
+/// Connections panel so the same reason reads the same everywhere: the
+/// plain failure line, capitalised, with its reset date when the provider
+/// named one the line does not already carry.
+pub(crate) fn stopped_line(s: &Stopped, tz_offset_ms: i64) -> String {
+    let mut out = s.line.clone();
+    if let Some(first) = out.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    if let Some(at) = s.reset_ms {
+        let date = delu_reader::day_month(at, tz_offset_ms);
+        if !out.ends_with(&date) {
+            out.push_str(&format!(" \u{b7} resets {date}"));
+        }
+    }
+    out
+}
+
+/// Why automatic reads are paused, in the words the bar and the Connections
+/// panel share ("paused on battery"). `None` for holds with their own line
+/// (consent, a lost window) and for no hold.
+pub(crate) fn held_phrase(held: &str) -> Option<&'static str> {
+    match held {
+        "on battery" => Some("paused on battery"),
+        "low-power mode" => Some("paused in low-power mode"),
+        "daily limit reached" => Some("paused at the daily limit"),
+        "no provider ready" => Some("paused: no provider ready"),
+        _ => None,
+    }
+}
+
+/// The one reader state both formatters read (see `core_kind`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CoreKind {
+    ReadOnly,
+    Consent,
+    Stopped,
+    Reading(String),
+    Failure(String),
+    Waiting,
+    Nothing,
+    Idle,
+}
+
+/// The bar's short state beside the count: one word ("waiting", "reading",
+/// "nothing new", "stopped", or "failed" with the sentence in the tooltip),
+/// the long form for its tooltip (or the stopped line for its popover),
+/// and whether the face is the worried one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BarStatus {
+    pub(crate) word: String,
+    pub(crate) tip: String,
+    pub(crate) worried: bool,
 }
 
 /// Argue back answers on their way for one note, as the note sees them.
@@ -259,6 +348,18 @@ pub(crate) fn count_open_points(cards: &[Card]) -> usize {
         .iter()
         .filter(|c| matches!(c.state, State::Accepted | State::Pinned) && !c.is_own())
         .count()
+}
+
+/// "in 45 s", "in 3 min", "in 2 h", "in 3 d": roughly when, for the waiting
+/// and stopped words. Rounds to the unit shown, never a bare guess.
+pub(crate) fn in_about(now_ms: u64, at_ms: u64) -> String {
+    let s = at_ms.saturating_sub(now_ms) / 1_000;
+    match s {
+        0..=59 => "in under a minute".into(),
+        60..=3599 => format!("in {} min", (s + 30) / 60),
+        3600..=86_399 => format!("in {} h", (s + 1_800) / 3_600),
+        _ => format!("in {} d", (s + 43_200) / 86_400),
+    }
 }
 
 /// "just now", "2 min ago", "3 h ago", "5 d ago". "just now" lasts a minute, as on every other
@@ -482,6 +583,22 @@ pub(crate) struct DeluReader {
     pub(crate) llm: Option<(crate::delu_egress::SharedClient, delu_ai::ModelRef)>,
     /// Why automatic runs are held right now ("" when none).
     pub(crate) held: &'static str,
+    /// A used-up plan: automatic calls stop, Check me can still be tried.
+    pub(crate) stopped: Option<Stopped>,
+    /// When the next automatic run could start (cached by `reader_evaluate`
+    /// from the engine's `next_wake`), for the waiting words of the bar.
+    pub(crate) wake_at: Option<u64>,
+    /// The gate looked at the waiting paragraph and asked for nothing:
+    /// the bar says so instead of idle.
+    pub(crate) gate_nothing: bool,
+    /// Until when "nothing new" shows after an empty read or a gate skip
+    /// (ms on the app clock; 0 = not showing).
+    pub(crate) nothing_until: u64,
+    /// The stopped line's popover is open (the bar's status was clicked).
+    pub(crate) stopped_open: bool,
+    /// Where the bar's status cluster was last drawn (the stopped popover
+    /// hangs from it, measured each frame like the library menu's bounds).
+    pub(crate) status_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// A remote provider is ready but this device has not confirmed where its text goes.
     pub(crate) consent_held: bool,
     /// The gate inside the provider client, shared with the graph and the voice surfaces.
@@ -561,6 +678,12 @@ impl DeluReader {
             test_double: false,
             llm: None,
             held: "",
+            stopped: None,
+            wake_at: None,
+            gate_nothing: false,
+            nothing_until: 0,
+            stopped_open: false,
+            status_bounds: Rc::new(RefCell::new(None)),
             consent_held: false,
             hold: None,
             window_active: true,
@@ -660,6 +783,28 @@ impl DeluReader {
         }
     }
 
+    /// Clears the note's line only when it is not saying a failure: a failed
+    /// read stays visible through later edits until a new attempt starts or
+    /// lands. Hints ("stopped", "read · nothing to ask") do clear.
+    pub(crate) fn clear_hint_at(&mut self, key: &str) {
+        let is_failure = self
+            .errors
+            .get(key)
+            .is_some_and(|e| self.failures.get(key).is_some_and(|f| f == e));
+        if !is_failure {
+            self.errors.remove(key);
+        }
+    }
+
+    /// True when automatic calls are stopped by a used-up plan at `now_ms`
+    /// (no reset time given, or it has not passed yet).
+    pub(crate) fn stopped_active(&self, now_ms: u64) -> bool {
+        match &self.stopped {
+            Some(s) => s.until_ms > now_ms,
+            None => false,
+        }
+    }
+
     /// A failed attempt leaves its words and the worried mark on its own note's line.
     pub(crate) fn set_trouble_at(&mut self, key: &str, why: String) {
         self.failures.insert(key.to_owned(), why.clone());
@@ -729,31 +874,91 @@ impl DeluReader {
         count_open_points(&self.cards)
     }
 
-    /// The status line after "Delu": "read to ¶5 · 4 notes · 1 open point".
-    pub(crate) fn status_text(&self) -> String {
+    /// The one state both formatters read (the long status line and the
+    /// bar's short word can never disagree): read-only, consent-held,
+    /// stopped, reading, a failure, waiting, nothing-new, or idle, in
+    /// that priority.
+    fn core_kind(&self, now: u64) -> CoreKind {
         if self.read_only {
-            return delu_annot::UPDATE_NOTICE.into();
+            return CoreKind::ReadOnly;
         }
         if self.consent_held {
-            return "held until you choose".into();
+            return CoreKind::Consent;
+        }
+        if self.stopped_active(now) {
+            return CoreKind::Stopped;
         }
         if let Some(run) = self.run() {
-            return run
-                .progress
-                .as_ref()
-                .map_or_else(|| "reading\u{2026}".into(), |p| p.shown.clone());
+            return CoreKind::Reading(
+                run.progress
+                    .as_ref()
+                    .map_or_else(|| "reading\u{2026}".into(), |p| p.shown.clone()),
+            );
         }
         if self.replying_here() {
-            return "reading\u{2026}".into();
+            return CoreKind::Reading("reading\u{2026}".into());
         }
-        if let Some(e) = self.error() {
-            return e.to_owned();
+        // A "nothing to ask" line from an empty read expires with its window
+        // (it becomes Nothing below); a failure stays until a new attempt.
+        if let Some(e) = self.error()
+            && !(e == "read \u{b7} nothing to ask" && now >= self.nothing_until)
+            && e != "read \u{b7} nothing to ask"
+        {
+            return CoreKind::Failure(e.to_owned());
         }
+        if self.wake_at.is_some() {
+            return CoreKind::Waiting;
+        }
+        if now < self.nothing_until {
+            return CoreKind::Nothing;
+        }
+        CoreKind::Idle
+    }
+
+    /// The status line after "Delu": "read to ¶5 · 4 comments · 1 open point".
+    /// It always says what Delu is doing: waiting to read (and roughly
+    /// when), reading, read with nothing to ask, stopped with the reason,
+    /// or a failure that stays until a new attempt lands.
+    pub(crate) fn status_text(&self) -> String {
+        let now = super::clock::now_ms();
+        match self.core_kind(now) {
+            CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
+            CoreKind::Consent => return "held until you choose".into(),
+            CoreKind::Stopped => {
+                let s = self.stopped.as_ref().expect("stopped is active");
+                return format!(
+                    "stopped \u{b7} {} \u{b7} try again {} \u{b7} Check me to try",
+                    s.line,
+                    in_about(now, s.until_ms)
+                );
+            }
+            CoreKind::Reading(msg) => return msg,
+            CoreKind::Failure(e) => return e,
+            CoreKind::Waiting | CoreKind::Nothing | CoreKind::Idle => {}
+        }
+        // Waiting: a finished paragraph is owed a read at `wake_at` (the
+        // settle pause, the 90 s gap, or the hourly cap reopening; after
+        // which the gate may still ask for nothing, said when it happens).
+        let waiting = self.wake_at.map(|t| {
+            if t > now {
+                format!("waiting to read \u{b7} {}", in_about(now, t))
+            } else {
+                "waiting to read\u{2026}".into()
+            }
+        });
+        // Nothing to ask: the last read landed no notes, or the gate
+        // looked at the paragraph and passed it by, for a few seconds only
+        // (`nothing_until`), then the count alone. Never over a wait.
+        let nothing = self.wake_at.is_none() && now < self.nothing_until;
         let n = self.live().count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         if n == 0 {
-            let mut s = "idle".to_owned();
+            let mut s = match (&waiting, nothing) {
+                (Some(w), _) => w.clone(),
+                (None, true) => "read \u{b7} nothing to ask".into(),
+                (None, false) => "idle".into(),
+            };
             if let Some(suffix) = self.cadence_suffix() {
                 s.push_str(" \u{b7} ");
                 s.push_str(suffix);
@@ -768,9 +973,14 @@ impl DeluReader {
         if let Some(p) = self.read_to {
             parts.push(format!("read to \u{b6}{p}"));
         }
-        parts.push(plural(n, "note"));
+        parts.push(plural(n, "comment"));
         if pts > 0 {
             parts.push(plural(pts, "open point"));
+        }
+        if let Some(w) = &waiting {
+            parts.push(w.clone());
+        } else if nothing {
+            parts.push("read \u{b7} nothing to ask".into());
         }
         if let Some(suffix) = self.cadence_suffix() {
             parts.push(suffix.to_owned());
@@ -785,12 +995,67 @@ impl DeluReader {
     /// battery"); the consent hold has its own line above, and a lost window nobody sees.
     /// Without this the bar says "idle" while Enter and ⌘S do nothing.
     fn held_suffix(&self) -> Option<&'static str> {
-        match self.held {
-            "on battery" => Some("paused on battery"),
-            "low-power mode" => Some("paused in low-power mode"),
-            "daily limit reached" => Some("paused at the daily limit"),
-            "no provider ready" => Some("paused: no provider ready"),
-            _ => None,
+        held_phrase(self.held)
+    }
+
+    /// The bar's short state (see [`BarStatus`]): the word beside the count,
+    /// its tooltip form and the worried face. The count itself is drawn by
+    /// the bar around this; with no cards the bar reads "Delu · waiting".
+    pub(crate) fn bar_status(&self) -> BarStatus {
+        let now = super::clock::now_ms();
+        match self.core_kind(now) {
+            CoreKind::ReadOnly => BarStatus {
+                word: String::new(),
+                tip: delu_annot::UPDATE_NOTICE.into(),
+                worried: false,
+            },
+            // The bar renders the consent hold itself (lock + held words);
+            // the short word stays empty so the pill never carries it.
+            CoreKind::Consent => BarStatus {
+                word: String::new(),
+                tip: "held until you choose".into(),
+                worried: self.troubled(),
+            },
+            CoreKind::Stopped => {
+                let s = self.stopped.as_ref().expect("stopped is active");
+                BarStatus {
+                    word: "stopped".into(),
+                    tip: stopped_line(s, super::env::tz_offset_at_ms(s.until_ms)),
+                    worried: true,
+                }
+            }
+            CoreKind::Reading(msg) => BarStatus {
+                word: "reading".into(),
+                tip: msg,
+                worried: false,
+            },
+            CoreKind::Failure(e) => BarStatus {
+                word: "failed".into(),
+                tip: e,
+                worried: true,
+            },
+            CoreKind::Waiting => {
+                let t = self.wake_at.unwrap_or(now);
+                BarStatus {
+                    word: "waiting".into(),
+                    tip: if t > now {
+                        format!("Waiting to read \u{b7} {}", in_about(now, t))
+                    } else {
+                        "Waiting to read\u{2026}".into()
+                    },
+                    worried: false,
+                }
+            }
+            CoreKind::Nothing => BarStatus {
+                word: "nothing new".into(),
+                tip: "Read \u{b7} nothing to ask".into(),
+                worried: false,
+            },
+            CoreKind::Idle => BarStatus {
+                word: String::new(),
+                tip: String::new(),
+                worried: self.troubled(),
+            },
         }
     }
 
@@ -838,6 +1103,34 @@ fn is_troubled(read_only: bool, reading: bool, error: Option<&str>, failure: Opt
 mod tests {
     use super::*;
     use delu_annot::{Anchor, Annotation};
+
+    #[test]
+    fn stopped_line_and_short_date_read_plainly() {
+        let s = Stopped {
+            line: "plan limit reached".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: 1_797_897_600_000,
+            reset_ms: Some(1_797_897_600_000),
+        };
+        assert_eq!(
+            stopped_line(&s, 0),
+            "Plan limit reached \u{b7} resets 22 Dec"
+        );
+        // The same instant reads 21 Dec at UTC-8.
+        assert_eq!(
+            stopped_line(&s, -8 * 3_600_000),
+            "Plan limit reached \u{b7} resets 21 Dec"
+        );
+        let bare = Stopped {
+            line: "plan limit reached".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: 0,
+            reset_ms: None,
+        };
+        assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
+        assert_eq!(held_phrase("on battery"), Some("paused on battery"));
+        assert_eq!(held_phrase("stopped"), None);
+    }
 
     #[test]
     fn the_mark_is_worried_only_while_the_status_says_the_failure() {

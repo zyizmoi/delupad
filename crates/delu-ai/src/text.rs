@@ -1,10 +1,35 @@
 //! Small text helpers shared by the modules.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
-pub(crate) fn word_count(s: &str) -> usize {
-    s.split_whitespace().count()
+/// True when the text holds at least one letter or number: the only content
+/// floor for a read. Empty and symbol-only blocks are never sent.
+pub(crate) fn has_alphanumeric(s: &str) -> bool {
+    s.chars().any(char::is_alphanumeric)
+}
+
+/// True when the words changed: letters and numbers compared in order,
+/// everything else ignored. Whitespace presence therefore never counts
+/// (scripts written without spaces: inserting one is spacing only), and
+/// punctuation-only edits never count either.
+pub(crate) fn words_changed(prev: &str, cur: &str) -> bool {
+    word_key(prev) != word_key(cur)
+}
+
+/// Letters and numbers only, lowercased and quote-folded.
+fn word_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| fold(c).to_lowercase())
+        .collect()
+}
+
+/// True when the text carries a script written without word spaces
+/// (CJK, Hangul, Thai): a `/` inside such prose is punctuation, not a path.
+pub(crate) fn has_spaceless_script(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c, '\u{0e00}'..='\u{0e7f}' | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
+    })
 }
 
 fn fold(c: char) -> char {
@@ -122,24 +147,6 @@ pub(crate) fn char_change_ratio(a: &str, b: &str) -> f64 {
     prev[b.len()] as f64 / max as f64
 }
 
-/// Words of `cur` that have no counterpart in `prev` (multiset difference).
-pub(crate) fn new_word_count(prev: &str, cur: &str) -> usize {
-    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
-    for w in prev.split_whitespace() {
-        *counts.entry(w.to_lowercase()).or_default() += 1;
-    }
-    let mut new = 0;
-    for w in cur.split_whitespace() {
-        let c = counts.entry(w.to_lowercase()).or_default();
-        if *c > 0 {
-            *c -= 1;
-        } else {
-            new += 1;
-        }
-    }
-    new
-}
-
 #[cfg(feature = "mock")]
 /// Trimmed sentence byte ranges. Splits after `. ! ?` followed by whitespace or end, and on newlines.
 pub(crate) fn sentences(s: &str) -> Vec<(usize, usize)> {
@@ -247,12 +254,6 @@ mod tests {
         assert_eq!(char_change_ratio("", "abc"), 1.0);
         let r = char_change_ratio("the cat sat", "the dog sat");
         assert!((r - 3.0 / 11.0).abs() < 1e-9, "{r}");
-    }
-
-    #[test]
-    fn new_words() {
-        assert_eq!(new_word_count("a b c", "a b c d e"), 2);
-        assert_eq!(new_word_count("a a", "a a a"), 1);
     }
 
     #[test]
