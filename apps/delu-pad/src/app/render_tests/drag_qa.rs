@@ -776,10 +776,8 @@ fn drag_polish_still_press_on_a_short_word_lifts(cx: &mut TestAppContext) {
             .expect("the selected word")
     });
     let f = |p: gpui::Point<gpui::Pixels>| (f32::from(p.x), f32::from(p.y));
-    let (_start, end) = crate::delu_mobile::selection::knob_centres(
-        (f(geo.start.0), f32::from(geo.start.1)),
-        (f(geo.end.0), f32::from(geo.end.1)),
-    );
+    let ge = geo.end.expect("the end end is on screen");
+    let end = crate::delu_mobile::selection::knob_centre_end((f(ge.0), f32::from(ge.1)));
     let q = (f32::from(press.x), f32::from(press.y));
     assert!(
         !crate::delu_mobile::selection::handle_hit(q, end)

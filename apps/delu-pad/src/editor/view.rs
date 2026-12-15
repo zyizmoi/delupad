@@ -569,6 +569,11 @@ pub struct Editor {
     pub(super) marquee: Option<Marquee>,
     /// A touch long press selected a word and its drag extends the selection (iOS).
     pub(super) long_press: bool,
+    /// A selection drag the touch layer drives (a handle, mouse or touch, or a long-press
+    /// word extend): armed by `touch_drag_edge`/`touch_extend_to`, ended by
+    /// `touch_sel_drag_end` or by a lift. `text_autoscroll` steps it while the finger rests
+    /// near an edge.
+    pub(super) sel_drag: Option<super::touch::SelDrag>,
     /// Text drag: the pointer's last position and when the page last scrolled
     /// under it (`text_autoscroll`).
     pub(super) drag_at: Option<Point<Pixels>>,
@@ -819,6 +824,89 @@ impl Focusable for Editor {
 
 fn looks_like_url(q: &str) -> bool {
     q.contains("://") || q.starts_with("www.") || (q.contains('@') && q.contains('.'))
+}
+
+/// The edge zone and top speed of a selection drag's autoscroll (`text_autoscroll`): held
+/// within the zone (or past the edge, over chrome) the page scrolls, faster the closer the
+/// finger rides to the edge — nothing at the zone's inner boundary, the top speed at and
+/// past the edge itself.
+const EDGE_ZONE: f32 = 72.;
+const EDGE_MAX_SPEED: f32 = 900.;
+
+/// Direction (-1 up, +1 down, 0 none) and speed (px/s) for a finger at `at_y` between the
+/// visible edges `top`..`bottom`. Pure, so the ramp and the insets are testable without a
+/// window; the caller cuts `top`/`bottom` at the chrome (`autoscroll_edges`).
+pub(crate) fn edge_autoscroll(at_y: f32, top: f32, bottom: f32) -> (i32, f32) {
+    let zone = EDGE_ZONE.min(((bottom - top) / 2.).max(0.));
+    if zone <= 0. {
+        return (0, 0.);
+    }
+    if at_y < top + zone {
+        let depth = ((top + zone - at_y) / zone).clamp(0., 1.);
+        (-1, EDGE_MAX_SPEED * depth)
+    } else if at_y > bottom - zone {
+        let depth = ((at_y - (bottom - zone)) / zone).clamp(0., 1.);
+        (1, EDGE_MAX_SPEED * depth)
+    } else {
+        (0, 0.)
+    }
+}
+
+#[cfg(test)]
+mod edge_autoscroll_tests {
+    use super::edge_autoscroll;
+
+    /// Visible text 100..700 (600 tall): a still finger in the bottom 72 scrolls down,
+    /// faster toward the edge, at full speed at and past it (over the keyboard); the
+    /// middle never scrolls; the top mirrors.
+    #[test]
+    fn speed_rises_toward_the_edge_and_past_it() {
+        assert_eq!(
+            edge_autoscroll(400., 100., 700.),
+            (0, 0.),
+            "the middle rests"
+        );
+        let (dir, slow) = edge_autoscroll(700. - 72. + 18., 100., 700.);
+        assert_eq!(dir, 1);
+        let (dir2, fast) = edge_autoscroll(700. - 10., 100., 700.);
+        assert_eq!(dir2, 1);
+        assert!(
+            fast > slow && slow > 0.,
+            "nearer the edge is faster: {slow} -> {fast}"
+        );
+        assert_eq!(
+            edge_autoscroll(700., 100., 700.).1,
+            900.,
+            "at the edge: full speed"
+        );
+        assert_eq!(
+            edge_autoscroll(760., 100., 700.),
+            (1, 900.),
+            "past the edge (over the keyboard) stays full speed"
+        );
+        let (up_dir, up_speed) = edge_autoscroll(100. + 20., 100., 700.);
+        assert_eq!(up_dir, -1, "the top zone scrolls up");
+        assert!(up_speed > fast * 0.5, "20 from the top is fast: {up_speed}");
+        assert_eq!(
+            edge_autoscroll(40., 100., 700.),
+            (-1, 900.),
+            "over the top bar"
+        );
+    }
+
+    #[test]
+    fn a_view_too_short_for_both_zones_splits_at_its_middle() {
+        // 100 tall: each zone is 50; a finger just under the top still scrolls up, the
+        // middle line itself is the boundary.
+        assert_eq!(edge_autoscroll(101., 100., 200.).0, -1);
+        assert_eq!(edge_autoscroll(199., 100., 200.).0, 1);
+        assert_eq!(edge_autoscroll(150., 100., 200.), (0, 0.));
+        assert_eq!(
+            edge_autoscroll(120., 200., 100.),
+            (0, 0.),
+            "an inverted view rests"
+        );
+    }
 }
 
 impl Editor {
@@ -1397,6 +1485,7 @@ impl Editor {
             touch_lift: false,
             marquee: None,
             long_press: false,
+            sel_drag: None,
             drag_at: None,
             drag_scrolled: None,
             drag_clock: crate::design::motion::now(),
@@ -3677,6 +3766,26 @@ impl Editor {
         true
     }
 
+    /// Copy all (the touch selection bar): the whole note as ⌘C copies it with everything
+    /// selected — the same plain text, DocxXML and HTML beside it (`copied_all` on the document
+    /// core; the title rides along exactly when that copy carries it). The selection, the scroll
+    /// position and the note itself are left alone: nothing here notifies or edits.
+    pub(crate) fn copy_all(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((text, blocks)) = self.core.copied_all() else {
+            return false;
+        };
+        let doc = Document {
+            blocks,
+            ..Default::default()
+        };
+        cx.write_to_clipboard(crate::clipboard::copied(
+            text,
+            docxml::serialize(&doc),
+            &doc.blocks,
+        ));
+        true
+    }
+
     /// The image toolbar's 复制: that image alone, as ⌘C copies it when it
     /// is block-selected. ⌘C itself is unchanged.
     pub(super) fn copy_image(&mut self, id: BlockId, cx: &mut Context<Self>) -> bool {
@@ -4998,6 +5107,7 @@ impl Editor {
                 self.core.sel.head = Pos::new(pos.block, r.end);
                 self.toolbar_hidden = false;
                 self.long_press = true;
+                self.sel_drag = None;
                 // a long press selects; it never follows the link under the finger (UI audit
                 // F09): the press remembered it, so forget it before the release can act
                 self.link_ui.click = None;
@@ -5018,13 +5128,22 @@ impl Editor {
                 self.touch_lift = false;
                 self.cancel_text_drag(window, cx);
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => self.long_press = false,
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.long_press = false;
+                // The word-extend drag is over: disarm its autoscroll with it.
+                self.sel_drag = None;
+                self.drag_scrolled = None;
+                self.drag_active = None;
+            }
             _ => {}
         }
     }
 
     pub fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
         self.drag_at = Some(p);
+        // The mouse drag is live: a stale touch-layer drag (e.g. stranded by a layer
+        // opening) must not win the autoscroll step choice over it.
+        self.sel_drag = None;
         if self.marquee.is_some() {
             return self.marquee_to(p, cx);
         }
@@ -5113,42 +5232,100 @@ impl Editor {
         ))
     }
 
-    /// A text drag held near the page's top or bottom edge (or past it) scrolls
-    /// the page like a block drag does, 600px/s, and the selection follows
-    /// (#132). Runs every frame; the pointer may not move meanwhile.
+    /// The visible text's top and bottom edges for autoscroll, in window coordinates: the
+    /// page viewport cut by the system insets — below the top bar (and the status-bar safe
+    /// area), above the on-screen keyboard or the home-indicator safe area at the bottom,
+    /// not at the window's edge. A finger over the keyboard or the top bar is past the edge.
+    fn autoscroll_edges(&self, window: &Window, cx: &Context<Self>) -> (Pixels, Pixels) {
+        let v = self.page.viewport_bounds();
+        let env = crate::delu_mobile::env(cx);
+        let win_h = f32::from(window.viewport_size().height);
+        let bottom = f32::from(v.bottom()).min(win_h - env.keyboard.max(env.safe.bottom));
+        let top = f32::from(v.top()).max(env.safe.top);
+        (px(top), px(bottom))
+    }
+
+    /// A selection drag held near the visible top or bottom edge (or past it) scrolls the
+    /// page and the selection keeps extending under the finger (#132), following Android's
+    /// text selection (androidx Compose `SelectionManager.bringDraggedPositionIntoView`:
+    /// while a handle is dragged the dragged position is brought into view, so holding it at
+    /// the edge keeps scrolling with a still finger). One step serves every selection drag:
+    /// the mouse drag (`dragging`), the touch layer's handle drag and long-press word extend
+    /// (`sel_drag`, armed in `touch_drag_edge`/`touch_extend_to`, which is why touch handle
+    /// drags scrolled nothing before: they never armed this). The text-move drag has its own
+    /// step below (`text_drag_autoscroll`, fixed 20 px zone at 600 px/s, unchanged). Runs
+    /// only on frames a drag in the zone asks for; nothing ticks otherwise.
     pub(super) fn text_autoscroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.text_drag.is_some() {
             return self.text_drag_autoscroll(window, cx);
         }
-        let Some(at) = self.drag_at.filter(|_| self.dragging) else {
-            return;
+        enum Step {
+            Mouse(Point<Pixels>),
+            Touch(super::touch::SelDragKind, Point<Pixels>),
+        }
+        let step = match self.sel_drag {
+            Some(d) => Step::Touch(d.kind, d.at),
+            None => match self.drag_at.filter(|_| self.dragging) {
+                Some(at) => Step::Mouse(at),
+                None => return,
+            },
         };
-        // Switching away mid-drag stops the page (as a block drag does).
+        // Switching away mid-drag stops the page (as a block drag does). A touch drag
+        // also ends outright: backgrounding drops its lift events, so resuming on the
+        // next foreground frame would scroll with no finger down.
         let active = window.is_window_active();
         if *self.drag_active.get_or_insert(active) && !active {
             self.drag_scrolled = None;
+            if matches!(step, Step::Touch(..)) {
+                self.sel_drag = None;
+            }
             return;
         }
-        let v = self.page.viewport_bounds();
-        let dir = if at.y < v.top() + px(20.) {
-            -1.
-        } else if at.y > v.bottom() - px(20.) {
-            1.
-        } else {
-            0.
+        let at = match step {
+            Step::Mouse(at) | Step::Touch(_, at) => at,
         };
-        if dir == 0. {
+        let (top, bottom) = self.autoscroll_edges(window, cx);
+        let (dir, speed) = edge_autoscroll(f32::from(at.y), f32::from(top), f32::from(bottom));
+        if dir == 0 {
             self.drag_scrolled = None;
             return;
         }
         // Last frame's layout already shows the rows scrolled in: extend to them.
-        self.drag_to(at, cx);
+        let sel_before = self.core.sel;
+        match step {
+            Step::Mouse(at) => self.drag_to(at, cx),
+            Step::Touch(super::touch::SelDragKind::Handle(start), at) => {
+                self.touch_drag_edge(start, at, cx)
+            }
+            Step::Touch(super::touch::SelDragKind::Extend, at) => self.touch_extend_to(at, cx),
+        }
         let age = crate::design::motion::since(self.drag_clock);
         let dt = self
             .drag_scrolled
             .map_or(0., |was| age.saturating_sub(was).as_secs_f32().min(0.05));
         self.drag_scrolled = Some(age);
-        self.page.scroll_by(px(dir * 600. * dt));
+        let before = self.page.scroll_top_px();
+        // Clamp the step to the travel the page has left: `scroll_by` itself does not clamp
+        // at the content's end (a held finger otherwise scrolls into the blank below the
+        // last line, the offset still growing while nothing is there). The estimate counts
+        // unmeasured rows at the average height, which is exact enough at the ends, where
+        // every row is measured; mid-note the selection growing keeps the step alive.
+        let (offset, content, view) = self.page.estimated_scroll_metrics();
+        let travel = if dir > 0 {
+            (content - view - offset).max(px(0.))
+        } else {
+            offset.max(px(0.))
+        };
+        let amt = (speed * dt).min(f32::from(travel));
+        self.page.scroll_by(px(dir as f32 * amt));
+        if dt > 0. && self.page.scroll_top_px() == before && self.core.sel == sel_before {
+            // At the end of the note the page cannot scroll further and the selection cannot
+            // extend: stop asking for frames. (Both halves matter: mid-note, a scroll step
+            // into rows not yet measured can leave the offset unchanged for one frame while
+            // the selection still grows into the rows the last step brought in.)
+            self.drag_scrolled = None;
+            return;
+        }
         window.request_animation_frame();
     }
 
@@ -5165,6 +5342,7 @@ impl Editor {
             self.dragging = false;
             self.marquee = None;
             self.drag_at = None;
+            self.sel_drag = None;
             self.drag_scrolled = None;
             self.drag_active = None;
             self.vim_after_pointer();
