@@ -139,6 +139,7 @@ fn cross_note_idea_similar_is_gated_by_note_neighbours() {
         k: 1,
         per_note_cap: 5,
         min_cosine: 0.4,
+        passage_min_cosine: 0.5,
         pcs_removed: 0,
         seed: 7,
         ignore_folders: vec![],

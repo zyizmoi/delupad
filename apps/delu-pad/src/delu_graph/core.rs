@@ -134,8 +134,10 @@ pub(crate) const GROUP_ORDER: [EdgeType; 10] = [
     EdgeType::Tagged,
 ];
 
-/// The relations the Connections panel has a row for; the chip counts these and nothing else
-/// (a tag or a citation points at no note, and a proposal is listed under "Proposed").
+/// The note-to-note relations `connections` lists for the panel (a tag or a
+/// citation points at no note, so those never appear here; citations are
+/// counted and drawn per shared source through `shared_cites`, proposals
+/// through their cards).
 pub(crate) const LISTED: [EdgeType; 8] = [
     EdgeType::Supports,
     EdgeType::ExpandsOn,
@@ -146,6 +148,22 @@ pub(crate) const LISTED: [EdgeType; 8] = [
     EdgeType::Embeds,
     EdgeType::SimilarTo,
 ];
+
+/// One other note citing a shared source, with its Cites edge to it (the
+/// panel row's pick, opened at the citation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedCiteOther {
+    pub other: NoteKey,
+    pub edge: delu_graph::EdgeId,
+}
+
+/// One citation source this note shares with one or more other notes: the
+/// panel shows one card per source, each sharing note as its own row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedCite {
+    pub source: String,
+    pub others: Vec<SharedCiteOther>,
+}
 
 /// The state of one library's graph.
 pub(crate) struct GraphCore {
@@ -634,6 +652,58 @@ impl GraphCore {
             .collect()
     }
 
+    /// Sources both this note and other notes cite, one card per source with
+    /// every sharing note on it. Cites point at no
+    /// note, so `connections` never lists them; the panel's Related group
+    /// shows them through here (review High, 15 Dec 2026).
+    pub(crate) fn shared_cites(&self, path: &str) -> Vec<SharedCite> {
+        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
+            return Vec::new();
+        };
+        let Ok(shared) = engine.shared(&key, EdgeType::Cites) else {
+            return Vec::new();
+        };
+        let mut out: Vec<SharedCite> = Vec::new();
+        for (other, hubs) in shared {
+            let mut q = NeighbourQuery::new(other.clone());
+            q.limit = 500;
+            let hops = engine.neighbours(&q).unwrap_or_default();
+            for hub in hubs {
+                let delu_graph::Endpoint::Source { key: source, .. } = hub else {
+                    continue;
+                };
+                // Prefer the evidenced (idea-level) cites edge: it carries the
+                // citation's anchor, so Open lands on the citation itself.
+                let hop = hops
+                    .iter()
+                    .filter(|h| {
+                        h.edge.ty == EdgeType::Cites
+                            && matches!(&h.other, delu_graph::Endpoint::Source { key: k, .. } if *k == source)
+                    })
+                    .max_by_key(|h| !h.edge.quotes.is_empty());
+                let Some(hop) = hop else {
+                    continue;
+                };
+                let entry = SharedCiteOther {
+                    other: other.clone(),
+                    edge: hop.edge.id.clone(),
+                };
+                match out.iter_mut().find(|c| c.source == source) {
+                    Some(c) => {
+                        if !c.others.iter().any(|o| o.other == other) {
+                            c.others.push(entry);
+                        }
+                    }
+                    None => out.push(SharedCite {
+                        source,
+                        others: vec![entry],
+                    }),
+                }
+            }
+        }
+        out
+    }
+
     /// Neighbours up to `depth` steps out.
     pub(crate) fn neighbours(&self, path: &str, depth: u8) -> Vec<Hop> {
         let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
@@ -738,7 +808,10 @@ impl GraphCore {
             left_quote: quote_of(&left),
             right_title: title(&v.to),
             right_quote: quote_of(&right),
-            reason: v.reason.clone()?,
+            // A proposal whose reason line was dropped (internal passage names,
+            // owner 15 Dec 2026) still stands as a card — the line is gone, the
+            // relation and its quotes remain.
+            reason: v.reason.clone().unwrap_or_default(),
             model: v.model.clone().unwrap_or_default(),
             at: v.at,
             will_write: (left.clone(), key, target),

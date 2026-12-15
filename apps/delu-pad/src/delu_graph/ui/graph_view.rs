@@ -7,7 +7,6 @@ use gpui::*;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num, sample};
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
-use super::panel::PANEL_W;
 use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
@@ -2004,7 +2003,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let _ = window;
+        let side_w = self.gx_side_w(window);
         let phone_sheet =
             crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let drawer = self.gx_drawer();
@@ -2165,10 +2164,10 @@ impl Workspace {
             self.gx_chain(cx)
         } else {
             let compass = self
-                .gx_compass(me, PANEL_W, 250., true, cx)
+                .gx_compass(me, side_w, 250., true, cx)
                 .border_b_1()
                 .border_color(c(Token::Rule));
-            let groups = self.gx_groups(me, cx);
+            let groups = self.gx_groups(me, window, cx);
             div()
                 .id("gx-side-body")
                 .flex_1()
@@ -2197,7 +2196,7 @@ impl Workspace {
             .bg(c(Token::Paper))
             // a phone gets the selected note as a sheet over the foot of the canvas (design/ideas/phone-graph.png)
             .when(!phone_sheet, |d| {
-                d.w(px(PANEL_W))
+                d.w(px(side_w))
                     .h_full()
                     .border_l_1()
                     .border_color(c(Token::Rule))
@@ -2562,15 +2561,16 @@ impl Workspace {
                         .map(|s| div().flex_none().child(s).into_any_element()),
                 )
             });
-        // never a modal: a failure is one line in the strip (spec 6.5, Error)
-        if let Some(e) = st.error.as_deref() {
+        // never a modal: a failure is one plain line in the strip (spec 6.5, Error;
+        // the shared plain mapping, never a provider body)
+        if let Some(e) = &st.error {
             row = row.child(
                 div()
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
                     .text_color(c(Token::Ink2))
-                    .child(e.to_owned()),
+                    .child(e.display_line()),
             );
         }
         if hidden > 0 {
@@ -2657,10 +2657,11 @@ impl Workspace {
                 let side_open =
                     !self.gx_drawer() && scene.as_ref().is_some_and(|s| self.gx_has_side(s));
                 if side_open {
+                    let side_w = self.gx_side_w(window);
                     div()
                         .w_full()
                         .debug_selector(|| "gx-chips-column".into())
-                        .pr(px(super::panel::PANEL_W))
+                        .pr(px(side_w))
                         .child(chips)
                         .into_any_element()
                 } else {
@@ -2682,9 +2683,10 @@ impl Workspace {
                 // wide layouts: the side panel (or the loose list in its place) is a cached view; a phone's sheet and
                 // a tablet's drawer are drawn here, over the scrim
                 let side = if !(self.gx_touch_phone() || self.gx_drawer()) {
-                    self.gx_has_side(&s).then(|| self.gx_cached_side(cx))
+                    self.gx_has_side(&s)
+                        .then(|| self.gx_cached_side(window, cx))
                 } else if self.gx.loose_open {
-                    Some(self.gx_loose_panel(&s, cx))
+                    Some(self.gx_loose_panel(&s, window, cx))
                 } else {
                     self.gx
                         .selected
