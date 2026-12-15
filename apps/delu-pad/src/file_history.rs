@@ -404,6 +404,22 @@ impl Workspace {
             self.rename.is_some() || self.search_open || self.move_dlg.is_some(),
             doc_keys,
         ) {
+            let field_holds = self
+                .reader
+                .reply_field
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+                || self
+                    .reader
+                    .note_field
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window);
+            if self.view == View::Doc && margin_holds && !editor_holds && !field_holds {
+                cx.stop_propagation();
+                self.undo_from_margin(redo, window, cx);
+            }
             return;
         }
         cx.stop_propagation();

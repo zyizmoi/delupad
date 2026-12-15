@@ -1300,6 +1300,117 @@ fn leaving_a_note_for_its_folder_page_clears_its_detached_list(cx: &mut TestAppC
     );
 }
 
+/// A detached note is reached from the keyboard the way a card is: Alt+]
+/// picks it (the margin takes the keys), R re-attaches it to the words now
+/// selected in the note, and D deletes it — the letters the margin
+/// already answers to, no new chord.
+#[gpui::test]
+fn a_detached_note_reattaches_and_deletes_from_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.quote.clone())
+            .expect("a card to detach")
+    });
+    let detach = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &str| {
+        select_words(ws, cx, words);
+        cx.simulate_input("gone");
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+        draw(cx, ws, (1360., 900.));
+    };
+    detach(&ws, cx, &quote);
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup: the note is detached"
+    );
+    // Step to the detached note with Alt+], select new words there, press R.
+    // Alt+] walks the live cards first; the detached note is last in the
+    // cycle, so step until it is picked. (Selecting after stepping: the
+    // stepping scrolls to each card's block, which would lose the words.)
+    let detached_id = ws.read_with(cx, |w, _| w.reader.detached.first().map(|d| d.id.clone()));
+    for _ in 0..12 {
+        cx.simulate_keystrokes("alt-]");
+        draw(cx, &ws, (1360., 900.));
+        if ws.read_with(cx, |w, _| w.reader.selected.clone()) == detached_id {
+            break;
+        }
+    }
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        detached_id,
+        "Alt+] picks the detached note as it picks a card"
+    );
+    select_words(&ws, cx, "parking spaces");
+    cx.simulate_keystrokes("r");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()),
+        "R re-attached it to the selection: nothing detached remains"
+    );
+    // Detach it again (its words are now the ones it was re-attached to),
+    // step to it, and D deletes it from the keyboard.
+    ws.update_in(cx, |w, window, cx| {
+        let f = w.editor.as_ref().expect("the note").read(cx).focus.clone();
+        window.focus(&f, cx);
+    });
+    detach(&ws, cx, "parking spaces");
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup again: detached"
+    );
+    let detached_id = ws.read_with(cx, |w, _| w.reader.detached.first().map(|d| d.id.clone()));
+    for _ in 0..12 {
+        cx.simulate_keystrokes("alt-]");
+        draw(cx, &ws, (1360., 900.));
+        if ws.read_with(cx, |w, _| w.reader.selected.clone()) == detached_id {
+            break;
+        }
+    }
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        detached_id,
+        "Alt+] picks the detached note again"
+    );
+    cx.simulate_keystrokes("d");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()),
+        "D deleted it: nothing detached remains"
+    );
+}
+
 /// Nothing a person typed is lost by leaving a note: a half-typed own
 /// comment (⌘⇧K, words in the field, no Enter) is kept in its own note
 /// when ⌘N switches away, and a fresh comment left empty is removed
@@ -1377,6 +1488,116 @@ fn a_half_typed_own_comment_survives_cmd_n_and_an_empty_one_is_removed(cx: &mut 
         vec!["half typed words".to_owned()],
         "the empty fresh comment left no annotation behind"
     );
+}
+
+/// A comment that cannot be saved (its sidecar file is read-only) is
+/// blocked by its own dialog at a flush, not the note's: it says the
+/// comment could not be saved and the note text is not affected, and
+/// leaving without it drops the comment and lets the flush proceed.
+#[gpui::test]
+fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: the note field is open"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("words that will not save", cx));
+    });
+    // The sidecar file goes read-only: appending the comment must fail,
+    // while the note file itself stays writable.
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    let root = ws
+        .read_with(cx, |w, _| w.store.file_path(&id).expect("the note file"))
+        .parent()
+        .expect("the library folder")
+        .to_path_buf();
+    fn jsonl_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    jsonl_files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "jsonl") {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut sidecars = Vec::new();
+    jsonl_files(&root, &mut sidecars);
+    assert!(!sidecars.is_empty(), "setup: the sidecar file exists");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in &sidecars {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o444))
+                .expect("the sidecar goes read-only");
+        }
+    }
+    // A flush that must not lose the comment (the quit/switch path): it is
+    // blocked, on the comment's own dialog.
+    ws.update(cx, |w, cx| {
+        w.save_before(cx, |_, _, _| {});
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            matches!(w.confirm, Some(crate::app::Confirm::CommentSaveFailed)),
+            "the comment's own dialog, not the note's: {:?}",
+            w.confirm
+        );
+        assert!(
+            w.reader.comment_failed.is_some(),
+            "the failure is recorded with its reason"
+        );
+        assert!(
+            w.reader.editing.is_some(),
+            "the half-written comment stays open"
+        );
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "words that will not save",
+            "its words are still in the field"
+        );
+    });
+    // Leave without it: the comment goes, the flush proceeds, no dialog.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.confirm = None;
+            w.resolve_comment_failed(false, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert!(w.confirm.is_none(), "no dialog remains");
+        assert!(w.reader.comment_failed.is_none(), "the failure is cleared");
+        assert!(w.reader.editing.is_none(), "the comment is gone");
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "",
+            "its words went with it"
+        );
+    });
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in &sidecars {
+            let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644));
+        }
+    }
 }
 
 /// A half-typed reply is never sent by itself, but it is kept: switch
