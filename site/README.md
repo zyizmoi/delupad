@@ -70,7 +70,7 @@ The page uses no app captures. The draft and questions, the Graph and the small 
 
 - **Copy.** Short, concrete, plain English. The product is "Delupad". Delu is introduced before it is used as a name. Three words are banned from the copy; `bun run check:copy` knows them.
 - **Platforms.** The platform rows and sentence are constants in `src/config.ts`. Change them there only. The sentence is the table's caption for screen readers.
-- **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. The one pinned scene (the Graph) runs only in a window at least 60 rem wide and 52 rem tall.
+- **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. The one pinned scene (the Graph) runs only in a window at least 77.5 rem wide and 52 rem tall; in those windows heading and drawing sit side by side in every state.
 - **Tokens.** Colours are OKLCH custom properties. Type and space use a fluid (Utopia) scale from a 360 px phone to a 1440 px desktop.
 - **"Will it keep up?"** Its picture (`src/components/SpeedSlot.astro`, the thought cloud) sits on the right on wide screens and below the text on phones; swap it by replacing that one component and its timeline in `motion.ts`.
 
