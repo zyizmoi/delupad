@@ -3027,6 +3027,189 @@ fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
     (ws, cx)
 }
 
+/// A panel-open window over `files` with `title`'s note open and the graph
+/// built (the counts test's path): entries listing settles parsed first, so
+/// the backlink scan and the graph hops both see every note.
+fn open_link_panel<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+    title: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (ws, cx) = open_files(cx, files);
+    ws.update(cx, |w, cx| {
+        #[cfg(not(target_family = "wasm"))]
+        w.store.end_loading(Vec::new());
+        let listed = w.store.list();
+        w.entries.set(listed);
+        w.sort();
+        cx.notify();
+    });
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == title)
+            .map(|e| e.id.clone())
+            .expect("the open note is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    seed_hashing_embedder(&ws, cx);
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    (ws, cx)
+}
+
+/// Links lists one entry per linking note (owner, 15 Dec 2026): the graph hop
+/// and the Linked-here line for the same note used to render twice and count
+/// twice. Several lines from one note stay in its entry; a note linked both
+/// ways is one entry saying so.
+#[gpui::test]
+fn links_group_lists_one_entry_per_linking_note(cx: &mut TestAppContext) {
+    let plain = "# Parking\n\nQuotas everywhere.\n".to_owned();
+    fn case(
+        cx: &mut TestAppContext,
+        files: Vec<(String, String)>,
+    ) -> (
+        Entity<Workspace>,
+        &mut VisualTestContext,
+        crate::delu_graph::ui::PanelCounts,
+        Vec<crate::delu_graph::ui::panel::LinkEntry>,
+    ) {
+        let (ws, cx) = open_link_panel(cx, &files, "Parking");
+        let (counts, entries) = ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            let entries = w.gx_link_entries(&me, cx);
+            (w.gx_panel_counts(&me, cx), entries)
+        });
+        (ws, cx, counts, entries)
+    }
+    // None: no links anywhere.
+    let (ws, cx, counts, entries) = case(
+        cx,
+        vec![
+            ("Parking".to_owned(), plain.clone()),
+            (
+                "Other".to_owned(),
+                "# Other\n\nNothing links anywhere.\n".to_owned(),
+            ),
+        ],
+    );
+    assert_eq!(counts.links, 0, "no links: {counts:?}");
+    assert!(entries.is_empty());
+    assert!(
+        cx.debug_bounds("gx-group-links").is_none(),
+        "no Links group"
+    );
+    let _ = &ws;
+    // One incoming link: one entry, one line.
+    let (ws, cx, counts, entries) = case(
+        cx,
+        vec![
+            ("Parking".to_owned(), plain.clone()),
+            (
+                "Other".to_owned(),
+                "# Other\n\nSecond para links [[Parking]] here.\n".to_owned(),
+            ),
+        ],
+    );
+    assert_eq!(counts.links, 1, "one linking note: {counts:?}");
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].incoming && !entries[0].outgoing);
+    assert!(
+        cx.debug_bounds("gx-link-entry-0").is_some(),
+        "the one entry"
+    );
+    assert!(cx.debug_bounds("gx-linked-line-0-0").is_some(), "its line");
+    assert!(
+        cx.debug_bounds("gx-linked-line-0-1").is_none(),
+        "no second line"
+    );
+    let _ = &ws;
+    // Two notes link here: two entries.
+    let (ws, cx, counts, entries) = case(
+        cx,
+        vec![
+            ("Parking".to_owned(), plain.clone()),
+            (
+                "Other".to_owned(),
+                "# Other\n\nLinks [[Parking]] here.\n".to_owned(),
+            ),
+            (
+                "Third".to_owned(),
+                "# Third\n\nAlso links [[Parking]] here.\n".to_owned(),
+            ),
+        ],
+    );
+    assert_eq!(counts.links, 2, "two linking notes: {counts:?}");
+    assert_eq!(entries.len(), 2);
+    assert!(cx.debug_bounds("gx-link-entry-0").is_some());
+    assert!(cx.debug_bounds("gx-link-entry-1").is_some());
+    assert!(cx.debug_bounds("gx-link-entry-2").is_none());
+    let _ = &ws;
+    // Two lines from one note: still one entry, both lines under it.
+    let (ws, cx, counts, entries) = case(
+        cx,
+        vec![
+            ("Parking".to_owned(), plain.clone()),
+            (
+                "Other".to_owned(),
+                "# Other\n\nFirst link [[Parking]] here.\n\nSecond link [[Parking]] there.\n"
+                    .to_owned(),
+            ),
+        ],
+    );
+    assert_eq!(counts.links, 1, "one note, two lines: {counts:?}");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].lines.len(), 2, "both lines stay in the entry");
+    assert!(cx.debug_bounds("gx-linked-line-0-0").is_some());
+    assert!(cx.debug_bounds("gx-linked-line-0-1").is_some());
+    let _ = &ws;
+    // Linked both ways: one entry, saying so.
+    let (ws, cx, counts, entries) = case(
+        cx,
+        vec![
+            (
+                "Parking".to_owned(),
+                "# Parking\n\nQuotas everywhere, see [[Other]].\n".to_owned(),
+            ),
+            (
+                "Other".to_owned(),
+                "# Other\n\nLinks [[Parking]] here.\n".to_owned(),
+            ),
+        ],
+    );
+    assert_eq!(counts.links, 1, "both ways is still one entry: {counts:?}");
+    assert_eq!(entries.len(), 1);
+    assert!(
+        entries[0].incoming && entries[0].outgoing,
+        "the entry knows both directions"
+    );
+    assert!(cx.debug_bounds("gx-link-entry-0").is_some());
+    let _ = &ws;
+    // An embed of this note: one entry.
+    let (_ws, cx, counts, entries) = case(
+        cx,
+        vec![
+            ("Parking".to_owned(), plain),
+            (
+                "Other".to_owned(),
+                "# Other\n\nEmbedded below.\n\n![[Parking]]\n".to_owned(),
+            ),
+        ],
+    );
+    assert_eq!(counts.links, 1, "one embed: {counts:?}");
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].incoming);
+    assert!(
+        cx.debug_bounds("gx-link-entry-0").is_some(),
+        "the embed entry"
+    );
+}
+
 /// Filters tell the truth (owner, 15 Dec 2026): every item sits under its chip,
 /// proposed or confirmed; All is exactly their union; the header, the chips and
 /// the top bar's chip read one count function and agree.

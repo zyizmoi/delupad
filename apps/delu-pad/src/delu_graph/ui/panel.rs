@@ -1842,8 +1842,33 @@ impl Workspace {
                                         .child(meta),
                                 ),
                         );
-                        if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                            rows.push(preview);
+                    for (li, line) in e.lines.iter().enumerate() {
+                        let pick = line.pick.clone();
+                        entry = entry.child(
+                            div()
+                                .id(SharedString::from(format!("ll-{ei}-{li}")))
+                                .debug_selector(move || format!("gx-linked-line-{ei}-{li}"))
+                                .mx(px(-8.))
+                                .pl(px(30.))
+                                .pr(px(8.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(c(Token::Paper3)))
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .line_height(px(18.))
+                                        .text_color(c(Token::Ink2))
+                                        .child(line.text.clone()),
+                                )
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.gx_pick_or_open(pick.clone(), window, cx)
+                                }))
+                                .into_any_element(),
+                        );
+                        if let Some(preview) = self.gx_preview_under(&line.pick, cx) {
+                            entry = entry.child(preview);
                         }
                     }
                     rows.push(entry.into_any_element());
