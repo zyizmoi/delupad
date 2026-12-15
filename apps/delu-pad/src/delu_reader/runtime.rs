@@ -111,11 +111,27 @@ impl Spend {
         self.local
     }
 
+    /// Syncs the ledger to the saved choice (cap and local) in one place: note
+    /// opens and settings changes both call it, so a provider saved before this
+    /// launch prices its first runs $0 without waiting for a settings change.
+    pub(crate) fn sync_to_prefs(&mut self, prefs: &crate::delu_settings::ReaderPrefs) {
+        self.set_cap_cents(prefs.daily_cap_cents);
+        self.set_local(prefs.provider.is_local());
+    }
+
     /// Adds a finished run's usage; returns its cost. A model with no price counts at the
-    /// fallback price.
-    pub(crate) fn record(&mut self, now_ms: u64, model: &str, usage: &Usage) -> MicroUsd {
+    /// fallback price. `local` is the provider that ran it, captured when the run
+    /// started: a run priced by the choice at landing time would bill a local run
+    /// as cloud dollars (or the reverse) after a mid-flight switch.
+    pub(crate) fn record(
+        &mut self,
+        now_ms: u64,
+        model: &str,
+        usage: &Usage,
+        local: bool,
+    ) -> MicroUsd {
         let day = self.day(now_ms);
-        let cost = if self.local {
+        let cost = if local {
             MicroUsd(0)
         } else {
             MicroUsd(cost_of(&self.prices, model, usage))
@@ -137,9 +153,9 @@ impl Spend {
     /// reports no usage before it ends (A09-08). It is charged what one run is expected to cost today
     /// (the dearest run so far, or the floor), so stopping runs again and again cannot spend past the
     /// cap. Returns the charge.
-    pub(crate) fn record_stopped(&mut self, now_ms: u64) -> MicroUsd {
+    pub(crate) fn record_stopped(&mut self, now_ms: u64, local: bool) -> MicroUsd {
         let day = self.day(now_ms);
-        if self.local {
+        if local {
             if self.run_day != day {
                 self.run_day = day;
                 self.runs = 0;
@@ -380,7 +396,7 @@ mod tests {
         let mut s = Spend::new(1, 0);
         s.set_local(true);
         assert!(s.is_local());
-        let cost = s.record(T0, "llama3.1:8b", &run(1_000_000, 1_000_000));
+        let cost = s.record(T0, "llama3.1:8b", &run(1_000_000, 1_000_000), true);
         assert_eq!(cost, MicroUsd(0));
         assert_eq!(s.spent(T0), MicroUsd(0));
         assert_eq!(
@@ -390,7 +406,7 @@ mod tests {
         );
         assert!(s.allows_auto(T0));
         assert_eq!(s.reserve_auto(T0), Some(MicroUsd(0)));
-        assert_eq!(s.record_stopped(T0), MicroUsd(0));
+        assert_eq!(s.record_stopped(T0, true), MicroUsd(0));
         assert_eq!(s.spent(T0), MicroUsd(0));
         assert!(
             s.summary(T0).starts_with("2 runs today"),
@@ -403,9 +419,50 @@ mod tests {
             s.record(
                 T0,
                 "a-model-the-table-does-not-know",
-                &run(1_000_000, 1_000_000)
+                &run(1_000_000, 1_000_000),
+                false
             )
             .0 > 0
+        );
+    }
+
+    /// From launch, with no settings change: syncing the ledger to a saved local
+    /// choice makes its first runs $0 and the summary money-free (the wiring the
+    /// launch bug missed).
+    #[test]
+    fn a_saved_local_choice_records_zero_from_launch() {
+        let mut prefs = crate::delu_settings::ReaderPrefs::default();
+        prefs.provider = crate::delu_settings::Provider::OnThisComputer;
+        let mut s = Spend::new(1, 0);
+        assert!(!s.is_local(), "a fresh ledger starts cloud-shaped");
+        s.sync_to_prefs(&prefs);
+        assert!(s.is_local());
+        assert_eq!(s.summary(T0), "0 runs today \u{b7} On this computer");
+        assert_eq!(
+            s.record(T0, "llama3.1:8b", &run(1_000_000, 1_000_000), true),
+            MicroUsd(0)
+        );
+        assert_eq!(s.spent(T0), MicroUsd(0));
+    }
+
+    /// A run is priced by the provider that started it: switching the choice
+    /// mid-flight does not reprice what already ran, either direction.
+    #[test]
+    fn a_run_is_priced_by_the_provider_that_ran_it() {
+        let mut s = Spend::new(100, 0);
+        // Current choice: cloud. The finished run was local.
+        assert_eq!(
+            s.record(T0, "llama3.1:8b", &run(1_000_000, 1_000_000), true),
+            MicroUsd(0)
+        );
+        assert_eq!(s.record_stopped(T0, true), MicroUsd(0));
+        // Current choice: local. The finished run was cloud.
+        s.set_local(true);
+        assert!(
+            s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0), false)
+                .0
+                > 0,
+            "a cloud run landing after a switch to local still bills"
         );
     }
 
@@ -413,14 +470,14 @@ mod tests {
     #[test]
     fn a_stopped_run_is_charged_an_estimate() {
         let mut s = Spend::new(1, 0);
-        assert_eq!(s.record_stopped(T0), MicroUsd(AUTO_FLOOR));
+        assert_eq!(s.record_stopped(T0, false), MicroUsd(AUTO_FLOOR));
         assert_eq!(s.spent(T0), MicroUsd(AUTO_FLOOR));
         // the dearest run of the day is the estimate once one has landed
-        let dear = s.record(T0, "claude-haiku-5-5", &run(100_000, 0));
-        assert_eq!(s.record_stopped(T0), dear.max(MicroUsd(AUTO_FLOOR)));
+        let dear = s.record(T0, "claude-haiku-5-5", &run(100_000, 0), false);
+        assert_eq!(s.record_stopped(T0, false), dear.max(MicroUsd(AUTO_FLOOR)));
         let mut stops = 0;
         while s.allows_auto(T0) && stops < 1_000 {
-            s.record_stopped(T0);
+            s.record_stopped(T0, false);
             stops += 1;
         }
         assert!(
@@ -442,7 +499,7 @@ mod tests {
         let mut s = Spend::new(100, 0);
         // 1 000 000 input tokens of Haiku 5.5 is $0.10
         assert_eq!(
-            s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0)),
+            s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0), false),
             MicroUsd(100_000)
         );
         assert_eq!(s.spent(T0), MicroUsd(100_000));
@@ -452,7 +509,7 @@ mod tests {
     #[test]
     fn an_unknown_model_is_charged_at_the_fallback_not_for_free() {
         let mut s = Spend::new(100, 0);
-        let c = s.record(T0, "some-new-model", &run(1_000_000, 0));
+        let c = s.record(T0, "some-new-model", &run(1_000_000, 0), false);
         assert_eq!(c, MicroUsd(2_000_000));
     }
 
@@ -464,7 +521,7 @@ mod tests {
             reported_cost: Some(MicroUsd(5)),
             ..Usage::default()
         };
-        assert_eq!(s.record(T0, "claude-haiku-5-5", &u), MicroUsd(5));
+        assert_eq!(s.record(T0, "claude-haiku-5-5", &u, false), MicroUsd(5));
     }
 
     #[test]
@@ -472,12 +529,12 @@ mod tests {
         // cap 20 cents; each run costs 10 cents
         let mut s = Spend::new(20, 0);
         let u = run(1_000_000, 0);
-        s.record(T0, "claude-haiku-5-5", &u);
+        s.record(T0, "claude-haiku-5-5", &u, false);
         assert!(
             s.allows_auto(T0),
             "10 of 20 cents spent and the next run is expected to cost 10"
         );
-        s.record(T0 + 1, "claude-haiku-5-5", &u);
+        s.record(T0 + 1, "claude-haiku-5-5", &u, false);
         assert!(!s.allows_auto(T0 + 2), "the cap is reached");
         assert!(s.allows_auto(T0 + DAY_MS), "tomorrow starts empty");
         assert_eq!(s.today(T0 + DAY_MS).0, 0);
@@ -488,7 +545,7 @@ mod tests {
     fn the_next_run_must_fit_under_the_cap() {
         // cap 15 cents: after one 10 cent run another 10 would overshoot
         let mut s = Spend::new(15, 0);
-        s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0));
+        s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0), false);
         assert!(!s.allows_auto(T0 + 1));
     }
 
@@ -497,7 +554,7 @@ mod tests {
     #[test]
     fn an_automatic_run_reserves_its_room_before_it_is_sent() {
         let mut s = Spend::new(20, 0);
-        s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0));
+        s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0), false);
         let first = s.reserve_auto(T0).expect("ten of twenty cents fit");
         assert!(!s.allows_auto(T0), "the room is promised: no second run");
         assert_eq!(s.reserve_auto(T0), None, "a second run would overshoot");
@@ -539,6 +596,7 @@ mod tests {
                 output: 100,
                 ..Usage::default()
             },
+            false,
         );
         let t = s.summary(T0);
         assert!(t.starts_with("1 run today"), "{t}");

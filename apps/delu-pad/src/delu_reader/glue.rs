@@ -852,14 +852,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge {
             b.apply_settings(prefs.to_settings());
         }
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_cap_cents(prefs.daily_cap_cents);
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_local(prefs.provider.is_local());
+        self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         self.reader_sync_client(cx);
         self.graph
             .update(cx, |g, cx| g.set_battery_on_ask(prefs.battery_on_ask, cx));
@@ -982,14 +975,7 @@ impl Workspace {
         // The spend ledger follows the provider even when the choice stands: a saved
         // local provider at launch has had no settings change to apply yet, and its
         // runs must record no dollars from the first read on.
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_cap_cents(prefs.daily_cap_cents);
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_local(prefs.provider.is_local());
+        self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
@@ -1945,6 +1931,7 @@ impl Workspace {
             super::state::Run {
                 top,
                 reserved,
+                local: run.request().model.provider.is_local(),
                 ..super::state::Run::default()
             },
         );
@@ -2006,6 +1993,7 @@ impl Workspace {
                 started_at: Some(started),
                 cancel: Some(cancel),
                 top: self.reader.top.clone(),
+                local: run.request().model.provider.is_local(),
                 reserved: delu_ai::MicroUsd(0),
                 first_card_ms: None,
             },
@@ -2250,6 +2238,8 @@ impl Workspace {
     fn reader_stopped(&mut self, key: &str, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
+        // Priced by the provider that started the run, captured at its start.
+        let was_local = run_ui.as_ref().is_some_and(|r| r.local);
         if let Some(reserved) = run_ui.as_ref().map(|r| r.reserved) {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
@@ -2257,7 +2247,10 @@ impl Workspace {
         // much: the cap is charged an estimate (A09-08).
         if !self.reader.test_double {
             let now = super::clock::now_ms();
-            self.reader.spend.borrow_mut().record_stopped(now);
+            self.reader
+                .spend
+                .borrow_mut()
+                .record_stopped(now, was_local);
             let (day, micro, runs) = self.reader.spend.borrow().snapshot(now);
             self.set_pref(
                 |p| {
@@ -2303,6 +2296,8 @@ impl Workspace {
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
+        // Priced by the provider that started the run, captured at its start.
+        let was_local = run_ui.as_ref().is_some_and(|r| r.local);
         let streamed_cards = run_ui
             .as_ref()
             .and_then(|r| r.progress.as_ref())
@@ -2325,12 +2320,15 @@ impl Workspace {
             .and_then(|r| (!r.model.is_empty()).then(|| r.model.clone()))
             .unwrap_or_else(|| model.to_owned());
         let model = served.as_str();
-        self.reader_log_call(task, model, ms, first_card_ms, &result);
+        self.reader_log_call(task, model, ms, first_card_ms, was_local, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.test_double) {
             (Ok(r), false) => {
                 let now = super::clock::now_ms();
-                self.reader.spend.borrow_mut().record(now, model, &r.usage);
+                self.reader
+                    .spend
+                    .borrow_mut()
+                    .record(now, model, &r.usage, was_local);
                 Some(self.reader.spend.borrow().snapshot(now))
             }
             _ => None,
@@ -2755,9 +2753,21 @@ impl Workspace {
             .ok()
             .and_then(|r| (!r.model.is_empty()).then(|| r.model.clone()))
             .unwrap_or_else(|| pending.request().model.model.clone());
-        self.reader_log_call("argue_back", &model, ms, None, &result);
+        self.reader_log_call(
+            "argue_back",
+            &model,
+            ms,
+            None,
+            pending.request().model.provider.is_local(),
+            &result,
+        );
         if let (Ok(r), false) = (&result, self.reader.test_double) {
-            self.reader_spend(&model, &r.usage, cx);
+            self.reader_spend(
+                &model,
+                &r.usage,
+                pending.request().model.provider.is_local(),
+                cx,
+            );
         }
         let reply = self
             .reader
@@ -2786,10 +2796,14 @@ impl Workspace {
         &mut self,
         model: &str,
         usage: &delu_ai::Usage,
+        local: bool,
         cx: &mut Context<Self>,
     ) {
         let now = super::clock::now_ms();
-        self.reader.spend.borrow_mut().record(now, model, usage);
+        self.reader
+            .spend
+            .borrow_mut()
+            .record(now, model, usage, local);
         let (day, micro, runs) = self.reader.spend.borrow().snapshot(now);
         self.set_pref(
             |p| {
@@ -2808,16 +2822,13 @@ impl Workspace {
         model: &str,
         ms: u64,
         first_card_ms: Option<u64>,
+        local: bool,
         result: &Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
     ) {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
         // Cards are stamped before the call ends; keep the log's invariant even with a coarse clock.
         let first_card_ms = first_card_ms.map(|f| f.min(ms));
-        let local = self
-            .reader
-            .choice
-            .as_ref()
-            .is_some_and(|c| c.provider.is_local());
+        // `local` is the provider that ran it, captured at the run's start.
         let cost_micro = super::runtime::logged_cost(model, &usage, local);
         super::decide::log_call(super::decide::Call {
             at_ms: super::clock::now_ms(),
@@ -2957,7 +2968,8 @@ impl Workspace {
                 _ => None,
             };
             if !self.reader.test_double && usage.input > 0 {
-                self.reader_spend(model, &usage, cx);
+                // The decision gate runs only on its cloud shapes; never local.
+                self.reader_spend(model, &usage, false, cx);
             }
             super::decide::log_call(super::decide::Call {
                 at_ms: super::clock::now_ms(),

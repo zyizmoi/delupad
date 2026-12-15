@@ -287,8 +287,8 @@ fn list_endpoint(provider: &ProviderKind, base: Option<&str>) -> Result<(String,
             join(base, "https://ai-gateway.vercel.sh/v1", "/models"),
             false,
         ),
-        ProviderKind::Ollama => (join(base, "http://localhost:11434/v1", "/models"), false),
-        ProviderKind::LmStudio => (join(base, "http://localhost:1234/v1", "/models"), false),
+        ProviderKind::Ollama => (join(base, "http://127.0.0.1:11434/v1", "/models"), false),
+        ProviderKind::LmStudio => (join(base, "http://127.0.0.1:1234/v1", "/models"), false),
         ProviderKind::OpenAiCompatible { base_url } => {
             let root = base.unwrap_or(base_url.as_str());
             (format!("{}/models", root.trim_end_matches('/')), false)
@@ -786,7 +786,7 @@ mod tests {
         .expect("listed");
         assert_eq!(out, ["llama3.1:8b"]);
         let sent = stub.seen.lock().expect("lock").clone().expect("sent");
-        assert_eq!(sent.url, "http://localhost:11434/v1/models");
+        assert_eq!(sent.url, "http://127.0.0.1:11434/v1/models");
     }
 
     #[test]

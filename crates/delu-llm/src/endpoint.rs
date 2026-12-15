@@ -117,6 +117,48 @@ pub fn check_loopback_endpoint(url: &str) -> Result<EndpointTrust, EndpointError
     })
 }
 
+/// The endpoint rule for the kinds that run on this computer, checked at every
+/// use (client build and request plan), never trusted from when an address was
+/// saved: Ollama and LM Studio must name loopback by construction, plain or
+/// encrypted; a custom compatible endpoint must name loopback over plain
+/// `http`, while its remote `https` shape (the dev/eval form) stands. Every
+/// other kind keeps the [`check_endpoint`] rule for an override. The well-known
+/// defaults are the `127.0.0.1` literals, never a name a resolver could move.
+///
+/// # Errors
+/// The [`EndpointError`] for the effective URL.
+pub fn check_provider_endpoint(
+    provider: &delu_ai::ProviderKind,
+    base: Option<&str>,
+) -> Result<Option<EndpointTrust>, EndpointError> {
+    use delu_ai::ProviderKind;
+    let local_url: Option<&str> = match (provider, base) {
+        (ProviderKind::Ollama, Some(b)) => Some(b),
+        (ProviderKind::Ollama, None) => Some("http://127.0.0.1:11434"),
+        (ProviderKind::LmStudio, Some(b)) => Some(b),
+        (ProviderKind::LmStudio, None) => Some("http://127.0.0.1:1234/v1"),
+        (ProviderKind::OpenAiCompatible { .. }, Some(b)) => Some(b),
+        (ProviderKind::OpenAiCompatible { base_url }, None) => Some(base_url.as_str()),
+        _ => None,
+    };
+    if let Some(url) = local_url {
+        let plain = url.trim_start().to_ascii_lowercase().starts_with("http://");
+        let strict = match provider {
+            ProviderKind::Ollama | ProviderKind::LmStudio => true,
+            _ => plain,
+        };
+        return if strict {
+            check_loopback_endpoint(url).map(Some)
+        } else {
+            check_endpoint(url).map(Some)
+        };
+    }
+    match base {
+        Some(b) => check_endpoint(b).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// True when `url` names a loopback host by construction (see [`check_loopback_endpoint`]),
 /// without resolving names. The transport uses this to keep proxy settings away from local
 /// calls; the settings page additionally checks resolution ([`loopback_resolution`]) before
@@ -179,6 +221,71 @@ pub fn loopback_resolution(url: &str) -> Result<(), EndpointError> {
             Err(EndpointError::ResolvesElsewhere(shown))
         }
     }
+}
+
+/// The saved form of a loopback address: checked by construction and by
+/// resolution (see [`loopback_resolution`]), then written with the literal
+/// the name resolved to, never the name itself. A stored name could resolve
+/// elsewhere tomorrow while yesterday's promise still reads on screen;
+/// nothing downstream re-resolves a literal, so the guarantee holds by
+/// construction at every later use. On the web build (the local row is
+/// hidden there) a name keeps its spelling.
+///
+/// # Errors
+/// The [`EndpointError`] [`loopback_resolution`] returns.
+pub fn loopback_literal(url: &str) -> Result<String, EndpointError> {
+    loopback_resolution(url)?;
+    let (secure, host, port) = parse_endpoint(url)?;
+    let shown = match &host {
+        Host::Name(n) => {
+            #[cfg(target_family = "wasm")]
+            {
+                (*n).to_owned()
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                use std::net::ToSocketAddrs;
+                let port_num: u16 = match port {
+                    Some(p) => p.parse().map_err(|_| EndpointError::BadPort)?,
+                    None => {
+                        if secure {
+                            443
+                        } else {
+                            80
+                        }
+                    }
+                };
+                let addrs: Vec<_> = (*n, port_num)
+                    .to_socket_addrs()
+                    .map_err(|_| EndpointError::ResolvesElsewhere(host.shown()))?
+                    .collect();
+                let ip = addrs
+                    .iter()
+                    .find(|a| a.ip().is_loopback() && a.ip().is_ipv4())
+                    .or_else(|| addrs.iter().find(|a| a.ip().is_loopback()))
+                    .map(|a| a.ip().to_string())
+                    .ok_or_else(|| EndpointError::ResolvesElsewhere(host.shown()))?;
+                if ip.contains(':') {
+                    format!("[{ip}]")
+                } else {
+                    ip
+                }
+            }
+        }
+        _ => host.shown(),
+    };
+    let scheme = if secure { "https" } else { "http" };
+    let portpart = match port {
+        Some(p) => format!(":{p}"),
+        None => String::new(),
+    };
+    let rest = url.trim();
+    let after = rest.split("://").nth(1).unwrap_or("");
+    let suffix = match after.find('/') {
+        Some(i) => &after[i..],
+        None => "",
+    };
+    Ok(format!("{scheme}://{shown}{portpart}{suffix}"))
 }
 
 /// The shared parse behind the endpoint checks: scheme, validated host, validated port.
@@ -281,18 +388,14 @@ impl<'a> Host<'a> {
         }
     }
 
-    /// Loopback itself, strictly: a loopback address literal, or the name `localhost`
-    /// (with any subdomains of it, which resolve through the same local entry). LAN
-    /// addresses and `*.local` names are local for plain http, but another machine can
-    /// answer them, so they never carry the nothing-leaves promise.
+    /// Loopback itself, strictly, by the one shared parser (`delu_ai`): LAN
+    /// addresses and `*.local` names are local for plain http, but another
+    /// machine can answer them, so they never carry the nothing-leaves promise.
     fn is_loopback(&self) -> bool {
         match self {
-            Self::V4(a) => a.is_loopback(),
-            Self::V6(a) => a.is_loopback() || a.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
-            Self::Name(n) => {
-                let n = n.to_ascii_lowercase();
-                n == "localhost" || n.strip_suffix(".localhost").is_some()
-            }
+            Self::V4(a) => delu_ai::host_is_loopback(&a.to_string(), false),
+            Self::V6(a) => delu_ai::host_is_loopback(&a.to_string(), true),
+            Self::Name(n) => delu_ai::host_is_loopback(n, false),
         }
     }
 
@@ -611,6 +714,19 @@ mod tests {
             check_loopback_endpoint("http://user@127.0.0.1/v1"),
             Err(EndpointError::Userinfo)
         ));
+    }
+
+    #[test]
+    fn a_typed_name_is_stored_as_the_literal_it_resolved_to() {
+        assert_eq!(
+            loopback_literal("http://localhost:11434/v1").expect("local"),
+            "http://127.0.0.1:11434/v1"
+        );
+        assert_eq!(
+            loopback_literal("http://127.0.0.1:11434/v1").expect("literal"),
+            "http://127.0.0.1:11434/v1"
+        );
+        assert!(loopback_literal("http://192.168.1.20:1234/v1").is_err());
     }
 
     #[test]

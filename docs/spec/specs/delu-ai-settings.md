@@ -455,7 +455,14 @@ server: mixed content and private-network rules, and both servers
 gate browser origins behind their own settings) and on Android
 (cleartext traffic is off there). The saved Ollama and LM Studio rows
 of older builds migrate to it at load, keeping the saved model
-(`migrate_local_server`).
+(`migrate_local_server`). Going back is lossy, by decision: an older
+build reads the saved row through the usual unknown-value fallback as
+not connected (it never sends, and the consent answer survives), but
+any save by that build drops the `local_kind`/`local_address` fields
+it does not know, so a later upgrade finds no saved provider and no
+custom address. That is the accepted cost of the fallback design
+(the same pattern as earlier provider additions); the custom-server
+case is the real loss, accepted knowingly rather than by surprise.
 
 **Finding it.** Opening Settings › Delu AI with the row chosen looks
 once at the two well-known loopback ports (`127.0.0.1:11434`, then

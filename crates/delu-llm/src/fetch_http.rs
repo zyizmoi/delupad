@@ -13,7 +13,9 @@ use rig_reqwest::ReqwestClient;
 /// Sends [`HttpRequest`]s on the shared reqwest client. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct FetchHttp {
-    inner: ReqwestClient,
+    /// `None` when the client could not be built: sends fail closed. See
+    /// `crate::transport::Transport`.
+    inner: Option<ReqwestClient>,
 }
 
 impl FetchHttp {
@@ -22,27 +24,27 @@ impl FetchHttp {
     /// needs a JNI context nobody passes; a decision-model request then panicked
     /// ("Expect rustls-platform-verifier to be initialized") on the foreground thread.
     #[cfg(not(target_family = "wasm"))]
-    fn client() -> ReqwestClient {
+    fn client() -> Option<ReqwestClient> {
         crate::transport::native_client()
     }
 
     /// On the web the transport is the browser's `fetch`, so the plain default is right.
     #[cfg(target_family = "wasm")]
-    fn client() -> ReqwestClient {
-        ReqwestClient::default()
+    fn client() -> Option<ReqwestClient> {
+        Some(ReqwestClient::default())
     }
 
     /// The no-proxy shared client, for calls to a server on this computer: the proxy
     /// from the environment or the system never sees a loopback request. On the web
     /// there is no proxy to skip, and the fetch client serves either way.
     #[cfg(not(target_family = "wasm"))]
-    fn client_no_proxy() -> ReqwestClient {
+    fn client_no_proxy() -> Option<ReqwestClient> {
         crate::transport::native_client_no_proxy()
     }
 
     #[cfg(target_family = "wasm")]
-    fn client_no_proxy() -> ReqwestClient {
-        ReqwestClient::default()
+    fn client_no_proxy() -> Option<ReqwestClient> {
+        Some(ReqwestClient::default())
     }
 }
 
@@ -138,9 +140,12 @@ impl HttpClient for FetchHttp {
 
 impl FetchHttp {
     async fn exchange(
-        client: ReqwestClient,
+        client: Option<ReqwestClient>,
         request: HttpRequest,
     ) -> Result<HttpResponse, PortError> {
+        let Some(client) = client else {
+            return Err(PortError::Io("the HTTP client could not be built".into()));
+        };
         let method = match request.method {
             HttpMethod::Get => http::Method::GET,
             HttpMethod::Post => http::Method::POST,
