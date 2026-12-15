@@ -765,10 +765,12 @@ pub fn load() {
     // alpha build moves to the Go row when the build supplies its Go key and
     // the library saved no key of its own on Zen. A no-op in shipped builds.
     let opencode_migrated = crate::delu_settings::migrate_alpha_opencode(&mut p.reader);
+    // The old Ollama / LM Studio rows fold into the one "On this computer" row.
+    let local_migrated = p.reader.migrate_local_server();
     // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
     // This runs before the page-only web state below (the dev proxy pick belongs to this page,
     // not to the saved file). A failed write re-runs next launch, which is harmless.
-    if (migrate_prefs(&mut p) || consent_migrated || opencode_migrated)
+    if (migrate_prefs(&mut p) || consent_migrated || opencode_migrated || local_migrated)
         && let Err(e) = write_prefs(&p)
     {
         log::warn!("settings: migrating preferences: {e:#}");

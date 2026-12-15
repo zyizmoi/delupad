@@ -31,6 +31,19 @@ impl FetchHttp {
     fn client() -> ReqwestClient {
         ReqwestClient::default()
     }
+
+    /// The no-proxy shared client, for calls to a server on this computer: the proxy
+    /// from the environment or the system never sees a loopback request. On the web
+    /// there is no proxy to skip, and the fetch client serves either way.
+    #[cfg(not(target_family = "wasm"))]
+    fn client_no_proxy() -> ReqwestClient {
+        crate::transport::native_client_no_proxy()
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn client_no_proxy() -> ReqwestClient {
+        ReqwestClient::default()
+    }
 }
 
 impl Default for FetchHttp {
@@ -48,6 +61,15 @@ impl FetchHttp {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The no-proxy shared client (see `client_no_proxy`): same executor safety as
+    /// [`FetchHttp::new`], for loopback calls only.
+    #[must_use]
+    pub fn no_proxy() -> Self {
+        Self {
+            inner: Self::client_no_proxy(),
+        }
     }
 }
 

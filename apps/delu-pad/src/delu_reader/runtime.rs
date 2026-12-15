@@ -33,7 +33,10 @@ const FALLBACK: ModelPrice = ModelPrice {
 /// the provider sent one, else the bundled table, else the Sonnet-class fallback for a model
 /// the table does not know. Usage-log lines use this so a log never reads $0 for a call the
 /// daily cap charged at the fallback price (only a genuinely free model prices at $0).
-pub(crate) fn logged_cost(model: &str, usage: &Usage) -> u64 {
+pub(crate) fn logged_cost(model: &str, usage: &Usage, local: bool) -> u64 {
+    if local {
+        return 0;
+    }
     cost_of(&PriceTable::bundled(), model, usage)
 }
 
@@ -64,6 +67,9 @@ pub(crate) struct Spend {
     /// Room set aside for automatic runs that are still out: their cost is not recorded yet, so
     /// without this two runs could both pass a nearly used cap.
     reserved: MicroUsd,
+    /// The current provider runs on this computer: runs count, dollars never do, and no
+    /// dollar cap or estimate gates a run (the pace limits still live in the engine).
+    local: bool,
 }
 
 impl Spend {
@@ -78,6 +84,7 @@ impl Spend {
             usage: Usage::default(),
             dearest: MicroUsd(0),
             reserved: MicroUsd(0),
+            local: false,
         }
     }
 
@@ -93,11 +100,26 @@ impl Spend {
         self.budget.set_cap(cents(cap_cents));
     }
 
+    /// The chosen provider runs on this computer (or stopped doing so).
+    pub(crate) fn set_local(&mut self, local: bool) {
+        self.local = local;
+    }
+
+    /// True while the chosen provider runs on this computer.
+    #[cfg(test)]
+    pub(crate) fn is_local(&self) -> bool {
+        self.local
+    }
+
     /// Adds a finished run's usage; returns its cost. A model with no price counts at the
     /// fallback price.
     pub(crate) fn record(&mut self, now_ms: u64, model: &str, usage: &Usage) -> MicroUsd {
         let day = self.day(now_ms);
-        let cost = MicroUsd(cost_of(&self.prices, model, usage));
+        let cost = if self.local {
+            MicroUsd(0)
+        } else {
+            MicroUsd(cost_of(&self.prices, model, usage))
+        };
         if self.run_day != day {
             self.run_day = day;
             self.runs = 0;
@@ -117,6 +139,16 @@ impl Spend {
     /// cap. Returns the charge.
     pub(crate) fn record_stopped(&mut self, now_ms: u64) -> MicroUsd {
         let day = self.day(now_ms);
+        if self.local {
+            if self.run_day != day {
+                self.run_day = day;
+                self.runs = 0;
+                self.usage = Usage::default();
+                self.dearest = MicroUsd(0);
+            }
+            self.runs += 1;
+            return MicroUsd(0);
+        }
         let estimate = self.auto_estimate(day);
         self.budget.record(day, estimate);
         estimate
@@ -134,6 +166,15 @@ impl Spend {
         now_ms: u64,
     ) -> Result<(), delu_graph::Denied> {
         let day = self.day(now_ms);
+        if self.local {
+            // No dollars to cap: the hourly gate alone paces local pair checks.
+            return gate.try_start(
+                i64::try_from(now_ms).unwrap_or(i64::MAX),
+                day,
+                &DailyBudget::new(MicroUsd(u64::MAX)),
+                MicroUsd(0),
+            );
+        }
         let estimate = self.dearest_today(day).max(MicroUsd(RELATION_ESTIMATE));
         gate.try_start(
             i64::try_from(now_ms).unwrap_or(i64::MAX),
@@ -146,6 +187,9 @@ impl Spend {
     /// True while another automatic run fits under today's cap, with the room already promised to
     /// runs still out counted against it.
     pub(crate) fn allows_auto(&self, now_ms: u64) -> bool {
+        if self.local {
+            return true;
+        }
         let day = self.day(now_ms);
         let estimate = self.auto_estimate(day);
         !self.budget.exhausted(day)
@@ -157,6 +201,9 @@ impl Spend {
     /// Sets aside room for one automatic run before it is sent. `None` when today's cap cannot
     /// hold one more; the reservation is given back with [`Spend::release_auto`] when it lands.
     pub(crate) fn reserve_auto(&mut self, now_ms: u64) -> Option<MicroUsd> {
+        if self.local {
+            return Some(MicroUsd(0));
+        }
         let day = self.day(now_ms);
         let estimate = self.auto_estimate(day);
         if self.budget.exhausted(day)
@@ -216,6 +263,13 @@ impl Spend {
     /// "4 runs today \u{b7} $0.0021 of $1.00 \u{b7} cache hit 82%".
     pub(crate) fn summary(&self, now_ms: u64) -> String {
         let (runs, usage) = self.today(now_ms);
+        if self.local {
+            return format!(
+                "{} run{} today \u{b7} On this computer",
+                runs,
+                if runs == 1 { "" } else { "s" }
+            );
+        }
         let cap = self.cap();
         let capped = format!(
             "{:.2}",
@@ -294,19 +348,64 @@ mod tests {
     fn logged_cost_matches_the_spend_ledger_pricing() {
         let usage = run(1_000_000, 1_000_000);
         assert_eq!(
-            logged_cost("a-model-the-table-does-not-know", &usage),
+            logged_cost("a-model-the-table-does-not-know", &usage, false),
             FALLBACK.cost(&usage).0
         );
         assert!(FALLBACK.cost(&usage).0 > 0);
-        assert_eq!(logged_cost("muse-ember-1.1-free", &usage), 0);
-        assert!(logged_cost("deepseek-v4.1-flash", &usage) > 0);
+        assert_eq!(logged_cost("muse-ember-1.1-free", &usage, false), 0);
+        assert!(logged_cost("deepseek-v4.1-flash", &usage, false) > 0);
         let reported = Usage {
             reported_cost: Some(MicroUsd(42)),
             ..usage
         };
         assert_eq!(
-            logged_cost("a-model-the-table-does-not-know", &reported),
+            logged_cost("a-model-the-table-does-not-know", &reported, false),
             42
+        );
+        // A local model is never priced, not even at the fallback or a reported cost.
+        assert_eq!(
+            logged_cost("a-model-the-table-does-not-know", &usage, true),
+            0
+        );
+        assert_eq!(
+            logged_cost("a-model-the-table-does-not-know", &reported, true),
+            0
+        );
+    }
+
+    /// A local provider records runs but no dollars: the summary carries no money, the
+    /// cap never gates its runs, and a stopped run still counts as a run.
+    #[test]
+    fn a_local_provider_records_runs_without_money() {
+        let mut s = Spend::new(1, 0);
+        s.set_local(true);
+        assert!(s.is_local());
+        let cost = s.record(T0, "llama3.1:8b", &run(1_000_000, 1_000_000));
+        assert_eq!(cost, MicroUsd(0));
+        assert_eq!(s.spent(T0), MicroUsd(0));
+        assert_eq!(
+            s.summary(T0),
+            "1 run today \u{b7} On this computer",
+            "runs count, money does not show"
+        );
+        assert!(s.allows_auto(T0));
+        assert_eq!(s.reserve_auto(T0), Some(MicroUsd(0)));
+        assert_eq!(s.record_stopped(T0), MicroUsd(0));
+        assert_eq!(s.spent(T0), MicroUsd(0));
+        assert!(
+            s.summary(T0).starts_with("2 runs today"),
+            "a stopped local run counts: {}",
+            s.summary(T0)
+        );
+        // Back on a cloud provider the fallback pricing returns at once.
+        s.set_local(false);
+        assert!(
+            s.record(
+                T0,
+                "a-model-the-table-does-not-know",
+                &run(1_000_000, 1_000_000)
+            )
+            .0 > 0
         );
     }
 
