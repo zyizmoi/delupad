@@ -1827,3 +1827,80 @@ fn about_acknowledgements_shows_the_third_party_notices(cx: &mut TestAppContext)
         "the notices run off the phone: {shown:?}"
     );
 }
+
+/// A touch tap in the switch's 48dp ring (outside its painted 30x18 box) flips it on touch
+/// input and misses on pointer input: the hit area grows, the painting does not.
+#[gpui::test]
+fn a_touch_tap_in_the_switchs_wide_ring_flips_it(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1360., 1000.));
+    let painted = cx.debug_bounds("pref-remote").expect("the switch is drawn");
+    assert!(
+        painted.size.width <= px(31.) && painted.size.height <= px(19.),
+        "the switch paints at its own size: {painted:?}"
+    );
+    let ring = painted.center() + point(px(0.), px(-20.));
+    let tap = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(41),
+                phase,
+                position: at,
+                predicted_position: None,
+                force: None,
+            });
+            cx.run_until_parked();
+        }
+    };
+    tap(cx, ring);
+    assert!(
+        !crate::settings::prefs().remote_images,
+        "a pointer tap in the ring misses the painted switch"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (1360., 1000.));
+    let b = cx.debug_bounds("pref-remote").expect("the switch is drawn");
+    assert!(
+        b.size.width <= px(31.) && b.size.height <= px(19.),
+        "touch mode still paints the switch at its own size: {b:?}"
+    );
+    tap(cx, b.center() + point(px(0.), px(-20.)));
+    assert!(
+        crate::settings::prefs().remote_images,
+        "a touch tap in the 48dp ring flips the switch"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A finger that rolls past the touch slop and settles back within it before lifting still
+/// taps (the pan steps net out; GPUI's recognizer, Android's scaled touch slop).
+#[gpui::test]
+fn a_touch_that_wanders_off_and_ends_home_still_taps(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1360., 1000.));
+    let c = cx
+        .debug_bounds("pref-remote")
+        .expect("the switch is drawn")
+        .center();
+    let touch = |phase: gpui::TouchPhase, at: gpui::Point<gpui::Pixels>| gpui::TouchEvent {
+        id: gpui::TouchId(42),
+        phase,
+        position: at,
+        predicted_position: None,
+        force: None,
+    };
+    cx.simulate_event(touch(gpui::TouchPhase::Started, c));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, c + point(px(0.), px(16.))));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, c + point(px(0.), px(3.))));
+    cx.simulate_event(touch(gpui::TouchPhase::Ended, c + point(px(0.), px(3.))));
+    cx.run_until_parked();
+    assert!(
+        crate::settings::prefs().remote_images,
+        "the wander-and-end-home tap flips the switch"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}

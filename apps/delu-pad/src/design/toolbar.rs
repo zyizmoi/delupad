@@ -178,6 +178,12 @@ impl RenderOnce for Toggle {
         };
         let fg = color::foreground();
         under(self.base, |d| {
+            // The shared 48dp touch floor (`focus::control`'s path), off while disabled.
+            let d = if disabled {
+                d
+            } else {
+                super::focus::touch_target(d)
+            };
             d.flex_none()
                 .h(px(h))
                 .min_w(px(h))
