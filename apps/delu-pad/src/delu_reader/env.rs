@@ -15,10 +15,25 @@ pub(crate) fn tz_offset_ms() -> i64 {
     -(js_sys::Date::new_0().get_timezone_offset() * 60_000.0) as i64
 }
 
-/// Minutes east of UTC, in milliseconds. Native builds use UTC days for the cap (no zone database).
+/// Milliseconds east of UTC, now. Native builds read it from the OS probe
+/// installed at launch (`main.rs`), the person's own zone on every platform.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn tz_offset_ms() -> i64 {
-    0
+    delu_doc::time::local_offset() * 1_000
+}
+
+/// Milliseconds east of UTC at the instant `ms` (daylight saving included).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn tz_offset_at_ms(ms: u64) -> i64 {
+    delu_doc::time::offset_at(i64::try_from(ms / 1_000).unwrap_or(i64::MAX)) * 1_000
+}
+
+/// Milliseconds east of UTC at the instant `ms`.
+#[cfg(target_family = "wasm")]
+pub(crate) fn tz_offset_at_ms(ms: u64) -> i64 {
+    let at = js_sys::Date::new_0();
+    at.set_time(ms as f64);
+    -(at.get_timezone_offset() * 60_000.0) as i64
 }
 
 /// True when the page has focus and is visible.

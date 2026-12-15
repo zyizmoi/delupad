@@ -373,6 +373,38 @@ fn enter(scope: &FocusHandle, first: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
+thread_local! {
+    /// Open keyboard-holding layers per window (dialogs, sheets, the palette):
+    /// the toaster reads it to stay clear of them.
+    static OPEN_LAYERS: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, usize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// When a dialog or sheet last rendered in each window: layers without a
+    /// `Scope` (the Move dialog) mark themselves here each frame they draw.
+    static DIALOG_DRAWN: std::cell::RefCell<
+        std::collections::HashMap<gpui::WindowId, web_time::Instant>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Marks that a dialog or sheet is drawn in this window right now.
+pub(crate) fn mark_dialog_layer(window: &Window) {
+    let id = window.window_handle().window_id();
+    DIALOG_DRAWN.with(|m| {
+        m.borrow_mut().insert(id, web_time::Instant::now());
+    });
+}
+
+/// True while a dialog or sheet holds this window's keyboard.
+pub(crate) fn layer_open(window: &Window) -> bool {
+    let id = window.window_handle().window_id();
+    let scoped = OPEN_LAYERS.with(|m| m.borrow().get(&id).copied().unwrap_or(0) > 0);
+    scoped
+        || DIALOG_DRAWN.with(|m| {
+            m.borrow()
+                .get(&id)
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(150))
+        })
+}
+
 /// A layer that holds the keyboard while it is open (a dialog, a popover, a menu): `sync` it with
 /// whether it is open each time the window draws. Opening, it takes the focus from whoever had it,
 /// then (once drawn) gives it to the control marked `autofocus` inside, else its first control (as
@@ -404,6 +436,15 @@ impl Scope {
             return;
         }
         self.open = open;
+        OPEN_LAYERS.with(|m| {
+            let mut m = m.borrow_mut();
+            let entry = m.entry(window.window_handle().window_id()).or_default();
+            if open {
+                *entry += 1;
+            } else {
+                *entry = entry.saturating_sub(1);
+            }
+        });
         if open {
             self.prev = window.focused(cx).filter(|f| *f != self.handle);
             window.focus(&self.handle, cx);

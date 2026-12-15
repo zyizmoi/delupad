@@ -57,7 +57,14 @@ struct NoteState {
     /// per paragraph. One run per note; cleared by its `finish`. Two notes read at once each keep
     /// their own count.
     streaming: Option<(u64, usize, BTreeMap<delu_ai::BlockId, usize>)>,
+    /// A pending read restored from the sidecar still waits to be sent:
+    /// restored reads start one at a time, 90 s apart, across notes.
+    restored_pending: bool,
 }
+
+/// Starts of automatic runs across the whole library inside the last hour
+/// are capped together; this is the window they age out of.
+const LIBRARY_HOUR_MS: u64 = 3_600_000;
 
 #[derive(Debug, Clone)]
 struct AnnotationMeta {
@@ -218,6 +225,12 @@ pub struct ReaderSession<L> {
     semantic: Mutex<Option<SemanticIndex>>,
     /// Keywords per note for retrieval without embeddings, re-read only when a note changes.
     keywords: Mutex<KeywordIndex>,
+    /// Automatic run starts across every open note (the hourly cap counts
+    /// the library together, not note by note).
+    library_runs: Vec<u64>,
+    /// When the last restored pending read started: the next one waits the
+    /// 90 s gap after it, across notes.
+    restored_last_start: Option<u64>,
 }
 
 impl<L> std::fmt::Debug for ReaderSession<L> {
@@ -245,6 +258,38 @@ impl<L: LlmClient> ReaderSession<L> {
             embedder: None,
             semantic: Mutex::new(None),
             keywords: Mutex::new(KeywordIndex::default()),
+            library_runs: Vec::new(),
+            restored_last_start: None,
+        }
+    }
+
+    /// Automatic run starts across the library inside the last hour, oldest first.
+    pub fn library_run_starts(&self, now: u64) -> Vec<u64> {
+        let mut v: Vec<u64> = self
+            .library_runs
+            .iter()
+            .copied()
+            .filter(|&t| now.saturating_sub(t) < LIBRARY_HOUR_MS)
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    fn library_recent(&mut self, now: u64) -> Vec<u64> {
+        self.library_runs
+            .retain(|&t| now.saturating_sub(t) < LIBRARY_HOUR_MS);
+        self.library_run_starts(now)
+    }
+
+    /// Records one automatic start in the library ledger (and the restored
+    /// pacing when `restored` held the note).
+    fn record_library_run(&mut self, now: u64, restored: bool) {
+        self.library_runs
+            .retain(|&t| now.saturating_sub(t) < LIBRARY_HOUR_MS);
+        self.library_runs.push(now);
+        if restored {
+            self.restored_last_start = Some(now);
         }
     }
 
@@ -495,6 +540,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 tracker,
                 frontier: None,
                 streaming: None,
+                restored_pending: false,
             },
         );
         Ok(())
@@ -723,6 +769,8 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         }
         let plan = st.engine.manual_request(&ids, now)?;
+        // A manual read of this note settles its restored pending read.
+        st.restored_pending = false;
         let mut run = self.prepare(ws, path, plan);
         if !windows.is_empty() {
             let allowed: Vec<(delu_ai::BlockId, std::ops::Range<usize>)> = run
@@ -789,6 +837,11 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         }
         let plan = st.engine.filed_request(&ids, now, env)?;
+        let restored = st.restored_pending;
+        if restored {
+            st.restored_pending = false;
+        }
+        self.record_library_run(now, restored);
         Ok(self.prepare(ws, path, plan))
     }
 
@@ -809,12 +862,27 @@ impl<L: LlmClient> ReaderSession<L> {
     ) -> Result<Option<PendingRun>, ReaderError> {
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
+        // The library hourly cap counts on-save reads too.
+        let cap = self
+            .notes
+            .get(path)
+            .map_or(0, |st| st.engine.settings().hourly_cap as usize);
+        if cap > 0 && self.library_recent(now).len() >= cap {
+            return Ok(None);
+        }
+        let restored = self.notes.get(path).is_some_and(|st| st.restored_pending);
         let plan = self
             .notes
             .get_mut(path)
             .ok_or_else(|| ReaderError::NoteNotOpen(path.to_string()))?
             .engine
             .on_save_request(now, env);
+        if plan.is_some() {
+            self.record_library_run(now, restored);
+            if restored && let Some(st) = self.notes.get_mut(path) {
+                st.restored_pending = false;
+            }
+        }
         Ok(plan.map(|plan| self.prepare(ws, path, plan)))
     }
 
@@ -853,11 +921,52 @@ impl<L: LlmClient> ReaderSession<L> {
                 st.engine.record_related(&id, hash, strong);
             }
         }
-        let plans: Vec<(VaultPath, delu_ai::RunPlan)> = self
-            .notes
-            .iter_mut()
-            .filter_map(|(p, st)| st.engine.tick(now, env).map(|plan| (p.clone(), plan)))
-            .collect();
+        // Due notes in wake order (path breaks ties): the hourly cap counts
+        // the library together, and restored reads start one at a time,
+        // the 90 s gap apart, across notes. The per-note gap still applies
+        // inside each engine.
+        let mut order: Vec<VaultPath> = self.notes.keys().cloned().collect();
+        order.sort_by_key(|p| {
+            (
+                self.notes
+                    .get(p)
+                    .and_then(|st| st.engine.next_wake(now))
+                    .unwrap_or(u64::MAX),
+                p.to_string(),
+            )
+        });
+        let mut plans: Vec<(VaultPath, delu_ai::RunPlan)> = Vec::new();
+        for p in order {
+            let (cap, cooldown, restored) = match self.notes.get(&p) {
+                Some(st) => (
+                    st.engine.settings().hourly_cap as usize,
+                    st.engine.settings().cooldown_ms,
+                    st.restored_pending,
+                ),
+                None => continue,
+            };
+            if cap > 0 && self.library_recent(now).len() >= cap {
+                continue;
+            }
+            if restored
+                && self
+                    .restored_last_start
+                    .is_some_and(|t| now.saturating_sub(t) < cooldown)
+            {
+                continue;
+            }
+            let plan = self
+                .notes
+                .get_mut(&p)
+                .and_then(|st| st.engine.tick(now, env));
+            if let Some(plan) = plan {
+                self.record_library_run(now, restored);
+                if restored && let Some(st) = self.notes.get_mut(&p) {
+                    st.restored_pending = false;
+                }
+                plans.push((p, plan));
+            }
+        }
         plans
             .into_iter()
             .map(|(p, plan)| self.prepare(ws, &p, plan))
@@ -866,11 +975,123 @@ impl<L: LlmClient> ReaderSession<L> {
 
     /// The earliest time (ms) any open note could start an automatic run, or `None`. See
     /// [`delu_ai::ReaderEngine::next_wake`]: the host sleeps until then instead of polling.
+    /// The library cap reopening and the restored-reads spacing count here too.
     pub fn next_wake(&self, now: u64) -> Option<u64> {
-        self.notes
-            .values()
-            .filter_map(|st| st.engine.next_wake(now))
-            .min()
+        let recent = self.library_run_starts(now);
+        let mut best: Option<u64> = None;
+        for st in self.notes.values() {
+            let Some(mut w) = st.engine.next_wake(now) else {
+                continue;
+            };
+            let cap = st.engine.settings().hourly_cap as usize;
+            if cap > 0 && recent.len() >= cap {
+                let idx = recent.len() - cap;
+                if let Some(t) = recent.get(idx) {
+                    w = w.max(t.saturating_add(LIBRARY_HOUR_MS));
+                }
+            }
+            if st.restored_pending
+                && let Some(t) = self.restored_last_start
+            {
+                w = w.max(t.saturating_add(st.engine.settings().cooldown_ms));
+            }
+            best = Some(best.map_or(w, |b| b.min(w)));
+        }
+        best
+    }
+
+    /// What `path` still owes an automatic read (content hashes of its dirty
+    /// blocks) and its recent run starts: the host persists both so a
+    /// paragraph finished inside the gap is read after a restart, at the
+    /// gap's end, together with any others waiting.
+    pub fn pending_reads(&self, path: &VaultPath, now: u64) -> (Vec<u64>, Vec<u64>) {
+        match self.notes.get(path) {
+            Some(st) => (st.engine.pending_hashes(), st.engine.recent_run_starts(now)),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
+
+    /// Restores a pending read persisted by an earlier session (see
+    /// [`ReaderSession::pending_reads`]): each block whose text still hashes
+    /// to a persisted hash is pending and left, so it reads at the restored
+    /// gap's end. Blocks whose text moved on simply do not match. The host
+    /// calls this once, when the reopened session first syncs the note.
+    ///
+    /// # Errors
+    /// As [`ReaderSession::note_changed`].
+    pub fn restore_pending<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        hashes: &[u64],
+        run_starts: &[u64],
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        if hashes.is_empty() && run_starts.is_empty() {
+            return Ok(());
+        }
+        self.note_changed(ws, path, now)?;
+        // The restored starts count toward the library hourly cap too.
+        for t in run_starts {
+            if !self.library_runs.contains(t) {
+                self.library_runs.push(*t);
+            }
+        }
+        let Some(st) = self.notes.get_mut(path) else {
+            return Ok(());
+        };
+        st.engine.restore_run_starts(run_starts.to_vec());
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        let wanted: std::collections::BTreeSet<u64> = hashes.iter().copied().collect();
+        let blocks: Vec<(delu_ai::BlockId, String)> = st
+            .tracker
+            .ids_in_order()
+            .into_iter()
+            .filter_map(|id| {
+                let text = st.tracker.text_of(&id)?;
+                wanted
+                    .contains(&delu_ai::content_hash(text))
+                    .then(|| (id, text.to_owned()))
+            })
+            .collect();
+        for (id, text) in &blocks {
+            st.engine.on_block_edited(id, text, now);
+            st.engine.on_cursor_left_block(id, now);
+        }
+        st.restored_pending = !blocks.is_empty();
+        Ok(())
+    }
+
+    /// Holds restored pending blocks whose waiting conditions no longer
+    /// hold (the fingerprint moved): they read again only when their text
+    /// changes, exactly like an in-session provider switch.
+    ///
+    /// # Errors
+    /// As [`ReaderSession::note_changed`].
+    pub fn hold_pending_hashes<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        hashes: &[u64],
+        now: u64,
+    ) -> Result<(), ReaderError> {
+        self.note_changed(ws, path, now)?;
+        if let Some(st) = self.notes.get_mut(path) {
+            st.engine.hold_hashes(hashes);
+            st.restored_pending = false;
+        }
+        Ok(())
+    }
+
+    /// Why the gate is currently skipping blocks of `path` (for the status
+    /// line: read, with nothing to ask). Empty when nothing is skipped.
+    pub fn gate_skips(&self, path: &VaultPath) -> Vec<delu_ai::GateReason> {
+        match self.notes.get(path) {
+            Some(st) => st.engine.gate_skips().map(|(_, r)| r).collect(),
+            None => Vec::new(),
+        }
     }
 
     /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
@@ -1804,5 +2025,82 @@ mod tests {
             .expect("the frontier maps into the merge");
         assert_eq!(t.text_of(&mid), Some(merged.as_str()));
         assert_eq!(moff, a.chars().count() + 5);
+    }
+
+    fn setup_two(
+        settings: delu_ai::ReaderSettings,
+    ) -> (Ws, Session, VaultPath, VaultPath, String, String) {
+        let vault = MemoryVault::new();
+        let pa = "Everyone always agrees that parking minimums help every single street in town.";
+        let pb = "Nobody ever rides the bus by choice and transit agencies waste money always.";
+        vault.put("a.md", &format!("# A\n\n{pa}\n")).unwrap();
+        vault.put("b.md", &format!("# B\n\n{pb}\n")).unwrap();
+        let ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let llm = Arc::new(MockLlm::new());
+        let model = ModelRef {
+            provider: ProviderKind::Ollama,
+            model: "mock".into(),
+        };
+        let mut session = ReaderSession::new(Arc::clone(&llm), model, settings);
+        let path_a = VaultPath::new("a.md").unwrap();
+        let path_b = VaultPath::new("b.md").unwrap();
+        session.open_note(&ws, &path_a).unwrap();
+        session.open_note(&ws, &path_b).unwrap();
+        (ws, session, path_a, path_b, pa.to_owned(), pb.to_owned())
+    }
+
+    #[test]
+    fn restored_reads_start_one_at_a_time_90s_apart_across_notes() {
+        let (ws, mut session, path_a, path_b, pa, pb) =
+            setup_two(delu_ai::ReaderSettings::default());
+        for (path, text) in [(&path_a, &pa), (&path_b, &pb)] {
+            session
+                .restore_pending(&ws, path, &[delu_ai::content_hash(text)], &[], 0)
+                .unwrap();
+        }
+        assert_eq!(
+            session.tick(&ws, 0, ENV).len(),
+            1,
+            "one restored read first"
+        );
+        assert!(
+            session.tick(&ws, 89_000, ENV).is_empty(),
+            "the next waits the gap"
+        );
+        assert_eq!(session.tick(&ws, 90_000, ENV).len(), 1, "then the second");
+    }
+
+    #[test]
+    fn the_hourly_cap_counts_the_whole_library() {
+        let settings = delu_ai::ReaderSettings {
+            hourly_cap: 1,
+            cooldown_ms: 0,
+            ..delu_ai::ReaderSettings::default()
+        };
+        let (ws, mut session, path_a, path_b, pa, pb) = setup_two(settings);
+        for (path, text) in [(&path_a, &pa), (&path_b, &pb)] {
+            session
+                .restore_pending(&ws, path, &[delu_ai::content_hash(text)], &[], 0)
+                .unwrap();
+        }
+        assert_eq!(
+            session.tick(&ws, 0, ENV).len(),
+            1,
+            "cap 1 across the library"
+        );
+        assert!(
+            session.tick(&ws, 1_000, ENV).is_empty(),
+            "the cap holds note two"
+        );
+        assert_eq!(
+            session.tick(&ws, 3_600_000, ENV).len(),
+            1,
+            "an hour later the cap reopens"
+        );
     }
 }

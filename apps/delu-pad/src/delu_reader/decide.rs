@@ -24,6 +24,18 @@ pub(crate) struct Decider {
     failed: HashSet<(String, u64)>,
     /// A batch is on its way; nothing else is asked until it lands.
     pub(crate) busy: bool,
+    /// Until when the gate's plan limit was refused: while it lies ahead,
+    /// no block is asked (the reader runs fail-open without it). Set only
+    /// for limit refusals; timeouts and 5xx ask again next paragraph.
+    refused_until: Option<u64>,
+}
+
+/// When the gate may be asked again after a failure described by `why` at
+/// `now_ms`: the provider's named reset (or retry-after) for limit
+/// refusals, else one hour. The shared parser in `delu_reader` decides
+/// from the real status the endpoint stamped, never a bare "429" in text.
+pub(crate) fn gate_reset_ms(why: &str, now_ms: u64) -> Option<u64> {
+    delu_reader::gate_refusal_until(why, now_ms)
 }
 
 /// Most failed assessments remembered.
@@ -39,6 +51,29 @@ impl Decider {
             self.failed.clear();
         }
         self.failed.insert((id.to_owned(), content_hash(text)));
+    }
+
+    /// True while a remembered limit refusal is still ahead: ask nothing.
+    pub(crate) fn refused(&self, now_ms: u64) -> bool {
+        self.refused_until.is_some_and(|t| t > now_ms)
+    }
+
+    /// The remembered refusal instant, if any (persisted by the host).
+    pub(crate) fn refused_until(&self) -> Option<u64> {
+        self.refused_until
+    }
+
+    /// Restores a remembered refusal (the host's device-local record).
+    pub(crate) fn set_refused_until(&mut self, until: Option<u64>) {
+        self.refused_until = until;
+    }
+
+    /// Remembers a limit refusal (see [`gate_reset_ms`]); other failures
+    /// leave the gate asked again for the next paragraph.
+    pub(crate) fn refuse(&mut self, why: &str, now_ms: u64) {
+        if let Some(until) = gate_reset_ms(why, now_ms) {
+            self.refused_until = Some(until);
+        }
     }
 }
 
@@ -73,6 +108,7 @@ pub(crate) fn decider(choice: &Choice) -> Option<Decider> {
         key,
         failed: HashSet::new(),
         busy: false,
+        refused_until: None,
     })
 }
 
@@ -164,6 +200,60 @@ pub(crate) fn log_json() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_refusal_is_remembered_until_its_reset() {
+        let now = 1_800_000_000_000_u64;
+        // Epoch in the body wins.
+        assert_eq!(
+            gate_reset_ms(
+                "decision model returned status 429 {\"resets_at\":1893456000}",
+                now
+            ),
+            Some(1_893_456_000_000)
+        );
+        // Retry-after seconds from the endpoint.
+        assert_eq!(
+            gate_reset_ms("decision model returned status 429 retry_after=3600 ", now),
+            Some(now + 3_600_000)
+        );
+        // Retry-after-ms.
+        assert_eq!(
+            gate_reset_ms(
+                "decision model returned status 429 retry_after_ms=90000 ",
+                now
+            ),
+            Some(now + 90_000)
+        );
+        // A limit with no readable reset may be tried again in an hour.
+        assert_eq!(
+            gate_reset_ms("decision model returned status 429 GoUsageLimitError", now),
+            Some(now + 3_600_000)
+        );
+        // A 500 whose body mentions 429 is not a refusal.
+        assert_eq!(
+            gate_reset_ms("decision model returned status 500 body 429 quota", now),
+            None
+        );
+        // A past named reset falls back to the hour, never to `now`.
+        assert_eq!(
+            gate_reset_ms(
+                "decision model returned status 429 {\"resets_at\":1700000000}",
+                now
+            ),
+            Some(now + 3_600_000)
+        );
+        // Ordinary failures never stop the gate.
+        assert_eq!(gate_reset_ms("decision model timed out", now), None);
+        assert_eq!(
+            gate_reset_ms("decision model returned status 500", now),
+            None
+        );
+        assert_eq!(
+            gate_reset_ms("unreadable answer: no answers in reply", now),
+            None
+        );
+    }
 
     #[test]
     fn the_usage_line_carries_first_card_and_reasoning() {
