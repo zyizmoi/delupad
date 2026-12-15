@@ -86,6 +86,7 @@ impl Workspace {
         tens: usize,
         find_on: bool,
         pane_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         // the full desktop bar (find, layout, scope, tabs) needs GRAPH_BAR_MIN; a narrower pane
@@ -271,7 +272,7 @@ impl Workspace {
                 .child(div().flex_1())
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
-                .when(!phone, |d| d.child(scope))
+                .when(!phone, |d| d.child(make_scope(cx)))
                 .when(phone, |d| {
                     // the relation chips live in a sheet on the phone (spec 6.13)
                     d.child(
@@ -326,138 +327,6 @@ impl Workspace {
                 .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
                 .child(crate::shell::chrome::close(self, "graph-close", cx));
         }
-        let layout = div()
-            .flex()
-            .flex_none()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(Token::Rule2))
-            .bg(c(Token::Paper2))
-            .child(
-                div()
-                    .id("lay-links")
-                    .no_drag()
-                    .h(px(22.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_size(px(12.))
-                    .when(!table, |d| {
-                        d.bg(c(Token::Raised)).font_weight(FontWeight(650.))
-                    })
-                    .when(table, |d| {
-                        d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
-                    })
-                    .child("Links")
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
-            )
-            .child(
-                div()
-                    .id("gx-meaning")
-                    .debug_selector(|| "gx-meaning-reason".into())
-                    .h(px(22.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight(550.))
-                    .text_color(c(Token::Ink3))
-                    .child("Meaning"),
-            )
-            .child(
-                div()
-                    .id("lay-table")
-                    .no_drag()
-                    .h(px(22.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .rounded(px(4.))
-                    .text_size(px(12.))
-                    .when(table, |d| {
-                        d.bg(c(Token::Raised)).font_weight(FontWeight(650.))
-                    })
-                    .when(!table, |d| {
-                        d.font_weight(FontWeight(550.)).text_color(c(Token::Ink2))
-                    })
-                    .child(icon("dl-table", 14., c(Token::Ink2)))
-                    .child("Table")
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Table, cx))),
-            );
-        let find_field = self.gx.find_field.clone();
-        let find = div()
-            .id("gx-find")
-            .no_drag()
-            .w(px(220.))
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(6.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(if find_on { Token::Focus } else { Token::Rule3 }))
-            .bg(c(Token::Paper))
-            .text_size(px(12.5))
-            .text_color(c(Token::Ink3))
-            .child(icon("dl-search", 16., c(Token::Ink3)));
-        let find = match find_field {
-            Some(f) => {
-                // a press anywhere on the pill puts the caret in the field
-                let h = gpui::Focusable::focus_handle(f.read(cx), cx);
-                find.cursor_text()
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&h, cx))
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(f))
-            }
-            None => find.child("Find a note"),
-        }
-        .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))));
-        let back = |cx: &mut Context<Self>| {
-            div()
-                .id("gx-crumb-graph")
-                .no_drag()
-                .px(px(4.))
-                .mx(px(-4.))
-                .rounded(px(4.))
-                .text_color(c(Token::Ink3))
-                .cursor_pointer()
-                .hover(|s| s.bg(c(Token::Paper3)).text_color(c(Token::Ink)))
-                .child("Graph")
-                .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx)))
-        };
-        let crumb = match mode {
-            Mode::Graph | Mode::Table => div()
-                .text_size(px(13.))
-                .font_weight(FontWeight(650.))
-                .child("Graph"),
-            Mode::Tensions => div()
-                .flex()
-                .gap(px(8.))
-                .items_center()
-                .text_size(px(13.))
-                .child(back(cx))
-                .child(icon("dl-chev-r", 16., c(Token::Ink3)))
-                .child(div().font_weight(FontWeight(650.)).child("Tensions")),
-            Mode::Proposed => div()
-                .flex()
-                .gap(px(8.))
-                .items_center()
-                .text_size(px(13.))
-                .child(back(cx))
-                .child(icon("dl-chev-r", 16., c(Token::Ink3)))
-                .child(div().font_weight(FontWeight(650.)).child("Proposed")),
-        };
-        let toggle = crate::shell::chrome::bar_owns_toggle()
-            .then_some(crate::shell::chrome::Toggle::Library);
-        let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
-        let leading = crate::shell::chrome::leading(self, toggle, true, true, group_dx, cx);
         div()
             .id("gx-top")
             .debug_selector(|| "gx-top".into())
@@ -472,40 +341,7 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .title_bar()
-            .child(crate::shell::chrome::by(group_dx, leading))
-            .child(crate::shell::chrome::by(group_dx, crumb))
-            // The phone puts the scope in its filter sheet (design/ideas/phone-graph-filters.png);
-            // the tablet and the desktop keep it here, as the tablet frame does.
-            .when(!self.gx_touch_phone(), |d| d.child(scope))
-            .child(find)
-            .child(layout)
-            .child(div().flex_1())
-            .when(props > 0, |d| {
-                d.child(tchip(
-                    "tb-props",
-                    "Proposed",
-                    props.to_string(),
-                    true,
-                    mode == Mode::Proposed,
-                    false,
-                    Mode::Proposed,
-                    cx,
-                ))
-            })
-            .child(tchip(
-                "tb-tens",
-                "Tensions",
-                tens_text.clone(),
-                true,
-                mode == Mode::Tensions,
-                true,
-                Mode::Tensions,
-                cx,
-            ))
-            .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
-            .child(icon_btn("gx-more", "dots"))
-            .child(div().w(px(6.)).flex_none())
-            .child(self.surface_close("graph-close", cx))
+            .children(parts.into_iter().map(|(_, el)| el))
     }
 
     pub(super) fn gx_filter_row(

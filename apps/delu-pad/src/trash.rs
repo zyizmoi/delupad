@@ -358,6 +358,7 @@ impl Workspace {
             .has_popup()
             .selected(open)
             .debug_name("trash-auto")
+            .aria_label(auto_full.clone())
             .label(auto_label)
             .icon_end("chevron-down")
             .relative()
