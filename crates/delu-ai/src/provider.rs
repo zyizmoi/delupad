@@ -163,19 +163,47 @@ fn loopback_host(url: &str) -> bool {
     let after = url.split("://").nth(1).unwrap_or(url);
     let authority = after.split('/').next().unwrap_or("");
     let hostport = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if let Some(rest) = hostport.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
-    } else {
-        hostport.split(':').next().unwrap_or("")
+    let (host, bracketed) = match hostport.strip_prefix('[') {
+        Some(rest) => (rest.split(']').next().unwrap_or(""), true),
+        None => (hostport.split(':').next().unwrap_or(""), false),
     };
-    host.eq_ignore_ascii_case("localhost")
-        || host == "::1"
-        || host.strip_prefix("127.").is_some_and(|rest| {
-            !rest.is_empty()
-                && rest
-                    .split('.')
-                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        })
+    host_is_loopback(host, bracketed)
+}
+
+/// Whether one written host is loopback itself, strictly: a loopback address
+/// literal, or the name `localhost` (with any subdomains of it, which resolve
+/// through the same local entry, and an optional trailing dot). LAN addresses
+/// never qualify. IPv4-mapped IPv6 loopback (`::ffff:127.0.0.1`) does.
+/// Odd IPv4 spellings (`127.1`, hex, integer) are names here, never loopback:
+/// `Ipv4Addr`'s parser accepts only the dotted quad.
+///
+/// This is the one loopback parser: `delu-llm`'s endpoint check and the local
+/// tier (`ProviderKind::is_local`) both read it, so the spellings a save
+/// accepts are exactly the spellings the local rules cover.
+pub fn host_is_loopback(host: &str, bracketed: bool) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    // A dotted quad (`127.0.0.1.`) is refused, never re-read as the bare
+    // address: the trailing dot belongs to names, and the strict check
+    // never accepted the dotted spelling.
+    if !bracketed
+        && host
+            .strip_suffix('.')
+            .is_some_and(|s| s.parse::<Ipv4Addr>().is_ok())
+    {
+        return false;
+    }
+    if bracketed {
+        return host.parse::<Ipv6Addr>().is_ok_and(|a| {
+            a.is_loopback()
+                || a.to_ipv4_mapped()
+                    .is_some_and(|v4: Ipv4Addr| v4.is_loopback())
+        });
+    }
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        return v4.is_loopback();
+    }
+    let name = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    name == "localhost" || name.strip_suffix(".localhost").is_some()
 }
 
 /// Why a [`ProviderConfig`] cannot be used.
@@ -361,6 +389,39 @@ mod tests {
         );
         assert!(!ProviderKind::OpenCodeGo.available_on_web());
         assert!(ProviderKind::Ollama.available_on_web());
+    }
+
+    /// One parser for loopback, shared with `delu-llm`'s endpoint check: the
+    /// spellings the strict parser accepts are the spellings the local tier
+    /// (and its copy) covers, and odd IPv4 spellings are names, never loopback.
+    #[test]
+    fn loopback_spellings_match_the_strict_parser() {
+        let local = |url: &str| {
+            ProviderKind::OpenAiCompatible {
+                base_url: url.into(),
+            }
+            .is_local()
+        };
+        for url in [
+            "http://127.0.0.1:11434/v1",
+            "http://127.5.0.9:11434/v1",
+            "http://localhost:11434/v1",
+            "http://localhost.:8080/v1",
+            "http://ollama.localhost:11434/v1",
+            "http://[::1]:11434/v1",
+            "http://[::ffff:127.0.0.1]:8080/v1",
+        ] {
+            assert!(local(url), "{url}");
+        }
+        for url in [
+            "http://127.1:11434/v1",
+            "http://127.0.0.1.:11434/v1",
+            "http://192.168.1.20:1234/v1",
+            "http://127.0.0.1.example:11434/v1",
+            "https://example.com/v1",
+        ] {
+            assert!(!local(url), "{url}");
+        }
     }
 
     #[test]

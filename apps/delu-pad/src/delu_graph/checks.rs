@@ -161,12 +161,13 @@ struct ReplyPair {
 /// Reads a reply: the pair number and what the model said about it. A reply that does not match the
 /// schema is an error and costs nothing more.
 pub(crate) fn parse_reply(text: &str) -> Result<Vec<(usize, RawRelation)>, String> {
+    // Tolerant like the critique extractor: a schema-less local model may
+    // wrap the JSON in prose or fences; the object itself is still strict.
     let t = text.trim();
-    let t = t
-        .strip_prefix("```json")
-        .or_else(|| t.strip_prefix("```"))
-        .unwrap_or(t);
-    let t = t.strip_suffix("```").unwrap_or(t).trim();
+    let t = match (t.find('{'), t.rfind('}')) {
+        (Some(a), Some(b)) if a < b => &t[a..=b],
+        _ => t,
+    };
     let r: Reply =
         serde_json::from_str(t).map_err(|e| format!("the reply did not match the schema: {e}"))?;
     Ok(r.pairs

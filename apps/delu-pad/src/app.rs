@@ -1826,6 +1826,7 @@ impl Workspace {
                         )),
                     }
                 }
+                self.reader_submit_editing(cx);
                 self.current = None;
                 self.editor = None;
                 self.editor_sub = None;
@@ -2934,6 +2935,7 @@ impl Workspace {
         }
         match self.store.delete(&id) {
             Ok(()) => {
+                self.reader_submit_editing(cx);
                 self.editor = None;
                 self.current = None;
             }
@@ -3052,6 +3054,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|c| self.store.top_of(c).is_none())
             {
+                self.reader_submit_editing(cx);
                 self.save_task = None;
                 self.unsaved = false;
                 self.current = None;
@@ -3140,6 +3143,7 @@ impl Workspace {
                     listed.warnings.extend(l.warnings);
                 }
                 if w.current.as_ref().is_some_and(|c| done.deleted.contains(c)) {
+                    w.reader_submit_editing(cx);
                     w.save_task = None;
                     w.unsaved = false;
                     w.current = None;
@@ -3356,8 +3360,10 @@ impl Workspace {
         self.view = view;
         // A list page has no editor to take the keys, so the workspace root takes them:
         // otherwise a key pressed on the page reaches no handler. Deferred: the frame that draws
-        // the page is still on this window's stack.
-        if matches!(view, View::Quick(_)) {
+        // the page is still on this window's stack. Trash is a list page too, and the Graph's
+        // keys come home to the root the same way (`gx_find_cancel`): without this their keys
+        // (⌘N included) reach no handler until something on the page is clicked.
+        if matches!(view, View::Quick(_) | View::Trash | View::Graph) {
             let (window, focus) = (self.window, self.focus.clone());
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
@@ -4218,6 +4224,10 @@ impl Workspace {
         if cx.try_global::<DataRemoved>().is_some() {
             return true;
         }
+        // A half-typed note of your own in the Delu panel is kept in its
+        // note here, where every save, switch, window close and quit
+        // already funnels through.
+        self.reader_submit_editing(cx);
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);

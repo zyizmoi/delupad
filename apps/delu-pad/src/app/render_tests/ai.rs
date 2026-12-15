@@ -1133,6 +1133,421 @@ fn pure_split_of_a_read_paragraph_makes_no_gate_or_read_call(cx: &mut TestAppCon
     assert_eq!(read_to, Some(2), "the frontier renumbered with the split");
 }
 
+/// ⌘N from a note with live Delu annotations: the new note (titled, Enter
+/// pressed, saves and mirror syncs pumped) shows an empty panel — never the
+/// previous note's annotations as Detached — and the previous note's sidecar
+/// is untouched, so coming back finds everything attached.
+#[gpui::test]
+fn cmd_n_new_note_shows_no_detached_from_the_open_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let (a_id, a_path) = ws.read_with(cx, |w, _| {
+        (
+            w.current.clone().expect("note A open"),
+            w.reader.path.clone().expect("reader on A"),
+        )
+    });
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // Let the check get properly out, then switch notes while it is still
+    // running: a late result for A must never touch B's panel.
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.reading()),
+        "setup: A's check is still running when ⌘N lands"
+    );
+    // The real path: ⌘N, type a title, Enter.
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("f r e s h");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    let (b_id, b_path, detached, cards, a_states) = ws.read_with(cx, |w, _| {
+        let a_states: Vec<String> = w
+            .reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .map(|a| format!("{:?}", a.state))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (
+            w.current.clone(),
+            w.reader.path.clone(),
+            w.reader.detached.len(),
+            w.reader.cards.len(),
+            a_states,
+        )
+    });
+    assert_ne!(b_id.as_deref(), Some(a_id.as_str()), "⌘N opened a new note");
+    assert_eq!(
+        detached, 0,
+        "a new note shows no Detached list from the note before it \
+         (reader path {b_path:?}, A path {a_path:?}, A states {a_states:?})"
+    );
+    assert_eq!(cards, 0, "the new note's panel is empty");
+    assert!(
+        a_states.len() >= 2,
+        "A's late check landed its annotations: {a_states:?}"
+    );
+    assert!(
+        a_states.iter().all(|s| s == "Open"),
+        "A's annotations were never detached in its sidecar: {a_states:?}"
+    );
+    // Back on A: everything attached again.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let (cards, detached) =
+        ws.read_with(cx, |w, _| (w.reader.cards.len(), w.reader.detached.len()));
+    assert!(cards >= 2, "back on A its cards are back ({cards})");
+    assert_eq!(detached, 0, "and none of them detached");
+}
+
+/// The same swap, through a folder page: A has a genuinely detached note
+/// (its words deleted in A itself, so Detached belongs there). Leaving A for
+/// the folder page must swap the panel state out with the note; coming back
+/// finds the detached note still listed, in A.
+#[gpui::test]
+fn leaving_a_note_for_its_folder_page_clears_its_detached_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let a_id = ws.read_with(cx, |w, _| w.current.clone().expect("note A open"));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    // Delete the quoted words in A itself: the card whose quote goes is
+    // detached, legitimately, in A.
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.quote.clone())
+            .expect("a card to detach")
+    });
+    select_words(&ws, cx, &quote);
+    cx.simulate_input("gone");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup: deleting the words in A lists the note as Detached in A"
+    );
+    // Leaving A for a folder page swaps the panel state out with the note.
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the library has a folder page")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open_folder(&folder, window, cx));
+    });
+    cx.run_until_parked();
+    let (detached, cards) =
+        ws.read_with(cx, |w, _| (w.reader.detached.len(), w.reader.cards.len()));
+    assert_eq!(
+        detached, 0,
+        "no Detached list survives leaving the note that owns it"
+    );
+    assert_eq!(cards, 0, "no cards survive either");
+    // Back on A the detached note is listed again, in A where it belongs.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "back on A the detached note is still listed there"
+    );
+}
+
+/// Nothing a person typed is lost by leaving a note: a half-typed own
+/// comment (⌘⇧K, words in the field, no Enter) is kept in its own note
+/// when ⌘N switches away, and a fresh comment left empty is removed
+/// again, leaving no empty annotation behind.
+#[gpui::test]
+fn a_half_typed_own_comment_survives_cmd_n_and_an_empty_one_is_removed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_id = ws.read_with(cx, |w, _| w.current.clone().expect("note A open"));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader on A"));
+    let own_body = |ws: &gpui::Entity<Workspace>, cx: &mut gpui::VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            w.reader
+                .bridge
+                .as_ref()
+                .map(|b| {
+                    b.annotations(&a_path)
+                        .iter()
+                        .filter(|a| a.kind == delu_annot::Kind::Comment)
+                        .map(|a| a.body.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    // A fresh own comment on the selection, half typed, no Enter.
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: the note field is open"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    // ⌘N away and back: the words are in A's sidecar.
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        own_body(&ws, cx),
+        vec!["half typed words".to_owned()],
+        "the half-typed comment was kept in its own note"
+    );
+    // A fresh comment left empty (no Enter, switch away): removed, no orphan.
+    select_words(&ws, cx, "ferry town");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: a second fresh note is open, still empty"
+    );
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        own_body(&ws, cx),
+        vec!["half typed words".to_owned()],
+        "the empty fresh comment left no annotation behind"
+    );
+}
+
+/// A half-typed reply is never sent by itself, but it is kept: switch
+/// notes with words in the reply field, come back, open the reply again
+/// and the words are there. Sending them clears the draft.
+#[gpui::test]
+fn a_half_typed_reply_is_kept_as_a_draft_across_a_switch(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let a_id = ws.read_with(cx, |w, _| w.current.clone().expect("note A open"));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let card_id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| !c.is_own())
+            .map(|c| c.id.clone())
+            .expect("a Delu card to reply to")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_begin_reply(&card_id, window, cx));
+    });
+    ws.update(cx, |w, cx| {
+        w.reader
+            .reply_field
+            .update(cx, |f, cx| f.set_text("half an answer", cx));
+    });
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_begin_reply(&card_id, window, cx));
+    });
+    let shown = ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.to_string());
+    assert_eq!(
+        shown, "half an answer",
+        "the reply field shows its draft again on return"
+    );
+    // Sending the words (the mock reader answers) clears the draft.
+    ws.update(cx, |w, cx| w.reader_submit_reply(cx));
+    for _ in 0..40 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.reply_drafts.contains_key(&card_id)),
+        "a sent reply leaves no draft behind"
+    );
+}
+
+/// The owner's shape, pinned: the first note has a genuinely detached
+/// annotation (its words deleted in that note), then a non-Markdown note
+/// opens (the reader's no-note branch). On main the Detached list
+/// survived the switch in reader state; here the panel state belongs to
+/// the open note only, and back on the first note the detached note is
+/// listed there again with its sidecar unchanged.
+#[gpui::test]
+fn opening_a_non_markdown_note_shows_no_detached_from_the_open_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let (a_id, a_path) = ws.read_with(cx, |w, _| {
+        (
+            w.current.clone().expect("note A open"),
+            w.reader.path.clone().expect("reader on A"),
+        )
+    });
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.quote.clone())
+            .expect("a card to detach")
+    });
+    select_words(&ws, cx, &quote);
+    cx.simulate_input("gone");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup: A itself has a detached note"
+    );
+    let a_states = |ws: &gpui::Entity<Workspace>, cx: &mut gpui::VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            w.reader
+                .bridge
+                .as_ref()
+                .map(|b| {
+                    b.annotations(&a_path)
+                        .iter()
+                        .map(|a| format!("{:?}", a.state))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    let before = a_states(&ws, cx);
+    // A non-Markdown note (an XML document), opened as from the sidebar:
+    // the reader has no mirror for it.
+    let b_id = ws.update(cx, |w, _cx| {
+        let doc = delu_doc::model::Document::default();
+        let id = w
+            .store
+            .with(None, |s| s.create_from(&doc))
+            .expect("the XML note is created");
+        w.entries.set(w.store.list());
+        id
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&b_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let (detached, cards) =
+        ws.read_with(cx, |w, _| (w.reader.detached.len(), w.reader.cards.len()));
+    assert_eq!(detached, 0, "no Detached list follows into the XML note");
+    assert_eq!(cards, 0, "and no cards");
+    assert_eq!(a_states(&ws, cx), before, "A's sidecar is untouched");
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open(&a_id, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "back on A its detached note is listed there again"
+    );
+}
+
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn pure_split_of_an_unread_paragraph_and_a_seeded_card_paragraph_make_no_calls(
@@ -4073,4 +4488,139 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
         "no Try again while looking"
     );
     crate::theme::set_dark(was_dark);
+}
+
+/// First open with nothing saved: the default kind is Custom with an empty
+/// address, which must read as discovery's states (looking, not found, found),
+/// never as a refused saved address. The custom field stays closed until an
+/// address is actually saved.
+#[gpui::test]
+fn first_open_local_states(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    // Fresh saved choice per state: On this computer chosen, default kind, no address typed.
+    let found = |kind: delu_llm::LocalServerKind| delu_llm::DiscoveredLocalServer {
+        kind,
+        root: match kind {
+            delu_llm::LocalServerKind::Ollama => delu_llm::OLLAMA_ROOT.into(),
+            _ => delu_llm::LMSTUDIO_ROOT.into(),
+        },
+        models: vec![delu_llm::LocalModelInfo {
+            id: "some-model".into(),
+            size_bytes: None,
+            context_length: None,
+        }],
+    };
+    for (name, seed) in [
+        ("nothing running", None),
+        (
+            "Ollama running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+        (
+            "LM Studio running",
+            Some(found(delu_llm::LocalServerKind::LmStudio)),
+        ),
+        // Both running: discovery answers Ollama first (its order is pinned in
+        // delu-llm); the page shows that one found state.
+        (
+            "both running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+    ] {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.provider = Provider::OnThisComputer;
+                    p.reader.local_kind = LocalKind::Custom;
+                    p.reader.local_address = String::new();
+                    p.reader.model = String::new();
+                },
+                cx,
+            );
+        });
+        cx.update(|_, app| crate::delu_settings::seed_local_probe(app, seed.clone()));
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("reader-local-status").is_some(),
+            "{name}: the status line draws (never a refusal for a fresh save)"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-custom-toggle").is_some(),
+            "{name}: the toggle draws"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-use").is_none(),
+            "{name}: no saved address, so the custom field stays closed"
+        );
+        assert_eq!(
+            cx.debug_bounds("reader-model").is_some(),
+            seed.is_some(),
+            "{name}: the model field draws only once something is found"
+        );
+    }
+}
+
+/// Stopped later: a server found at open, then gone (a failed read un-finds
+/// it): the panel drops to the not-found state, model field hidden again.
+#[gpui::test]
+fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::OnThisComputer;
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.local_address = String::new();
+                p.reader.model = "some-model".into();
+            },
+            cx,
+        );
+    });
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "some-model".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-model").is_some(),
+        "found: the model field draws"
+    );
+    // The server stops; a failed read un-finds it (glue calls the same
+    // transition through `ReaderUi::note_unreachable`).
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>()
+            .note_unreachable();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert!(
+        cx.debug_bounds("reader-model").is_none(),
+        "stopped later: not found again, model field hidden"
+    );
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_some(),
+        "stopped later: Try again draws"
+    );
 }

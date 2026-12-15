@@ -1187,7 +1187,7 @@ impl GraphModel {
                 let cost = match (&self.spend, test_double) {
                     (Some(s), false) => {
                         let mut s = s.borrow_mut();
-                        let c = s.record(now, &model.model, &resp.usage);
+                        let c = s.record(now, &model.model, &resp.usage, model.provider.is_local());
                         let (day, micro, runs) = s.snapshot(now);
                         cx.emit(GraphEvent::Spend(day, micro, runs));
                         c.0

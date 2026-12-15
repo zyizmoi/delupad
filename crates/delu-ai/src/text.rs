@@ -36,9 +36,16 @@ fn fold(c: char) -> char {
     match c {
         '\u{2018}' | '\u{2019}' => '\'',
         '\u{201c}' | '\u{201d}' => '"',
+        // Dashes of every spelling read as the plain hyphen a model quote uses.
+        '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}'
+        | '\u{2212}' => '-',
         c => c,
     }
 }
+
+/// Characters Markdown adds around text; a plain-text quote does not carry them,
+/// so the tolerant pass skips them on both sides.
+const MARKUP: [char; 5] = ['*', '_', '~', '`', '\\'];
 
 /// Characters with whitespace runs collapsed to one space, plus byte spans.
 fn norm_chars(s: &str) -> Vec<(char, usize, usize)> {
@@ -63,24 +70,77 @@ fn norm_chars(s: &str) -> Vec<(char, usize, usize)> {
     out
 }
 
-/// Finds `needle` in `hay`: exact first, then whitespace and quote normalised.
-/// Returns the byte range of the match in `hay`.
+/// The tolerant-pass stream for `find_quote`: whitespace collapsed, quotes
+/// and dashes folded, markup characters skipped, an ellipsis expanded to
+/// the three dots a quote may spell it as. Spans are byte ranges in `s`.
+fn quote_stream(s: &str) -> Vec<(char, usize, usize)> {
+    let mut out: Vec<(char, usize, usize)> = Vec::new();
+    let mut pending: Option<(usize, usize)> = None;
+    for (i, c) in s.char_indices() {
+        let e = i + c.len_utf8();
+        if MARKUP.contains(&c) {
+            continue;
+        }
+        if c.is_whitespace() {
+            pending = Some(match pending {
+                Some((a, _)) => (a, e),
+                None => (i, e),
+            });
+            continue;
+        }
+        if let Some((a, b)) = pending.take()
+            && !out.is_empty()
+        {
+            out.push((' ', a, b));
+        }
+        if c == '\u{2026}' {
+            for _ in 0..3 {
+                out.push(('.', i, e));
+            }
+        } else {
+            out.push((fold(c), i, e));
+        }
+    }
+    out
+}
+
+/// A quote too short to tell its occurrences apart: under about twelve
+/// characters or three words. Repeated short quotes never mark a place.
+pub(crate) fn short_quote(needle: &str) -> bool {
+    needle.trim().chars().count() < 12 || needle.split_whitespace().count() < 3
+}
+
+/// Finds `needle` in `hay`: exact first, then whitespace, quote and dash
+/// normalised with markup skipped. Returns the byte range of the match in `hay`.
+/// A short quote standing more than once does not match at all (it would
+/// mark the wrong copy, starting with a lone "the"); a long repeated quote
+/// takes its first place.
 pub(crate) fn find_quote(hay: &str, needle: &str) -> Option<(usize, usize)> {
     let needle = needle.trim();
     if needle.is_empty() {
         return None;
     }
-    if let Some(i) = hay.find(needle) {
+    let mut exact = hay.match_indices(needle);
+    if let Some((i, _)) = exact.next() {
+        if exact.next().is_some() && short_quote(needle) {
+            return None;
+        }
         return Some((i, i + needle.len()));
     }
-    let n: Vec<char> = norm_chars(needle).into_iter().map(|t| t.0).collect();
-    let h = norm_chars(hay);
+    let n: Vec<char> = quote_stream(needle).into_iter().map(|t| t.0).collect();
+    let h = quote_stream(hay);
     if n.is_empty() || n.len() > h.len() {
         return None;
     }
-    h.windows(n.len())
-        .find(|w| w.iter().zip(&n).all(|(a, b)| a.0 == *b))
-        .and_then(|w| Some((w.first()?.1, w.last()?.2)))
+    let mut hits = h
+        .windows(n.len())
+        .filter(|w| w.iter().zip(&n).all(|(a, b)| a.0 == *b))
+        .map(|w| (w.first().map_or(0, |t| t.1), w.last().map_or(0, |t| t.2)));
+    let first = hits.next()?;
+    if hits.next().is_some() && short_quote(needle) {
+        return None;
+    }
+    Some(first)
 }
 
 /// Lowercased, whitespace-collapsed, quote-folded text used in fingerprints.

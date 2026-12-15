@@ -760,14 +760,75 @@ impl Workspace {
         }
     }
 
+    /// Keeps the open reply field's words as that note's draft (an emptied
+    /// field clears it). A reply is never sent by itself: it costs money,
+    /// so leaving the note keeps the words instead of sending them.
+    pub(crate) fn reader_stash_reply(&mut self, cx: &gpui::App) {
+        let Some(id) = self.reader.replying.clone() else {
+            return;
+        };
+        let text = self.reader.reply_field.read(cx).text.to_string();
+        if text.trim().is_empty() {
+            self.reader.reply_drafts.remove(&id);
+        } else {
+            self.reader.reply_drafts.insert(id, text);
+        }
+    }
+
+    /// Drops everything the panel derives from the open note, in one step:
+    /// cards, detached, highlights and the selection/editing state that
+    /// points into them. Keyed state (runs, replies, lines by note id) and
+    /// window state (bridge, spend, calm) stay. Called on every open and
+    /// whenever a refresh finds the panel still holding another note's
+    /// state, so no list can outlive the note it belongs to. The author's
+    /// own words never leave with it: an open note field is submitted by
+    /// the caller first, and an open reply field is stashed here.
+    pub(crate) fn reader_reset_note(&mut self, cx: &gpui::App) {
+        self.reader_stash_reply(cx);
+        self.reader.cards.clear();
+        self.reader.detached.clear();
+        self.reader.highlights.clear();
+        self.reader.read_to = None;
+        self.reader.selected = None;
+        self.reader.hover = None;
+        self.reader.replying = None;
+        self.reader.editing = None;
+        self.reader.fresh = false;
+        self.reader.undo.clear();
+        self.reader.caret_text = None;
+        self.reader.caret_block = None;
+        self.reader.pending_move = None;
+        self.reader.move_history.clear();
+        self.reader.wake_at = None;
+        self.reader.gate_nothing = false;
+        self.reader.nothing_until = 0;
+    }
+
+    /// True when the panel still holds another note's state (the open note
+    /// is not the reader's `doc`): the state is swapped out and the caller
+    /// must not act for the note on screen. Every action that writes by
+    /// annotation id under `path` starts here, so a late event from the
+    /// note before can never touch the wrong note's sidecar.
+    pub(crate) fn reader_switched(&mut self, cx: &gpui::App) -> bool {
+        if self.reader.doc.as_deref() != self.current.as_deref() {
+            self.reader_reset_note(cx);
+            true
+        } else {
+            false
+        }
+    }
+
     /// A document was opened: make sure the bridge covers its library folder, mirror the note,
     /// and start the margin and the timer.
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.sync_due = None;
+        // The previous note's panel state leaves with it, before anything
+        // can paint or refresh the new note from a stale list.
+        self.reader_submit_editing(cx);
+        self.reader_reset_note(cx);
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
             self.reader.doc = None;
-            self.reader.cards.clear();
             self.reader.margin = None;
             return;
         };
@@ -828,12 +889,6 @@ impl Workspace {
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
-        self.reader.selected = None;
-        self.reader.hover = None;
-        self.reader.replying = None;
-        self.reader.undo.clear();
-        self.reader.caret_text = None;
-        self.reader.caret_block = None;
         self.reader.window_active = window.is_window_active();
         self.voice_count_unfiled();
         self.reader_attach(window, cx);
@@ -852,14 +907,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge {
             b.apply_settings(prefs.to_settings());
         }
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_cap_cents(prefs.daily_cap_cents);
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_local(prefs.provider.is_local());
+        self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         self.reader_sync_client(cx);
         self.graph
             .update(cx, |g, cx| g.set_battery_on_ask(prefs.battery_on_ask, cx));
@@ -982,14 +1030,7 @@ impl Workspace {
         // The spend ledger follows the provider even when the choice stands: a saved
         // local provider at launch has had no settings change to apply yet, and its
         // runs must record no dollars from the first read on.
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_cap_cents(prefs.daily_cap_cents);
-        self.reader
-            .spend
-            .borrow_mut()
-            .set_local(prefs.provider.is_local());
+        self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
@@ -1346,7 +1387,10 @@ impl Workspace {
                 |w, _, ev: &crate::input::TextFieldEvent, cx| match ev {
                     crate::input::TextFieldEvent::Submit => w.reader_submit_reply(cx),
                     crate::input::TextFieldEvent::Cancel => {
-                        w.reader.replying = None;
+                        // Esc is the author's own discard: the draft goes too.
+                        if let Some(id) = w.reader.replying.take() {
+                            w.reader.reply_drafts.remove(&id);
+                        }
                         w.reader_refresh(cx);
                     }
                     _ => {}
@@ -1945,6 +1989,7 @@ impl Workspace {
             super::state::Run {
                 top,
                 reserved,
+                local: run.request().model.provider.is_local(),
                 ..super::state::Run::default()
             },
         );
@@ -2006,6 +2051,7 @@ impl Workspace {
                 started_at: Some(started),
                 cancel: Some(cancel),
                 top: self.reader.top.clone(),
+                local: run.request().model.provider.is_local(),
                 reserved: delu_ai::MicroUsd(0),
                 first_card_ms: None,
             },
@@ -2143,6 +2189,17 @@ impl Workspace {
     /// The same, kept on the note the failure belongs to: it is there when that note is opened.
     /// The worried face and the phone's mark change only while that note is on screen.
     fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
+        // A local model that stopped answering also un-finds its server: the
+        // panel must not keep saying Found after a failed read. The next
+        // panel opening (or the trigger here) looks again once.
+        let prefs = crate::settings::prefs().reader;
+        if prefs.provider.is_local()
+            && why == crate::delu_settings::local_failure_line_for(prefs.local_kind, false)
+            && cx.try_global::<crate::delu_settings::ReaderUi>().is_some()
+        {
+            cx.global_mut::<crate::delu_settings::ReaderUi>()
+                .note_unreachable();
+        }
         self.reader.set_trouble_at(key, why);
         if self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
@@ -2250,6 +2307,8 @@ impl Workspace {
     fn reader_stopped(&mut self, key: &str, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
+        // Priced by the provider that started the run, captured at its start.
+        let was_local = run_ui.as_ref().is_some_and(|r| r.local);
         if let Some(reserved) = run_ui.as_ref().map(|r| r.reserved) {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
@@ -2257,7 +2316,10 @@ impl Workspace {
         // much: the cap is charged an estimate (A09-08).
         if !self.reader.test_double {
             let now = super::clock::now_ms();
-            self.reader.spend.borrow_mut().record_stopped(now);
+            self.reader
+                .spend
+                .borrow_mut()
+                .record_stopped(now, was_local);
             let (day, micro, runs) = self.reader.spend.borrow().snapshot(now);
             self.set_pref(
                 |p| {
@@ -2303,6 +2365,8 @@ impl Workspace {
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
+        // Priced by the provider that started the run, captured at its start.
+        let was_local = run_ui.as_ref().is_some_and(|r| r.local);
         let streamed_cards = run_ui
             .as_ref()
             .and_then(|r| r.progress.as_ref())
@@ -2325,12 +2389,15 @@ impl Workspace {
             .and_then(|r| (!r.model.is_empty()).then(|| r.model.clone()))
             .unwrap_or_else(|| model.to_owned());
         let model = served.as_str();
-        self.reader_log_call(task, model, ms, first_card_ms, &result);
+        self.reader_log_call(task, model, ms, first_card_ms, was_local, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.test_double) {
             (Ok(r), false) => {
                 let now = super::clock::now_ms();
-                self.reader.spend.borrow_mut().record(now, model, &r.usage);
+                self.reader
+                    .spend
+                    .borrow_mut()
+                    .record(now, model, &r.usage, was_local);
                 Some(self.reader.spend.borrow().snapshot(now))
             }
             _ => None,
@@ -2372,8 +2439,33 @@ impl Workspace {
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
-                    Ok(delu_reader::RunOutcome::Empty { validated }) => {
-                        empty_validated = Some(validated);
+                    Ok(delu_reader::RunOutcome::Empty {
+                        validated,
+                        unlocated,
+                        raw_dropped,
+                    }) => {
+                        if validated > 0 || raw_dropped > 0 {
+                            super::decide::log_drops(
+                                "critique",
+                                model,
+                                raw_dropped,
+                                validated,
+                                unlocated,
+                                0,
+                            );
+                        }
+                        if manual && validated == 0 && raw_dropped > 0 {
+                            // The model did flag things and every card was
+                            // dropped: that is unreadable, not read-and-empty.
+                            trouble = Some(
+                                crate::delu_settings::unreadable_line(
+                                    crate::settings::prefs().reader.provider.is_local(),
+                                )
+                                .into(),
+                            );
+                        } else if validated > 0 || raw_dropped == 0 {
+                            empty_validated = Some(validated);
+                        }
                     }
                     // A local run the model could not fit, or could not answer
                     // usefully, settles as a plain fact on the note's line: never a
@@ -2386,10 +2478,31 @@ impl Workspace {
                                 .into(),
                         );
                     }
-                    Ok(delu_reader::RunOutcome::NothingUsable) => {
+                    Ok(delu_reader::RunOutcome::NothingUsable {
+                        unlocated,
+                        raw_dropped,
+                    }) => {
+                        if unlocated > 0 || raw_dropped > 0 {
+                            super::decide::log_drops(
+                                "critique",
+                                model,
+                                raw_dropped,
+                                unlocated,
+                                unlocated,
+                                0,
+                            );
+                        }
                         settled_calm = true;
                         if manual {
-                            hint = Some("Nothing new. A larger model may read better.".into());
+                            // A press that got an unreadable answer says so like
+                            // other manual failures: the note's line (until the
+                            // next attempt) and the toast below.
+                            trouble = Some(
+                                crate::delu_settings::unreadable_line(
+                                    crate::settings::prefs().reader.provider.is_local(),
+                                )
+                                .into(),
+                            );
                         }
                     }
                     Ok(_) => {}
@@ -2425,7 +2538,9 @@ impl Workspace {
             }
             // A streamed reply whose cards already landed is not "nothing":
             // the finish validates zero new cards because they streamed in.
-            None if empty_validated.is_some() && streamed_cards == 0 => {
+            // The window's "nothing new" seconds belong to the note on
+            // screen: a late finish for another note only clears its line.
+            None if open && empty_validated.is_some() && streamed_cards == 0 => {
                 self.reader
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
                 self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
@@ -2434,17 +2549,24 @@ impl Workspace {
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
         // on its own: a background read failing while someone writes stays on its note's line.
+        // Only while its note is on screen: a late failure waits on that
+        // note's own line, and Try again must never check the note that
+        // replaced it.
         if manual
-            && live
+            && open
             && let Some(why) = trouble.clone()
         {
             let ws = cx.entity().downgrade();
+            let retry_key = key.to_owned();
             let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why)
                 .worried()
                 .action("Try again", move |window, cx| {
+                    let key = retry_key.clone();
                     let _ = ws.update(cx, |w, cx| {
-                        w.dismiss_soft_keyboard(window, cx);
-                        w.reader_check_me(cx)
+                        if w.note_is_open(&key) {
+                            w.dismiss_soft_keyboard(window, cx);
+                            w.reader_check_me(cx);
+                        }
                     });
                 });
             self.show_toast_with(toast, cx);
@@ -2532,6 +2654,9 @@ impl Workspace {
 
     /// Fair point, Dismiss or Pin on a note.
     pub(crate) fn reader_act(&mut self, id: &str, action: Action, cx: &mut Context<Self>) {
+        if self.reader_switched(cx) {
+            return;
+        }
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -2560,6 +2685,9 @@ impl Workspace {
         if action == Action::Accept && self.reader.selected.as_deref() == Some(id) {
             self.reader.selected = None;
             self.reader.replying = None;
+        }
+        if matches!(action, Action::Accept | Action::Dismiss) {
+            self.reader.reply_drafts.remove(id);
         }
         if action == Action::Dismiss {
             self.reader.undo.push((
@@ -2590,6 +2718,9 @@ impl Workspace {
 
     /// Takes a dismissal back within the undo window.
     pub(crate) fn reader_undo(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.reader_switched(cx) {
+            return;
+        }
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -2632,12 +2763,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The field being left keeps its words as that note's draft; the
+        // field being opened shows its own draft again.
+        self.reader_stash_reply(cx);
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = Some(id.to_owned());
         crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
+        let draft = self
+            .reader
+            .reply_drafts
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
         self.reader
             .reply_field
-            .update(cx, |f, cx| f.set_text("", cx));
+            .update(cx, |f, cx| f.set_text(&draft, cx));
         let f = self.reader.reply_field.focus_handle(cx);
         window.focus(&f, cx);
         // a phone keyboard the drawer took down leaves the field focused without an IME; ask
@@ -2662,6 +2802,7 @@ impl Workspace {
         let sent = self.reader_reply(&id, &body, cx);
         // Held for the consent sheet, refused for lack of a provider, or turned away by a full reader: keep the author's words.
         if sent && !self.reader.consent_held {
+            self.reader.reply_drafts.remove(&id);
             self.reader
                 .reply_field
                 .update(cx, |f, cx| f.set_text("", cx));
@@ -2673,6 +2814,9 @@ impl Workspace {
     /// notes are; false only when it cannot start (no note open, no bridge, no provider can
     /// answer, or the bridge refused the words).
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) -> bool {
+        if self.reader_switched(cx) {
+            return false;
+        }
         let Some(path) = self.reader.path.clone() else {
             return false;
         };
@@ -2688,6 +2832,8 @@ impl Workspace {
             },
             cx,
         ) {
+            // The sheet owns the words now; no session draft may outlive it.
+            self.reader.reply_drafts.remove(id);
             cx.notify();
             return true;
         }
@@ -2710,6 +2856,8 @@ impl Workspace {
                 return false;
             }
         };
+        // The words are in the note's log now; the session draft has done its job.
+        self.reader.reply_drafts.remove(id);
         let client = b.client();
         let test_double = self.reader.test_double;
         self.reader.begin_reply(&key, self.reader.top.clone());
@@ -2755,9 +2903,21 @@ impl Workspace {
             .ok()
             .and_then(|r| (!r.model.is_empty()).then(|| r.model.clone()))
             .unwrap_or_else(|| pending.request().model.model.clone());
-        self.reader_log_call("argue_back", &model, ms, None, &result);
+        self.reader_log_call(
+            "argue_back",
+            &model,
+            ms,
+            None,
+            pending.request().model.provider.is_local(),
+            &result,
+        );
         if let (Ok(r), false) = (&result, self.reader.test_double) {
-            self.reader_spend(&model, &r.usage, cx);
+            self.reader_spend(
+                &model,
+                &r.usage,
+                pending.request().model.provider.is_local(),
+                cx,
+            );
         }
         let reply = self
             .reader
@@ -2786,10 +2946,14 @@ impl Workspace {
         &mut self,
         model: &str,
         usage: &delu_ai::Usage,
+        local: bool,
         cx: &mut Context<Self>,
     ) {
         let now = super::clock::now_ms();
-        self.reader.spend.borrow_mut().record(now, model, usage);
+        self.reader
+            .spend
+            .borrow_mut()
+            .record(now, model, usage, local);
         let (day, micro, runs) = self.reader.spend.borrow().snapshot(now);
         self.set_pref(
             |p| {
@@ -2808,16 +2972,13 @@ impl Workspace {
         model: &str,
         ms: u64,
         first_card_ms: Option<u64>,
+        local: bool,
         result: &Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
     ) {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
         // Cards are stamped before the call ends; keep the log's invariant even with a coarse clock.
         let first_card_ms = first_card_ms.map(|f| f.min(ms));
-        let local = self
-            .reader
-            .choice
-            .as_ref()
-            .is_some_and(|c| c.provider.is_local());
+        // `local` is the provider that ran it, captured at the run's start.
         let cost_micro = super::runtime::logged_cost(model, &usage, local);
         super::decide::log_call(super::decide::Call {
             at_ms: super::clock::now_ms(),
@@ -2957,7 +3118,8 @@ impl Workspace {
                 _ => None,
             };
             if !self.reader.test_double && usage.input > 0 {
-                self.reader_spend(model, &usage, cx);
+                // The decision gate runs only on its cloud shapes; never local.
+                self.reader_spend(model, &usage, false, cx);
             }
             super::decide::log_call(super::decide::Call {
                 at_ms: super::clock::now_ms(),
@@ -3008,6 +3170,9 @@ impl Workspace {
             crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
         }
         if self.reader.replying != self.reader.selected {
+            // Choosing another card closes the reply field: its words stay
+            // as that note's draft, to be shown again here.
+            self.reader_stash_reply(cx);
             self.reader.replying = None;
         }
         if self.reader.selected.is_some() && own {
@@ -3083,6 +3248,13 @@ impl Workspace {
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
     pub(crate) fn reader_refresh(&mut self, cx: &mut Context<Self>) {
         self.mobile_check_sync(cx);
+        // The panel belongs to `doc`. A refresh arriving for any other note
+        // (a late result, the editor just swapped out) must not rebuild it
+        // from this editor's text under that note's path: swap the state
+        // out whole and stop. `reader_open` repopulates it for the new note.
+        if self.reader_switched(cx) {
+            return;
+        }
         let now = Instant::now();
         self.reader.undo.retain(|(_, until)| *until > now);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {
@@ -3294,6 +3466,11 @@ impl Workspace {
     }
 
     fn reader_sync_marks(&mut self, cx: &mut Context<Self>) {
+        // Marks are drawn into the open editor from the panel's note: never
+        // write one note's marks into another note's editor.
+        if self.reader_switched(cx) {
+            return;
+        }
         let texts = self.reader_block_texts(cx);
         let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {
@@ -3519,10 +3696,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        if self.reader_switched(cx) {
+            return Some("The reader is not ready yet".into());
+        }
+        self.reader_sync_now(cx);
+        // After the sync: it may have followed a rename onto the new path.
         let Some(path) = self.reader.path.clone() else {
             return Some("Open a note first".into());
         };
-        self.reader_sync_now(cx);
         if kind == Kind::Comment
             && let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx)
         {
@@ -3655,6 +3836,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reader_stash_reply(cx);
         self.reader.editing = Some(id.to_owned());
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = None;
@@ -3671,8 +3853,25 @@ impl Workspace {
 
     /// Enter in the note field: keep the words (an empty new note is dropped).
     pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) {
-        let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else {
+        if self.reader_switched(cx) {
             return;
+        }
+        if self.reader_submit_editing(cx) {
+            self.reader_refresh(cx);
+        }
+    }
+
+    /// Keeps the note field's words in their own note (an empty new note is
+    /// dropped from the sidecar). True when a note was being written.
+    /// Called by Enter, and by every route that leaves the current note
+    /// (save, quit, switch, trash): the path is the note the field belongs
+    /// to, so no guard may stop it at the last moment it is still current.
+    pub(crate) fn reader_submit_editing(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(path) = self.reader.path.clone() else {
+            return false;
+        };
+        let Some(id) = self.reader.editing.take() else {
+            return false;
         };
         let body = self.reader.note_field.read(cx).text.trim().to_owned();
         let fresh = std::mem::take(&mut self.reader.fresh);
@@ -3687,11 +3886,14 @@ impl Workspace {
                 self.reader_trouble(self.reader_friendly(&e), cx);
             }
         }
-        self.reader_refresh(cx);
+        true
     }
 
     /// Esc in the note field.
     pub(crate) fn reader_note_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.reader_switched(cx) {
+            return;
+        }
         let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else {
             return;
         };
@@ -3705,6 +3907,11 @@ impl Workspace {
 
     /// Delete on a note of yours, a highlight, or a detached one.
     pub(crate) fn reader_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        // A stale card from the note before must never delete from it (or
+        // from this note) while another note is open.
+        if self.reader_switched(cx) {
+            return;
+        }
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -3717,15 +3924,20 @@ impl Workspace {
         if self.reader.selected.as_deref() == Some(id) {
             self.reader.selected = None;
         }
+        self.reader.reply_drafts.remove(id);
         self.reader_refresh(cx);
     }
 
     /// "Re-attach": a detached annotation moves onto the text now selected in the note.
     pub(crate) fn reader_reattach(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.reader_switched(cx) {
+            return;
+        }
+        self.reader_sync_now(cx);
+        // After the sync: it may have followed a rename onto the new path.
         let Some(path) = self.reader.path.clone() else {
             return;
         };
-        self.reader_sync_now(cx);
         let Some((_, r, text)) = self
             .reader_selection(cx)
             .into_iter()
