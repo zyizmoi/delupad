@@ -3088,7 +3088,8 @@ impl Workspace {
         }
         self.dismiss_soft_keyboard(window, cx);
         // The phone's comments sheet: shut the open one, else open the
-        // first note's, else (nothing living left) the Detached list alone.
+        // first note's, else (nothing living left) the Detached list alone,
+        // else (item 41) say so instead of a tap that visibly does nothing.
         if self.reader.selected.is_some() || self.reader.detached_sheet {
             self.reader_select(None, window, cx);
         } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
@@ -3100,6 +3101,8 @@ impl Workspace {
             window.focus(&self.reader.focus, cx);
             self.reader_notify_margin(cx);
             cx.notify();
+        } else {
+            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing here yet", cx);
         }
     }
 

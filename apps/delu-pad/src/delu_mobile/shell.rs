@@ -31,9 +31,11 @@ pub(crate) fn when_at(m: u64) -> String {
 fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) -> String {
     let when = when_at(r.modified);
     if active && now_notes > 0 {
+        // Item 9: pluralise "note", not the whole phrase ("5 notes from Delu",
+        // never "5 note from Delus").
         format!(
-            "{when} \u{b7} {}",
-            crate::plural::counted(now_notes, "note from Delu")
+            "{when} \u{b7} {} from Delu",
+            crate::plural::counted(now_notes, "note")
         )
     } else {
         when
@@ -1298,15 +1300,35 @@ impl Workspace {
     }
 
     /// The phone library's footer, shared by the home screen and the drawer over a note.
+    /// Item 4 (follow-up): the library name shows only when it fits whole beside
+    /// the count; when it would ellipsise, the count stands alone ("408 files")
+    /// — the name is already at the top of the drawer.
     fn phone_library_footer(
         &self,
         lib_name: &str,
         files: usize,
         safe_bottom: f32,
         show_name: bool,
+        footer_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
+        let count_text = crate::plural::counted(files, "file");
+        let name_label = if lib_name.is_empty() {
+            "notes".to_string()
+        } else {
+            lib_name.to_owned()
+        };
+        // The footer text is mono at 11.5px: a mono advance is ~0.6em a character
+        // (0.62 with margin), exact enough for a fit decision and the same on
+        // every platform (the font ships with the app).
+        let mono_w = |s: &str| s.chars().count() as f32 * 11.5 * 0.62;
+        let count_w = mono_w(&format!("\u{b7} {count_text}"));
+        let new_w =
+            crate::delu_shell::bar_text_w(window, "New note", 14., gpui::FontWeight::NORMAL) + 42.;
+        let avail_name = footer_w - 20. - 48. - 6. - new_w - 6. - count_w;
+        let name_shown = show_name && mono_w(&name_label) <= avail_name;
         div()
             .flex_none()
             .debug_selector(|| "lib-footer".into())
@@ -1331,18 +1353,19 @@ impl Workspace {
                     .font_family(crate::theme::MONO_FONT)
                     .text_size(px(11.5))
                     .text_color(ink3)
-                    .when(show_name, |d| {
+                    .when(name_shown, |d| {
                         d.child(
                             div()
                                 .flex_1()
                                 .min_w(px(40.))
                                 .overflow_hidden()
                                 .debug_selector(|| "lib-foot-name".into())
-                                .child(if lib_name.is_empty() {
-                                    "notes".to_string()
-                                } else {
-                                    lib_name.to_owned()
-                                }),
+                                // Item 10: one line, shortened with an ellipsis,
+                                // never wrapped mid-word (and item 4: only shown
+                                // when it fits whole at all).
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(name_label.clone()),
                         )
                     })
                     .child(
@@ -1350,7 +1373,11 @@ impl Workspace {
                             .flex_none()
                             .whitespace_nowrap()
                             .debug_selector(|| "lib-foot-count".into())
-                            .child(format!("\u{b7} {}", crate::plural::counted(files, "file"))),
+                            .child(if name_shown {
+                                format!("\u{b7} {count_text}")
+                            } else {
+                                count_text.clone()
+                            }),
                     ),
             )
             .children((!self.refused.is_empty()).then(|| {
@@ -1511,6 +1538,8 @@ impl Workspace {
             files,
             safe.bottom,
             super::env(cx).size.0 >= 380.,
+            super::env(cx).size.0,
+            window,
             cx,
         );
         let _ = window;
@@ -1654,7 +1683,9 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 16., ink3))
             .child("Search or do anything\u{2026}")
-            .children(crate::shortcuts::show_hints().then(|| {
+            // Item 11: a phone never shows the ⌘K chip in its drawer search (the
+            // compact layout), whatever the pointer or keyboard state says.
+            .children((crate::shortcuts::show_hints() && !compact).then(|| {
                 crate::design::badge::key_hint_style(
                     div()
                         .debug_selector(|| "sb-search-hint".into())
@@ -1680,7 +1711,15 @@ impl Workspace {
             // At a 390px phone's 320px drawer the name still gets a readable share beside
             // the count (the test above); below that width it folds away and the count
             // stays whole instead of clipping (QA 47 at 360).
-            self.phone_library_footer(&lib_name, files, env.safe.bottom, width >= 315., cx)
+            self.phone_library_footer(
+                &lib_name,
+                files,
+                env.safe.bottom,
+                width >= 315.,
+                width,
+                window,
+                cx,
+            )
         } else {
             div()
                 .flex_none()
@@ -2322,14 +2361,17 @@ impl Workspace {
                             ))
                             .when(self.gx_live_dot(), |d| {
                                 // Slice D: the silent signal — a 6 px ink dot, no badge.
+                                // Item 14: inset 10 px puts the dot (centre 13 px from
+                                // the circle's centre, radius 3) fully inside the
+                                // 24 px-radius button; 7 px put it outside the edge.
                                 d.child(
                                     div()
                                         .when(cfg!(test), |d| {
                                             d.debug_selector(|| "phone-conn-live-dot".into())
                                         })
                                         .absolute()
-                                        .top(px(7.))
-                                        .right(px(7.))
+                                        .top(px(10.))
+                                        .right(px(10.))
                                         .w(px(6.))
                                         .h(px(6.))
                                         .rounded_full()
@@ -2502,6 +2544,24 @@ impl Workspace {
 
 #[cfg(test)]
 mod touch_layout_tests {
+    /// Item 9: the active row's reader count pluralises the noun, in plain words.
+    #[test]
+    fn note_meta_says_notes_from_delu() {
+        let row = crate::sidebar_model::TreeRow {
+            id: "n".into(),
+            title: "N".into(),
+            depth: 0,
+            folder: false,
+            open: false,
+            count: None,
+            hidden: None,
+            modified: 0,
+        };
+        let meta = super::note_meta(&row, true, 5);
+        assert!(meta.contains("5 notes from Delu"), "{meta}");
+        assert!(!meta.contains("Delus"), "{meta}");
+        assert!(super::note_meta(&row, true, 1).contains("1 note from Delu"));
+    }
     use super::{TouchItem, TouchListLayout};
 
     /// The touch list's item indices: the fixed quick rows (Today, Inbox, Pinned,

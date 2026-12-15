@@ -263,7 +263,7 @@ Short list from [BRIEF](../spec/BRIEF.md), [DESIGN](../../DESIGN.md) and [design
 - **relate graph adapter** — optional Cypher graph engine behind the same trait. No crate in the workspace.
 - **AI wording suggestions** — deliberately never in v1; the format reserves a disabled kind.
 - **Real-time collaboration, CRDT merge, plugins, chat panel, whiteboards, databases** — out of v1 by decision (BRIEF §1).
-- **Native iOS app** — not planned; the web build runs there.
+- **Native iOS app** — planned much later, after Android; until then the web build runs there.
 - **Screen-reader support on web** — the web build is one canvas; recorded as a known limit, not built.
 
 ## How this catalogue was made
