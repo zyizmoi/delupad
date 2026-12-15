@@ -355,6 +355,16 @@ impl Provider {
         Some(kind)
     }
 
+    /// Whether a typed custom address is saved and passes at use: while it
+    /// does, it stays in use (probed directly, never overwritten by
+    /// discovery) until the person clears it.
+    pub(crate) fn custom_address_in_use(prefs: &ReaderPrefs) -> bool {
+        prefs.provider == Provider::OnThisComputer
+            && prefs.local_kind == LocalKind::Custom
+            && !prefs.local_address.trim().is_empty()
+            && Provider::OnThisComputer.kind_in_checked(prefs).is_some()
+    }
+
     /// Whether the saved choice picks a custom address that no longer passes
     /// at use: the detail refuses it in plain words and nothing is sent.
     pub fn saved_custom_refused(&self, prefs: &ReaderPrefs) -> bool {
@@ -5361,12 +5371,32 @@ impl Workspace {
     /// The discovery probe: one short look at the two well-known loopback ports, through
     /// the no-proxy transport. Nothing is polled; the answer lands once.
     pub(crate) fn spawn_local_probe(&mut self, generation: u64, cx: &mut Context<Self>) {
+        // A typed address in use stays in use: probe it, never the well-known
+        // ports, so discovery cannot overwrite the saved choice behind the
+        // person's back. Clearing the address (empty save) returns here.
+        let custom = {
+            let prefs = crate::settings::prefs().reader;
+            Provider::custom_address_in_use(&prefs)
+                .then(|| normalize_local_address(&prefs.local_address))
+                .flatten()
+        };
         cx.spawn(async move |this, cx| {
             let http = cx
                 .try_read_global::<ReaderUi, _>(|ui, _| ui.local_http_test.clone())
                 .flatten()
                 .unwrap_or_else(crate::delu_egress::local_http);
-            let found = delu_llm::discover_local_server(&*http, 1_500).await;
+            let found = match &custom {
+                Some(root) => delu_llm::probe_local_server(
+                    &*http,
+                    root,
+                    delu_llm::LocalServerKind::Custom,
+                    None,
+                    1_500,
+                )
+                .await
+                .ok(),
+                None => delu_llm::discover_local_server(&*http, 1_500).await,
+            };
             let _ = this.update(cx, |w, cx| w.finish_local_probe(generation, found, cx));
         })
         .detach();
@@ -5407,7 +5437,11 @@ impl Workspace {
                     ui.local_found = Some(found.clone());
                     ui.local_probe = LocalProbe::Found;
                     ui.local_error = None;
-                    (prefs_now.provider == Provider::OnThisComputer).then(|| {
+                    // A valid typed address is never overwritten by discovery.
+                    (prefs_now.provider == Provider::OnThisComputer
+                        && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
+                        && !Provider::custom_address_in_use(&prefs_now))
+                    .then(|| {
                         let kind = match found.kind {
                             delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
                             delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
@@ -8429,6 +8463,27 @@ mod tests {
         assert!(!Provider::OnThisComputer.saved_custom_refused(&prefs));
         prefs.local_address = "http://192.168.1.20:1234/v1".into();
         assert!(Provider::OnThisComputer.saved_custom_refused(&prefs));
+    }
+
+    #[test]
+    fn a_typed_address_in_use_is_never_overwritten() {
+        let mut prefs = ReaderPrefs::default();
+        prefs.provider = Provider::OnThisComputer;
+        assert!(
+            !Provider::custom_address_in_use(&prefs),
+            "empty: not in use"
+        );
+        prefs.local_kind = LocalKind::Custom;
+        prefs.local_address = "http://127.0.0.1:11999/v1".into();
+        assert!(Provider::custom_address_in_use(&prefs));
+        prefs.local_address = "http://192.168.1.20:1234/v1".into();
+        assert!(
+            !Provider::custom_address_in_use(&prefs),
+            "refused: not in use"
+        );
+        prefs.local_kind = LocalKind::Ollama;
+        prefs.local_address = String::new();
+        assert!(!Provider::custom_address_in_use(&prefs));
     }
 
     /// A saved custom address is re-checked at use: a LAN address in synced

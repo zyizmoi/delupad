@@ -15,7 +15,7 @@ use crate::client::{
     CacheTtl, CompletionRequest, Message, ModelRef, Part, Role, SessionKey, Thinking,
 };
 use crate::ids::{BlockId, NoteId};
-use crate::schema::{Kind, critique_json_schema};
+use crate::schema::{Kind, critique_json_schema, critique_json_schema_for};
 use crate::text::char_change_ratio;
 
 /// A block of plain text with its id.
@@ -334,6 +334,15 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
         }
     }
     work.push_str("Return the JSON critique now.");
+    // Small local models invent shapes without one: the exact answer shape
+    // and one short example, always in the prompt for a local kind (the
+    // schema option rides along where the server accepts it).
+    if input.model.provider.is_local() {
+        work.push_str(
+            "\nAnswer shape: {\"annotations\":[{\"block_id\":\"<review id>\",\"quote\":\"<verbatim, at most 200 chars>\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"<8 words>\",\"body\":\"<120 words>\",\"question_for_author\":\"<40 words>\",\"sources\":[]}]} \
+             Example: {\"annotations\":[{\"block_id\":\"b1\",\"quote\":\"Everyone always agrees\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"Who disagrees?\",\"body\":\"Who would change this?\",\"question_for_author\":\"Who disagrees?\",\"sources\":[]}]}",
+        );
+    }
 
     let mut req = CompletionRequest::new(
         input.model.clone(),
@@ -347,7 +356,16 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
         ],
     );
     req.system_cache = Some(ttl);
-    req.json_schema = Some(critique_json_schema());
+    // One kind list for the prompt, the schema and the later check: the
+    // `kinds` named above, already limited to the local tier for a local
+    // model, are the schema's enum too (bounded where length limits are
+    // honoured). Cloud requests keep the schema unchanged.
+    req.json_schema = Some(if input.model.provider.is_local() {
+        let local_kinds: Vec<Kind> = kinds.iter().filter_map(|s| Kind::parse(s)).collect();
+        critique_json_schema_for(&local_kinds, true)
+    } else {
+        critique_json_schema()
+    });
     req.max_output_tokens = Some(input.max_tokens);
     req.thinking = input.thinking;
     req.session_key.clone_from(&input.session_key);
@@ -419,6 +437,7 @@ fn parse_attrs(s: &str) -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use crate::client::ProviderKind;
+    use serde_json::Value;
 
     fn input() -> PromptInput {
         PromptInput {
@@ -456,6 +475,57 @@ mod tests {
 
     fn all_text(req: &CompletionRequest) -> String {
         req.messages.iter().map(Message::joined_text).collect()
+    }
+
+    fn schema_kinds(req: &CompletionRequest) -> Vec<String> {
+        req.json_schema
+            .as_ref()
+            .and_then(|s| s.pointer("/properties/annotations/items/properties/kind/enum"))
+            .and_then(Value::as_array)
+            .map_or_else(Vec::new, |a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+    }
+
+    #[test]
+    fn local_schema_prompt_and_check_share_one_kind_list() {
+        let mut local = input();
+        local.model.provider = ProviderKind::Ollama;
+        local.enabled_kinds = Kind::ALL.to_vec();
+        let req = build_prompt(&local);
+        let mut tier: Vec<String> = crate::LOCAL_TIER_KINDS
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .collect();
+        tier.sort();
+        let mut offered = schema_kinds(&req);
+        offered.sort();
+        assert_eq!(offered, tier, "schema enum is the tier list");
+        let text = all_text(&req);
+        assert!(text.contains("evidence_gap"), "prompt names the same list");
+        assert_eq!(
+            req.json_schema
+                .as_ref()
+                .and_then(|s| s.pointer("/properties/annotations/maxItems")),
+            Some(&serde_json::json!(6)),
+            "bounded for a local server"
+        );
+        let cloud = build_prompt(&input());
+        assert_eq!(
+            schema_kinds(&cloud),
+            Kind::ALL
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            "cloud keeps every kind"
+        );
+        assert_eq!(
+            cloud.json_schema.as_ref(),
+            Some(&crate::schema::critique_json_schema())
+        );
     }
 
     #[test]

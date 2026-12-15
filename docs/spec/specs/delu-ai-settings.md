@@ -539,8 +539,13 @@ couldn't read the answer. Try again."). Cards whose quotes are not
 in the note are dropped by the checks; the rest of a reply is kept
 and shown with no warning. Structured output follows each
 server's own answer (Ollama native `format` JSON schema, LM Studio
-`response_format` json_schema, a custom compatible endpoint gets
-none and its prompt's JSON demand stands alone; all warn that small
+`response_format` json_schema; a custom compatible endpoint is
+offered the schema too and, when its server refuses it, is asked
+once more without, remembered for that address and session, with a
+compact shape description and one example added to the prompt for
+every local kind; Ollama: docs.ollama.com/capabilities/structured-outputs,
+LM Studio: lmstudio.ai/docs/developer/openai-compat/structured-output;
+all warn that small
 models are unreliable at it, which is why the reply is always
 validated locally), and thinking models are asked at the tier
 effort the provider mapping already chooses, except on this

@@ -400,6 +400,11 @@ pub enum LlmError {
         /// HTTP status, 0 if unknown.
         status: u16,
     },
+    /// The provider refused the structured-output schema itself (a 400
+    /// naming `response_format` or `json_schema`): the same request without
+    /// the schema is a different request, unlike a generic refusal.
+    #[error("provider refused the structured output schema")]
+    SchemaRefused,
     /// ChatGPT plan usage was refused for this account, workspace or grant (the SIWC
     /// `subscription_sharing_user_not_eligible` and `chatpass_v2_*` codes): explain the
     /// restriction; do not loop through sign-in or retry the same request.
