@@ -2252,6 +2252,9 @@ fn lift_and_move_drag(
         // The 300 ms hold before a press inside a selection may lift it.
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(300));
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         cx.simulate_mouse_move(
             press + point(px(24.), px(0.)),
             Some(gpui::MouseButton::Left),

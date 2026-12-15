@@ -1297,6 +1297,9 @@ fn mouse_home_lift_with_a_sub_slop_move_changes_nothing(cx: &mut TestAppContext)
         // The 300 ms hold before a press inside a selection may lift it.
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(300));
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         // Past ARM_PX, inside the shared 8 px home slop: the lift is home.
         cx.simulate_mouse_move(
             press + point(px(5.), px(2.)),

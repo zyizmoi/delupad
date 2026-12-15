@@ -624,6 +624,12 @@ fn text_drag_keeps_the_grabbed_point_under_the_pointer(cx: &mut TestAppContext) 
         draw(cx, &ws, (width, 900.));
         let press = caret_point(&ws, cx, a, at + 1) + point(px(1.), px(6.));
         cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         cx.simulate_mouse_move(
             press + point(px(20.), px(0.)),
             Some(gpui::MouseButton::Left),
@@ -1387,6 +1393,143 @@ fn a_drag_from_a_commented_phrase_does_not_open_it_but_a_click_does(cx: &mut Tes
 /// The hold rule (Zed's `drag_and_drop_selection`, 300 ms): a mouse drag
 /// begun at once inside a selection makes a new selection from the press
 /// and never lifts the run; held past the delay, the same drag lifts it.
+#[gpui::test]
+fn a_mouse_drag_at_once_selects_but_a_hold_then_drag_lifts(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let far = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    // At once: a new selection from the press, the run stays put.
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        !text_drag_active(&ws, cx),
+        "a drag at once does not lift the run"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert!(
+        selected.len() > "two three".len() && selected.starts_with('o'),
+        "the drag at once selects from the press to the pointer: {selected:?}"
+    );
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "nothing moved"
+    );
+    // Held past the delay, the same press lifts and moves the run.
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        text_drag_active(&ws, cx),
+        "after the hold the press lifts the run"
+    );
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_ne!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the held drag moved the run"
+    );
+}
+
+/// A click inside the selection, without movement, collapses it to a caret
+/// at the press and moves nothing (the hold never comes into it).
+#[gpui::test]
+fn a_click_inside_the_selection_without_moving_collapses_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let (collapsed, text) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (
+            e.core.sel.is_collapsed(),
+            e.core
+                .text_of(block)
+                .map_or_else(String::new, |t| t.text.clone()),
+        )
+    });
+    assert!(collapsed, "the click collapsed the selection");
+    assert_eq!(text, "one two three four five", "nothing moved");
+}
+
+/// A double-click selects its word; dragging from there at once extends
+/// the selection and never lifts the word (the hold rule needs a press
+/// inside an existing selection, held).
+#[gpui::test]
+fn a_double_click_drag_extends_the_word_without_moving_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: press,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    draw(cx, &ws, (1200., 800.));
+    let word = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(word, "two", "setup: the double-click selected its word");
+    let far = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        !text_drag_active(&ws, cx),
+        "the double-click drag does not lift the word"
+    );
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "nothing moved"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert!(
+        selected.len() > "two".len() && selected.starts_with("two"),
+        "the drag extended the word selection: {selected:?}"
+    );
+}
+
 #[gpui::test]
 fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
