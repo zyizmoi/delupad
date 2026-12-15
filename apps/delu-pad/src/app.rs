@@ -473,17 +473,39 @@ pub fn quit(cx: &mut App) {
     if cfg!(target_family = "wasm") {
         return;
     }
+    // A file task already running gets a bounded chance to land first:
+    // wait on its completion, raced with the bound, then quit again. The
+    // wait is asynchronous (asynchronous completion is what drops the
+    // guard), and the global deadline keeps later presses honest: past
+    // it, this press proceeds at once. Nothing is waited on twice.
+    {
+        let store = cx.global::<SharedStore>().clone();
+        let past = cx
+            .try_global::<QuitDeadline>()
+            .is_some_and(|d| d.0.is_some_and(|until| Instant::now() >= until));
+        if store.file_task_busy() && !past {
             if cx
                 .try_global::<QuitDeadline>()
                 .is_none_or(|d| d.0.is_none())
             {
+                cx.set_global(QuitDeadline(Some(Instant::now() + QUIT_WAIT)));
+            }
+            let waiter = store.file_task_waiter();
+            cx.spawn(async move |cx| {
+                let timer = cx.background_executor().timer(QUIT_WAIT);
+                futures::future::select(Box::pin(waiter), Box::pin(timer)).await;
+                cx.update(quit);
+            })
+            .detach();
+            return;
+        }
+    }
     let ready = cx
         .windows()
         .into_iter()
         .filter_map(|w| w.downcast::<Workspace>())
         .map(|w| {
             w.update(cx, |ws, _, cx| {
-                ws.save_before(cx, |_, _, cx| cx.defer(quit))
                 ws.save_for_close(cx, |_, _, cx| cx.defer(quit))
             })
             .unwrap_or(false)
