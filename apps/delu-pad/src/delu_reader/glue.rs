@@ -966,17 +966,19 @@ impl Workspace {
         }
         // The stamp follows consent/mode changes even when the choice stands.
         let stamp = pending_stamp(&choice, &prefs, held);
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.set_pending_stamp(stamp.clone());
+        }
+        self.reader_restore_stopped(&stamp, cx);
         // The local context cap can arrive after the client was built (the probe's
         // answer), so it follows the choice even when the client itself does not change.
         if let Some(b) = self.reader.bridge.as_mut() {
-            b.set_pending_stamp(stamp.clone());
             b.set_local_context_cap(crate::delu_settings::local_context_cap(
                 cx,
                 &prefs,
                 &choice.model,
             ));
         }
-        self.reader_restore_stopped(&stamp, cx);
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
