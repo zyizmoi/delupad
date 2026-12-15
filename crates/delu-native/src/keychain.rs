@@ -864,6 +864,161 @@ mod tests {
         assert_eq!(store.legacy.as_ref().unwrap().get_count(), 0);
     }
 
+    #[test]
+    fn a_refused_legacy_delete_on_remove_is_reported_and_can_be_retried() {
+        let legacy = FakeStore {
+            fail_delete: true,
+            ..FakeStore::seeded(&[("k", "old")])
+        };
+        let mut store = migrating(FakeStore::seeded(&[("k", "new")]), legacy);
+        let err = block_on(store.delete("k")).unwrap_err();
+        assert!(
+            matches!(&err, PortError::Io(m) if m.contains("delete refused")),
+            "{err}"
+        );
+        // Not remembered as gone: the next read reports the refusal instead of a
+        // silent absence, and the legacy entry is still there to remove.
+        let read_err = block_on(store.get("k")).unwrap_err();
+        assert_eq!(read_err, err);
+        assert_eq!(store.current.value("k"), None);
+        assert_eq!(
+            store.legacy.as_ref().unwrap().value("k").as_deref(),
+            Some("old")
+        );
+        // Removing again retries both deletes; once they succeed the key stays gone.
+        store.legacy.as_mut().unwrap().fail_delete = false;
+        block_on(store.delete("k")).unwrap();
+        assert_eq!(store.legacy.as_ref().unwrap().value("k"), None);
+        assert!(block_on(store.get("k")).unwrap().is_none());
+        // The legacy service was never read at all: the remembered refusal (then the
+        // remembered removal) answered every read.
+        assert_eq!(store.legacy.as_ref().unwrap().get_count(), 0);
+    }
+
+    #[test]
+    fn a_refused_current_delete_on_remove_is_reported_and_the_entry_stays() {
+        let current = FakeStore {
+            fail_delete: true,
+            ..FakeStore::seeded(&[("k", "new")])
+        };
+        let store = migrating(current, FakeStore::seeded(&[("k", "old")]));
+        let err = block_on(store.delete("k")).unwrap_err();
+        assert!(
+            matches!(&err, PortError::Io(m) if m.contains("delete refused")),
+            "{err}"
+        );
+        // Both deletes were attempted: the legacy entry went, the refused current
+        // entry is still there and still reads as itself (never "gone").
+        assert_eq!(store.legacy.as_ref().unwrap().value("k"), None);
+        let got = block_on(store.get("k"))
+            .unwrap()
+            .map(|v| v.expose().to_owned());
+        assert_eq!(got.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn a_refused_legacy_delete_after_migration_keeps_the_current_entry_winning() {
+        let legacy = FakeStore {
+            fail_delete: true,
+            ..FakeStore::seeded(&[("k", "old")])
+        };
+        let store = migrating(FakeStore::default(), legacy);
+        let got = block_on(store.get("k"))
+            .unwrap()
+            .map(|v| v.expose().to_owned());
+        assert_eq!(got.as_deref(), Some("old"));
+        assert_eq!(store.current.value("k").as_deref(), Some("old"));
+        assert_eq!(
+            store.legacy.as_ref().unwrap().value("k").as_deref(),
+            Some("old")
+        );
+        let got = block_on(store.get("k"))
+            .unwrap()
+            .map(|v| v.expose().to_owned());
+        assert_eq!(got.as_deref(), Some("old"));
+        assert_eq!(store.legacy.as_ref().unwrap().get_count(), 1);
+    }
+
+    #[test]
+    fn a_refused_legacy_delete_after_a_save_keeps_the_saved_value() {
+        let legacy = FakeStore {
+            fail_delete: true,
+            ..FakeStore::seeded(&[("k", "old")])
+        };
+        let store = migrating(FakeStore::default(), legacy);
+        block_on(store.set("k", SecretValue::new("fresh"))).unwrap();
+        let got = block_on(store.get("k"))
+            .unwrap()
+            .map(|v| v.expose().to_owned());
+        assert_eq!(got.as_deref(), Some("fresh"));
+    }
+
+    #[test]
+    fn two_instances_sharing_seen_ask_the_legacy_service_once() {
+        // Two store instances over the same two services (a second window's store),
+        // sharing one MigrationSeen as platform_migrating hands out per pair: both
+        // wrappers of a service share its backend map and read counter.
+        type Backend = Arc<std::sync::Mutex<HashMap<String, String>>>;
+        let current_data: Backend = Arc::default();
+        let legacy_data: Backend = Arc::new(std::sync::Mutex::new(HashMap::from([(
+            "k".to_owned(),
+            "old".to_owned(),
+        )])));
+        let legacy_reads = Arc::new(std::sync::Mutex::new(0usize));
+        let current = |data: &Backend| FakeStore {
+            data: Arc::clone(data),
+            ..FakeStore::default()
+        };
+        let legacy = |data: &Backend| FakeStore {
+            data: Arc::clone(data),
+            reads: Arc::clone(&legacy_reads),
+            fail_get: true,
+            ..FakeStore::default()
+        };
+        let seen = MigrationSeen::new();
+        let first = MigratingSecretStore::with_seen(
+            current(&current_data),
+            Some(legacy(&legacy_data)),
+            seen.clone(),
+        );
+        let second = MigratingSecretStore::with_seen(
+            current(&current_data),
+            Some(legacy(&legacy_data)),
+            seen,
+        );
+        let first_err = block_on(first.get("k")).unwrap_err();
+        assert_eq!(block_on(second.get("k")).unwrap_err(), first_err);
+        assert_eq!(
+            *legacy_reads.lock().unwrap(),
+            1,
+            "asked once across instances"
+        );
+    }
+
+    #[test]
+    fn concurrent_reads_of_one_name_ask_the_legacy_service_once() {
+        let legacy = FakeStore {
+            slow_get_ms: 150,
+            ..FakeStore::seeded(&[("k", "old")])
+        };
+        let store = Arc::new(migrating(FakeStore::default(), legacy));
+        let results: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2)
+                .map(|_| {
+                    let store = Arc::clone(&store);
+                    scope.spawn(move || {
+                        block_on(store.get("k"))
+                            .unwrap()
+                            .map_or_default(|v| v.expose().to_owned())
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(results, ["old", "old"]);
+        assert_eq!(store.legacy.as_ref().unwrap().get_count(), 1);
+    }
+
     /// Talks to the real OS keychain: it may prompt, and it needs a logged-in session.
     /// Run with `cargo test -p delu-native -- --ignored keychain`.
     #[test]
