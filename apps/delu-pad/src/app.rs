@@ -613,6 +613,10 @@ pub enum Confirm {
     /// The open document could not be written before it was to be replaced
     /// (another document, 新建, 退出): 重试 / 放弃修改, then carry on.
     SaveFailed,
+    /// A comment of the author's being written could not be saved before
+    /// the flush (quit, switch, save): try again, leave without the
+    /// comment, or cancel and stay. The note text is not at stake here.
+    CommentSaveFailed,
     /// The library should move to real folders, and the user is asked first
     /// (it is synced, or used from another computer): 改用文件夹 / 稍后.
     Migrate(crate::store::ConsentReason),
@@ -2701,7 +2705,7 @@ impl Workspace {
                     if this.flush(cx) {
                         this.reader_after_save(cx);
                     } else {
-                        this.confirm = Some(Confirm::SaveFailed);
+                        this.confirm = Some(this.save_failed_confirm());
                         cx.notify();
                     }
                 }
@@ -3850,7 +3854,10 @@ impl Workspace {
         if self.preview.is_some()
             || self.store.file_task_busy()
             || self.tree_writes_pending()
-            || matches!(self.confirm, Some(Confirm::SaveFailed))
+            || matches!(
+                self.confirm,
+                Some(Confirm::SaveFailed | Confirm::CommentSaveFailed)
+            )
         {
             return false;
         }
@@ -4266,10 +4273,19 @@ impl Workspace {
         // A half-typed note of your own in the Delu panel is kept in its
         // note here, where every save, switch, window close and quit
         // already funnels through. When that write fails the words stay
-        // in the box and this flush fails with the note's own save: the
-        // save-failed dialog answers, Try again retries the write, and
-        // nothing proceeds over the lost words.
+        // in the box and this flush fails on the comment's own dialog:
+        // Try again retries the write, and nothing proceeds over the
+        // lost words.
         let submitted = self.reader_submit_editing(cx);
+        // A comment that could not be saved blocks proceed-actions (quit,
+        // switch, …) through the false returns below, never the note's own
+        // write: the note text is saved here either way, so cancelling the
+        // comment's dialog cannot strand note edits in memory while only
+        // the comment waits.
+        let comment_blocked = self.reader.comment_failed.is_some();
+        if comment_blocked {
+            cx.notify();
+        }
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
@@ -4284,7 +4300,7 @@ impl Workspace {
                 .flatten()
         {
             self.open_note_refused(&f.id, cx);
-            return submitted;
+            return submitted && !comment_blocked;
         }
         // The file is not text any more: it is never written over, and what was typed since
         // goes to 版本历史 as a failed save's does (§4.3).
@@ -4304,19 +4320,19 @@ impl Workspace {
                 self.unsaved = false;
                 self.dirty_since = None;
             }
-            return submitted;
+            return submitted && !comment_blocked;
         }
         // 版本历史 preview: the editor holds an older snapshot, so writing it
         // would overwrite the live document with history.
         if self.preview.is_some() {
-            return submitted;
+            return submitted && !comment_blocked;
         }
         if !self.unsaved {
-            return submitted;
+            return submitted && !comment_blocked;
         }
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             self.unsaved = false;
-            return submitted;
+            return submitted && !comment_blocked;
         };
         // A rename or move on its way lands first: this save then goes where the file is.
         self.settle_tree_writes(cx);
@@ -4356,7 +4372,7 @@ impl Workspace {
         // A failed save tries again SAVE_MAX_DELAY after this attempt, not on every keystroke.
         self.dirty_since = self.unsaved.then(Instant::now);
         cx.notify();
-        submitted && !self.unsaved
+        submitted && !self.unsaved && !comment_blocked
     }
 
     /// Save the open document before something replaces it. When the save
@@ -4434,9 +4450,52 @@ impl Workspace {
             return true;
         }
         self.after_save = Some(Box::new(then));
-        self.confirm = Some(Confirm::SaveFailed);
+        self.confirm = Some(self.save_failed_confirm());
         cx.notify();
         false
+    }
+
+    /// Which save-failed dialog a failed flush gets: the comment's own
+    /// when a comment is the blocker, the note's otherwise.
+    pub(crate) fn save_failed_confirm(&self) -> Confirm {
+        if self.reader.comment_failed.is_some() {
+            Confirm::CommentSaveFailed
+        } else {
+            Confirm::SaveFailed
+        }
+    }
+
+    /// The comment dialog's choices: try again resubmits the comment (its
+    /// editing state was restored when the save failed) and flushes on; a
+    /// still-failing comment or note reopens the dialog that now fits.
+    /// Leaving without it discards the comment, then flushes on. Either
+    /// way the held-back action runs once nothing blocks it.
+    pub(crate) fn resolve_comment_failed(
+        &mut self,
+        retry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !retry {
+            self.reader_discard_failed_comment(cx);
+        }
+        if !self.flush(cx) {
+            self.confirm = Some(self.save_failed_confirm());
+            return;
+        }
+        if let Some(then) = self.after_save.take() {
+            then(self, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Why the comment could not be saved, for its dialog.
+    pub(crate) fn comment_save_error(&self) -> String {
+        self.reader
+            .comment_failed
+            .as_ref()
+            .map(|(_, why, _)| why.clone())
+            .unwrap_or_else(|| crate::settings::text("保存失败").to_string())
     }
 
     /// Save the open document for a close or a quit: like `save_before`,
@@ -4458,7 +4517,7 @@ impl Workspace {
             return true;
         }
         self.after_save = Some(Box::new(then));
-        self.confirm = Some(Confirm::SaveFailed);
+        self.confirm = Some(self.save_failed_confirm());
         cx.notify();
         false
     }
@@ -4474,7 +4533,7 @@ impl Workspace {
     ) {
         if retry {
             if !self.flush(cx) {
-                self.confirm = Some(Confirm::SaveFailed);
+                self.confirm = Some(self.save_failed_confirm());
                 return;
             }
         } else {
