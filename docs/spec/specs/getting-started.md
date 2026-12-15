@@ -325,10 +325,12 @@ switch (§5.4).
   Seven screens are cheaper than resume state, and a restarted flow
   preselects the current stored preferences and connection state, so
   nothing picked is lost or mis-shown.
-- **Reopen** later, starting at screen 1 (Write) with current
+- **Reopen** later, starting at screen 2 (Start typing — the folder
+  screen is first-run only, the library already exists) with current
   preferences preselected, so the eyebrow counts only the screens
-  shown (owner, 15 Dec 2026: "1 of 5" with five dots, never a stale
-  "2 of 6"): the palette command **Getting started**
+  shown (owner, 15 Dec 2026: never a stale "2 of 6"; on reopen the
+  four shown screens read "1 of 4", three when Meet Delu is
+  skipped): the palette command **Getting started**
   (no key caps; a command with no binding shows none, the existing
   palette rule) and a **Getting started** row in Settings › General,
   replacing the joyride's "Take the tour" row and command. Reopening
@@ -338,9 +340,9 @@ switch (§5.4).
   screen: the walk passes screen 3 (Graph and the similar-notes
   switch — always shown) and screen 4, and Continue from screen 4
   finishes (§5.5, owner decision 13 Dec 2026). Anyone who closed
-  the flow halfway in an older build resumes or restarts at
-  screen 1 on reopen — no stored mid-flow step survives, so nobody
-  can land on a wrong screen.
+  the flow halfway in an older build resumes or restarts at the
+  first shown screen on reopen — no stored mid-flow step survives,
+  so nobody can land on a wrong screen.
 - **Existing installs** get the flow once on first launch of the new
   build. The owner confirmed 13 Dec 2026 that no one saw the joyride
   (it never reached users), so there is no population to skip: the
@@ -682,10 +684,12 @@ tour; the consent and selection-bar suites must stay green untouched.
    preview state follows (fog on veils the non-caret paragraphs in the
    sample; off clears it at once).
 6. `reopen_preselects_current_prefs_and_keeps_seen` — palette
-   command and Settings row open at screen 1 with stored values
-   selected and the eyebrow at "1 of 5"; with a provider already
-   connected, the walk passes screens 3 and 4 and Continue from
-   screen 4 finishes (the Meet Delu screen is skipped, §5.5);
+   command and Settings row open at screen 2 (Start typing, the
+   folder screen being first-run only) with stored values
+   selected and the eyebrow counting only the screens shown
+   ("1 of 4"); with a provider already connected, the walk
+   passes screens 3 and 4 and Continue from screen 4 finishes
+   (the Meet Delu screen is skipped, §5.5);
    closing early leaves `getting_started_seen` true.
 7. `consent_hides_the_flow_and_it_resumes_on_the_same_screen` —
    opening the consent sheet mid-flow draws no card; closing it
