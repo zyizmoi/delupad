@@ -151,11 +151,12 @@ pub enum RunOutcome {
     /// paragraph with no earlier passages. Nothing was sent. The reviewed blocks
     /// count as settled, so the run is not replanned until their text changes.
     TooLong,
-    /// A local model answered, but nothing in the reply could be used (broken JSON,
-    /// or every card failed the checks). Nothing was stored and no error stands:
-    /// the blocks count as settled, so a weak answer is not asked about again
-    /// until the text changes. Only local runs settle this way; a cloud failure
-    /// still fails the run.
+    /// A local model answered, but the answer could not be read (broken JSON,
+    /// a reply cut off at the cap). Nothing was stored and no error stands,
+    /// but the blocks are not counted as read: they stay unchecked for one
+    /// automatic retry and settle only after the second unreadable answer
+    /// (until their text changes). Only local runs settle this way; a cloud
+    /// failure still fails the run.
     NothingUsable,
 }
 

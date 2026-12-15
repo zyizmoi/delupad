@@ -2137,6 +2137,7 @@ impl Workspace {
         let prefs = crate::settings::prefs().reader;
         if prefs.provider.is_local()
             && why == crate::delu_settings::local_failure_line_for(prefs.local_kind, false)
+            && cx.try_global::<crate::delu_settings::ReaderUi>().is_some()
         {
             cx.global_mut::<crate::delu_settings::ReaderUi>()
                 .note_unreachable();
@@ -2397,7 +2398,15 @@ impl Workspace {
                     Ok(delu_reader::RunOutcome::NothingUsable) => {
                         settled_calm = true;
                         if manual {
-                            hint = Some("Nothing new. A larger model may read better.".into());
+                            // A press that got an unreadable answer says so like
+                            // other manual failures: the note's line (until the
+                            // next attempt) and the toast below.
+                            trouble = Some(
+                                crate::delu_settings::unreadable_line(
+                                    crate::settings::prefs().reader.provider.is_local(),
+                                )
+                                .into(),
+                            );
                         }
                     }
                     Ok(_) => {}
