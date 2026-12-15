@@ -19,6 +19,22 @@ the number of the push its buffer was built on:
   looper work callback and the JNI listener), so no lock is taken: Java `setState` can
   re-enter `processEvent` synchronously via `stateUpdated`, and a mutex held across the
   Java call self-deadlocks (observed as an ANR on the Pixel 7 during development).
+  Round 3 adds a pending-snapshot queue: when a push overwrites the store
+  while it still holds an unread snapshot, that snapshot (owned text,
+  generation, selection, composing) is queued first and `getState` delivers
+  queued snapshots FIFO before the store state, so an edit that crossed a
+  push still reaches the app thread instead of being clobbered silently.
+  Same-generation queue entries merge (only the newest counts); the queue
+  is capped at 64 with the oldest dropped past the cap (only reachable when
+  the app thread stalls through 64 push-overwrites; the app-side machine
+  then logs a fresh push). `GameTextInput_clearPendingTextInputStates`
+  drops the queue on focus change / keyboard restart (GPUI calls it at
+  those points; a fresh input connection also clears it).
+- `GameActivity.cpp`: the push generation is assigned in
+  `GameActivity_setTextInputState` at slot-copy time (not at CMD apply
+  time), so a slot overwritten by a second push before the work item runs
+  carries the second push's number; `GameTextInput::setState` adopts
+  slot generations monotonically.
 - `src/game_activity/ffi_{aarch64,x86_64,arm,i686}.rs`: the bindgen `GameTextInputState`
   mirrors gain the trailing `generation: u64` (and their size assertions).
 - `src/input.rs`: `TextInputState` gains `pub generation: u64`.

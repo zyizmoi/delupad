@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <memory>
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <vector>
 
@@ -45,9 +46,33 @@ public:
     GameTextInput(JNIEnv* env, uint32_t max_string_size);
     ~GameTextInput();
     void setState(const GameTextInputState& state);
-    GameTextInputState getState() const {
+    // delu (vendored): app-thread delivery. Queued snapshots (see
+    // pendingStates_) are delivered FIFO before the current store state;
+    // delivering the store state marks it read.
+    GameTextInputState getState() {
+        std::lock_guard<std::mutex> lock(currentStateMutex_);
+        if (!pendingStates_.empty()) {
+            PendingState entry = std::move(pendingStates_.front());
+            pendingStates_.pop_front();
+            lastDeliveredText_ = std::move(entry.text);
+            GameTextInputState state{};
+            state.text_UTF8 = lastDeliveredText_.data();
+            state.text_length = static_cast<int32_t>(lastDeliveredText_.size());
+            state.selection = entry.selection;
+            state.composingRegion = entry.composingRegion;
+            state.generation = entry.generation;
+            return state;
+        }
+        storeUnread_ = false;
+        return currentState_;
+    }
+    GameTextInputState copyCurrentState() const {
         std::lock_guard<std::mutex> lock(currentStateMutex_);
         return currentState_;
+    }
+    void clearPendingTextInputStates() {
+        std::lock_guard<std::mutex> lock(currentStateMutex_);
+        pendingStates_.clear();
     }
     void setInputConnection(jobject inputConnection);
     void processEvent(jobject textInputEvent);
@@ -66,8 +91,10 @@ public:
     }
 
 private:
-    // Copy string and set other fields
-    void setStateInner(const GameTextInputState& state);
+    // Copy string and set other fields. `unreadAfter` records whether the
+    // stored snapshot still has to be delivered to the app thread.
+    void setStateInner(const GameTextInputState& state, bool unreadAfter);
+    void enqueueCurrentLocked();
     static void processCallback(void* context, const GameTextInputState* state);
     JNIEnv* env_ = nullptr;
     // Cached at initialization from
@@ -84,6 +111,21 @@ private:
     // (via stateUpdated), which would self-deadlock a held mutex. Atomic
     // only guards the load on the off chance a listener fires off-thread.
     std::atomic<uint64_t> generation_{0};
+    // delu (vendored): snapshots a push overwrote in currentState_ before
+    // the app thread read them, oldest first, with owned texts (the store
+    // has a single reused buffer). Capped at kPendingLimit with the oldest
+    // dropped past the cap; same-generation entries merge (only the newest
+    // counts). Guarded by currentStateMutex_ together with currentState_.
+    struct PendingState {
+        std::string text;
+        GameTextInputSpan selection;
+        GameTextInputSpan composingRegion;
+        uint64_t generation;
+    };
+    static constexpr size_t kPendingLimit = 64;
+    std::deque<PendingState> pendingStates_;
+    bool storeUnread_ = false;
+    std::string lastDeliveredText_;
     // An instance of gametextinput.InputConnection.
     jclass inputConnectionClass_ = nullptr;
     jobject inputConnection_ = nullptr;
@@ -158,6 +200,11 @@ void GameTextInput_setInputConnection(GameTextInput* input, jobject inputConnect
 
 void GameTextInput_processEvent(GameTextInput* input, jobject textInputEvent) {
     input->processEvent(textInputEvent);
+}
+
+void GameTextInput_clearPendingTextInputStates(GameTextInput* input) {
+    if (input == nullptr) return;
+    input->clearPendingTextInputStates();
 }
 
 void GameTextInput_processImeInsets(GameTextInput* input, const ARect* insets) {
@@ -235,19 +282,55 @@ GameTextInput::~GameTextInput() {
 }
 
 void GameTextInput::setState(const GameTextInputState& state) {
-    // delu (vendored): tag the pushed state with the next generation. No
-    // lock is held across the Java call (see generation_).
+    // delu (vendored): adopt the slot generation assigned by the
+    // GameActivity glue at copy time (row 6: a slot overwritten by a second
+    // push before this CMD runs carries the second push's number), or take
+    // the next number for direct legacy callers. No lock is held across the
+    // Java call (see generation_).
     GameTextInputState tagged = state;
-    tagged.generation = generation_.fetch_add(1) + 1;
+    if (tagged.generation != 0) {
+        uint64_t cur = generation_.load();
+        while (tagged.generation > cur &&
+               !generation_.compare_exchange_weak(cur, tagged.generation)) {
+        }
+        tagged.generation = generation_.load();
+    } else {
+        tagged.generation = generation_.fetch_add(1) + 1;
+    }
     if (inputConnection_ == nullptr) return;
+    // Queue the unread store snapshot before the push overwrites it, so the
+    // app thread still receives the edit that crossed this push (with its
+    // generation) instead of losing it silently.
+    {
+        std::lock_guard<std::mutex> lock(currentStateMutex_);
+        if (storeUnread_) enqueueCurrentLocked();
+    }
     jobject jstate = stateToJava(tagged);
     env_->CallVoidMethod(inputConnection_, inputConnectionSetStateMethod_, jstate);
     env_->DeleteLocalRef(jstate);
-    setStateInner(tagged);
+    setStateInner(tagged, false);
 }
 
-void GameTextInput::setStateInner(const GameTextInputState& state) {
+void GameTextInput::enqueueCurrentLocked() {
+    PendingState entry;
+    entry.text =
+        currentState_.text_UTF8 != nullptr ? std::string(currentState_.text_UTF8) : std::string();
+    entry.selection = currentState_.selection;
+    entry.composingRegion = currentState_.composingRegion;
+    entry.generation = currentState_.generation;
+    if (!pendingStates_.empty() && pendingStates_.back().generation == entry.generation) {
+        pendingStates_.back() = std::move(entry);
+        return;
+    }
+    pendingStates_.push_back(std::move(entry));
+    while (pendingStates_.size() > kPendingLimit) {
+        pendingStates_.pop_front();
+    }
+}
+
+void GameTextInput::setStateInner(const GameTextInputState& state, bool unreadAfter) {
     std::lock_guard<std::mutex> lock(currentStateMutex_);
+    storeUnread_ = unreadAfter;
 
     // Check if we're setting using our own string (other parts may be
     // different)
@@ -272,11 +355,14 @@ void GameTextInput::setInputConnection(jobject inputConnection) {
         env_->DeleteGlobalRef(inputConnection_);
     }
     inputConnection_ = env_->NewGlobalRef(inputConnection);
+    // delu (vendored): a fresh connection is a keyboard restart; snapshots
+    // queued for the previous connection must not reach the app.
+    clearPendingTextInputStates();
 }
 
 /*static*/ void GameTextInput::processCallback(void* context, const GameTextInputState* state) {
     auto thiz = static_cast<GameTextInput*>(context);
-    if (state != nullptr) thiz->setStateInner(*state);
+    if (state != nullptr) thiz->setStateInner(*state, true);
 }
 
 void GameTextInput::processEvent(jobject textInputEvent) {
@@ -284,7 +370,8 @@ void GameTextInput::processEvent(jobject textInputEvent) {
     // the read (see generation_ for why no lock is taken here).
     stateFromJava(textInputEvent, processCallback, this, generation_.load());
     if (eventCallback_) {
-        GameTextInputState snapshot = getState();
+        // Internal copy only: delivery (with queue side effects) is getState's job.
+        GameTextInputState snapshot = copyCurrentState();
         eventCallback_(eventCallbackContext_, &snapshot);
     }
 }

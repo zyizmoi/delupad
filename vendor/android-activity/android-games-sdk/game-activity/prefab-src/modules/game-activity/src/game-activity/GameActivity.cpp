@@ -319,6 +319,10 @@ struct NativeCode : public GameActivity {
     // GameTextInput.
     OwnedGameTextInputState gameTextInputState;
     std::mutex gameTextInputStateMutex;
+    // delu (vendored): push generation assigned in GameActivity_setTextInputState
+    // at copy time, so a slot overwritten by a second push before the CMD work
+    // item runs still carries the second push's number when applied (row 6).
+    uint64_t textInputPushCounter_ = 0;
 
     ARect insetsState[GAMECOMMON_INSETS_TYPE_COUNT];
     bool softwareKeyboardVisible;
@@ -352,7 +356,16 @@ extern "C" void GameActivity_setTextInputState(GameActivity* activity,
     NativeCode* code = static_cast<NativeCode*>(activity);
     std::lock_guard<std::mutex> lock(code->gameTextInputStateMutex);
     code->gameTextInputState = *state;
+    // delu (vendored): number the push here, at copy time. If a second push
+    // overwrites the slot before the CMD work item runs, the applied state
+    // still carries the newest push's generation instead of the work item's.
+    code->gameTextInputState.inner.generation = ++code->textInputPushCounter_;
     write_work(code->mainWorkWrite, CMD_SET_SOFT_INPUT_STATE);
+}
+
+extern "C" void GameActivity_clearTextInputStateQueue(GameActivity* activity) {
+    NativeCode* code = static_cast<NativeCode*>(activity);
+    GameTextInput_clearPendingTextInputStates(code->gameTextInput);
 }
 
 extern "C" void GameActivity_getTextInputState(GameActivity* activity,

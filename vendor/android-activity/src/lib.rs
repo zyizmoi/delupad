@@ -1094,6 +1094,12 @@ impl AndroidApp {
         self.inner.read().unwrap().set_text_input_state(state);
     }
 
+    /// delu (vendored): drop queued GameTextInput snapshots a push overwrote
+    /// before the app thread read them (focus change / keyboard restart).
+    pub fn clear_text_input_state_queue(&self) {
+        self.inner.read().unwrap().clear_text_input_state_queue();
+    }
+
     /// Specify the type of text being input, how the IME enter/action key
     /// should behave and any additional IME options.
     ///

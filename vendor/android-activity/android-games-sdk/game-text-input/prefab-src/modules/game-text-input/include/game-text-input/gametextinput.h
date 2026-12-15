@@ -143,6 +143,14 @@ void GameTextInput_setInputConnection(GameTextInput* input, jobject inputConnect
 void GameTextInput_processEvent(GameTextInput* input, jobject eventState);
 
 /**
+ * delu (vendored): drop every queued snapshot that a push has not yet
+ * overwritten the store with. Called by the app on focus change / keyboard
+ * restart so snapshots of the previous field never reach the app thread.
+ * Thread-safe; takes no lock across any Java call.
+ */
+void GameTextInput_clearPendingTextInputStates(GameTextInput* input);
+
+/**
  * Free any resources owned by the GameTextInput library.
  * Any subsequent calls to the library will fail until GameTextInput_init is
  * called again.

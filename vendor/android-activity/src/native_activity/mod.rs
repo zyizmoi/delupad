@@ -447,6 +447,11 @@ impl AndroidAppInner {
     }
 
     // TODO: move into a trait
+    pub fn clear_text_input_state_queue(&self) {
+        // NOP: Unsupported (no GameTextInput queue in the native-activity backend)
+    }
+
+    // TODO: move into a trait
     pub fn set_ime_editor_info(
         &self,
         _input_type: InputType,
