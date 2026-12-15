@@ -1,6 +1,6 @@
 """在新窗口中打开 for folders, and the 导入文件夹 / 添加文件夹 wording (scratch library).
 
-Build with --release --features devtools, then run this file. The library is a top-level folder
+Build with --features devtools, then run this file. The library is a top-level folder
 Notes holding a folder Project (a page Alpha inside) and a page Beta.
 
   window   Project's right-click menu › 在新窗口中打开: a second window, the main window's size and
@@ -21,6 +21,8 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+from app_launch import app_env, resolve_binary
 work = Path(tempfile.mkdtemp(prefix="delu-folder-window-"))
 
 
@@ -35,10 +37,11 @@ def run(name, script, lang="en", look="light"):
     (lib / "Beta.xml").write_text("<title>Beta</title>\n<p>Beta text</p>\n")
     (out / "home").mkdir()
     (out / "s.txt").write_text("resize 1100 760\nwait 300\nmove 1050 700\nwait 1200\n" + script + "\nquit\n")
-    binary = os.environ.get("FDL_BIN") or str(here.parent.parent / "target" / "release" / "delu-pad")
+    binary = resolve_binary()
     env = {"HOME": str(out / "home"), "DELU_HOME": str(lib), "FDL_SCRIPT": str(out / "s.txt"), "FDL_SHOTS": str(out),
            "PATH": "/usr/bin:/bin", "FDL_NOBLINK": "1"}
     if "TMPDIR" in os.environ: env["TMPDIR"] = os.environ["TMPDIR"]
+    env = app_env(env)
     code = subprocess.run(binary, env=env, cwd=out, stdout=open(out / "log", "w"), stderr=subprocess.STDOUT, timeout=180).returncode
     log = (out / "log").read_text(errors="replace")
     assert code == 0, f"exit {code}: {log[-1200:]}"
