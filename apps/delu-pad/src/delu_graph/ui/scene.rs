@@ -286,6 +286,9 @@ pub(crate) struct Scene {
     pub(crate) bounds: [f32; 4],
     /// Connections (relations) counted, against lines drawn (merged pairs).
     pub(crate) connections: usize,
+    /// Relations per filter chip, counted once in the build pass above (round 5:
+    /// the chips read these instead of rescanning every edge per render).
+    pub(crate) filter_counts: [usize; 8],
     pub(crate) loose: Vec<u32>,
     /// The notes of each tag (the tag without `#`), for the scope's "A tag": one pass
     /// over the visible tag edges per build, not per frame.
@@ -409,6 +412,7 @@ impl Scene {
                 continue;
             }
             s.connections += 1;
+            s.filter_counts[Filter::of(e.ty) as usize] += 1;
             let key = (a.min(b), a.max(b));
             let at = *pair.entry(key).or_insert_with(|| {
                 s.edges.push(SEdge {
@@ -2691,6 +2695,11 @@ mod tests {
         }
         let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
         assert_eq!((s.edges.len(), s.connections), (1, 3));
+        // Round 5: per-filter counts are built once here, in the same pass.
+        assert_eq!(s.filter_counts[Filter::Links as usize], 1);
+        assert_eq!(s.filter_counts[Filter::Similar as usize], 1);
+        assert_eq!(s.filter_counts[Filter::Pulls as usize], 1);
+        assert_eq!(s.filter_counts[Filter::Tags as usize], 0);
         assert_eq!(
             s.edges[0].rels[0].0,
             EdgeType::PullsAgainst,
