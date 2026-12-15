@@ -664,3 +664,60 @@ fn repair_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
     );
     assert!(ws.note(&copy_path).unwrap().id.is_none());
 }
+/// One log holding two notes' cards (they once shared an id): the keeper's
+/// card stays and its wrongful Detached is undone; the other note's card
+/// moves to its own freshly minted id by appended events only — the
+/// source log keeps every original line.
+#[test]
+fn repair_shared_logs_splits_two_notes_cards_and_undoes_a_wrong_detach() {
+    let vault = MemoryVault::new();
+    let a_text = "---\nid: shared9\n---\n# A\n\nAlpha quote lives here.\n";
+    let b_text = "---\nid: shared9\n---\n# B\n\nBeta quote lives here.\n";
+    vault.put("A.md", a_text).unwrap();
+    vault.put("B.md", b_text).unwrap();
+    let mut ws = open(vault.clone());
+    let (s, e) = span(a_text, "Alpha quote");
+    let qa = block_on(ws.add_annotation(
+        &p("A.md"),
+        NewAnnotation::new(Kind::Comment, Author::User, s, e),
+    ))
+    .unwrap();
+    let (s, e) = span(b_text, "Beta quote");
+    let qb = block_on(ws.add_annotation(
+        &p("B.md"),
+        NewAnnotation::new(Kind::Comment, Author::User, s, e),
+    ))
+    .unwrap();
+    // B's file loses the shared id line (as a repaired copy would): its
+    // card is now a foreign card in A's log.
+    let b_bare = delu_md::frontmatter_remove(b_text, "id");
+    block_on(ws.external_change(&p("B.md"), b_bare.as_bytes())).unwrap();
+    assert!(ws.note(&p("B.md")).unwrap().id.is_none());
+    // A's card was detached by a re-anchor against the wrong note.
+    block_on(ws.set_state(&p("A.md"), &qa, State::Detached)).unwrap();
+    let log_before = log(&vault, "shared9");
+
+    block_on(ws.repair_shared_logs()).unwrap();
+
+    let a_anns = block_on(ws.annotations(&p("A.md"))).unwrap();
+    assert_eq!(a_anns.len(), 1);
+    assert_eq!(a_anns[0].id, qa);
+    assert_eq!(a_anns[0].state, State::Open, "the wrong detach is undone");
+    let b_id = ws.note(&p("B.md")).unwrap().id.clone().unwrap();
+    assert_ne!(b_id.as_str(), "shared9", "B gets its own id");
+    let b_anns = block_on(ws.annotations(&p("B.md"))).unwrap();
+    assert_eq!(b_anns.len(), 1);
+    assert_eq!(b_anns[0].id, qb);
+    assert_eq!(b_anns[0].note_id, b_id);
+    assert_eq!(b_anns[0].state, State::Open);
+    // Append-only: the source log still holds both original Created lines.
+    let log_after = log(&vault, "shared9");
+    for line in log_before.lines() {
+        assert!(log_after.contains(line), "kept: {line}");
+    }
+    assert!(log_after.contains("\"deleted\""), "{log_after}");
+    // Idempotent.
+    block_on(ws.repair_shared_logs()).unwrap();
+    assert_eq!(block_on(ws.annotations(&p("A.md"))).unwrap().len(), 1);
+    assert_eq!(block_on(ws.annotations(&p("B.md"))).unwrap().len(), 1);
+}

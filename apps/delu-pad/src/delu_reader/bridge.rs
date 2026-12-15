@@ -314,95 +314,18 @@ impl Bridge {
             id_writes: Vec::new(),
             file_ids,
         };
-        bridge.adopt_legacy_ids()?;
         bridge.repair_duplicates()?;
+        bridge.repair_shared_logs()?;
         bridge.queue_all_id_writes();
         Ok(bridge)
     }
 
-    /// Adopts annotation logs no note's file carries an id for (libraries
-    /// written before ids were spliced into files, where the id was a hash
-    /// of a transient path): the note holding every quoted text takes the
-    /// log's id — in the mirror now, and in its file through
-    /// [`drain_id_writes`]. A log no note holds stays orphaned, untouched.
-    fn adopt_legacy_ids(&mut self) -> Result<(), BridgeError> {
-        let prefix = VaultPath::new(".delu/annotations").map_err(|_| BridgeError::NotReady)?;
-        let listed = drive(delu_ports::Vault::list(&self.vault, prefix.as_str()))
-            .ok_or(BridgeError::NotReady)?
-            .map_err(delu_core::Error::from)?;
-        let claimed: HashSet<String> = self
-            .ws
-            .notes()
-            .filter_map(|n| n.id.as_ref().map(|i| i.as_str().to_owned()))
-            .collect();
-        for log in listed {
-            let Some(stem) = log
-                .as_str()
-                .strip_prefix(".delu/annotations/")
-                .and_then(|s| s.strip_suffix(".jsonl"))
-            else {
-                continue;
-            };
-            if claimed.contains(stem) {
-                continue;
-            }
-            let id = NoteId::new(stem);
-            let anns = drive(self.ws.annotations_by_id(&id)).ok_or(BridgeError::NotReady)??;
-            let quotes: Vec<&str> = anns
-                .iter()
-                .map(|a| a.anchor.exact.as_str())
-                .filter(|q| !q.is_empty())
-                .collect();
-            if quotes.is_empty() {
-                continue;
-            }
-            let owners: Vec<VaultPath> = self
-                .ws
-                .notes()
-                .filter(|n| n.id.is_none())
-                .filter(|n| {
-                    self.ws
-                        .text(&n.path)
-                        .is_some_and(|t| quotes.iter().all(|q| t.contains(q)))
-                })
-                .map(|n| n.path.clone())
-                .collect();
-            let Some(owner) = self.oldest_path(&owners) else {
-                continue;
-            };
-            let Some(text) = self.ws.text(&owner).map(str::to_owned) else {
-                continue;
-            };
-            let new = delu_md::frontmatter_set(&text, "id", id.as_str());
-            drive(delu_ports::Vault::write(
-                &self.vault,
-                &owner,
-                new.as_bytes(),
-            ))
-            .ok_or(BridgeError::NotReady)?
-            .map_err(delu_core::Error::from)?;
-            drive(self.ws.external_change(&owner, new.as_bytes()))
-                .ok_or(BridgeError::NotReady)??;
-            self.queue_id_write(owner.as_str());
-        }
+    /// Splits logs holding two notes' cards and adopts orphan legacy logs
+    /// (see [`Workspace::repair_shared_logs`]): in the mirror now, spliced
+    /// into the real files through [`drain_id_writes`] at the next sweep.
+    fn repair_shared_logs(&mut self) -> Result<(), BridgeError> {
+        drive(self.ws.repair_shared_logs()).ok_or(BridgeError::NotReady)??;
         Ok(())
-    }
-
-    /// The oldest of `paths` by vault modification time (path order breaks
-    /// ties, as the notes come sorted): who keeps a contested id.
-    fn oldest_path(&self, paths: &[VaultPath]) -> Option<VaultPath> {
-        let mut best: Option<VaultPath> = None;
-        let mut stamp = i64::MAX;
-        for p in paths {
-            let at = drive(delu_ports::Vault::stat(&self.vault, p))
-                .and_then(Result::ok)
-                .map_or(i64::MAX, |m| m.modified_ms);
-            if best.is_none() || at < stamp {
-                best = Some(p.clone());
-                stamp = at;
-            }
-        }
-        best
     }
 
     /// One repair pass over the mirror (see
@@ -1815,6 +1738,75 @@ mod tests {
             writes.contains(&("Cars copy.md".to_owned(), None)),
             "the copy's id line is queued for removal: {writes:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The leak library after the quit (copied fixture, test text only):
+    /// one log (`00000000000009515GDCKH559V`, the old Untitled path hash)
+    /// holds the Inbox card, a wrongful Detached on it, and the Smallest
+    /// case card. Opening splits it: the Inbox card stays and reattaches,
+    /// the Smallest card moves to that note's own new id — by appended
+    /// events only, and both splices are queued for the real files.
+    #[test]
+    fn a_log_holding_two_notes_cards_is_split_at_open() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let log_dir = dir.join(".delu").join("annotations");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        std::fs::write(
+            log_dir.join("00000000000009515GDCKH559V.jsonl"),
+            include_str!("test_fixtures/leak-after/00000000000009515GDCKH559V.jsonl"),
+        )
+        .unwrap();
+        let inbox = include_str!("test_fixtures/leak-after/Inbox cmd title.md");
+        let smallest = include_str!("test_fixtures/leak-after/Smallest case one.md");
+        let mut b = with_mock(
+            Bridge::open(
+                &[
+                    ("Inbox cmd title.md".into(), inbox.into()),
+                    ("Smallest case one.md".into(), smallest.into()),
+                ],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Inbox cmd title.md", inbox).unwrap();
+        b.sync_note("Smallest case one.md", smallest).unwrap();
+
+        let inbox_anns = b.annotations("Inbox cmd title.md");
+        assert_eq!(inbox_anns.len(), 1, "{inbox_anns:?}");
+        assert_eq!(inbox_anns[0].state, State::Open, "wrong detach undone");
+        assert!(inbox_anns[0].anchor.exact.contains("Inbox cmd line one"));
+        assert_eq!(inbox_anns[0].note_id.as_str(), "00000000000009515GDCKH559V");
+
+        let smallest_anns = b.annotations("Smallest case one.md");
+        assert_eq!(smallest_anns.len(), 1, "{smallest_anns:?}");
+        assert!(smallest_anns[0].anchor.exact.contains("ban cars"));
+        assert_eq!(smallest_anns[0].state, State::Open);
+        let smallest_id = smallest_anns[0].note_id.as_str().to_owned();
+        assert_ne!(smallest_id, "00000000000009515GDCKH559V");
+
+        let writes = b.drain_id_writes();
+        assert!(
+            writes.contains(&(
+                "Inbox cmd title.md".to_owned(),
+                Some("00000000000009515GDCKH559V".to_owned())
+            )),
+            "{writes:?}"
+        );
+        assert!(
+            writes.contains(&("Smallest case one.md".to_owned(), Some(smallest_id))),
+            "{writes:?}"
+        );
+        // Append-only: the original three lines are still in the old log.
+        let log_after =
+            std::fs::read_to_string(log_dir.join("00000000000009515GDCKH559V.jsonl")).unwrap();
+        for line in include_str!("test_fixtures/leak-after/00000000000009515GDCKH559V.jsonl")
+            .lines()
+            .filter(|l| !l.is_empty())
+        {
+            assert!(log_after.contains(line), "kept line: {line}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
