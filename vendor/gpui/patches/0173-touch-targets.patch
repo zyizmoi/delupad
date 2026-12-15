@@ -1,0 +1,340 @@
+Android touch targets and home taps. min_hit_area: a control's hit area grows to at least the given size, centred on its painted bounds, painting unchanged; hit testing admits the nearest expanded centre and yields to a painted hitbox in front. The app applies 48dp on touch input (Android/Material 48dp minimum touch target). Tap recognition: a touch that wandered past touch slop but ends within it of its start (Android ViewConfiguration scaled touch slop, about 8dp) is a tap, not a pan; emitted pan steps net out and no fling starts. Scrolling, long-press and touch-drag claims unchanged.
+
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 30158f88f346173d9f941a1121b7164a80c2a4e5..8df2d49e9e1d9557ceafa3a5f2a56bc569b90f0c 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -775,6 +775,16 @@ impl Interactivity {
+         self.free_pan = true;
+     }
+ 
++    /// delu: takes at least `size` as hit area, centred on this element's painted bounds, which
++    /// keep their layout size and painting: a touch target floor (Android's 48dp minimum).
++    /// Where expanded areas overlap, hit testing admits the nearest centre; a point covered
++    /// painted-wise by a hitbox in front stays with that hitbox.
++    ///
++    /// The imperative API equivalent to [`InteractiveElement::min_hit_area`].
++    pub fn min_hit_area(&mut self, size: Size<Pixels>) {
++        self.min_hit_area = Some(size);
++    }
++
+     /// Set the bounds of this element as a window control area for the platform window.
+     /// The imperative API equivalent to [`InteractiveElement::window_control_area`]
+     pub fn window_control_area(&mut self, area: WindowControlArea) {
+@@ -1326,6 +1336,14 @@ pub trait InteractiveElement: Sized {
+         self
+     }
+ 
++    /// delu: takes at least `size` as hit area, centred on this element's painted bounds, which
++    /// keep their layout size and painting: a touch target floor (Android's 48dp minimum). The
++    /// fluent API equivalent to [`Interactivity::min_hit_area`].
++    fn min_hit_area(mut self, size: Size<Pixels>) -> Self {
++        self.interactivity().min_hit_area(size);
++        self
++    }
++
+     /// Set the bounds of this element as a window control area for the platform window.
+     /// The fluent API equivalent to [`Interactivity::window_control_area`].
+     fn window_control_area(mut self, area: WindowControlArea) -> Self {
+@@ -2307,6 +2325,10 @@ pub struct Interactivity {
+     /// delu: a touch pan that starts on this element follows both axes; the recognizer's dominant-axis lock is off
+     /// for that gesture (`Window::touch_pan_is_free`).
+     pub(crate) free_pan: bool,
++    /// delu: the least hit area this element takes, centred on its painted bounds
++    /// (`InteractiveElement::min_hit_area`): a touch target floor (Android's 48dp) that
++    /// leaves the painting at its layout size.
++    pub(crate) min_hit_area: Option<Size<Pixels>>,
+     pub(crate) tab_index: Option<isize>,
+     pub(crate) tab_group: bool,
+     pub(crate) tab_stop: bool,
+@@ -2517,6 +2539,9 @@ impl Interactivity {
+                                 if self.free_pan {
+                                     window.set_hitbox_free_pan(hitbox.id);
+                                 }
++                                if let Some(min_hit_area) = self.min_hit_area {
++                                    window.set_hitbox_min_hit_area(hitbox.id, min_hit_area);
++                                }
+                                 #[cfg(feature = "debug-selectors")]
+                                 if let Some(debug_selector) = &self.debug_selector {
+                                     window.set_hitbox_debug_selector(
+@@ -2558,6 +2583,7 @@ impl Interactivity {
+     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
+         self.hitbox_behavior != HitboxBehavior::Normal
+             || self.free_pan
++            || self.min_hit_area.is_some()
+             || self.window_control.is_some()
+             || style.mouse_cursor.is_some()
+             || self.group.is_some()
+diff --git a/crates/gpui/src/gestures.rs b/crates/gpui/src/gestures.rs
+index 70d03ca5189dd2009127c6f0843d20fc34adb5df..71425b21a0c8943c0ceb383181b187fda000992c 100644
+--- a/crates/gpui/src/gestures.rs
++++ b/crates/gpui/src/gestures.rs
+@@ -671,6 +671,26 @@ impl TouchGestureRecognizer {
+         self.handle_event_at(event, Instant::now())
+     }
+ 
++    /// The tap count for a tap ending at `position` now, and the tap remembered for the next one.
++    fn next_tap_count(&mut self, position: Point<Pixels>, now: Instant) -> usize {
++        let tap_count = match &self.last_tap {
++            Some(tap)
++                if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
++                    && (position - tap.position).magnitude()
++                        <= f64::from(self.tuning.multi_tap_slop) =>
++            {
++                tap.count + 1
++            }
++            _ => 1,
++        };
++        self.last_tap = Some(CompletedTap {
++            position,
++            time: now,
++            count: tap_count,
++        });
++        tap_count
++    }
++
+     fn handle_event_at(
+         &mut self,
+         event: &TouchEvent,
+@@ -919,21 +939,7 @@ impl TouchGestureRecognizer {
+             },
+             TouchPhase::Ended => match mem::replace(&mut self.state, TouchGestureState::Idle) {
+                 TouchGestureState::Pending { touch, .. } if touch.id == event.id => {
+-                    let tap_count = match &self.last_tap {
+-                        Some(tap)
+-                            if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
+-                                && (event.position - tap.position).magnitude()
+-                                    <= f64::from(self.tuning.multi_tap_slop) =>
+-                        {
+-                            tap.count + 1
+-                        }
+-                        _ => 1,
+-                    };
+-                    self.last_tap = Some(CompletedTap {
+-                        position: event.position,
+-                        time: now,
+-                        count: tap_count,
+-                    });
++                    let tap_count = self.next_tap_count(event.position, now);
+                     recognized.push(RecognizedTouchGesture::Tap {
+                         down: MouseDownEvent {
+                             button: MouseButton::Left,
+@@ -959,6 +965,14 @@ impl TouchGestureRecognizer {
+                     )));
+                 }
+                 TouchGestureState::Panning { touch, lock } if touch.id == event.id => {
++                    // delu: a touch that ends within touch slop of where it started is a tap, even if it
++                    // wandered past the slop on the way (a finger rolling and settling back before it
++                    // lifts): the pan steps already emitted net out to the end displacement, so the
++                    // content is back within slop of where it began. No fling starts (below). Android's
++                    // scaled touch slop (ViewConfiguration.getScaledTouchSlop, about 8dp) bounds a
++                    // press's travel the same way: an up within slop of the down is a tap.
++                    let ended_home = (event.position - touch.start_position).magnitude()
++                        <= f64::from(self.tuning.touch_slop);
+                     // The release deliberately contributes no velocity
+                     // sample: it usually repeats the last movement's position
+                     // with a later timestamp, which would dilute the
+@@ -989,7 +1003,7 @@ impl TouchGestureRecognizer {
+                     if let Some(axis) = lock {
+                         lock_delta_to_axis(&mut release_delta, axis);
+                     }
+-                    if speed >= self.tuning.min_fling_velocity {
++                    if !ended_home && speed >= self.tuning.min_fling_velocity {
+                         let direction = point(velocity.x / speed, velocity.y / speed);
+                         let speed = speed.min(MAX_FLING_VELOCITY);
+                         let duration = self.tuning.scroll_physics.fling_duration(speed);
+@@ -1027,6 +1041,24 @@ impl TouchGestureRecognizer {
+                         release_delta,
+                         TouchPhase::Ended,
+                     )));
++                    if ended_home {
++                        let tap_count = self.next_tap_count(event.position, now);
++                        recognized.push(RecognizedTouchGesture::Tap {
++                            down: MouseDownEvent {
++                                button: MouseButton::Left,
++                                position: event.position,
++                                modifiers: Modifiers::default(),
++                                click_count: tap_count,
++                                first_mouse: false,
++                            },
++                            up: MouseUpEvent {
++                                button: MouseButton::Left,
++                                position: event.position,
++                                modifiers: Modifiers::default(),
++                                click_count: tap_count,
++                            },
++                        });
++                    }
+                 }
+                 TouchGestureState::LongPressing(touch) if touch.id == event.id => {
+                     recognized.push(RecognizedTouchGesture::LongPress(LongPressEvent {
+@@ -1558,6 +1590,44 @@ mod tests {
+         assert_eq!(scroll.touch_phase, TouchPhase::Ended);
+     }
+ 
++    #[test]
++    fn touch_that_wanders_past_slop_and_ends_home_is_a_tap() {
++        // A finger that rolls past the slop and settles back within it before lifting (delu):
++        // the pan steps net out, so the release is a tap at the up position and starts no fling.
++        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
++        let now = Instant::now();
++        let touch = TouchId(1);
++
++        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 100.), now);
++        let recognized = recognizer.handle_event_at(
++            &touch_event(touch, TouchPhase::Moved, 100., 120.),
++            now + Duration::from_millis(16),
++        );
++        assert!(matches!(
++            recognized.as_slice(),
++            [RecognizedTouchGesture::Scroll(_)]
++        ));
++        recognizer.handle_event_at(
++            &touch_event(touch, TouchPhase::Moved, 100., 104.),
++            now + Duration::from_millis(32),
++        );
++        let recognized = recognizer.handle_event_at(
++            &touch_event(touch, TouchPhase::Ended, 100., 103.),
++            now + Duration::from_millis(40),
++        );
++        assert_eq!(recognized.len(), 2, "expected scroll end and tap, got {recognized:?}");
++        assert!(matches!(
++            &recognized[0],
++            RecognizedTouchGesture::Scroll(scroll) if scroll.touch_phase == TouchPhase::Ended
++        ));
++        let [_, RecognizedTouchGesture::Tap { down, up }] = recognized.as_slice() else {
++            panic!("expected tap after scroll end, got {recognized:?}");
++        };
++        assert_eq!(down.position, point(px(100.), px(103.)));
++        assert_eq!(up.position, point(px(100.), px(103.)));
++        assert!(!recognizer.has_momentum(), "a home tap starts no fling");
++    }
++
+     #[test]
+     fn touch_pan_stays_locked_to_its_initial_dominant_axis() {
+         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 57df40a5fb15f816f223523c01cccc38db80b84b..d34d013fccb46217b1a2b82e5c01a94f75cddd28 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -860,6 +860,11 @@ pub struct Hitbox {
+     /// delu: a free touch pan starts here: GPUI's touch recognizer follows both axes for the gesture instead
+     /// of locking it to its dominant one (`InteractiveElement::free_touch_pan`).
+     pub free_pan: bool,
++    /// delu: the hit area expanded to a minimum size, centred on `bounds`
++    /// (`InteractiveElement::min_hit_area`; Android's 48dp touch target). Paint keeps
++    /// `bounds`; hit testing also admits a point in here when nothing painted in front of
++    /// this hitbox covers it (see `RenderedFrame::hit_test`).
++    pub expanded_bounds: Option<Bounds<Pixels>>,
+     /// delu: the debug selector of the element that inserted it (`debug-selectors` builds only),
+     /// so a debug API can say what a tap at a point would hit.
+     #[cfg(feature = "debug-selectors")]
+@@ -1222,9 +1227,16 @@ impl Frame {
+     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
+         let mut set_hover_hitbox_count = false;
+         let mut hit_test = HitTest::default();
++        // delu: the nearest hitbox holding the point only in its expanded area
++        // (id, its place in `ids`, squared distance to its painted centre). A candidate
++        // counts only when no hitbox painted in front of it covers the point painted-wise:
++        // front-to-back iteration makes that "an earlier id in `ids` already holds it".
++        let mut expanded_winner: Option<(HitboxId, usize, f32)> = None;
++        let mut front_painted_hit = false;
+         for hitbox in self.hitboxes.iter().rev() {
+             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+-            if bounds.contains(&position) {
++            let painted_hit = bounds.contains(&position);
++            if painted_hit {
+                 hit_test.ids.push(hitbox.id);
+                 if !set_hover_hitbox_count
+                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
+@@ -1232,12 +1244,47 @@ impl Frame {
+                     hit_test.hover_hitbox_count = hit_test.ids.len();
+                     set_hover_hitbox_count = true;
+                 }
++                front_painted_hit = true;
+                 if hitbox.behavior == HitboxBehavior::BlockMouse {
+                     break;
+                 }
+-            }
+-        }
+-        if !set_hover_hitbox_count {
++            } else if !front_painted_hit
++                && let Some(expanded) = hitbox.expanded_bounds
++                && expanded
++                    .intersect(&hitbox.content_mask.bounds)
++                    .contains(&position)
++            {
++                let centre = hitbox.bounds.center();
++                let dist_sq = (f32::from(position.x - centre.x)).powi(2)
++                    + (f32::from(position.y - centre.y)).powi(2);
++                // Front-to-back order breaks ties: the first candidate at a distance wins.
++                if expanded_winner.is_none_or(|(_, _, best)| dist_sq < best) {
++                    expanded_winner = Some((hitbox.id, hit_test.ids.len(), dist_sq));
++                }
++                // delu: no BlockMouse break here. Only the painted bounds occlude (above);
++                // a point held by the ring alone is outside this hitbox's painted surface,
++                // so hitboxes behind it (ancestors for bubble and scroll) stay admitted.
++                // Combining occlude() with min_hit_area is therefore safe: the painted
++                // card still breaks the walk, its ring behaves like any expanded target.
++            }
++        }
++        // delu: admit the winning expanded hitbox at the place its paint order puts it,
++        // and only then recompute the hover cut (the winner may sit in front of the
++        // BlockMouseExceptScroll hitbox that set it). With no winner the cut already
++        // set above stands, which keeps hit testing O(1) when nothing is expanded.
++        if let Some((id, at, _)) = expanded_winner {
++            hit_test.ids.insert(at, id);
++            hit_test.hover_hitbox_count = hit_test
++                .ids
++                .iter()
++                .position(|id| {
++                    self.hitboxes
++                        .iter()
++                        .find(|hitbox| hitbox.id == *id)
++                        .is_some_and(|hitbox| hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll)
++                })
++                .map_or(hit_test.ids.len(), |at| at + 1);
++        } else if !set_hover_hitbox_count {
+             hit_test.hover_hitbox_count = hit_test.ids.len();
+         }
+         hit_test
+@@ -7125,6 +7172,7 @@ impl Window {
+             content_mask,
+             behavior,
+             free_pan: false,
++            expanded_bounds: None,
+             #[cfg(feature = "debug-selectors")]
+             debug_selector: None,
+         };
+@@ -7163,6 +7211,31 @@ impl Window {
+         }
+     }
+ 
++    /// delu: expands hitbox `id`'s hit area to at least `min_size`, centred on its painted
++    /// bounds, without changing what is painted (`InteractiveElement::min_hit_area`).
++    pub fn set_hitbox_min_hit_area(&mut self, id: HitboxId, min_size: Size<Pixels>) {
++        if let Some(hitbox) = self
++            .next_frame
++            .hitboxes
++            .iter_mut()
++            .rev()
++            .find(|hitbox| hitbox.id == id)
++        {
++            let bounds = hitbox.bounds;
++            let size = Size {
++                width: bounds.size.width.max(min_size.width),
++                height: bounds.size.height.max(min_size.height),
++            };
++            if size != bounds.size {
++                let center = bounds.center();
++                hitbox.expanded_bounds = Some(Bounds::new(
++                    point(center.x - size.width / 2., center.y - size.height / 2.),
++                    size,
++                ));
++            }
++        }
++    }
++
+     /// delu: names the hitbox `id` inserted by the current element, for `debug-selectors` builds.
+     #[cfg(feature = "debug-selectors")]
+     pub fn set_hitbox_debug_selector(&mut self, id: HitboxId, selector: String) {
