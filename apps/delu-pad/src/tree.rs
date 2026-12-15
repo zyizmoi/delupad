@@ -507,6 +507,37 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Item 37: the Move dialog's New folder: make a folder (in the chosen
+    /// destination, else at the top level), keep the dialog open, and choose
+    /// the new folder as the destination.
+    pub(crate) fn move_new_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(parent) = self.move_dlg.as_ref().map(|d| d.target.clone().flatten()) else {
+            return;
+        };
+        let file_before = self.store.track_file_changes();
+        match self.store.create_folder(
+            crate::settings::tr("未命名文件夹", "Untitled folder"),
+            parent.as_deref(),
+        ) {
+            Ok(id) => {
+                self.entries.set(self.store.list());
+                self.sort();
+                if let Some(p) = &parent {
+                    self.expanded.insert(p.clone());
+                }
+                if let Some(d) = self.move_dlg.as_mut() {
+                    if let Some(p) = &parent {
+                        d.expanded.insert(p.clone());
+                    }
+                    d.target = Some(Some(id));
+                }
+            }
+            Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx),
+        }
+        self.remember_files(file_before, crate::settings::tr("新建文件夹", "New folder"));
+        cx.notify();
+    }
+
     fn close_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.move_dlg = None;
         // The keys back to the window, not the page: ⌘Z right away undoes the move (`capture_file_history`).
