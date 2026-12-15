@@ -345,6 +345,28 @@ impl Render for MarginView {
                     }
                     return;
                 };
+                // a detached note of the author's: R re-attaches it to the
+                // selection, D deletes it — the same letters a card answers
+                // to in the margin, no new chord (R cannot begin a reply
+                // here: the words it answered are gone).
+                if ws.read(cx).reader.detached.iter().any(|d| d.id == id) {
+                    let ids = ws
+                        .read(cx)
+                        .reader
+                        .detached
+                        .iter()
+                        .find(|d| d.id == id)
+                        .map(|d| d.all_ids())
+                        .unwrap_or_default();
+                    ws.update(cx, |w, cx| match key {
+                        "r" => w.reader_reattach_all(&ids, window, cx),
+                        "d" | "backspace" | "delete" => w.reader_delete_all(&ids, cx),
+                        "escape" => w.reader_select(None, window, cx),
+                        _ => (),
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
                 // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
                 if ws
                     .read(cx)
@@ -675,8 +697,9 @@ impl Render for MarginView {
             .left_0()
             .size_full()
         };
-        let detached_el = (!detached.is_empty())
-            .then(|| detached_section(&detached, detached_open, (base, foot), cx));
+        let detached_el = (!detached.is_empty()).then(|| {
+            detached_section(&detached, detached_open, selected.clone(), (base, foot), cx)
+        });
         col.child(watch)
             .children(prompt)
             .children(cards_el)
@@ -1601,9 +1624,12 @@ fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
 
 /// The small "Detached" section at the foot of the margin: annotations whose text could not be
 /// found again after an edit. Each can be deleted or re-attached to the text now selected.
+/// Picking one selects it as a card is picked (the margin takes the keys,
+/// R re-attaches and D deletes from the keyboard, as on the other cards).
 fn detached_section(
     items: &[super::state::Detached],
     open: bool,
+    selected: Option<String>,
     (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
@@ -1614,7 +1640,7 @@ fn detached_section(
         .w(px(margin_w()))
         // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(detached_group(items, open, cx))
+        .child(detached_group(items, open, selected, cx))
         .into_any_element()
 }
 
@@ -1623,6 +1649,7 @@ fn detached_section(
 pub(super) fn detached_group(
     items: &[super::state::Detached],
     open: bool,
+    selected: Option<String>,
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
     let head = div()
@@ -1666,11 +1693,47 @@ pub(super) fn detached_group(
         sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Their text is gone. Select new words in the note to re-attach, or delete them."));
         for d in items {
             let (r, x) = (d.all_ids(), d.all_ids());
+            let s = d.id.clone();
+            let picked = selected.as_deref() == Some(d.id.as_str());
+            // One box in both states: the same padding and left edge picked
+            // or not (the picked 1 px border eats into its padding), only
+            // border, fill and shadow change, so the content never jumps
+            // when the pick walks the list and the buttons never touch the
+            // bottom edge.
             let mut item = div()
+                .id(SharedString::from(format!("detached-{}", d.id)))
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
                 .pt(px(4.))
+                .pb(px(6.))
+                .px(px(6.))
+                .cursor_pointer()
+                .when(picked, |i| {
+                    i.rounded(px(6.))
+                        .border_1()
+                        .border_color(ink(Token::Rule2))
+                        .bg(ink(Token::Raised))
+                        .shadow(crate::design::shadow::note())
+                        .pt(px(3.))
+                        .pb(px(5.))
+                        .px(px(5.))
+                        .when(crate::design::focus::visible(), |i| {
+                            i.child(crate::design::focus::ring(6.))
+                        })
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let id = s.clone();
+                    let _ = this.ws.update(cx, |w, cx| {
+                        let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
+                            None
+                        } else {
+                            Some(id)
+                        };
+                        w.reader_select(next, window, cx)
+                    });
+                }))
                 .child(
                     div()
                         .flex()
@@ -1719,7 +1782,9 @@ pub(super) fn detached_group(
                                     b.debug_selector(|| "detached-reattach".into())
                                 })
                                 .label("Re-attach to selection")
+                                .when(picked, |b| b.kbd("R"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
                                     let ids = r.clone();
                                     let _ = this.ws.update(cx, |w, cx| {
                                         w.reader_reattach_all(&ids, window, cx)
@@ -1737,7 +1802,9 @@ pub(super) fn detached_group(
                                     b.debug_selector(|| "detached-delete".into())
                                 })
                                 .label("Delete")
+                                .when(picked, |b| b.kbd("D"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     let ids = x.clone();
                                     let _ =
                                         this.ws.update(cx, |w, cx| w.reader_delete_all(&ids, cx));
