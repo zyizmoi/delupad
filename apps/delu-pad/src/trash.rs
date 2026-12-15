@@ -74,23 +74,33 @@ fn remaining(deleted: u64, days: u64) -> String {
 pub(crate) fn page_header(
     ws: &Workspace,
     title: &'static str,
+    extra_right_w: f32,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
     page_header_with(
         ws,
         crate::shell::chrome::crumb_title_named(crate::settings::text(title), "trash-title"),
+        false,
+        true,
+        title_w,
+        extra_right_w,
+        window,
         cx,
     )
 }
 
 /// `page_header` with any title element (a folder page puts its breadcrumbs there). The caller
 /// styles it with [`crate::shell::chrome::crumb`]; everything to its left is the shared cluster.
+/// A folder page appends its own right-hand controls (its pen among them), so no New note
+/// button is added here for it.
 pub(crate) fn page_header_with(
     ws: &Workspace,
     title: impl IntoElement,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_impl(ws, title, false, cx)
+    page_header_impl(ws, title, false, false, 0., 0., window, cx)
 }
 
 /// `page_header_with` for a quick page (Today/Inbox/Pinned): on the phone its bar
@@ -99,15 +109,21 @@ pub(crate) fn page_header_with(
 pub(crate) fn quick_page_header_with(
     ws: &Workspace,
     title: impl IntoElement,
+    title_w: f32,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_impl(ws, title, true, cx)
+    page_header_impl(ws, title, true, true, title_w, 0., window, cx)
 }
 
 fn page_header_impl(
     ws: &Workspace,
     title: impl IntoElement,
     back: bool,
+    new_note: bool,
+    title_w: f32,
+    extra_right_w: f32,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
     use crate::shell::chrome::{self, Toggle};
@@ -145,6 +161,7 @@ fn page_header_impl(
         )
         .child(chrome::by(group_dx, title))
         .child(div().flex_1())
+        .children(new_note_el)
 }
 
 /// Centred empty-state illustration and caption.
@@ -272,9 +289,26 @@ impl Workspace {
             .debug_selector(|| "trash-days-box".into())
             .child(auto);
         let close = self.surface_close("trash-close", cx);
+        // What the header appends after the New note ghost (auto-delete, the empty
+        // button when there is trash, search, close), measured whole with slack:
+        // the ghost's label folds to the pen before any of these would crowd it.
+        let extra_right_w = if phone {
+            0.
+        } else {
+            let auto_w = crate::delu_shell::bar_text_w(
+                window,
+                &format!("Delete after {days} days"),
+                12.5,
+                FontWeight(600.),
+            ) + 44.;
+            let empty_w = if self.trash.is_empty() { 0. } else { 120. };
+            auto_w + empty_w + 28. + 28. + 40.
+        };
         let (header, tools) = if phone {
             (
-                page_header(self, "Trash", cx).child(search).child(close),
+                page_header(self, "Trash", extra_right_w, window, cx)
+                    .child(search)
+                    .child(close),
                 Some(
                     div()
                         .id("trash-tools")
@@ -292,7 +326,7 @@ impl Workspace {
             )
         } else {
             (
-                page_header(self, "Trash", cx)
+                page_header(self, "Trash", extra_right_w, window, cx)
                     .child(auto)
                     .children(empty)
                     .child(search)

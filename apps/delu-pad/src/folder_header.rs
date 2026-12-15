@@ -101,12 +101,12 @@ impl Workspace {
     pub(crate) fn topbar(
         &self,
         folder: &str,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let main = self.main_w(window);
         if let Some(sel) = &self.batch {
-            return self.batch_bar(folder, sel.len(), main, cx);
+            return self.batch_bar(folder, sel.len(), main, window, cx);
         }
         // the clip leaves room for a crumb's focus ring, in where it stood
         let ring = crate::design::focus::RING_REACH;
@@ -290,7 +290,7 @@ impl Workspace {
             .children(search)
             .child(more)
             .child(self.folder_page.track("tb-right"));
-        crate::trash::page_header_with(self, left, cx)
+        crate::trash::page_header_with(self, left, window, cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
             .child(crate::shell::chrome::close(self, "folder-close", cx))
@@ -298,7 +298,14 @@ impl Workspace {
     }
 
     /// 批量管理's row: 全选 and the count where the path was, the actions where the controls were.
-    fn batch_bar(&self, folder: &str, n: usize, main: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn batch_bar(
+        &self,
+        folder: &str,
+        n: usize,
+        main: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         use crate::sidebar::{BATCH_LIMIT, Check, checkbox};
         let ids: Vec<String> = self
             .level_entries(Some(folder))
@@ -406,7 +413,7 @@ impl Workspace {
                         cx.notify();
                     })),
             );
-        crate::trash::page_header_with(self, left, cx)
+        crate::trash::page_header_with(self, left, window, cx)
             .child(right)
             .into_any_element()
     }

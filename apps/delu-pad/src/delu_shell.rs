@@ -839,6 +839,12 @@ impl Workspace {
                     if is_refused {
                         return;
                     }
+                    // Rows with no entry behind them (the quick rows, Graph, New
+                    // note) have no menu to draw: setting the state would only
+                    // steal the keys and draw nothing, as the touch row guards.
+                    if !w.entries.iter().any(|e| e.id == menu_id) {
+                        return;
+                    }
                     w.row_menu = Some(RowMenu {
                         id: menu_id.clone(),
                         pos: ev.position,
@@ -1239,7 +1245,9 @@ impl Workspace {
                 &tip,
                 Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
             )
-            .on_click(cx.listener(|w, _: &ClickEvent, window, cx| w.new_doc(window, cx)));
+            .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                w.new_note_from_button(ev.click_count(), window, cx)
+            }));
         // both names: `control` sets the single key-context slot to "Button";
         // ours rides along so the row is identifiable (and tests can find it focused)
         crate::design::focus::control(row, 6., false, false, false, window, cx)
@@ -1287,7 +1295,9 @@ impl Workspace {
                     .debug_selector(|| "tb-new-note-label".into())
                     .child(crate::settings::tr("新建笔记", "New note")),
             )
-            .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx)));
+            .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                w.new_note_from_button(ev.click_count(), window, cx)
+            }));
         crate::design::focus::control(btn, 6., false, false, false, window, cx).into_any_element()
     }
 
@@ -1309,7 +1319,9 @@ impl Workspace {
                 &tip,
                 Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
             )
-            .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx)))
+            .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                w.new_note_from_button(ev.click_count(), window, cx)
+            }))
             .into_any_element()
     }
 
@@ -1785,7 +1797,12 @@ impl Workspace {
     /// toggle, a 28 px title, how many notes, then one row a note — its page glyph,
     /// title, folder and when it was last written. The sidebar stays (this is not a
     /// full-page surface), so Back is the way out.
-    pub(crate) fn render_quick_page(&mut self, kind: Quick, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_quick_page(
+        &mut self,
+        kind: Quick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // the list is the model's, built when the library changed; build it now if nothing has
         let single = self.store.shown_tops().len() <= 1;
         self.sync_sidebar_model(single);
@@ -1795,7 +1812,8 @@ impl Workspace {
         let n = ids.len();
         let title =
             crate::shell::chrome::title(kind.title()).debug_selector(|| "page-title".into());
-        let header = crate::trash::quick_page_header_with(self, title, cx);
+        let title_w = bar_text_w(window, kind.title(), 13., FontWeight(650.));
+        let header = crate::trash::quick_page_header_with(self, title, title_w, window, cx);
         let intro = if n == 1 {
             "1 note".to_string()
         } else {
@@ -1863,7 +1881,9 @@ impl Workspace {
                         .debug_name("quick-empty-new")
                         .sized(crate::design::ButtonSize::Sm)
                         .label(crate::settings::tr("新建笔记", "New note"))
-                        .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx)))
+                        .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                            w.new_note_from_button(ev.click_count(), window, cx)
+                        }))
                 }))
                 .into_any_element()
         } else {
@@ -2388,7 +2408,7 @@ impl Workspace {
                 if touch { 14.5 } else { 12.5 },
                 FontWeight(600.),
             );
-            extras.new_label = word + 44. + gap;
+            extras.new_label = word + 42. + gap;
         }
         // At 1100 and up the title may give up its slack so the folder stays (QA 45 item 1).
         // Below that, and on touch layouts, the whole title still wins (QA 24 item 7).
@@ -2458,23 +2478,35 @@ impl Workspace {
         let palette_el: Option<AnyElement> = if plan.palette_field {
             Some(crate::folder_page::header::palette_trigger(cx))
         } else if plan.palette_icon {
+            // Tab reachable like its field form (F5): the shared focus path's tab
+            // stop and ring, reporting its bounds for the keys. It is the only
+            // pointer way into search with the sidebar closed, so a keyboard
+            // user must be able to land on it too.
             Some(
-                div()
-                    .id("palette-trigger-icon")
-                    .debug_selector(|| "palette-trigger-icon".into())
-                    .no_drag()
-                    .flex_none()
-                    .size(px(bh))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_color(ink3)
-                    .hover(|s| s.bg(c(Token::Paper3)))
-                    .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
-                    .child(glyph("dl-search", ink3))
-                    .into_any_element(),
+                crate::design::focus::focusable(
+                    div()
+                        .id("palette-trigger-icon")
+                        .debug_selector(|| "palette-trigger-icon".into())
+                        .no_drag()
+                        .flex_none()
+                        .size(px(bh))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .text_color(ink3)
+                        .hover(|s| s.bg(c(Token::Paper3)))
+                        .tip(
+                            crate::settings::tr("搜索或做任何事…", "Search or do anything…"),
+                            Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘K")),
+                        )
+                        .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)))
+                        .child(glyph("dl-search", ink3)),
+                    6.,
+                )
+                .report_bounds()
+                .into_any_element(),
             )
         } else {
             None
