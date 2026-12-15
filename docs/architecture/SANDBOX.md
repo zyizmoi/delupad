@@ -9,7 +9,11 @@ Owner decision, 4 Dec 2026: the macOS build is sandboxed from now on, so it is A
 | `files.bookmarks.app-scope` | the library folders' bookmarks |
 | `network.client` | AI providers, git sync, the embedding download, web images |
 | `network.server` | not in the first list; the ChatGPT sign-in listens on 127.0.0.1 for its callback (`delu-native/src/loopback.rs`). Drop it if sign-in is dropped |
-| `device.audio-input` | voice notes (with `NSMicrophoneUsageDescription` in Info.plist) |
+No microphone entitlement ships: voice capture is planned and off in every build (the
+`voice` cargo feature, `cargo xtask guard no-voice`), so the entitlements carry no
+`device.audio-input` and the Info.plist no microphone usage description. System-keyboard
+dictation still works: macOS delivers it as committed text through the text system, which
+needs neither.
 
 ## Library folders
 
@@ -53,7 +57,7 @@ The sandboxed app cannot see the old `~/Library/Application Support/delu-pad` or
 3. Add Folder on a folder in Documents, quit (⌘Q), start again: it is listed and opens with no panel. `folders.json` in the container has its `bookmark`.
 4. Rename the folder in Finder, start again: it follows (the path in `folders.json` changes).
 5. Delete and recreate the folder, start again: a toast asks for it; Add Folder on it opens it.
-6. Record a voice note (the microphone prompt appears once); sign in or use an AI key; a git sync over https.
+6. Sign in or use an AI key; a git sync over https. (No microphone prompt appears: voice capture is off.)
 7. In Console, filter on `sandbox` and `deny` while doing these; a `deny` line names the entitlement or path that is missing.
 
 ## Owner steps for the follow-ups (not launched here; a signed build is needed)
