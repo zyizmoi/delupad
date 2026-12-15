@@ -1,18 +1,23 @@
 # Delu AI, Connections and Graph as one thing
 
-Status: proposal for owner approval, 15 Dec 2026, revised same day after
-the mockup review. Design only, no app code. Not part of beta.3.
+Status: approved by the owner 15 Dec 2026 (structure A, words, folder
+scope, agree-row scope, When default). Design only, no app code.
+Building starts after beta.3 and a separate OK. Not part of beta.3.
 Mockup: [`design/mockup-ai-connections.html`](../../../design/mockup-ai-connections.html),
-PNGs in `target/mock/ai2-*.png`, every frame rendered and viewed.
+PNGs in `target/mock/ai3-*.png`, every frame rendered and viewed.
+One extra in §5.1 still needs the owner's approval.
 
 Owner, 15 Dec 2026: "combine connections, graphs, and delu ai together?
 there are so many similar sounding options and also some of the graph
 stuff uses ai right? streamline everything".
 
 The first draft stapled the two old pages together and kept five names
-for the same-thing work. This revision replaces the design (§2, §4, §5,
-§12) and keeps what the review confirmed: the inventory (§1), the two
-findings (§3, §6), the migration rules (§7), costs (§8) and research (§9).
+for the same-thing work. The approved design (§2, §4, §5) replaces it.
+Kept from the drafts: the inventory (§1), the two findings (§3, §6),
+the migration rules (§7), costs (§8) and research (§9). Structure B
+(one dial for how much Delu does) lost because it cannot map the
+commonest old combination, questions on with pair checks off, without
+sending more or less (§4.3).
 
 Three kinds of work, in user words:
 
@@ -111,14 +116,12 @@ filter, a card and a Graph line. Findings:
 | Card | "≠ Disagrees with this note" ✓ | "≠ Tension" ✓ (quotes below say the rest) | "≠ Pulls against this note" ✓ clearest here |
 | Graph line | "disagrees" ✓ | "tension" ✓ | "pulls against" ✓ clearest here |
 
-Chosen: **Tensions** everywhere. It is the only candidate that works as
-the countable noun the bar and filter need; on cards and lines the two
-quoted passages carry the meaning, with the ≠ glyph. "Pulls against"
-wins on card and line but fails the two counted places, and one word
-must hold in all four. This also matches the landing panel's filter
-row, so only the card kind row changes (Pulls against → Tension), and
-the margin kind label becomes "Tension with an earlier note" shortened
-on the card to "Tension" with the earlier quote under it.
+Decided 15 Dec: **Tensions** everywhere, **Agrees with this note** for a
+supporting relation, **Suggested** only as the small state word on an
+unconfirmed card. Same words in the top bar, filters, cards, the
+Graph, Settings and Getting started. (Reason recorded: Tensions is the
+only candidate that works as the countable noun the bar and filter
+need; "1 disagrees" and "1 pulls against" fail there.)
 
 | Idea | The word | Replaces |
 |---|---|---|
@@ -158,18 +161,28 @@ and confirming both writes the same key twice. The other order is
 already safe (candidates skip related pairs). Build rule: one tension
 per passage-pair hash (`Checked::key`); a margin tension withdraws the
 Suggested card for the same pair. The person sees one Tension with one
-source line ("found while reading" / "suggested by Delu"). Whether the
-agree/disagree row also gates margin tensions is owner question Q4;
-recommended: it does not (migration, §4.3).
+source line ("found while reading" / "suggested by Delu"). Decided
+15 Dec: the "Point out notes that agree or disagree" row covers both
+paths. Row off means neither margin tensions nor pair checks happen.
+Migration (§7): anyone with the Tension kind on today keeps margin
+tensions (row starts on); pair checks start only after a yes, because
+they additionally need the compare switch (today's `ai_relations`,
+value kept) and the agree/disagree consent scope (§6).
 
-## 4. Two real structures
+## 4. The approved page: three things Delu can do
 
-Both answer, in order: your AI, what Delu does, when, the limit,
-skipped folders, More. Both draw at 1440 and 390 (`a1440`, `b1440`,
-`a390`, `b390` PNGs). The Connections and graph settings page closes in
-both; its groups' destinations are §4.3.
+Answers, in order: your AI, what Delu does, when, the limit, skipped
+folders, More. Drawn at 1440 and 390 (`a1440`, `a390`, dark
+`a1440-dark`). The Connections and graph settings page closes; the
+full move table is §10.2.
 
-### 4.1 A · Three things Delu can do (recommended)
+Structure B (one dial: Only on this device / When I ask / As I write)
+lost for one reason: it cannot map the commonest old combination,
+questions on after each paragraph with pair checks off, without
+sending more (pair checks on at As I write) or less (questions manual
+at When I ask). A preserves every old combination (§7).
+
+### 4.1 The page
 
 1. **Your AI**: one line once connected ("OpenAI · GPT 6.1 mini ·
    ✓ Works" + Change). The provider list (ChatGPT, OpenAI, Anthropic,
@@ -182,93 +195,65 @@ both; its groups' destinations are §4.3.
      asks about the paragraph you just wrote. It never writes."
    - *Point out notes that agree or disagree* (Your AI): "When two of
      your notes say opposite things, Delu puts them side by side. When
-     one backs the other up, it says so." Default off.
+     one agrees with the other, it says so." Covers tensions found
+     while reading and pair checks (§3). Off means neither. Pair
+     checks additionally need the More compare switch and consent
+     (§6, §7); margin tensions need the Tension kind in More.
    - *Find similar notes* (This device): "Notes about the same thing,
      and questions you asked twice. Found on this device."
      Similar and Same question are one thing to a person; their
      separate switches move to More as single features.
 3. **When**: After each paragraph / Every 5 minutes / Only when I ask.
-   One choice for both kinds of AI work. Line under it: "One choice for
-   questions and for agreeing or disagreeing notes. Check me always
-   works."
+   Default stays After each paragraph, as today. One choice for both
+   kinds of AI work: automatic pair checks run inside When (today
+   they run on their own hourly gate), so at Only when I ask pair checks run
+   only from Check the whole library in the Graph (fewer sends for
+   that one old combination, never more). Line under it: "One choice
+   for questions and for agreeing or disagreeing notes. Check me
+   always works."
 4. **Daily limit**: today's use as a bar ("$0.21 of $1.00 today ·
-   resets at midnight", sample) plus the stepper. No cache-hit figure;
-   nobody can judge it.
-5. **Folders Delu skips**: one chip list (Journal today) + Add folder.
+   resets at midnight", sample) plus the stepper. No cache-hit figure.
+5. **Folders Delu skips**: one chip list (Journal from the start) +
+   Add folder. Semantics (§4.2).
 6. **More** (closed): single features (Similar, Same question apart;
-   Also check on manual saves; kinds incl. Tension; battery), what
-   leaves this device, Forget consent.
+   compare similar notes switch; Also check on manual saves; kinds
+   incl. Tension; battery), what leaves this device, Forget consent.
 
 Visible controls as drawn: Change (1), three switches (3), When (1),
-daily stepper (1), Add folder (1), More (1) = 8. Folder remove × on a
-chip is part of the folders control. Nothing else is visible; the
-number is the picture's, counted, not a claim.
+daily stepper (1), Add folder (1), More (1) = 8. The phone frame
+shows the same controls incl. the limit stepper and folders.
 
-### 4.2 B · One choice: how much Delu does
+### 4.2 Folders Delu skips: what it means, and the Journal notice
 
-Three large picture cards: *Only on this device* ("Similar notes,
-found here. Nothing is sent."), *When I ask* ("Questions, and notes
-that agree or disagree, after you press Check me."), *As I write*
-("The same, on its own while you write."). Under it only: Your AI
-line, Daily limit bar, Folders Delu skips, More (single features can
-be turned off there: the three rows' switches, kinds, on-save).
+Decided 15 Dec. Delu never reads or sends a note in a skipped folder
+by itself:
 
-### 4.3 Recommendation: A, because B cannot carry old choices without sending more or less
+- no automatic reads while typing in such a note (Check me pressed
+  inside it still works for that note, by hand);
+- no similar-notes lines for or from it (links still join, as today);
+- no pair checks involving it;
+- no quotes from it sent in a check of another note (earlier-passage
+  retrieval excludes skipped folders; keyword fallback too).
 
-Mapping every old combination (provider connected assumed; cadence C,
-agree/disagree pair checks R = `ai_relations`, Similar on/off S):
+Today `ignore_folders` (default Journal) covers only similar notes,
+so readers in Journal notes currently get automatic questions and
+their passages can be sent for tensions. Migration consequence: on
+first run after the update, a person with Journal notes (or any
+skipped folder with notes) and questions on sees one line in the app,
+once: "Delu now skips Journal completely, as you set. It will not read
+those notes on its own. [Keep the skip] [Let Delu read Journal]".
+Let Delu read Journal removes the Journal chip (the way back); Keep
+dismisses. Remembered in a new pref (`skip_notice_seen`); never shown
+twice, never blocks writing. Nobody's provider, consent or cadence
+changes with it.
 
-| Old combination | A maps to | B maps to |
-|---|---|---|
-| C=Paragraph, R off (the common default) | Questions on, When=Paragraph, agree row off. Identical sends. | As I write would turn pair checks on (more sends: forbidden). When I ask would make questions manual (different). No level preserves it. |
-| C=Paragraph, R on | Identical. | As I write ✓ |
-| C=Every 5 minutes, R on | Identical. | As I write raises frequency (more sends) or When I ask lowers it. Neither preserves. |
-| C=Every 5 minutes, R off | Identical. | Same fork as row 1. |
-| C=Only when I ask, R on | Pair checks become manual-only (§4.4 When rule); questions identical | When I ask ✓ (same rule) |
-| C=Only when I ask, R off | Identical | When I ask ✓ |
-| Any C, Similar off (`meaning_search` off) | Similar row off; download not started | Only-on-this-device level would need Similar on; level independent single feature in More carries it off. Workable, but the level name then lies. |
-| `on_save_check` on | Preserved in More, unchanged | Preserved in More; at When I ask it is a third trigger the level copy does not mention |
+### 4.3 States as pages
 
-A is a pure rearrangement plus grouping: every pref keeps its value
-and meaning (§7), new row switches are views over existing prefs
-(Questions row = new `questions_enabled` default true, preserving
-cadence underneath; turning it off stops automatic questions and
-Check me answers "Delu is off" in the bar; Similar row = §4.1 rule in
-§7). B needs either a lossy default or a one-time choice prompt for
-the most common old combination. Choose B only if the owner prefers
-one dial and accepts that prompt.
-
-### 4.4 Every old setting: keep, merge, move, remove (both structures unless noted)
-
-| Old setting | Verdict | Reason |
-|---|---|---|
-| Provider/key/model/sign-in | Keep, behind Your AI line (A) / Change (B) | §0. Once connected, one line says provider · model · Works. |
-| When it reads | Keep as When, governing both AI kinds in A and B | Today pair checks run on their own hourly gate, independent of cadence. New rule: automatic pair checks run inside When (Paragraph: pairs touching the settled note; Every 5 minutes: pairs in scope each window; Only when I ask: pair checks only from Check the whole library). The internal 6/hour safety throttle still applies. Sends never increase: the only old combination that changes is cadence=Only when I ask with the agree row on, whose pair checks become manual (fewer sends). |
-| Also check on manual saves | Move to More | A single feature; page shows three things only. |
-| Daily limit stepper + line | Keep, promoted; line becomes the bar, cache figure deleted | One limit for all provider spend. |
-| Five kinds | Keep in More; Contradiction renamed Tension | Per-kind taste is real. |
-| At most notes per read | Remove setting, fixed 3 | Unjudgeable number (§0 rules; not re-asked). |
-| On battery switch; Never mid-sentence | Keep in More (switch; fact line) | Power gate; a rule, not a control. |
-| Earlier-note search row (More) + master (other page) | Merge into Similar row; individual Similar/Same question switches to More | One home (§1 fault). |
-| How many similar per note | Remove, fixed 5 | Unjudgeable (§0). |
-| Folders left out | Keep as Folders Delu skips; scope is Q3 | Today: similar only. |
-| Suggest how notes relate | Becomes agree/disagree row (A) / part of level (B) | Off default kept; consent §6. |
-| Pairs compared per hour | Remove setting | Daily limit replaces it; internal 6/hour safety throttle invisible. |
-| Check the whole library | Move to Graph, by the Suggested count, estimate first | Acts on Graph pairs; no bulk send button in Settings. |
-| Count in top bar · First lines · Ideas · Tidy on battery | Move to Graph menu | They describe the Graph, not Delu. Same prefs. |
-| Rebuild the graph | Move to General › Troubleshooting | Repair action, not a preference. |
-| Legend, state lines, footer facts | Delete from Settings | Pictures on rows and in the Graph say it (DESIGN §1). |
-
-### 4.5 States as pages (structure A)
-
-`s-none`: provider list shown (nothing connected), Questions and
-agree rows held with "Connect your AI above", Similar row live.
-`s-nodl`: Similar row's picture becomes the Download button (30 MB,
-once); everything else normal. `s-stopped`: notice strip ("Stopped.
-Daily limit reached. Delu reads again tomorrow. Check me still
-works." + Raise the limit), full bar, When held. `s-off`: all three
-rows off, bar empty, copy says Delu sends nothing and links still
-work. Dark: `a1440-dark`, labelled dark.
+All frames show the whole page (all three rows, When, limit, folders):
+`s-none` (provider list open, AI rows and When held with "Connect
+your AI above", limit held, Similar live), `s-nodl` (Download button
+in the Similar picture, everything else live), `s-stopped` (notice,
+full bar, When held), `s-off` (all rows off). Dark labelled dark.
 
 ## 5. In the app: the landing panel, one filter row, one status
 
@@ -298,41 +283,78 @@ landing, words only:
   ("Reading notes for meaning · n of N") because it is not the
   provider reading. No surface invents verbs.
 
+### 5.1 Extra, pending owner approval: say Agrees / Disagrees yourself
+
+Today a person can only write `supports:` or `pulls_against:` by hand
+in a note's properties. Smallest good version, no AI, saved in the
+same properties (`manual` PNG):
+
+- On a Connections card for a linked or similar note: two buttons
+  beside Open, **Agrees** and **Disagrees**. Pressing one writes
+  `supports: [[Note]]` or `pulls_against: [[Note]]` to the open note's
+  properties (direction: open note → card note, as Confirm writes),
+  the card shows the plain confirmed state with Undo, and the graph
+  gains the same line a Confirmed suggestion would.
+- After picking a note with `@` in the editor: one small line under
+  the editor, once per insert: "You linked to Walking is great ·
+  [Agrees with this note] [Disagrees with this note]". Picking
+  nothing (or dismissing) keeps the plain link. Never asked twice for
+  the same insert, never shown for `[[` typed links already carrying
+  a heading anchor.
+
+No consent, no provider, no model. Undo removes the key line exactly
+as Confirm's undo does. This is an extra: it ships only if the owner
+approves it, as the last slice (§10), and nothing else depends on it.
+
 ## 6. Consent: one sheet, two scopes (kept finding)
 
 Scopes: **Questions** (reads incl. Check me, manual saves, earlier
 passages ≤800 chars for the Tension kind) and **Agree or disagree**
-(two passages ≤600 chars per pair). Turning the agree row on without
-that scope opens the sheet variant naming pair passages; Not now
-leaves the row off. Declining one scope never blocks the other.
-Forget consent clears both. The agree row stays off until a person
-turns it on, consent or not. Sheet rows (final): Questions: "The
+(two passages ≤600 chars per pair). Turning the compare switch (More)
+on without that scope opens the sheet variant naming pair passages;
+Not now leaves the switch off. Declining one scope never blocks the
+other. Forget consent clears both. The compare switch stays off
+until a person turns it on, consent or not; the agree row itself
+needs no consent (margin tensions ride on Questions, as today).
+Sheet rows (final): Questions: "The
 paragraphs Delu reads, with the note's title. For tensions: up to five
 passages from earlier notes, 800 characters each." Agree: "Pairs of
 passages from your notes, 600 characters each, to point out notes that
 agree or disagree. Nothing is added until you confirm."
 
-## 7. Moving over (kept, extended for A/B row switches)
+## 7. Moving over
 
 Old files keep loading (`#[serde(default)]`); unknown fields ignored by
 old builds; `.delu/` relation decisions and frontmatter formats
-unchanged, so synced libraries are unaffected.
+unchanged, so synced libraries are unaffected. The full setting-by-setting
+table is §10.2; the rules that decide it:
 
-| Old | A | B |
-|---|---|---|
-| `cadence`, `on_save_check`, kinds, battery, `daily_cap_cents` | unchanged prefs; When reads cadence; on-save/kinds/battery in More | unchanged prefs under More; level derives triggers per §4.3 table (lossy cases listed there) |
-| (none) Questions row | new `questions_enabled`, migration: true for every existing save (today's automatic questions exist iff kinds/cadence allow; the row off is a new stronger off, chosen only by the person) | derived from level (As I write / When I ask) |
-| `ai_relations` | agree row switch, value kept. If on, agree consent scope starts ungranted: first automatic pair check pauses at Waiting and asks once (§6) | level must include it; Para+off is unmapped (§4.3) |
-| `meaning_search`, `similar`, `same_question` | Similar row on iff `meaning_search && (similar \|\| same_question)`; individual values preserved in More. Row turned on with meaning off starts the tap-gated download. Row turned off writes `meaning_search=false` (same as today) | Similar carried as More single feature, level-independent |
-| `per_note`, `checks_per_hour`, `max_notes` | dropped, fixed 5 / internal 6-hour / 3 | same |
-| `ignore_folders` | Folders Delu skips chips, value kept (scope per Q3) | same |
-| `show_count`, `excerpts`, `idea_nodes`, `layout_on_battery` | Graph menu, same prefs | same |
-| `consent_once` true | Questions scope granted; agree scope not granted, even though old sheet text named pair passages: pairs only flowed with the separate switch on | same |
-| `consent_declined` | both scopes declined | same |
+- `cadence`, `on_save_check`, kinds, battery, `daily_cap_cents`:
+  unchanged prefs and values. When reads cadence (default After each
+  paragraph, as today); on-save/kinds/battery live in More.
+- Questions row: new `questions_enabled`, migration true for every
+  existing save. Row off is a new stronger off (no automatic questions,
+  Check me answers that Delu is off), chosen only by the person.
+- Agree row vs today: new `tensions_row`, migration = Tension kind on
+  today (default on, so margin tensions continue exactly as today).
+  Row off mutes margin tensions and pair checks; row on restores both
+  subject to their own gates (Tension kind in More; compare switch
+  below). Pair checks start only after a yes: `ai_relations` becomes
+  the More compare switch, value kept, and its agree/disagree consent
+  scope starts ungranted even if the switch was on (first automatic
+  pair check pauses at Waiting and asks once, §6).
+- Similar row on iff `meaning_search && (similar || same_question)`;
+  individual values preserved in More. Row on with meaning off starts
+  the tap-gated download. Row off writes `meaning_search=false`.
+- `ignore_folders` value kept; semantics widen per §4.2, with the
+  one-time Journal notice (`skip_notice_seen`, new).
+- `consent_once` true grants Questions only; `consent_declined`
+  declines both scopes.
 
-Nothing turns on silently under A: every send that existed before
-exists after with the same pref; the only new capability is the
-Questions row's stronger off.
+Nothing turns on silently: every send that existed before exists
+after under the same gates, except pair checks at Only when I ask,
+which become manual (§4.1), and skipped-folder notes, which stop
+automatic reads (§4.2, told in the app).
 
 ## 8. Cost before and after (kept)
 
@@ -341,9 +363,9 @@ Article 3); pair call about $0.0004 to $0.0008 (5 pairs, ≤600 chars
 each side, cached rules). Per 10 minutes of writing at After each
 paragraph: at most 6 reads by the 90 s spacing, realistically 2 to 4,
 about $0.0006 to $0.004; pair checks if on, about 1 pair per 10 min
-under the internal throttle, about $0.0001; Similar, 0 tokens. A
-changes none of this (same triggers, same throttle invisible). B caps
-the same spend by level but changes triggers per §4.3. Per 150-note
+under the internal throttle, about $0.0001; Similar, 0 tokens. The
+move changes none of this (same triggers, same throttle invisible;
+pair checks follow When per §4.1). Per 150-note
 library pass: candidate pairs (a handful to a few dozen) × about
 $0.0005/5 pairs, exact estimate shown before running, inside the one
 daily limit, before and after. One shared queue: reads and pair
@@ -363,21 +385,101 @@ device work 0 MB at rest and off).
 | Apple Intelligence | On-device first, server by need, explained in one place | support.apple.com Apple Intelligence and privacy series | Taken: sign each row where it runs. |
 | Reflect | E2E encrypted vault, connections local | reflect.academy/security-and-encryption | Taken: connections need no server. |
 
-## 10. Build slices
+## 10. Build plan
 
-Each: clippy + scoped tests + Orca browser at 1440/390/dark, pictures
-checked against §4/§5 frames.
+Building starts after beta.3 and a separate OK. Each slice merges
+alone: no slice needs a later one to keep the app correct, and every
+slice leaves both old pages' remaining controls working. Order is
+the recommended merge order; 3 and 4 may swap.
 
-1. Words (§2) in margin kind, panel card, palette, bar; §5 status
-   convergence on the landing panel. Guard: banned synonyms absent
-   from user copy.
-2. Structure A page (or B if owner picks it): Your AI line + Change,
-   three rows or levels, When, daily bar, folders, More contents;
-   Connections settings page removal; Graph menu; Rebuild move.
-   Migration tests per §7 table.
-3. Consent scopes (§6) + agree-row gate + library-pass gate.
-4. Pair-key dedupe (§3) + shared queue ordering.
-5. Shared filter pref between panel and Graph (§5).
+Dependencies on in-flight work (named, not hidden): the Connections
+panel landing (`zyizmoi/connections-panel-fix`: filter row, cards,
+footer) for slices 1 and 5; the reading states
+(`zyizmoi/rootcause-reads-enter`: bar waiting/reading/stopped) for
+slice 1's status words and slice 4's Waiting pause; Getting started
+(`zyizmoi/getting-started`, screen 4 switch) for slice 2's retitle.
+`main` was merged first (already an ancestor, 15 Dec check). If a
+dependency has not landed, the slice lands its half on the current
+surface and the rename follows in the dependency's own strings pass;
+nothing here blocks on a branch by name.
+
+### 10.1 Slices
+
+Each slice: `cargo clippy -p delu-pad --all-targets -- -D warnings`,
+scoped `cargo test -p <crate>`, web build in Orca at 1440/390/dark,
+pictures checked against §4/§5 frames.
+
+1. **Words and status (strings only).** §2 words in margin kind
+   label, panel card kind row, palette, bar chip, Graph strip; §5
+   status convergence (footer "Looking for tensions…" → Reading;
+   stopped line). No pref or format change. Tests: render-string
+   tests updated; guard grep for banned synonyms in user copy.
+2. **The page.** §4 page: Your AI line + Change, three rows, When,
+   daily bar, Folders Delu skips, More; Connections and graph page
+   removed; Graph menu gains the four look switches; Rebuild to
+   General › Troubleshooting; Check the whole library button to the
+   Graph. Row gates wired to existing prefs per §7 (questions/tensions
+   row prefs new). Tests: settings render tests; migration sweep
+   (§10.2) over fixture pref files old→new; getting-started screen 4
+   writes the Similar row's pref.
+3. **Consent scopes and folder skip.** §6 two scopes + compare-switch
+   gate + library-pass gate; §4.2 skip semantics in retrieval, reads,
+   similar and pair candidates; Journal one-time notice. Tests:
+   consent per-scope unit tests (decline one, grant other; forget
+   clears both; migrated `consent_once` grants Questions only);
+   skip tests (no automatic read in skipped folder, Check me works,
+   no quotes from skipped in another note's check, notice once only).
+4. **One tension per pair.** §3 pair-key dedupe across margin and
+   Suggested; pair checks inside When; internal 6/hour throttle
+   replaces the setting. Tests: delu-graph checks + delu-reader
+   session (same pair both orders, one record; second Confirm no-op).
+5. **Shared filters.** One filter pref object for panel list and
+   Graph; status lines name hidden types in both. Tests: persistence
+   across views; strip text tests.
+6. **Extra (only if owner approves §5.1).** Manual Agrees/Disagrees
+   on cards and after `@`, writing the same frontmatter keys. Tests:
+   write/undo round-trip; plain link unchanged when dismissed.
+
+### 10.2 Full move table: old setting, new place, saved value
+
+| Old setting (page) | New place | Saved value |
+|---|---|---|
+| Provider list, key field + Paste/Test/Remove, model picker, ChatGPT sign-in (Delu AI) | Behind **Change** on Your AI line; list shown when unconnected | unchanged (`provider`, `model`, keychain) |
+| When it reads (Delu AI) | **When** segmented | unchanged (`cadence`); default After each paragraph |
+| Also check on manual saves (Delu AI) | More | unchanged (`on_save_check`) |
+| Daily line with cache % (Delu AI) | **Daily limit** bar, cache figure deleted | derived only |
+| Daily limit stepper (Delu AI › More) | **Daily limit** stepper beside bar | unchanged (`daily_cap_cents`) |
+| Five kind switches (Delu AI › More) | More; Contradiction kind renamed Tension | unchanged (`kinds`); row gate per §7 |
+| At most notes per read (Delu AI › More) | removed, fixed 3 | dropped |
+| On battery switch (Delu AI › More) | More | unchanged (`battery_on_ask`) |
+| Never mid-sentence row (Delu AI › More) | More, one fact line | n/a (rule) |
+| Earlier-note search row (Delu AI › More) | merged into **Find similar notes** row | unchanged (`meaning_search`, §7 rule) |
+| Privacy block, What leaves, Forget consent (Delu AI) | More; sheet copy per §6 | unchanged scopes migrated per §7 |
+| Consent sheet yes/no (first send) | same sheet, two scopes (§6) | `consent_once`→Questions; declined→both declined |
+| State line Ready… (Graph page) | deleted; Graph strip in-app keeps counts | derived |
+| Find notes about the same thing master + Download (Graph page) | **Find similar notes** row + picture download | unchanged (§7 rule) |
+| Similar switch (Graph page) | More single feature | unchanged (`similar`) |
+| Same question switch (Graph page) | More single feature | unchanged (`same_question`) |
+| How many similar per note (Graph page) | removed, fixed 5 | dropped |
+| Folders left out chips (Graph page) | **Folders Delu skips** | unchanged value (`ignore_folders`); wider semantics §4.2 |
+| Legend preview (Graph page) | deleted (row pictures + Graph legend say it) | n/a |
+| Suggest how notes relate (Graph page) | More compare switch | unchanged (`ai_relations`); consent per §6 |
+| Pairs compared per hour (Graph page) | removed; internal throttle 6/hour | dropped |
+| Check the whole library (Graph page) | Graph, beside Suggested count | action unchanged |
+| Confirm fact paragraph (Graph page) | under compare switch in More, one line | n/a (rule) |
+| Show connections count (Graph page) | Graph menu | unchanged (`show_count`) |
+| First lines when zoomed in (Graph page) | Graph menu | unchanged (`excerpts`) |
+| Ideas in the Graph (Graph page) | Graph menu | unchanged (`idea_nodes`) |
+| Tidy the graph on battery (Graph page) | Graph menu | unchanged (`layout_on_battery`) |
+| Rebuild the graph (Graph page) | General › Troubleshooting | action unchanged |
+| Footer fact (Graph page) | device sign + More privacy block | n/a |
+| (new) Questions row | — | `questions_enabled`, migration true |
+| (new) Agree row master | — | `tensions_row`, migration = Tension kind on |
+| (new) Journal notice | in-app one-time line | `skip_notice_seen` |
+
+Old builds ignore the new fields; new builds default them as tabled.
+Frontmatter keys (`supports:`, `pulls_against:`, `same_question:`) and
+`.delu/` decisions do not change, so synced libraries keep working.
 
 ## 11. Hallmark component check (run on the drawn components)
 
@@ -390,7 +492,7 @@ paper-3 at 60% on the row, 90 ms. Focus: 2 px --focus ring on the
 switch at once. Active: switch thumb moves 160 ms, no row shift.
 Disabled/held: ink-4 text, held reason in the sentence, switch at 45%.
 Loading: not applicable (static row; download state replaces the
-picture, §4.5). Error: failed download puts Try again in the picture.
+picture, §4.3). Error: failed download puts Try again in the picture.
 Success: switch on = ink track, paper thumb; never pear or green.
 
 **Segmented control (When).** Default: paper-2 track, rule-2 border,
@@ -404,7 +506,7 @@ ink-2. Hover: paper-3 keys. Focus: ring. Active: 1 px press on keys.
 Disabled: n/a (limit editable even at cap; raising is the recovery).
 Loading: n/a. Error: store failure keeps old value, line says so.
 Success: bar fill ink, width = today/limit, label in mono; at cap the
-fill is full and the Stopped notice appears (§4.5).
+fill is full and the Stopped notice appears (§4.3).
 
 **Result pictures.** Default: well fill, rule-2 border, radius 10,
 writer's words serif, Delu's question sans, pair quotes mono-small.
@@ -425,48 +527,33 @@ ring. Disabled: n/a (empty filter shows its own empty state, gallery
 motion allows (landing behaviour, kept). Error: footer names the
 plain failure + action button. Success: footer "Up to date".
 
-**Level card (B only).** Default: raised border rule-2. Selected: ink
-border + note shadow + filled radio. Hover: paper-3 at 60% on picture.
-Focus: ring outside card. Active: 1 px press. Disabled: n/a. Loading/
-error: n/a (states page-level). Success: selected card is the only
-ringed card; exactly one selection always.
-
 Contrast: ink on paper 16.5:1, ink-3 5.7:1 (design-notes §3). Plum
 only as line, glyph and label. Serif only for the writer's words.
 Nothing animates at rest; hover 90 ms only.
 
-## 12. Questions for the owner (answerable from the pictures)
+## 12. Decisions recorded, 15 Dec 2026
 
-1. **A or B?** A: three switches with pictures (`a1440`). B: one dial
-   with three picture cards (`b1440`). Recommendation: A. Reason: B
-   cannot map the commonest old combination (tracking on, pair checks
-   off) without sending more or less (§4.3 table). B wins only if one
-   dial matters more than preserving choices.
-2. **Words.** Tensions, or Pulls against, in bar, filter, card and
-   line (`words` frame)? And Agrees, or Backs up? Recommendation:
-   Tensions and Agrees (marked chosen in the frame). Reason: only
-   Tensions is a countable noun for bar and filter; Agrees needs no
-   parsing and the arrow keeps direction.
-3. **Folders Delu skips: what scope?** Today Journal is left out of
-   similar notes only. Options: (a) similar notes and pair candidates
-   skip the folder, but a note opened there is still read and its
-   passages can still be sent for a Tension (recommended: matches
-   "skips" as "does not go looking there"); (b) today only, similar
-   notes; (c) Delu never reads notes in the folder at all.
-4. **Agree row scope.** Recommendation: the row governs pair
-   comparisons only; margin Tensions from reading stay with the
-   Questions row and their kind switch in More. Alternative: the row
-   governs both, which at migration would turn pair checks on for
-   everyone with the Tension kind on (the default) unless pair checks
-   keep a separate hidden flag.
-5. **Suggested word.** Keep the small grey "Suggested" on unconfirmed
-   cards (landing panel does; recommended), or dashed line only with
-   no word?
+- Page: **A**, three things Delu can do (§4). B removed; one line on
+  why it lost is in §4.
+- Words: **Tensions**, **Agrees with this note**, **Suggested** as the
+  small state word (§2), same in bar, filters, cards, Graph, Settings
+  and Getting started.
+- **Folders Delu skips**: Delu never reads or sends a skipped note by
+  itself; Check me inside one still works; Journal included from the
+  start; one-time in-app notice with a way off the list (§4.2).
+- **Agree row covers both** margin tensions and pair checks; off means
+  neither; pair checks only after a yes (§3, §7).
+- **When default** stays After each paragraph; no setting changes by
+  the move; nobody sends more than before (§4.1, §7).
+
+Still open, one question: approve the §5.1 extra (manual Agrees /
+Disagrees on cards and after `@`, no AI, same properties), slice 6,
+or drop it?
 
 ## 13. Acceptance criteria
 
-1. One Delu AI settings page in the chosen structure; the picture's
-   control count is the real count (A: 8 as drawn).
+1. One Delu AI settings page (§4); the picture's control count is the
+   real count (8 as drawn, phone included).
 2. Banned synonyms (§2 right column) absent from user copy outside
    tests/comments/history.
 3. §3 dedupe both orders tested; §6 consent per scope tested; §7
