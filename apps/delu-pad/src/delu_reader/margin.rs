@@ -787,24 +787,33 @@ impl MarginView {
         let layer = if (consent_up || drawer_up) && compact {
             None
         } else {
-            open.filter(|_| !calm).or(ghost.as_ref()).map(|c| {
-                self.touch_open(
-                    c,
-                    &live,
-                    bounds,
-                    oy,
-                    (ml, content, width + gap),
-                    replying,
-                    field,
-                    editing_note.as_deref() == Some(c.id.as_str()),
-                    note_field.clone(),
-                    heights,
-                    now,
-                    leaving,
-                    window,
-                    cx,
-                )
-            })
+            open.filter(|_| !calm)
+                .or(ghost.as_ref())
+                .map(|c| {
+                    self.touch_open(
+                        c,
+                        &live,
+                        bounds,
+                        oy,
+                        (ml, content, width + gap),
+                        replying,
+                        field,
+                        editing_note.as_deref() == Some(c.id.as_str()),
+                        note_field.clone(),
+                        (&detached, detached_open),
+                        heights,
+                        now,
+                        leaving,
+                        window,
+                        cx,
+                    )
+                })
+                .or_else(|| {
+                    // No living card to open the sheet on: the pill asked for the
+                    // Detached list alone, as the sheet's own (only) group.
+                    (detached_sheet && !detached.is_empty() && !calm)
+                        .then(|| self.detached_sheet(&detached, detached_open, window, cx))
+                })
         };
         let inflow = layer.as_ref().and_then(|l| l.inflow);
         if crate::delu_mobile::metrics::inflow() != inflow {
@@ -1691,8 +1700,9 @@ pub(super) fn detached_group(
                                 .sized(ButtonSize::Xs)
                                 .label("Re-attach to selection")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let id = r.clone();
-                                    let _ = this.ws.update(cx, |w, cx| w.reader_reattach(&id, cx));
+                                    let ids = r.clone();
+                                    let _ =
+                                        this.ws.update(cx, |w, cx| w.reader_reattach_all(&ids, cx));
                                 })),
                         )
                         .child(
@@ -1700,8 +1710,9 @@ pub(super) fn detached_group(
                                 .sized(ButtonSize::Xs)
                                 .label("Delete")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let id = x.clone();
-                                    let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
+                                    let ids = x.clone();
+                                    let _ =
+                                        this.ws.update(cx, |w, cx| w.reader_delete_all(&ids, cx));
                                 })),
                         ),
                 ),

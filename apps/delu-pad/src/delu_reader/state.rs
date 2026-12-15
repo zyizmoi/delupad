@@ -282,6 +282,13 @@ pub(crate) struct Detached {
 }
 
 impl Detached {
+    /// Every note this entry stands for: its own, then the folded-in ones.
+    pub(crate) fn all_ids(&self) -> Vec<String> {
+        std::iter::once(self.id.clone())
+            .chain(self.also.iter().cloned())
+            .collect()
+    }
+
     pub(crate) fn from_annotation(a: &Annotation) -> Self {
         let label = match a.kind {
             Kind::Highlight => "Highlight",

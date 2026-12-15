@@ -998,7 +998,25 @@ impl MarginView {
                     )
                 })
                 .children(quote)
-                .child(body)
+                .child(
+                    // the body scrolls when the card (with the Detached group last)
+                    // outgrows the sheet; the head and hint stay pinned
+                    div()
+                        .id("sheet-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .child(body)
+                        .when(!detached_items.is_empty() && !full, |d| {
+                            d.child(div().mt(px(12.)).child(super::margin::detached_group(
+                                detached_items,
+                                detached_open,
+                                cx,
+                            )))
+                        }),
+                )
                 .child(measure)
                 .when(!full && !c.is_own(), |d| {
                     d.child(
