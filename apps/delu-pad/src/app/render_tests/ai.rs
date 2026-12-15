@@ -4346,3 +4346,225 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
         "nothing was stored against the unsent reply"
     );
 }
+
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: box open"
+    );
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+        let bodies: Vec<String> = w
+            .reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+    assert_eq!(
+        bodies,
+        vec!["half typed words".to_owned()],
+        "the half-typed comment was saved by the first ⌘Q"
+    );
+    assert!(
+        cx.simulate_close(),
+        "the window agrees to close at the first ⌘Q, not the second"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: box open"
+    );
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+        w.reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    assert_eq!(
+        bodies,
+        vec!["half typed words".to_owned()],
+        "saved by the first ⌘W"
+    );
+    assert_eq!(
+        cx.windows().len(),
+        windows_before - 1,
+        "the window closed at the first ⌘W"
+    );
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("first words", cx));
+    let id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("the own card")
+    });
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("edited words", cx));
+        w.reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    assert_eq!(
+        bodies,
+        vec!["edited words".to_owned()],
+        "the half-typed edit was saved by the first ⌘Q"
+    );
+    assert!(
+        cx.simulate_close(),
+        "and the window agrees to close at that press"
+    );
+        w.reader
+            .reply_field
+            .update(cx, |f, cx| f.set_text("argue words", cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.thread.len())
+    assert_eq!(
+        thread,
+        Some(0),
+        "the half-typed reply was not sent by quitting"
+    );
+    assert!(
+        cx.simulate_close(),
+        "the window agrees to close at the first ⌘Q"
+    );
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("first words", cx));
+    let id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("the own card")
+    });
+            w.reader
+                .bridge
+                .as_ref()
+                .map(|b| {
+                    b.annotations(&a_path)
+                        .iter()
+                        .filter(|a| a.kind == delu_annot::Kind::Comment)
+                        .map(|a| a.body.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed edit", cx));
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.body == "half typed edit")
+            .map(|c| c.id.clone())
+            .expect("the kept card")
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed again", cx));
+    assert_eq!(
+        field, "half typed again",
+        "re-editing the same note keeps the words being typed"
+    );
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("my own words", cx));
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("the own card")
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+            w.reader
+                .detached
+                .iter()
+                .map(|d| (d.id.clone(), d.body.clone()))
+                .collect::<Vec<_>>(),
+        detached
+            .iter()
+            .any(|(d, b)| *d == id && b == "my own words"),
+    select_words(
+        &ws,
+        cx,
+        "Cities copy the same parking quota from each other.",
+    );
+fn an_own_comment_with_a_word_deleted_inside_its_quote_stays_as_a_stale_card(
+    cx: &mut TestAppContext,
+) {
+    let id = own_comment_on(
+        &ws,
+        cx,
+        "parking quota from each other and from the ferry town",
+    );
+        ws.read_with(cx, |w, _| w
+            .reader
+            .detached
+            .iter()
+            .map(|d| d.id.clone())
+            .collect::<Vec<_>>())
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    let guard = ws
+        .read_with(cx, |w, _| w.store.begin_file_task())
+        .expect("the task starts");
+    assert!(
+        ws.read_with(cx, |w, _| w.store.file_task_busy()),
+        "setup: busy"
+    );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        w.reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    assert_eq!(
+        bodies,
+        vec!["half typed words".to_owned()],
+        "saved once the task landed, no second press"
+    );
+    assert!(
+        cx.simulate_close(),
+        "the window agrees to close after the bounded wait"
+    );
+    let _again = ws
+        .read_with(cx, |w, _| w.store.begin_file_task())
+        .expect("another task");
+    assert!(
+        cx.simulate_close(),
+        "the agreed close is not re-decided against a new task"
+    );

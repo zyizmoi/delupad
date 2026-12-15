@@ -812,6 +812,9 @@ impl MarginView {
             let editor = self.editor.clone();
             window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
         }
+            let base = (crate::delu_mobile::metrics::pane_w()
+                - crate::delu_mobile::metrics::margin_w())
+            .max(0.);
         div()
             .id("reader-margin")
             .absolute()
@@ -1561,6 +1564,7 @@ fn own_card(
     }
 }
 
+    if open { 60. + 92. * n as f32 } else { 44. }
 /// Where the detached box starts: one gap under the lowest card (14 px from the top when there are none).
 fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
     tops.iter()

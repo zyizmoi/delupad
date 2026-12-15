@@ -473,6 +473,10 @@ pub fn quit(cx: &mut App) {
     if cfg!(target_family = "wasm") {
         return;
     }
+            if cx
+                .try_global::<QuitDeadline>()
+                .is_none_or(|d| d.0.is_none())
+            {
     let ready = cx
         .windows()
         .into_iter()
@@ -480,6 +484,7 @@ pub fn quit(cx: &mut App) {
         .map(|w| {
             w.update(cx, |ws, _, cx| {
                 ws.save_before(cx, |_, _, cx| cx.defer(quit))
+                ws.save_for_close(cx, |_, _, cx| cx.defer(quit))
             })
             .unwrap_or(false)
         })
