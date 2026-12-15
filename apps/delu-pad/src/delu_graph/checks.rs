@@ -984,6 +984,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn an_internal_name_in_the_reason_drops_the_line_not_the_card() {
+        // The owner's exact sentence (15 Dec 2026): the internal passage names
+        // reached the person. The line goes; the grounded proposal stands.
+        let run = |reason: &str| {
+            let (dir, mut core) = library();
+            let a = NoteKey::new("Essay.md").unwrap();
+            let b = NoteKey::new("Lots.md").unwrap();
+            let pair = Pair {
+                a: a.clone(),
+                b: b.clone(),
+                passage_a: "x".into(),
+                passage_b: "y".into(),
+                hash_a: 0,
+                hash_b: 0,
+            };
+            let plan = Plan {
+                request: build_request(model(), None, std::slice::from_ref(&pair)),
+                pairs: vec![pair],
+                model: "m".into(),
+            };
+            let reply = serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"Parking mandates are a hidden tax","quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string();
+            let o = apply_reply(&mut core, &plan, &reply, "m", 1).unwrap();
+            build(&mut core, None);
+            let cards = core.proposals(None);
+            let _ = std::fs::remove_dir_all(dir);
+            (o.proposed, cards)
+        };
+        let (proposed, cards) =
+            run("Does a listing everyday gains make b's walk-home claim more convincing?");
+        assert_eq!(proposed, 1, "the card stands");
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].reason.trim().is_empty(), "the line is dropped");
+        let (proposed, cards) = run("Does the second note rest on the first?");
+        assert_eq!(proposed, 1);
+        assert_eq!(cards[0].reason, "Does the second note rest on the first?");
+        let (proposed, cards) = run("Does a bus depot make the walk viable?");
+        assert_eq!(proposed, 1);
+        assert_eq!(cards[0].reason, "Does a bus depot make the walk viable?");
+    }
+
     /// A reply that omits the pair (`none` skipped by the model, or no entry at
     /// all) still answers the batch: the pair is marked checked at its planned
     /// hashes under the plan's model, so it is not re-sent in a burst.

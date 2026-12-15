@@ -1186,6 +1186,45 @@ impl Workspace {
         v
     }
 
+    /// The notes that already have an entry in Related's relation groups for `me`:
+    /// a proposed or confirmed supports/expands_on/same_question hop, or a related
+    /// proposal. One entry per note in the group (owner, 15 Dec 2026): the
+    /// suggestion wins and carries its passage, so the similar lists never name
+    /// the same note again.
+    pub(crate) fn gx_related_entry_notes(
+        &self,
+        me: &str,
+        cx: &gpui::App,
+    ) -> Vec<delu_graph::NoteKey> {
+        let mut out: Vec<delu_graph::NoteKey> = Vec::new();
+        for p in self.gx_proposals_of(me, cx).iter() {
+            if panel_chip_of(p.ty) != PanelFilter::Related {
+                continue;
+            }
+            let other = if p.left.as_str() == me {
+                &p.right
+            } else {
+                &p.left
+            };
+            out.push(other.clone());
+        }
+        for (ty, hops) in self.gx_connections(me, cx).iter() {
+            if *ty == delu_graph::EdgeType::SimilarTo || panel_chip_of(*ty) != PanelFilter::Related
+            {
+                continue;
+            }
+            for h in hops {
+                if h.edge.status == delu_graph::Status::Proposed {
+                    continue;
+                }
+                if let Some(k) = h.other.note() {
+                    out.push(k.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The near-this-paragraph hits for `me`, one per note (the best hit the
     /// query returned for it): the similar list shows no note twice, and a note
     /// with a related suggestion or relation never appears here too — the
