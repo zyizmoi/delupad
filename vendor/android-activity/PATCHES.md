@@ -24,12 +24,14 @@ the number of the push its buffer was built on:
   generation, selection, composing) is queued first and `getState` delivers
   queued snapshots FIFO before the store state, so an edit that crossed a
   push still reaches the app thread instead of being clobbered silently.
-  Same-generation queue entries merge (only the newest counts); the queue
-  is capped at 64 with the oldest dropped past the cap (only reachable when
-  the app thread stalls through 64 push-overwrites; the app-side machine
-  then logs a fresh push). `GameTextInput_clearPendingTextInputStates`
-  drops the queue on focus change / keyboard restart (GPUI calls it at
-  those points; a fresh input connection also clears it).
+  Same-generation queue entries merge (only the newest counts). Round 5
+  removes the 64-entry cap (dropping the oldest past the cap lost typed
+  text permanently): the queue is uncapped, and the app drains it before
+  every push/clear so it holds at most the pushes in flight.
+  `GameTextInput_clearPendingTextInputStates` drops the queue on focus
+  change / keyboard restart (GPUI calls it only after draining; a fresh
+  input connection first delivers every queued snapshot through the event
+  callback — drain before clear — then swaps the connection).
 - `GameActivity.cpp`: the push generation is assigned in
   `GameActivity_setTextInputState` at slot-copy time (not at CMD apply
   time), so a slot overwritten by a second push before the work item runs

@@ -211,11 +211,6 @@ pub(crate) enum AfterEdit {
     PushEditor,
 }
 
-/// How many superseded push bases are remembered for echo classification.
-/// In-flight snapshots are consumed within a poll burst; sixteen pushes of
-/// slack is far beyond any observed burst and bounds the memory.
-const SUPERSEDED_KEPT: usize = 16;
-
 /// delu 0174 android-ime-push-generation: the dispatch decision state machine.
 ///
 /// Every push to the IME is numbered (`note_push`, mirroring the native
@@ -236,10 +231,11 @@ const SUPERSEDED_KEPT: usize = 16;
 ///   A difference: a real edit that crossed our push. It is rebased
 ///   (operational transformation) through every push since, plus any editor
 ///   divergence, and applied as one edit — typed text always survives; only
-///   the part of a deletion that still exists is deleted. The one exception
-///   is a crossed snapshot whose base fell off the retained list
-///   (`SUPERSEDED_KEPT` unconfirmed pushes): that drops with a fresh push
-///   and a log line, because its range can no longer be placed safely.
+///   the part of a deletion that still exists is deleted. Push bases are
+///   retained by confirmation frontier (round 5), never pruned by count: a
+///   snapshot still queued in the store always finds its base (or the
+///   lineage base, or the last agreed text as seatbelt) — `PushEditorDrop`
+///   on a genuine edit is a bug, counted in debug builds.
 ///
 /// Chromium gets the same guarantee by queueing text states FIFO through
 /// `ThreadedInputConnection`
@@ -265,6 +261,21 @@ pub(crate) struct ImeDispatch {
     /// arriving behind newer pushes (their diff is against this text, then
     /// transformed through the pushes since).
     lineage_snap: Option<ImeSnapshot>,
+    /// Confirmation frontier: generations below this have been delivered
+    /// and settled, so their push bases can never be needed again (store
+    /// delivery is FIFO by generation). Bases at or after it are retained
+    /// without count cap — the lag queued in the store is the bound.
+    confirmed_gen: u64,
+    /// Last generation the frontier prune actually ran at (batching: prune
+    /// runs when the frontier advanced at least 8 past this, or on settle).
+    pruned_through: u64,
+    /// The last text both sides agreed on (a snapshot the editor settled
+    /// against verbatim). Seatbelt base for a crossed snapshot whose own
+    /// base is somehow gone: rebasing against this may duplicate in
+    /// theory, but never loses typed text.
+    last_agreed: Option<ImeSnapshot>,
+    #[cfg(delu_ime_counters)]
+    dbg_fallback: u64,
     /// Debug-only letter accounting (delu round 4): lengths in vs applied,
     /// so a lost character shows up by itself in the log instead of hiding
     /// in a saved note. Compiled only under `--cfg delu_ime_counters`
@@ -295,14 +306,73 @@ impl ImeDispatch {
     /// (incoming inserted, incoming deleted, applied inserted, applied
     /// deleted, dropped-with-push) in UTF-16 units, lengths only.
     #[cfg(delu_ime_counters)]
-    pub(crate) fn debug_counters(&self) -> (u64, u64, u64, u64, u64) {
+    pub(crate) fn debug_counters(&self) -> (u64, u64, u64, u64, u64, u64) {
         (
             self.dbg_in_inserted,
             self.dbg_in_deleted,
             self.dbg_applied_inserted,
             self.dbg_applied_deleted,
             self.dbg_dropped_push,
+            self.dbg_fallback,
         )
+    }
+
+    /// Rebase one crossed edit: the person's diff against `base`, moved
+    /// through the composed diff from the base text to the current editor
+    /// text (one operational-transformation step). Shared by the
+    /// behind-newest crossed path and the unified stale path (step 5): both
+    /// are the same shape — a real edit whose base the editor has diverged
+    /// from — so neither drops. `PushEditorDrop` remains only for the
+    /// unreachable invalid-UTF-16 transform failure, after one retry
+    /// against the last agreed text.
+    fn rebase_crossed(
+        &mut self,
+        base: &ImeSnapshot,
+        snap: &ImeSnapshot,
+        editor_text: &str,
+    ) -> ImeAction {
+        fn attempt(
+            base: &ImeSnapshot,
+            snap: &ImeSnapshot,
+            editor_text: &str,
+        ) -> Option<(Range<usize>, String)> {
+            let ours: Vec<(Range<usize>, String)> = if editor_text == base.text {
+                Vec::new()
+            } else {
+                vec![utf16_diff(&base.text, editor_text)]
+            };
+            transform_person_op(&base.text, &snap.text, snap.selection.start, &ours)
+        }
+        #[cfg(delu_ime_counters)]
+        {
+            let (p_range, p_text) = diff_with_cursor(&base.text, &snap.text, snap.selection.start);
+            self.dbg_in_inserted += utf16_len(&p_text) as u64;
+            self.dbg_in_deleted += (p_range.end - p_range.start) as u64;
+        }
+        let Some((range, inserted)) = attempt(base, snap, editor_text).or_else(|| {
+            // Seatbelt: rebase against the last agreed text instead of
+            // dropping (duplicate risk accepted, loss never).
+            let agreed = self.last_agreed.as_ref()?;
+            #[cfg(delu_ime_counters)]
+            {
+                self.dbg_fallback += 1;
+            }
+            attempt(agreed, snap, editor_text)
+        }) else {
+            #[cfg(delu_ime_counters)]
+            {
+                self.dbg_dropped_push += 1;
+            }
+            return ImeAction::PushEditorDrop(PushReason::CrossedEdit);
+        };
+        #[cfg(delu_ime_counters)]
+        {
+            self.dbg_applied_inserted += utf16_len(&inserted) as u64;
+            self.dbg_applied_deleted += (range.end - range.start) as u64;
+        }
+        self.pending = Some(snap.clone());
+        self.pending_crossed = true;
+        ImeAction::ApplyCrossed { range, inserted }
     }
 
     /// Keyboard hidden / connection reset: forget the baseline. The
@@ -327,6 +397,27 @@ impl ImeDispatch {
             .map(|(_, snap)| snap)
     }
 
+    /// Prune push bases older than the confirmation frontier: every
+    /// generation below `confirmed_gen` has been delivered and settled
+    /// (store delivery is FIFO by generation), so no queued snapshot can
+    /// be built on them. Bases at or after the frontier are retained
+    /// without a count cap — a snapshot built on any of them can still be
+    /// in the store queue, and dropping its base would lose its text.
+    fn prune_superseded(&mut self) {
+        self.prune_superseded_forced(false);
+    }
+    fn prune_superseded_forced(&mut self, force: bool) {
+        let frontier = self.confirmed_gen;
+        if frontier <= self.pruned_through {
+            return;
+        }
+        if !force && frontier - self.pruned_through < 8 && self.superseded.len() <= 64 {
+            return;
+        }
+        self.superseded.retain(|(g, _)| *g >= frontier);
+        self.pruned_through = frontier;
+    }
+
     /// Record a push of `pushed` to the IME and return its generation. The
     /// caller must call this exactly once per `set_text_input_state` call, in
     /// order, on the same thread that makes the call.
@@ -349,13 +440,7 @@ impl ImeDispatch {
         // Immutable base for this generation: snapshots built on this push
         // compare against exactly this text, whatever happens later.
         self.superseded.push((self.newest_gen, pushed.clone()));
-        if self.superseded.len() > SUPERSEDED_KEPT {
-            // At the limit the oldest bases fall off; a crossed snapshot
-            // whose base is gone drops with a fresh push (logged by the
-            // caller), the only remaining drop path.
-            let excess = self.superseded.len() - SUPERSEDED_KEPT;
-            self.superseded.drain(..excess);
-        }
+        self.prune_superseded();
         self.baseline = Some(pushed);
         self.newest_gen
     }
@@ -373,6 +458,14 @@ impl ImeDispatch {
     ) -> ImeAction {
         self.pending = None;
         self.pending_crossed = false;
+        // Delivery frontier: store delivery is FIFO by generation, so every
+        // generation up to this snapshot's has now been delivered; bases
+        // below it can never be needed by a later snapshot. Prune lazily
+        // (only when the frontier actually advanced past the last prune).
+        if snap.generation > self.confirmed_gen {
+            self.confirmed_gen = snap.generation;
+            self.prune_superseded();
+        }
         // Identical to the baseline (the echo of our own push, a duplicate
         // delivery): nothing to do, and nothing is consumed.
         if self.baseline.as_ref() == Some(&snap) {
@@ -390,6 +483,8 @@ impl ImeDispatch {
         let _ = focus_changed;
         let Some(prev) = self.baseline.clone() else {
             self.lineage_snap = Some(snap.clone());
+            self.confirmed_gen = self.confirmed_gen.max(snap.generation);
+            self.last_agreed = Some(snap.clone());
             self.baseline = Some(snap);
             return ImeAction::SetBaseline;
         };
@@ -406,22 +501,42 @@ impl ImeDispatch {
         // through every push since, plus applied-on-newest typing and any
         // editor divergence.
         if snap.generation < self.newest_gen {
+            // Base resolution (step 5): lineage continuation first, then the
+            // immutable pushed snapshot for this generation (retained by
+            // frontier, so present for every snapshot the FIFO store can
+            // still deliver), then the last agreed text as seatbelt. An
+            // unknown base never drops the edit.
             let base = if self
                 .lineage_snap
                 .as_ref()
                 .is_some_and(|l| l.generation == snap.generation)
             {
                 self.lineage_snap.clone()
-            } else {
-                self.push_base(snap.generation).cloned()
-            };
-            let Some(base) = base else {
+            } else if let Some(pushed) = self.push_base(snap.generation).cloned() {
+                Some(pushed)
+            } else if snap.generation < self.confirmed_gen {
+                // Stale echo: this generation was already delivered and
+                // settled past (FIFO), so the snapshot is a redelivery of
+                // an applied edit (the round-1 out-of-order echo), not a
+                // genuine undelivered edit. Dropping it loses nothing —
+                // its text already landed. Genuine crossed edits always
+                // carry generation >= the frontier.
+                return ImeAction::Drop;
+            } else if let Some(agreed) = self.last_agreed.clone() {
                 #[cfg(delu_ime_counters)]
                 {
-                    self.dbg_dropped_push += 1;
+                    self.dbg_fallback += 1;
                 }
-                return ImeAction::PushEditorDrop(PushReason::UnknownBase);
+                Some(agreed)
+            } else {
+                Some(ImeSnapshot {
+                    text: String::new(),
+                    selection: 0..0,
+                    compose: None,
+                    generation: snap.generation,
+                })
             };
+            let base = base.expect("base resolution is total");
             if snap.text == base.text {
                 return ImeAction::Drop;
             }
@@ -437,54 +552,23 @@ impl ImeDispatch {
             // push-by-push loses identity when a push deletes text a later
             // push re-inserts (e.g. an undo-pop followed by a resync push of
             // the pre-undo text): the person's deletion must stay deleted.
-            // A pruned chain (base gone) still drops loudly below via the
-            // UnknownBase check on the base itself.
-            let ours: Vec<(Range<usize>, String)> = if editor_text == base.text {
-                Vec::new()
-            } else {
-                vec![utf16_diff(&base.text, editor_text)]
-            };
-            #[cfg(delu_ime_counters)]
-            {
-                let (p_range, p_text) = diff_with_cursor(
-                    &base.text,
-                    &snap.text,
-                    snap.selection.start,
-                );
-                self.dbg_in_inserted += utf16_len(&p_text) as u64;
-                self.dbg_in_deleted += (p_range.end - p_range.start) as u64;
-            }
-            let Some((range, inserted)) = transform_person_op(
-                &base.text,
-                &snap.text,
-                snap.selection.start,
-                &ours,
-            ) else {
-                #[cfg(delu_ime_counters)]
-                {
-                    self.dbg_dropped_push += 1;
-                }
-                return ImeAction::PushEditorDrop(PushReason::CrossedEdit);
-            };
-            #[cfg(delu_ime_counters)]
-            {
-                self.dbg_applied_inserted += utf16_len(&inserted) as u64;
-                self.dbg_applied_deleted += (range.end - range.start) as u64;
-            }
-            self.pending = Some(snap);
-            self.pending_crossed = true;
-            return ImeAction::ApplyCrossed { range, inserted };
+            return self.rebase_crossed(&base, &snap, editor_text);
         }
         // Built on the newest push: always a real edit.
         if snap.text.is_empty() && !prev.text.is_empty() && !keyboard_up {
             return ImeAction::Drop;
         }
         if prev.text != snap.text && editor_text != prev.text {
-            #[cfg(delu_ime_counters)]
-            {
-                self.dbg_dropped_push += 1;
+            // Unified stale path (step 5): an editor direct edit crossed
+            // this snapshot in the same pump. This is the crossed shape
+            // with the retained baseline as base — rebase, never drop (the
+            // old StaleBaseline drop lost the IME edit for good; echoes of
+            // our own push still classify Drop above by baseline identity,
+            // and a snapshot whose text equals its base diffs empty here).
+            if snap.text == prev.text {
+                return ImeAction::Drop;
             }
-            return ImeAction::PushEditorDrop(PushReason::StaleBaseline);
+            return self.rebase_crossed(&prev, &snap, editor_text);
         }
         let (diff_range, inserted) = utf16_diff(&prev.text, &snap.text);
         let text_changed = !inserted.is_empty() || diff_range.start != diff_range.end;
@@ -549,7 +633,9 @@ impl ImeDispatch {
         // Selection-only delivery: the baseline advances, no edit.
         self.lineage_snap = Some(snap.clone());
         if snap.generation >= self.newest_gen {
-            self.superseded.retain(|(g, _)| *g >= snap.generation);
+            self.confirmed_gen = self.confirmed_gen.max(snap.generation);
+            self.last_agreed = Some(snap.clone());
+            self.prune_superseded();
         }
         self.baseline = Some(snap);
         ImeAction::Drop
@@ -578,8 +664,9 @@ impl ImeDispatch {
             if pending.generation >= self.newest_gen {
                 // Confirmed on the newest push: bases older than it are
                 // unreachable now (store deliveries are FIFO by generation).
-                self.superseded
-                    .retain(|(g, _)| *g >= pending.generation);
+                self.confirmed_gen = self.confirmed_gen.max(pending.generation);
+                self.last_agreed = Some(pending.clone());
+                self.prune_superseded_forced(true);
             }
             self.baseline = Some(pending);
             AfterEdit::SetBaseline
@@ -1307,6 +1394,14 @@ mod dispatch_tests {
         slot: Option<ImeSnapshot>,
         applied_gen: u64,
         push_counter: u64,
+        // Lag-test accounting (spec section 5/6):
+        push_drops: u64,
+        peak_bases: usize,
+        peak_queue: usize,
+        draining: bool,
+        /// Post-fix window semantics toggle: old-pump lag runs disable
+        /// drain-on-push so lag can actually build (caps then bite).
+        drain_on_push: bool,
     }
 
     impl ThreadSim {
@@ -1324,6 +1419,11 @@ mod dispatch_tests {
                 slot: None,
                 applied_gen: 0,
                 push_counter: 0,
+                push_drops: 0,
+                peak_bases: 0,
+                peak_queue: 0,
+                draining: false,
+                drain_on_push: true,
             };
             t.deliver(snap("", 0));
             t
@@ -1333,10 +1433,31 @@ mod dispatch_tests {
         }
         /// App thread: record the push in the machine and place it in the
         /// coalescing slot with the next slot generation.
+        /// Drain-before-destroy mirror (spec step 3): poll the store to
+        /// empty before a push/clear, so a push never overwrites a buffer
+        /// holding an undispatched snapshot. Reentry-safe: nested pushes
+        /// during the drain skip re-draining (the outer loop continues).
+        fn drain_store(&mut self) {
+            if self.draining {
+                return;
+            }
+            self.draining = true;
+            for _ in 0..4096 {
+                if self.queue.is_empty() && !self.store_unread {
+                    break;
+                }
+                self.app_poll();
+            }
+            self.draining = false;
+        }
         fn app_push(&mut self) {
+            if self.drain_on_push {
+                self.drain_store();
+            }
             let editor = self.editor_snap();
             let selection = editor.selection.clone();
             let generation = self.machine.note_push(editor);
+            self.peak_bases = self.peak_bases.max(self.machine.superseded.len());
             self.push_counter += 1;
             assert_eq!(generation, self.push_counter, "machine and slot counters diverge");
             let mut placed = snap(&self.blocks[self.head], generation);
@@ -1363,9 +1484,7 @@ mod dispatch_tests {
                 return;
             }
             self.queue.push_back(entry);
-            while self.queue.len() > 64 {
-                self.queue.pop_front();
-            }
+            self.peak_queue = self.peak_queue.max(self.queue.len());
         }
         /// UI thread: apply the CMD work item (the slot, latest text wins).
         fn ui_apply_cmd(&mut self) {
@@ -1430,6 +1549,7 @@ mod dispatch_tests {
             match action {
                 ImeAction::Drop | ImeAction::SetBaseline => {}
                 ImeAction::PushEditorDrop(_reason) => {
+                    self.push_drops += 1;
                     self.app_push();
                 }
                 ImeAction::UnmarkOnly => self.after_edit(),
@@ -1472,6 +1592,10 @@ mod dispatch_tests {
             let focus_changed = self.last_focus_seen.is_some()
                 && self.last_focus_seen.as_deref() != Some(self.focus.as_str());
             self.last_focus_seen = Some(self.focus.clone());
+            if focus_changed {
+                // Focus change drains before clearing (spec step 3).
+                self.drain_store();
+            }
             let editor_text = self.blocks[self.head].clone();
             let action = self.machine.on_snapshot(
                 snapshot.clone(),
@@ -1495,6 +1619,31 @@ mod dispatch_tests {
                 );
             }
             self.apply_action(action);
+        }
+        /// Pump with post-fix semantics (spec step 2): poll the store to
+        /// empty (bounded per call so a keyboard that keeps sending cannot
+        /// starve the frame; leftovers stay queued, nothing dropped).
+        fn pump_new(&mut self) {
+            self.ui_apply_cmd();
+            for _ in 0..32 {
+                if self.queue.is_empty() && !self.store_unread {
+                    break;
+                }
+                self.app_poll();
+            }
+        }
+        /// Editor-side direct edit at the head block end (hardware-key path
+        /// in sim terms): appends without touching the IME buffer.
+        fn editor_append(&mut self, s: &str) {
+            self.blocks[self.head].push_str(s);
+        }
+        /// Window hide path with drain-before-clear (spec step 3): poll the
+        /// store empty, then hide and clear the queue.
+        fn hide_keyboard(&mut self) {
+            self.drain_store();
+            self.machine.hide();
+            self.queue.clear();
+            self.app_push();
         }
         fn settle(&mut self) {
             for _ in 0..24 {
@@ -1556,6 +1705,243 @@ mod dispatch_tests {
         // queued Enter splits after it.
         assert_eq!(w.blocks, ["abc", ""]);
         assert_eq!(w.blocks[w.head], w.ime_buffer);
+    }
+
+    /// One lag-burst cycle (spec section 5). Variants rotate through the
+    /// drain->replace gap interleavings: A append after a direct edit;
+    /// B character committed after the push is recorded but before the
+    /// buffer is replaced (carried only by the queued snapshot `setState`
+    /// takes at CMD time); C two pushes coalescing in the slot (the first
+    /// recorded base is never applied by Java); D Enter split on the
+    /// editor side with the character still on the buffer; E direct edit
+    /// and IME commit in the same pump (the stale-baseline D3 shape).
+    fn lagged_cycle(
+        w: &mut ThreadSim,
+        buffer_intent: &mut Vec<u32>,
+        direct_intent: &mut Vec<u32>,
+        next_id: &mut u32,
+        variant: usize,
+        cycle: usize,
+    ) {
+        fn pua(id: u32) -> char {
+            char::from_u32(0xE000 + id).expect("PUA id fits")
+        }
+        fn take_buffer(
+            buffer_intent: &mut Vec<u32>,
+            next_id: &mut u32,
+        ) -> String {
+            let id = *next_id;
+            *next_id += 1;
+            buffer_intent.push(id);
+            pua(id).to_string()
+        }
+        fn take_direct(
+            direct_intent: &mut Vec<u32>,
+            next_id: &mut u32,
+        ) -> String {
+            let id = *next_id;
+            *next_id += 1;
+            direct_intent.push(id);
+            pua(id).to_string()
+        }
+        match variant {
+            0 => {
+                let ds = take_direct(direct_intent, next_id);
+                w.editor_append(&ds);
+                let cs = take_buffer(buffer_intent, next_id);
+                w.ui_type(&cs);
+                w.resync();
+                w.ui_apply_cmd();
+            }
+            1 => {
+                let ds = take_direct(direct_intent, next_id);
+                w.editor_append(&ds);
+                w.resync();
+                let cs = take_buffer(buffer_intent, next_id);
+                w.ui_type(&cs);
+                w.ui_apply_cmd();
+            }
+            2 => {
+                let d1s = take_direct(direct_intent, next_id);
+                w.editor_append(&d1s);
+                w.resync();
+                let d2s = take_direct(direct_intent, next_id);
+                w.editor_append(&d2s);
+                w.resync();
+                let cs = take_buffer(buffer_intent, next_id);
+                w.ui_type(&cs);
+                w.ui_apply_cmd();
+            }
+            3 => {
+                let ds = take_direct(direct_intent, next_id);
+                w.editor_append(&ds);
+                let cs = take_buffer(buffer_intent, next_id);
+                w.ui_type(&cs);
+                w.ui_type("\n");
+                let head = w.head;
+                let cur = w.blocks[head].clone();
+                w.blocks.splice(head..head + 1, [cur, String::new()]);
+                w.head = head + 1;
+                w.resync();
+                w.ui_apply_cmd();
+            }
+            _ => {
+                let ds = take_direct(direct_intent, next_id);
+                w.editor_append(&ds);
+                let cs = take_buffer(buffer_intent, next_id);
+                w.ui_type(&cs);
+                if cycle % 97 == 96 {
+                    w.hide_keyboard();
+                }
+            }
+        }
+    }
+
+    fn run_lagged_burst(lag: usize, pump_new: bool) -> Result<String, String> {
+        let mut w = ThreadSim::new();
+        w.drain_on_push = pump_new;
+        // Oracle (spec section 5, concurrent-append aware): every typed
+        // character exactly once; buffer-origin characters in commit order
+        // and direct-origin characters in commit order (the two streams
+        // race at the caret append point, so cross-stream interleave may
+        // land either way — same-origin order is causal and must hold).
+        let mut buffer_intent: Vec<u32> = Vec::new();
+        let mut direct_intent: Vec<u32> = Vec::new();
+        let mut next_id: u32 = 0;
+        // Phase 1: build the lag — pushes advance generations while no
+        // poll runs (the 12k-flush drain-burst shape).
+        for i in 0..lag {
+            lagged_cycle(
+                &mut w,
+                &mut buffer_intent,
+                &mut direct_intent,
+                &mut next_id,
+                i % 5,
+                i,
+            );
+        }
+        // Phase 2: drain while typing continues. Old pump: one poll per
+        // tick (pushes stay ahead). New pump (step 2): poll to empty.
+        for i in 0..(lag + 40) {
+            if i % 2 == 0 {
+                lagged_cycle(
+                    &mut w,
+                    &mut buffer_intent,
+                    &mut direct_intent,
+                    &mut next_id,
+                    (i / 2) % 5,
+                    lag + i,
+                );
+            }
+            if pump_new {
+                w.pump_new();
+            } else {
+                w.ui_apply_cmd();
+                w.app_poll();
+            }
+        }
+        w.settle();
+        let got = w.flattened_ids();
+        let tag = format!("lag={lag} pump_new={pump_new}");
+        let total_want = buffer_intent.len() + direct_intent.len();
+        let mut sorted_got = got.clone();
+        sorted_got.sort_unstable();
+        let mut sorted_want: Vec<u32> = buffer_intent
+            .iter()
+            .chain(&direct_intent)
+            .copied()
+            .collect();
+        sorted_want.sort_unstable();
+        if sorted_got != sorted_want {
+            return Err(format!(
+                "{tag} typed-exactly-once violated: got {} chars, want {} (missing/dup in sorted compare)",
+                got.len(),
+                total_want,
+            ));
+        }
+        let buffer_set: std::collections::HashSet<u32> = buffer_intent.iter().copied().collect();
+        let got_buffer: Vec<u32> = got.iter().copied().filter(|id| buffer_set.contains(id)).collect();
+        let got_direct: Vec<u32> = got.iter().copied().filter(|id| !buffer_set.contains(id)).collect();
+        if got_buffer != buffer_intent {
+            return Err(format!(
+                "{tag} buffer-stream order violated: got {} buffer chars in wrong order (first diff {:?})",
+                got_buffer.len(),
+                got_buffer.iter().zip(&buffer_intent).position(|(g, want)| g != want),
+            ));
+        }
+        if got_direct != direct_intent {
+            return Err(format!(
+                "{tag} direct-stream order violated: got {} direct chars in wrong order (first diff {:?})",
+                got_direct.len(),
+                got_direct.iter().zip(&direct_intent).position(|(g, want)| g != want),
+            ));
+        }
+        let intent_len = total_want;
+        if w.blocks[w.head] != w.ime_buffer {
+            return Err(format!("{tag} editor/buffer desync"));
+        }
+        if w.push_drops != 0 {
+            return Err(format!(
+                "{tag} PushEditorDrop count {} must be 0",
+                w.push_drops
+            ));
+        }
+        if w.machine.superseded.len() > 12 {
+            return Err(format!(
+                "{tag} retained bases must shrink after backlog clears, have {}",
+                w.machine.superseded.len()
+            ));
+        }
+        if !w.queue.is_empty() || w.store_unread {
+            return Err(format!("{tag} store must be drained at rest"));
+        }
+        if w.peak_bases > 2 * lag + 16 {
+            return Err(format!(
+                "{tag} peak bases {} exceeds in-flight bound",
+                w.peak_bases
+            ));
+        }
+        if w.peak_queue > lag + 40 {
+            return Err(format!(
+                "{tag} peak queue {} exceeds bound",
+                w.peak_queue
+            ));
+        }
+        Ok(format!(
+            "{tag} OK chars={} peak_bases={} peak_queue={} final_bases={}",
+            intent_len,
+            w.peak_bases,
+            w.peak_queue,
+            w.machine.superseded.len()
+        ))
+    }
+
+    /// Spec section 5: pump-modelled lag sweep across both historical
+    /// caps (16 retained bases, lag 17; 64 queued snapshots, lag 65) and
+    /// far past them. Old pump (one poll per tick) and new pump (poll to
+    /// empty, step 2) must both keep every typed character exactly once:
+    /// retention by frontier (step 4) makes any lag safe, drain-first
+    /// (steps 2-3) keeps lag itself small in production.
+    #[test]
+    fn lagged_burst_typed_exactly_once() {
+        let mut failures: Vec<String> = Vec::new();
+        for lag in [0usize, 17, 65, 200, 1000] {
+            for pump_new in [false, true] {
+                match run_lagged_burst(lag, pump_new) {
+                    Ok(summary) => eprintln!("{summary}"),
+                    Err(msg) => {
+                        eprintln!("FAIL {msg}");
+                        failures.push(msg);
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} lagged-burst runs failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 
     #[test]
