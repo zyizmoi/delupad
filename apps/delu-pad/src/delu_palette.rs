@@ -86,6 +86,10 @@ pub(crate) enum Act {
     Loose,
     /// The Graph's Proposed relations view.
     Proposed,
+    #[cfg_attr(
+        not(feature = "voice"),
+        allow(dead_code, reason = "the Speak command exists only in voice builds")
+    )]
     /// Start a voice note.
     Speak,
     /// The note's text a step bigger, a step smaller, or back to the theme's size.
@@ -149,7 +153,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 45] = [
+pub(crate) const COMMANDS: &[Cmd] = &[
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -175,6 +179,7 @@ pub(crate) const COMMANDS: [Cmd; 45] = [
         act: Act::CheckMe,
         action: Some("delu::CheckMe"),
     },
+    #[cfg(feature = "voice")]
     Cmd {
         title: "Speak a note",
         sub: None,
@@ -2212,11 +2217,32 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "voice")]
     #[test]
     fn speak_a_note_is_in_the_palette_with_its_key() {
         let found = matching_commands("speak");
         assert!(found.iter().any(|&i| COMMANDS[i].title == "Speak a note"
             && COMMANDS[i].keys == ["\u{2318}", "\u{21e7}", "M"]));
+    }
+
+    /// Without the `voice` feature no search finds Speak: neither its name nor its subject.
+    #[cfg(not(feature = "voice"))]
+    #[test]
+    fn no_speak_command_without_the_voice_feature() {
+        assert!(
+            !COMMANDS.iter().any(|c| c.title == "Speak a note"),
+            "a default build lists no Speak command"
+        );
+        for q in ["speak", "voice"] {
+            let found: Vec<_> = matching_commands(q)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect();
+            assert!(
+                !found.contains(&"Speak a note"),
+                "{q} finds no Speak command in a default build: {found:?}"
+            );
+        }
     }
 
     #[test]

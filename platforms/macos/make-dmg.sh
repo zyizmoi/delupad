@@ -1,80 +1,73 @@
 #!/bin/bash
 # make-dmg.sh <Delupad.app> <out.dmg>: the disk image people install from (release.sh calls it; it
-# signs and notarizes the result). One window, laid out once by Finder and kept in the image's
-# .DS_Store: a white background with an arrow (platforms/macos/dmg-background.svg, rendered to the
-# .tiff beside it), Delupad on the left, the Applications link on the right, 128 pt icons, no
-# toolbar, sidebar or status bar. LZMA-compressed (ULMO, macOS 10.15+). Finder lays out the window
-# through Apple Events: the first run asks to let the terminal control Finder. DMG_PLAIN=1 skips the
-# layout (an undecorated window), and so does a failed layout on an ad-hoc (CI) package.
+# signs and notarizes the result). One window, written directly into the image's .DS_Store at
+# build time, the way dmgbuild does it (vendored ds_store + mac_alias, see dmgtools/README.md):
+# the designed background (platforms/macos/dmg-background.svg, rendered to the .tiff beside it),
+# Delupad on the left, the Applications link on the right, 128 pt icons, no toolbar, sidebar or
+# status bar. No Finder, no Apple Events, no automation permission and no GUI are involved, so
+# the layout is the same on every run; it needs only hdiutil mounts. A failed layout fails the
+# build for every signing identity: there is no silent plain fallback. DMG_PLAIN=1 is the one
+# explicit exception (an undecorated window, no .DS_Store). DMG_BG_TIFF overrides the background
+# TIFF (used to build the concept previews); the wired TIFF must be in date with its SVG.
+# LZMA-compressed (ULMO, macOS 10.15+).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+dir="$PWD/platforms/macos"
+# shellcheck disable=SC1091
+. "$dir/dmg-layout.env"
+[ $# -eq 2 ] || { echo "usage: make-dmg.sh <Delupad.app> <out.dmg>" >&2; exit 1; }
 app=$1 dmg=$2
+[ -d "$app" ] || { echo "make-dmg.sh: $app is not a directory" >&2; exit 1; }
+bg_tiff=${DMG_BG_TIFF:-$dir/dmg-background.tiff}
+[ -f "$bg_tiff" ] || { echo "make-dmg.sh: background $bg_tiff is missing (run platforms/macos/render-dmg-background.sh)" >&2; exit 1; }
+if [ "$bg_tiff" -ef "$dir/dmg-background.tiff" ]; then
+  "$dir/check-dmg-background.sh" >/dev/null || { echo "make-dmg.sh: the background TIFF is out of date with its SVG (run platforms/macos/render-dmg-background.sh)" >&2; exit 1; }
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/delu-pad-dmg.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+mount=""
+attached=0
+cleanup() {
+  if [ "$attached" = 1 ]; then
+    hdiutil detach "$mount" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 stage="$work/root"
 mkdir -p "$stage/.background"
 ditto --norsrc --noextattr --noqtn "$app" "$stage/Delupad.app"
 ln -s /Applications "$stage/Applications"
-cp platforms/macos/dmg-background.tiff "$stage/.background/background.tiff"
-# Window geometry matches the background: 640×400 pt of content under a 32 pt title bar, icons
-# centred on the arrow's ends.
-layout() {
-  # Laid out under a name of its own: Finder finds disks by name, and another "Delupad" may be
-  # mounted (an earlier download). Renamed afterwards; the window keeps its background.
-  local rw="$work/rw.dmg" name="Delupad layout $$" mount dev
-  hdiutil create -volname "$name" -srcfolder "$stage" -fs HFS+ -format UDRW "$rw"
-  mount=$(hdiutil attach -readwrite -noverify -noautoopen "$rw" 2>/dev/null | sed -n 's|^/dev/.*\(/Volumes/.*\)$|\1|p')
-  [ -d "$mount" ] || return 1
-  local ok=0
-  osascript - "$mount" <<'APPLESCRIPT' || ok=1
-on run argv
-  set theDisk to (POSIX file (item 1 of argv)) as alias
-  set bgPicture to (POSIX file ((item 1 of argv) & "/.background/background.tiff")) as alias
-  tell application "Finder"
-    open theDisk
-    set w to container window of theDisk
-    set current view of w to icon view
-    set toolbar visible of w to false
-    set statusbar visible of w to false
-    set sidebar width of w to 0
-    set bounds of w to {200, 120, 840, 552}
-    set o to icon view options of w
-    set arrangement of o to not arranged
-    set icon size of o to 128
-    set text size of o to 13
-    set shows item info of o to false
-    set shows icon preview of o to true
-    set background picture of o to bgPicture
-    set position of item "Delupad.app" of theDisk to {170, 190}
-    set position of item "Applications" of theDisk to {470, 190}
-    update theDisk without registering applications
-    delay 1
-    close w
-  end tell
-end run
-APPLESCRIPT
-  # Finder writes .DS_Store lazily; wait for it before detaching.
-  for _ in $(seq 20); do [ -f "$mount/.DS_Store" ] && break; sleep 0.5; done
-  [ -f "$mount/.DS_Store" ] || ok=1
-  rm -rf "$mount/.fseventsd" "$mount/.Trashes"
-  dev=$(df "$mount" | awk 'NR==2 {print $1}')
-  diskutil rename "$dev" "Delupad" >/dev/null || ok=1
-  mount=$(df "$dev" | awk 'NR==2 {for (i=9; i<=NF; i++) printf "%s%s", $i, (i<NF ? " " : "")}')
-  sync
-  hdiutil detach "$mount" || { sleep 2; hdiutil detach -force "$mount"; }
-  [ $ok = 0 ] || return 1
-  rm -f "$dmg"
-  hdiutil convert "$rw" -format ULMO -o "$dmg"
-}
-if [ -z "${DMG_PLAIN:-}" ] && layout; then :
-elif [ -z "${DMG_PLAIN:-}" ] && [ "${SIGNING_IDENTITY:-}" != - ]; then
-  echo "Finder could not lay out the disk image window (allow the terminal to control Finder, or DMG_PLAIN=1)" >&2; exit 1
-else
-  [ -n "${DMG_PLAIN:-}" ] || echo "Disk image window left plain: Finder could not lay it out (ad-hoc package)." >&2
+cp "$bg_tiff" "$stage/$DMG_BG_PATH"
+if [ "${DMG_PLAIN:-}" = "1" ]; then
+  echo "make-dmg.sh: DMG_PLAIN=1: building an undecorated window (no .DS_Store layout)" >&2
   # hdiutil now and then fails with "Resource busy" on CI runners; a retry gets through.
   for try in 1 2 3; do
     rm -f "$dmg"
-    hdiutil create -volname "Delupad" -srcfolder "$stage" -fs HFS+ -format ULMO "$dmg" && break
+    hdiutil create -volname "$DMG_VOLUME_NAME" -srcfolder "$stage" -fs HFS+ -format ULMO "$dmg" && break
     [ $try = 3 ] && exit 1; sleep 5
   done
+  exit 0
 fi
+# Laid-out path: build a read-write image, mount it without opening any window,
+# write .DS_Store into the mount, detach and convert. The background alias is
+# retargeted at the final volume name by write-dmg-dsstore.py. Any failure
+# here exits non-zero (the trap detaches only the mount above).
+rw="$work/rw.dmg"
+hdiutil create -volname "$DMG_VOLUME_NAME" -srcfolder "$stage" -fs HFS+ -format UDRW "$rw"
+mount="$work/mnt"
+mkdir -p "$mount"
+hdiutil attach -readwrite -nobrowse -noverify -noautoopen -mountpoint "$mount" "$rw" >/dev/null
+attached=1
+python3 "$dir/write-dmg-dsstore.py" "$mount" "$dir/dmg-layout.env"
+rm -rf "$mount/.fseventsd" "$mount/.Trashes" "$mount/.Spotlight-V100"
+sync
+hdiutil detach "$mount"
+attached=0
+rm -f "$dmg"
+for try in 1 2 3; do
+  hdiutil convert "$rw" -format ULMO -o "$dmg" && break
+  [ $try = 3 ] && { echo "make-dmg.sh: hdiutil convert failed" >&2; exit 1; }
+  sleep 5
+done
+# Prove the shipped image carries the layout before calling it done.
+"$dir/check-dmg.sh" "$dmg" "$bg_tiff"

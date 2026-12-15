@@ -32,10 +32,13 @@ pub(crate) enum Action {
     AutoRead,
     /// A relation check from the Graph's Check, in the window that pressed it.
     Relations(EntityId),
+    #[cfg(feature = "voice")]
     /// A voice filing's "Ask your model which note".
     VoiceRoute,
+    #[cfg(feature = "voice")]
     /// Delu's title suggestion for a filed voice note.
     VoiceTitle,
+    #[cfg(feature = "voice")]
     /// The automatic read of the paragraphs a voice filing added (and its retry).
     VoiceRead {
         /// The voice note's id.
@@ -368,8 +371,11 @@ impl Workspace {
                 self.graph
                     .update(cx, |g, cx| g.start_library_pass(asked_by, cx));
             }
+            #[cfg(feature = "voice")]
             Some(Action::VoiceRoute) => self.voice_route_ai(cx),
+            #[cfg(feature = "voice")]
             Some(Action::VoiceTitle) => self.voice_maybe_title(cx),
+            #[cfg(feature = "voice")]
             Some(Action::VoiceRead { id, filed }) => self.voice_read_filed(&id, &filed, cx),
             Some(Action::Reply { id, body }) => {
                 self.reader_reply(&id, &body, cx);
@@ -600,7 +606,7 @@ impl Workspace {
         };
         let path = provider.delivery_path(model);
         let voice = crate::settings::prefs().voice;
-        let voice_on = voice.ai_routing || voice.suggest_title;
+        let voice_on = cfg!(feature = "voice") && (voice.ai_routing || voice.suggest_title);
         let what_sent = what_is_sent();
         let voice_sent = voice_line(voice.ai_routing, voice.suggest_title);
         let key_line = provider.key_line_for(crate::delu_settings::secrets(cx).is_session_only());
