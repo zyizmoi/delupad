@@ -1800,9 +1800,25 @@ impl Workspace {
         }
     }
 
+    /// Says why a press sent nothing, in one place only: on the note's line
+    /// when the comments column stands beside the text where it can be
+    /// read, else as a lingering toast. Never both at once.
+    fn say_press_reason(&mut self, key: &str, why: String, failed: bool, cx: &mut Context<Self>) {
+        if crate::delu_mobile::metrics::beside() {
+            if failed {
+                self.reader_trouble_at(key, why, cx);
+            } else {
+                self.reader.set_line_at(key, Some(why));
+            }
+        } else {
+            self.reader_press_said(why, failed, cx);
+        }
+    }
+
     /// A press that sent nothing, said out loud: a lingering toast in every
     /// width (the note line alone was missed when the bar folded its words).
     fn reader_press_said(&mut self, why: String, failed: bool, cx: &mut Context<Self>) {
+        log::warn!("reader: press sent nothing: {why}");
         let mut toast = crate::design::Toast::new(
             if failed {
                 crate::ui::ToastKind::Error
@@ -1858,8 +1874,7 @@ impl Workspace {
         // Three notes at most are read at once. A fourth press says so and stops nothing.
         if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
             let busy = delu_reader::ReaderError::Engine(delu_ai::EngineError::Busy).friendly();
-            self.reader.set_line_at(&key, Some(busy.clone()));
-            self.reader_press_said(busy, false, cx);
+            self.say_press_reason(&key, busy, false, cx);
             cx.notify();
             return;
         }
@@ -1868,7 +1883,7 @@ impl Workspace {
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
         // A vault a newer Delupad changed: read it, write nothing; the status line says why.
         if self.reader.read_only {
-            self.reader_press_said(delu_annot::UPDATE_NOTICE.to_owned(), true, cx);
+            self.say_press_reason(&key, delu_annot::UPDATE_NOTICE.to_owned(), true, cx);
             cx.notify();
             return;
         }
@@ -1919,8 +1934,7 @@ impl Workspace {
             // width and long enough to read: lines alone were missed.
             Some(Err(e)) if e.is_not_now() => {
                 let why = self.reader_friendly(&e);
-                self.reader.set_line_at(&key, Some(why.clone()));
-                self.reader_press_said(why, false, cx);
+                self.say_press_reason(&key, why, false, cx);
                 cx.notify();
             }
             Some(Err(e)) => {
@@ -1928,12 +1942,12 @@ impl Workspace {
                     self.reader_note_model_refused(le, cx);
                 }
                 let why = self.reader_friendly(&e);
-                self.reader_trouble_at(&key, why.clone(), cx);
-                self.reader_press_said(why, true, cx);
+                self.say_press_reason(&key, why, true, cx);
                 cx.notify();
             }
             None => {
-                self.reader_press_said(
+                self.say_press_reason(
+                    &key,
                     "Delu is not ready yet. Try again in a moment.".into(),
                     false,
                     cx,
@@ -2083,7 +2097,14 @@ impl Workspace {
         use delu_ai::{CardStream, StreamEvent};
         use futures::StreamExt;
 
+        let key_early = self.reader_key_for(run.path().as_str());
         let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else {
+            self.say_press_reason(
+                &key_early,
+                "Delu is not ready yet. Try again in a moment.".into(),
+                false,
+                cx,
+            );
             return;
         };
         let model = run.request().model.model.clone();
@@ -2560,7 +2581,20 @@ impl Workspace {
                         }
                     }
                     Ok(_) => {}
-                    Err(e) => trouble = Some(self.reader_friendly(&e)),
+                    Err(e) => {
+                        // Every finish leaves a drops line, counts and reason
+                        // only: a failure before or during the call is named
+                        // here instead of vanishing from the log.
+                        super::decide::log_drops(
+                            task,
+                            model,
+                            0,
+                            0,
+                            streamed_cards,
+                            &vec![(llm_error_label(&e), 1)],
+                        );
+                        trouble = Some(self.reader_friendly(&e));
+                    }
                 }
             } else {
                 let _ = b.finish(
@@ -4869,4 +4903,34 @@ fn nothing_to_add_toast(
         && !busy
         && live_cards > 0
         && streamed_cards == 0
+}
+
+/// The drops-log reason for a failed finish: a short label for the error
+/// kind, never the error's own text.
+fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
+    use delu_ai::LlmError;
+    match e {
+        super::bridge::BridgeError::Reader(re) => match re {
+            delu_reader::ReaderError::NoKinds => "no_kinds",
+            delu_reader::ReaderError::Response(_) => "unreadable",
+            delu_reader::ReaderError::Llm(LlmError::InvalidResponse(_)) => "unreadable",
+            delu_reader::ReaderError::Llm(LlmError::Truncated) => "truncated",
+            delu_reader::ReaderError::Llm(LlmError::Auth) => "auth",
+            delu_reader::ReaderError::Llm(LlmError::Network(_)) => "network",
+            delu_reader::ReaderError::Llm(LlmError::QuotaExceeded(_)) => "quota",
+            delu_reader::ReaderError::Llm(LlmError::RateLimited { .. }) => "rate_limited",
+            delu_reader::ReaderError::Llm(LlmError::ProviderRefused { .. }) => "provider_refused",
+            delu_reader::ReaderError::Llm(LlmError::SchemaRefused) => "schema_refused",
+            delu_reader::ReaderError::Llm(LlmError::ReasoningRefused) => "reasoning_refused",
+            delu_reader::ReaderError::Llm(LlmError::Unavailable { .. }) => "unavailable",
+            delu_reader::ReaderError::Llm(LlmError::ModelRefused { .. }) => "model_refused",
+            delu_reader::ReaderError::Llm(LlmError::Unsupported(_)) => "unsupported",
+            delu_reader::ReaderError::Engine(_) => "engine",
+            _ => "other",
+        },
+        super::bridge::BridgeError::Core(_) => "core",
+        super::bridge::BridgeError::Path(_) => "path",
+        super::bridge::BridgeError::NotReady => "not_ready",
+        super::bridge::BridgeError::NotFound => "not_found",
+    }
 }

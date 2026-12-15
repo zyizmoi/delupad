@@ -8,7 +8,8 @@
 )]
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_words,
+    note_markdown, open_files, open_with_note, open_with_text, ready_remote, ready_remote_as,
+    select_words,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -77,6 +78,92 @@ fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// A note with a link keeps its Links button at narrow widths: the word
+/// folds at 800, the glyph (with its tooltip) never does; at 1280 the
+/// word is back.
+#[gpui::test]
+fn links_button_survives_narrow_widths(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Parking".to_owned(),
+                "# Parking\n\nEveryone always agrees and nobody shows otherwise. See [[Links target]].\n".to_owned(),
+            ),
+            (
+                "Links target".to_owned(),
+                "# Links target\n\nSome text here for the target note.\n".to_owned(),
+            ),
+        ],
+    );
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.reader_sync_client(cx);
+    });
+    for width in [800., 900.] {
+        draw(cx, &ws, (width, 900.));
+        let conn = cx.update(|window, _| window.debug_bounds("tb-conn"));
+        assert!(
+            conn.is_some_and(|b| b.size.width > px(20.)),
+            "width {width}: Links glyph bounds {conn:?}"
+        );
+    }
+    draw(cx, &ws, (1280., 900.));
+    let conn_wide = cx.update(|window, _| window.debug_bounds("tb-conn"));
+    assert!(
+        conn_wide.is_some_and(|b| b.size.width >= px(33.)),
+        "the button is present at 1280 (word when the folder leaves room): {conn_wide:?}"
+    );
+}
+
+/// A refused press says its reason once: on the note's line when the
+/// comments column stands beside the text (wide), as a toast when it does
+/// not (narrow). Never both.
+#[gpui::test]
+fn refused_press_says_reason_once_wide(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Title only\n");
+    draw(cx, &ws, (1280., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    draw(cx, &ws, (1280., 900.));
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("nothing to read yet")),
+        "wide: the reason is on the note's line: {line:?}"
+    );
+    assert!(
+        !titles.iter().any(|t| t.contains("nothing to read yet")),
+        "wide: and not also in a toast: {titles:?}"
+    );
+}
+
+#[gpui::test]
+fn refused_press_says_reason_once_narrow(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Title only\n");
+    draw(cx, &ws, (700., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    draw(cx, &ws, (700., 900.));
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t.contains("nothing to read yet")),
+        "narrow: the reason is in a toast: {titles:?}"
+    );
+    assert!(
+        !line
+            .as_deref()
+            .is_some_and(|l| l.contains("nothing to read yet")),
+        "narrow: and not also on the note's line: {line:?}"
+    );
 }
 
 /// Pictures of the reading state at 800 and 900, light and dark, when

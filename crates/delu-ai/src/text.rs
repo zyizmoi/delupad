@@ -164,6 +164,209 @@ pub(crate) fn find_quote(hay: &str, needle: &str) -> Option<(usize, usize)> {
     Some(first)
 }
 
+/// Like [`find_quote`]'s tolerant pass, but without regard to case: the
+/// stream comparison folds case as well as marks and spacing.
+pub(crate) fn find_quote_insensitive(hay: &str, needle: &str) -> Option<(usize, usize)> {
+    fn key(s: &str) -> Vec<char> {
+        quote_stream(s)
+            .into_iter()
+            .map(|t| t.0.to_lowercase().next().unwrap_or(t.0))
+            .collect()
+    }
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let n = key(needle);
+    let stream = quote_stream(hay);
+    let keyed: Vec<char> = stream
+        .iter()
+        .map(|t| t.0.to_lowercase().next().unwrap_or(t.0))
+        .collect();
+    if n.is_empty() || n.len() > keyed.len() {
+        return None;
+    }
+    let mut hits = keyed
+        .windows(n.len())
+        .filter(|w| w.iter().zip(&n).all(|(a, b)| a == b))
+        .map(|w| {
+            let at = (w.as_ptr() as usize - keyed.as_ptr() as usize) / std::mem::size_of::<char>();
+            (stream[at].1, stream[at + n.len() - 1].2)
+        });
+    let first = hits.next()?;
+    if hits.next().is_some() && short_quote(needle) {
+        return None;
+    }
+    Some(first)
+}
+
+/// Word tokens with their byte ranges, lowercased keys for matching.
+fn word_tokens(s: &str) -> Vec<(String, usize, usize)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in s.char_indices() {
+        if c.is_alphanumeric() {
+            if start.is_none() {
+                start = Some(i);
+            }
+        } else if let Some(a) = start.take() {
+            out.push((s[a..i].to_lowercase(), a, i));
+        }
+    }
+    if let Some(a) = start {
+        out.push((s[a..].to_lowercase(), a, s.len()));
+    }
+    out
+}
+
+const STOPWORDS: [&str; 28] = [
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from", "has", "have",
+    "in", "is", "it", "of", "on", "or", "that", "the", "this", "to", "was", "were", "when", "with",
+];
+
+fn content_words(tokens: &[(String, usize, usize)]) -> Vec<String> {
+    tokens
+        .iter()
+        .map(|(w, _, _)| w.clone())
+        .filter(|w| w.chars().count() >= 3 && !STOPWORDS.contains(&w.as_str()))
+        .collect()
+}
+
+/// Longest common subsequence length of two word lists (small inputs).
+fn lcs_len(a: &[String], b: &[String]) -> usize {
+    let mut prev = vec![0usize; b.len() + 1];
+    let mut cur = vec![0usize; b.len() + 1];
+    for x in a {
+        for (j, y) in b.iter().enumerate() {
+            cur[j + 1] = if x == y {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(cur[j])
+            };
+        }
+        std::mem::swap(&mut prev, &mut cur);
+        cur.fill(0);
+    }
+    prev[b.len()]
+}
+
+/// The nearest passage to `needle` inside `hay` (local models only): the
+/// quote's content words, in order, covering at least 70% of them (and at
+/// least three), inside one passage. A block holding a single sentence
+/// anchors on that sentence at half agreement. Two equally good passages
+/// give up: the anchor must be unambiguous. The span is always the
+/// note's own text.
+pub(crate) fn find_quote_fuzzy(hay: &str, needle: &str) -> Option<(usize, usize)> {
+    let hay_words = word_tokens(hay);
+    let needle_words = word_tokens(needle);
+    let want = content_words(&needle_words);
+    if want.len() < 3 || hay_words.is_empty() {
+        return None;
+    }
+    let score = |span_words: &[(String, usize, usize)]| -> usize {
+        lcs_len(&want, &content_words(span_words))
+    };
+    // Sentence candidates (whole sentences of the haystack).
+    let mut sentences: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    for (i, c) in hay.char_indices() {
+        if matches!(c, '.' | '?' | '!' | '。' | '！' | '？') {
+            let end = i + c.len_utf8();
+            if hay[start..end].trim().chars().any(char::is_alphanumeric) {
+                sentences.push((start, end));
+            }
+            start = end;
+        }
+    }
+    if hay[start..].trim().chars().any(char::is_alphanumeric) {
+        sentences.push((start, hay.len()));
+    }
+    let in_span = |a: usize, b: usize| -> Vec<(String, usize, usize)> {
+        hay_words
+            .iter()
+            .filter(|(_, s, e)| *s >= a && *e <= b)
+            .cloned()
+            .collect()
+    };
+    let mut best: Option<(usize, usize, usize)> = None;
+    let mut tie = false;
+    let mut consider = |s: usize, e: usize, sc: usize| match best {
+        None => best = Some((sc, s, e)),
+        Some((bs, _, _)) if sc > bs => {
+            best = Some((sc, s, e));
+            tie = false;
+        }
+        Some((bs, ba, bb)) if sc == bs && sc > 0 => {
+            // The same passage found twice (a window inside its
+            // sentence) is not ambiguity; two disjoint ones are.
+            if s >= bb || e <= ba {
+                tie = true;
+            }
+        }
+        _ => {}
+    };
+    for &(a, b) in &sentences {
+        consider(a, b, score(&in_span(a, b)));
+    }
+    let width = needle_words.len();
+    for lo in 0..hay_words.len() {
+        for wlen in width..=(width + 3).min(hay_words.len() - lo) {
+            let span = &hay_words[lo..lo + wlen];
+            let (a, b) = (span[0].1, span[wlen - 1].2);
+            consider(a, b, score(span));
+        }
+    }
+    let (matched, a, b) = best?;
+    if tie && matched > 0 {
+        return None;
+    }
+    let single = sentences.len() == 1;
+    let enough = matched >= 3 && matched * 10 >= want.len() * 7;
+    let half = single && matched >= 2 && matched * 2 >= want.len();
+    if enough || half { Some((a, b)) } else { None }
+}
+
+/// Cuts a model text field where JSON rubbish starts: the remains of the
+/// reply skeleton (`”}]`, `"}]`, `_]to_flag`, the annotations key) or a
+/// short piece repeated three times running. Local models only.
+pub(crate) fn cut_json_rubbish(s: &str) -> String {
+    const MARKERS: [&str; 6] = [
+        "\u{201d}}]",
+        "\"}]",
+        "}]",
+        "_to_flag",
+        "nothing_to_flag",
+        "\"annotations\"",
+    ];
+    let mut cut = s.len();
+    for marker in MARKERS {
+        if let Some(at) = s.find(marker) {
+            cut = cut.min(at);
+        }
+    }
+    // A short piece repeated three times running is the model looping.
+    let bytes = s.as_bytes();
+    'outer: for len in 4..=48usize {
+        if len * 3 > bytes.len() {
+            break;
+        }
+        for start in 0..=s.len().saturating_sub(len * 3) {
+            if !s.is_char_boundary(start) || !s.is_char_boundary(start + len) {
+                continue;
+            }
+            let piece = &s[start..start + len];
+            if s[start + len..].starts_with(piece) && s[start + 2 * len..].starts_with(piece) {
+                // Only a cut inside the kept prefix matters.
+                if start < cut {
+                    cut = start;
+                }
+                break 'outer;
+            }
+        }
+    }
+    s[..cut].trim_end().to_owned()
+}
+
 /// Lowercased, whitespace-collapsed, quote-folded text used in fingerprints.
 pub(crate) fn normalise_key(s: &str) -> String {
     norm_chars(s)
