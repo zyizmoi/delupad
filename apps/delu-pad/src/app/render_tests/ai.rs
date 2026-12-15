@@ -4150,3 +4150,62 @@ fn first_open_local_states(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// Stopped later: a server found at open, then gone (a failed read un-finds
+/// it): the panel drops to the not-found state, model field hidden again.
+#[gpui::test]
+fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::OnThisComputer;
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.local_address = String::new();
+                p.reader.model = "some-model".into();
+            },
+            cx,
+        );
+    });
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "some-model".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-model").is_some(),
+        "found: the model field draws"
+    );
+    // The server stops; a failed read un-finds it (glue calls the same
+    // transition through `ReaderUi::note_unreachable`).
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>()
+            .note_unreachable();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert!(
+        cx.debug_bounds("reader-model").is_none(),
+        "stopped later: not found again, model field hidden"
+    );
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_some(),
+        "stopped later: Try again draws"
+    );
+}
