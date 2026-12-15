@@ -3931,3 +3931,133 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
         "nothing was stored against the unsent reply"
     );
 }
+
+/// On this computer at 1440, light and dark, in every probe state: found (with sizes
+/// in the picker data), not found, found with no models, a custom server, and probing.
+/// The web build cannot reach a loopback server, so this native render is the picture:
+/// each state draws its status line, Try again where it belongs, and no fake Test.
+#[gpui::test]
+fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    let was_dark = crate::theme::dark();
+
+    let info = |id: &str, size: Option<u64>| delu_llm::LocalModelInfo {
+        id: id.to_owned(),
+        size_bytes: size,
+        context_length: None,
+    };
+    let states: Vec<(
+        &str,
+        Option<delu_llm::DiscoveredLocalServer>,
+        LocalKind,
+        &str,
+        bool,
+    )> = vec![
+        (
+            "found",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![
+                    info("llama3.1:8b", Some(4_661_222_400)),
+                    info("qwen2.5:7b", None),
+                ],
+            }),
+            LocalKind::Ollama,
+            "llama3.1:8b",
+            false,
+        ),
+        ("not found", None, LocalKind::Custom, "", false),
+        (
+            "no models",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::LmStudio,
+                root: delu_llm::LMSTUDIO_ROOT.into(),
+                models: vec![],
+            }),
+            LocalKind::LmStudio,
+            "",
+            true,
+        ),
+        (
+            "custom",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Custom,
+                root: "http://127.0.0.1:8080/v1".into(),
+                models: vec![info("local-model", Some(2_000_000_000))],
+            }),
+            LocalKind::Custom,
+            "local-model",
+            false,
+        ),
+    ];
+    for (name, found, kind, model, no_models) in states {
+        for dark in [false, true] {
+            crate::theme::set_dark(dark);
+            let found_now = found.clone();
+            let kind_now = kind;
+            let model_now = model.to_owned();
+            ws.update(cx, |w, cx| {
+                w.set_pref(
+                    |p| {
+                        p.reader.provider = Provider::OnThisComputer;
+                        p.reader.local_kind = kind_now;
+                        p.reader.local_address = if kind_now == LocalKind::Custom {
+                            "http://127.0.0.1:8080/v1".into()
+                        } else {
+                            String::new()
+                        };
+                        p.reader.model = model_now;
+                    },
+                    cx,
+                );
+            });
+            cx.update(|_, app| {
+                crate::delu_settings::seed_local_probe(app, found_now);
+            });
+            draw(cx, &ws, (1440., 900.));
+            let status = cx
+                .debug_bounds("reader-local-status")
+                .unwrap_or_else(|| panic!("{name} dark={dark}: the probe status draws"));
+            assert!(status.size.width > px(0.), "{name}: status has room");
+            assert!(
+                cx.debug_bounds("reader-local-retry").is_some(),
+                "{name} dark={dark}: Try again draws"
+            );
+            assert!(
+                cx.debug_bounds("reader-local-use").is_some(),
+                "{name} dark={dark}: the custom address control draws"
+            );
+            assert!(
+                cx.debug_bounds("reader-test").is_none(),
+                "{name}: no fake Test button anywhere"
+            );
+            assert_eq!(
+                cx.debug_bounds("reader-local-no-models").is_some(),
+                no_models,
+                "{name} dark={dark}: no-models line only when empty"
+            );
+            assert!(
+                cx.debug_bounds("reader-model").is_some(),
+                "{name} dark={dark}: the model field draws"
+            );
+        }
+    }
+    // Probing: status draws, Try again does not.
+    crate::theme::set_dark(false);
+    cx.update(|_, app| crate::delu_settings::seed_local_probing(app));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_none(),
+        "no Try again while looking"
+    );
+    crate::theme::set_dark(was_dark);
+}

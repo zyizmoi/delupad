@@ -48,23 +48,38 @@ pub(crate) fn install_crypto() {
 #[cfg(not(target_family = "wasm"))]
 #[allow(deprecated)]
 pub(crate) fn native_client() -> ReqwestClient {
-    use std::sync::OnceLock;
-    static CLIENT: OnceLock<ReqwestClient> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            install_crypto();
-            build_native()
-        })
-        .clone()
+    use std::sync::LazyLock;
+    static CLIENT: LazyLock<ReqwestClient> = LazyLock::new(|| {
+        install_crypto();
+        build_native(false)
+    });
+    CLIENT.clone()
+}
+
+/// The loopback client: the same, but never through a proxy from the environment or the
+/// system. A proxy would carry a loopback request (words and key included) off this
+/// machine. Cloud calls keep [`native_client`], which respects the proxy settings.
+#[cfg(not(target_family = "wasm"))]
+#[allow(deprecated)]
+pub(crate) fn native_client_no_proxy() -> ReqwestClient {
+    use std::sync::LazyLock;
+    static CLIENT: LazyLock<ReqwestClient> = LazyLock::new(|| {
+        install_crypto();
+        build_native(true)
+    });
+    CLIENT.clone()
 }
 
 /// A redirect is never followed: a compromised endpoint must not be able to send our key headers
 /// (`x-api-key`, `x-goog-api-key`) on to a third host. If the client cannot be built, rig's
 /// shared client takes over; it follows a redirect only without any credential header.
 #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
-fn build_native() -> ReqwestClient {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+fn build_native(no_proxy: bool) -> ReqwestClient {
+    let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if no_proxy {
+        builder = builder.no_proxy();
+    }
+    builder
         .build()
         .ok()
         .map_or_else(ReqwestClient::default, ReqwestClient::from)
@@ -88,20 +103,25 @@ pub(crate) fn android_client_config() -> std::result::Result<rustls::ClientConfi
 
 // Reason: see `native_client`.
 #[cfg(target_os = "android")]
-fn build_native() -> ReqwestClient {
+fn build_native(no_proxy: bool) -> ReqwestClient {
     let built = android_client_config().ok().and_then(|cfg| {
-        reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .use_preconfigured_tls(cfg)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .ok()
+            .redirect(reqwest::redirect::Policy::none());
+        if no_proxy {
+            builder = builder.no_proxy();
+        }
+        builder.build().ok()
     });
     built.map_or_else(ReqwestClient::default, ReqwestClient::from)
 }
 
 impl Transport {
     /// Wraps the shared reqwest transport. Pairs that are not valid HTTP headers are dropped.
-    pub(crate) fn new(extra: &[(String, String)], rewrite: Rewrite) -> Self {
+    /// A loopback call passes `no_proxy`: it rides the no-proxy client, so the proxy
+    /// from the environment or the system never sees it. In the browser there is no proxy
+    /// to skip, and the fetch client serves either way.
+    pub(crate) fn new_with(extra: &[(String, String)], rewrite: Rewrite, no_proxy: bool) -> Self {
         let headers = extra
             .iter()
             .filter_map(|(k, v)| {
@@ -112,7 +132,18 @@ impl Transport {
             })
             .collect();
         Self {
-            inner: client(),
+            inner: if no_proxy {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    native_client_no_proxy()
+                }
+                #[cfg(target_family = "wasm")]
+                {
+                    client()
+                }
+            } else {
+                client()
+            },
             headers,
             rewrite,
         }
@@ -195,9 +226,10 @@ mod tests {
         let third = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let target = format!("http://{}/steal", third.local_addr().expect("addr"));
         let url = redirector(target).await;
-        let transport = Transport::new(
+        let transport = Transport::new_with(
             &[("x-api-key".to_owned(), "sk-fake-secret".to_owned())],
             Rewrite::default(),
+            false,
         );
         let req = Request::post(url)
             .body(Bytes::from_static(b"{}"))

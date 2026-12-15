@@ -64,7 +64,7 @@ impl Secrets {
             delu_native::SYNC_GIT_SERVICE,
             delu_native::SYNC_GIT_LEGACY_SERVICE,
         );
-        if !crate::delu_settings::SESSION_ONLY_DEV
+        if !crate::delu_settings::session_only()
             && let Ok(s) = delu_native::NativeSecretStore::open_migrating(service, legacy, None)
         {
             return Self {

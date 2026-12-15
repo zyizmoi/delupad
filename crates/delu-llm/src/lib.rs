@@ -38,7 +38,6 @@ mod transport;
 mod usage;
 mod wire;
 
-#[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
 
 use delu_ai::{CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture};
@@ -47,7 +46,10 @@ use rig::operation::Completion;
 use rig_core as rig;
 
 pub use auth::Auth;
-pub use endpoint::{EndpointError, EndpointTrust, check_endpoint};
+pub use endpoint::{
+    EndpointError, EndpointTrust, check_endpoint, check_loopback_endpoint, is_loopback_candidate,
+    loopback_resolution,
+};
 pub use factory::{
     BearerSource, BoxedClient, DEV_PROVIDER_IDS, SharedBearer, SharedSecrets, client_for,
     client_for_dev_proxy, client_with_bearer, config_for_id, credential_id,
@@ -55,26 +57,71 @@ pub use factory::{
 pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
-pub use models::{KeyCheckError, check_key, list_models, list_opencode_go_models};
+pub use models::{
+    DiscoveredLocalServer, KeyCheckError, LMSTUDIO_ROOT, LocalModelInfo, LocalServerKind,
+    OLLAMA_ROOT, check_key, discover_local_server, list_local_models, list_models,
+    list_opencode_go_models, probe_local_server,
+};
 
-/// Per-call timeout. (Not on wasm: tokio has no timer in the browser; the page's `fetch` and the
-/// user's cancel button are the limits there.)
+/// Per-call timeout for a cloud provider. (Not applied on wasm: tokio has no timer in the
+/// browser; the page's `fetch` and the user's cancel button are the limits there.)
 #[cfg(not(target_family = "wasm"))]
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The largest context Ollama is asked for in one request (BRIEF §3.2). A prompt whose
+/// estimate exceeds it is shrunk or not sent by the reader (see delu-reader `prepare`);
+/// the settings page reads this as the local cap for Ollama.
+pub const OLLAMA_MAX_NUM_CTX: u32 = 16_384;
+
+/// Timeout for a call to a server on this computer: loading a model there can take far
+/// longer than a cloud answer, so a local call gets five minutes to finish (and, when
+/// streaming, five minutes before the first chunk). Later chunks keep the cloud budget:
+/// a reply that has started and then stalls is cut off like any other.
+#[cfg(not(target_family = "wasm"))]
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// An [`LlmClient`] that talks to the providers through rig-core with a fixed [`Auth`].
 ///
 /// Most callers want [`client_for`], which reads the credential from the secret store.
-#[derive(Debug, Default)]
+/// The two timeouts are fields (not constants) so tests can run a slow local server
+/// against a short budget; on wasm they are never consulted.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[derive(Debug)]
 pub struct RigClient {
     auth: Auth,
+    timeout: Duration,
+    local_timeout: Duration,
+}
+
+impl Default for RigClient {
+    fn default() -> Self {
+        Self::new(Auth::default())
+    }
 }
 
 impl RigClient {
     /// A client that signs every request with `auth`.
     #[must_use]
     pub fn new(auth: Auth) -> Self {
-        Self { auth }
+        #[cfg(not(target_family = "wasm"))]
+        let (timeout, local_timeout) = (TIMEOUT, LOCAL_TIMEOUT);
+        #[cfg(target_family = "wasm")]
+        let (timeout, local_timeout) = (Duration::ZERO, Duration::ZERO);
+        Self {
+            auth,
+            timeout,
+            local_timeout,
+        }
+    }
+
+    /// The timeout for one call to `provider` (with this client's endpoint override).
+    #[cfg(not(target_family = "wasm"))]
+    fn call_timeout(&self, req: &CompletionRequest) -> Duration {
+        if plan::call_is_loopback(&req.model.provider, self.auth.base_url.as_deref()) {
+            self.local_timeout
+        } else {
+            self.timeout
+        }
     }
 }
 
@@ -160,7 +207,7 @@ impl RigClient {
             }
         };
         #[cfg(not(target_family = "wasm"))]
-        let reply = match tokio::time::timeout(TIMEOUT, fut).await {
+        let reply = match tokio::time::timeout(self.call_timeout(req), fut).await {
             Err(_) => {
                 return Err((LlmError::Network("request timed out".into()), false, None));
             }
@@ -273,8 +320,10 @@ impl RigClient {
             let text_seen = std::sync::Arc::new(AtomicUsize::new(0));
             let text_counter = std::sync::Arc::clone(&text_seen);
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
+            let local_call = plan::call_is_loopback(&provider, self.auth.base_url.as_deref());
+            let timeouts = (self.timeout, self.local_timeout);
             let task = offload(async move {
-                drive(built, provider, model, move |e| {
+                drive(built, provider, model, timeouts, local_call, move |e| {
                     counter.fetch_add(1, Ordering::SeqCst);
                     if let delu_ai::StreamEvent::Text(t) = &e {
                         text_counter.fetch_add(t.len(), Ordering::SeqCst);
@@ -301,13 +350,21 @@ impl RigClient {
         {
             let emitted = std::cell::Cell::new(0usize);
             let text_chars = std::cell::Cell::new(0usize);
-            let result = drive(built, provider, model, |e| {
-                emitted.set(emitted.get() + 1);
-                if let delu_ai::StreamEvent::Text(t) = &e {
-                    text_chars.set(text_chars.get() + t.len());
-                }
-                sink(e);
-            })
+            let local_call = plan::call_is_loopback(&provider, self.auth.base_url.as_deref());
+            let result = drive(
+                built,
+                provider,
+                model,
+                (self.timeout, self.local_timeout),
+                local_call,
+                |e| {
+                    emitted.set(emitted.get() + 1);
+                    if let delu_ai::StreamEvent::Text(t) = &e {
+                        text_chars.set(text_chars.get() + t.len());
+                    }
+                    sink(e);
+                },
+            )
             .await;
             match result {
                 Ok(reply) => Ok(reply),
@@ -369,16 +426,22 @@ fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
 }
 
 /// Reads one streamed reply, calling `emit` for each fragment. On native a stalled stream (no
-/// event for [`TIMEOUT`]) is an error; reasoning arrives as events too, so a long think is not a stall.
+/// event for the chunk budget) is an error; reasoning arrives as events too, so a long think
+/// is not a stall. A loopback call gets the long budget until its first event: loading a
+/// local model happens before the first chunk, not between chunks.
 async fn drive(
     built: plan::Built,
     provider: delu_ai::ProviderKind,
     model: String,
+    timeouts: (Duration, Duration),
+    local_call: bool,
     mut emit: impl FnMut(delu_ai::StreamEvent),
 ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
     use futures::StreamExt;
     use rig_core::streaming::{Item, StreamEvent as Rig};
 
+    #[cfg(target_family = "wasm")]
+    let _ = (timeouts, local_call);
     let mut stream = built.model.stream(built.request).map_err(|e| {
         (
             errors::map_model(&e, &provider, &model),
@@ -386,17 +449,27 @@ async fn drive(
             None,
         )
     })?;
+    #[cfg(not(target_family = "wasm"))]
+    let mut first = true;
     loop {
         #[cfg(not(target_family = "wasm"))]
-        let next = tokio::time::timeout(TIMEOUT, stream.next())
-            .await
-            .map_err(|_| {
-                (
-                    LlmError::Network("the reply stopped arriving".into()),
-                    false,
-                    None,
-                )
-            })?;
+        let next = {
+            let budget = if first && local_call {
+                timeouts.1
+            } else {
+                timeouts.0
+            };
+            first = false;
+            tokio::time::timeout(budget, stream.next())
+                .await
+                .map_err(|_| {
+                    (
+                        LlmError::Network("the reply stopped arriving".into()),
+                        false,
+                        None,
+                    )
+                })?
+        };
         #[cfg(target_family = "wasm")]
         let next = stream.next().await;
         match next {
@@ -488,6 +561,7 @@ mod tests {
     use futures::FutureExt;
 
     use super::{CompletionRequest, fallback_request, offload, raised_request};
+    use delu_ai::LlmClient as _;
 
     /// Failure guard only: the test never waits this long when it passes.
     const GUARD: Duration = Duration::from_secs(60);
@@ -624,6 +698,112 @@ mod tests {
                 delu_ai::GO_BUILTIN_KEY_MODEL
             ))
             .is_none()
+        );
+    }
+
+    /// A fake OpenAI-compatible streaming server on loopback: answers after `delay`,
+    /// then streams two chunks and finishes. Returns its base URL.
+    async fn delayed_stream_server(delay: Duration) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 8192];
+            let mut seen = Vec::new();
+            loop {
+                match sock.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        seen.extend_from_slice(&buf[..n]);
+                        if seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(delay).await;
+            let chunk = |content: &str, finish: &str, usage: &str| {
+                format!(
+                    "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{content}\"}},\"finish_reason\":{finish}}}]{usage}}}\n\n"
+                )
+            };
+            let body = format!(
+                "{}{}{}data: [DONE]\n\n",
+                chunk("Hel", "null", ""),
+                chunk("lo", "null", ""),
+                chunk(
+                    "",
+                    "\"stop\"",
+                    ",\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}"
+                ),
+            );
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(body.as_bytes()).await;
+            let _ = sock.flush().await;
+        });
+        format!("http://127.0.0.1:{port}/v1")
+    }
+
+    fn local_client(base: String, timeout: Duration, local_timeout: Duration) -> super::RigClient {
+        let auth = super::Auth {
+            base_url: Some(base),
+            ..super::Auth::default()
+        };
+        super::RigClient {
+            auth,
+            timeout,
+            local_timeout,
+        }
+    }
+
+    fn local_req() -> CompletionRequest {
+        use delu_ai::{Message, ModelRef, ProviderKind, Role};
+        CompletionRequest::new(
+            ModelRef {
+                provider: ProviderKind::LmStudio,
+                model: "test-model".into(),
+            },
+            "rules",
+            vec![Message::text(Role::User, "hi")],
+        )
+    }
+
+    #[tokio::test]
+    async fn a_slow_first_local_answer_gets_the_long_budget() {
+        let base = delayed_stream_server(Duration::from_millis(600)).await;
+        // Chunk budget 100 ms would cut this reply off; the local budget must not.
+        let client = local_client(base, Duration::from_millis(100), Duration::from_secs(10));
+        let mut texts: Vec<String> = Vec::new();
+        let mut sink = |e: delu_ai::StreamEvent| {
+            if let delu_ai::StreamEvent::Text(t) = e {
+                texts.push(t);
+            }
+        };
+        let reply = client
+            .complete_stream(local_req(), &mut sink)
+            .await
+            .expect("slow first local chunk still arrives inside the local budget");
+        assert_eq!(reply.text, "Hello");
+        assert_eq!(texts.concat(), "Hello");
+    }
+
+    #[tokio::test]
+    async fn a_local_call_past_its_budget_times_out() {
+        let base = delayed_stream_server(Duration::from_millis(600)).await;
+        let client = local_client(base, Duration::from_secs(10), Duration::from_millis(100));
+        let reply = client.complete(local_req()).await;
+        assert!(
+            matches!(reply, Err(delu_ai::LlmError::Network(_))),
+            "got {reply:?}"
         );
     }
 }
