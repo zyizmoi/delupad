@@ -107,6 +107,9 @@ pub(crate) struct Cells {
 pub(crate) struct Input {
     pub(crate) scene: Rc<Scene>,
     pub(crate) selected: Option<u32>,
+    /// Show in graph (gx_show_in_graph): centre `selected` at the fit zoom on
+    /// the first fit instead of fitting the whole graph (item 20).
+    pub(crate) centre_selected: bool,
     pub(crate) depth: u8,
     pub(crate) mask: u16,
     pub(crate) show_all: bool,
@@ -1124,11 +1127,35 @@ impl GraphCanvas {
             // library in view, the current note highlighted. A big library reads as area discs
             // there, and the current note's area is the one that is open. Opening zoomed on the
             // note left the rest far off screen ("I don't see the graph").
-            let cam = self.fit_for(&scene, size);
+            let fit = self.fit_for(&scene, size);
+            // Show in graph (item 20) asked for its note in the middle: centre it
+            // at the fit zoom (the whole graph still sets the zoom, so neighbours
+            // stay in view) instead of leaving it wherever the fit lands it.
+            let cam = if inp.centre_selected {
+                inp.selected.map_or(fit, |ix| scene.centre_on(ix, fit.zoom))
+            } else {
+                fit
+            };
             self.cells.cam.set(Some(cam));
             self.fitted = Some((cam, size));
             cam
         });
+        // Show in graph (item 20): keep the asked-for note centred while the
+        // layout settles (its first position is not its landed one), until the
+        // person moves the camera themselves (touched) or a camera move flies.
+        let cam = if inp.centre_selected && !self.cells.touched.get() && self.cam_move.is_none() {
+            match inp.selected {
+                Some(ix) => {
+                    let cam = scene.centre_on(ix, cam.zoom);
+                    self.cells.cam.set(Some(cam));
+                    self.fitted = Some((cam, size));
+                    cam
+                }
+                None => cam,
+            }
+        } else {
+            cam
+        };
         if cam.zoom < PAGE_ZOOM {
             self.card_key = None;
             self.card_idea = None;

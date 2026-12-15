@@ -696,6 +696,13 @@ impl Workspace {
         if self.gx_find_cancel(window, cx) {
             return;
         }
+        // Item 40: Esc closes the phone's filter sheet first, whatever the mode
+        // (Table included, where Escape otherwise only resets the row).
+        if self.gx.filters {
+            self.gx.filters = false;
+            cx.notify();
+            return;
+        }
         if self.gx.compare.take().is_some() {
             cx.notify();
             return;
