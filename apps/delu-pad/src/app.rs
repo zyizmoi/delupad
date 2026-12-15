@@ -4277,9 +4277,14 @@ impl Workspace {
         // Try again retries the write, and nothing proceeds over the
         // lost words.
         let submitted = self.reader_submit_editing(cx);
-        if self.reader.comment_failed.is_some() {
+        // A comment that could not be saved blocks proceed-actions (quit,
+        // switch, …) through the false returns below, never the note's own
+        // write: the note text is saved here either way, so cancelling the
+        // comment's dialog cannot strand note edits in memory while only
+        // the comment waits.
+        let comment_blocked = self.reader.comment_failed.is_some();
+        if comment_blocked {
             cx.notify();
-            return false;
         }
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
@@ -4295,7 +4300,7 @@ impl Workspace {
                 .flatten()
         {
             self.open_note_refused(&f.id, cx);
-            return submitted;
+            return submitted && !comment_blocked;
         }
         // The file is not text any more: it is never written over, and what was typed since
         // goes to 版本历史 as a failed save's does (§4.3).
@@ -4315,19 +4320,19 @@ impl Workspace {
                 self.unsaved = false;
                 self.dirty_since = None;
             }
-            return submitted;
+            return submitted && !comment_blocked;
         }
         // 版本历史 preview: the editor holds an older snapshot, so writing it
         // would overwrite the live document with history.
         if self.preview.is_some() {
-            return submitted;
+            return submitted && !comment_blocked;
         }
         if !self.unsaved {
-            return submitted;
+            return submitted && !comment_blocked;
         }
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             self.unsaved = false;
-            return submitted;
+            return submitted && !comment_blocked;
         };
         // A rename or move on its way lands first: this save then goes where the file is.
         self.settle_tree_writes(cx);
@@ -4367,7 +4372,7 @@ impl Workspace {
         // A failed save tries again SAVE_MAX_DELAY after this attempt, not on every keystroke.
         self.dirty_since = self.unsaved.then(Instant::now);
         cx.notify();
-        submitted && !self.unsaved
+        submitted && !self.unsaved && !comment_blocked
     }
 
     /// Save the open document before something replaces it. When the save
