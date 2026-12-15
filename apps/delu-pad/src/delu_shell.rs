@@ -1921,7 +1921,26 @@ impl Workspace {
                 .into_any_element()
         };
         let slide = crate::delu_mobile::metrics::slide();
+        // Item 45 (round 3): on a phone the quick pages carry the note dock's
+        // own search button in its own place (bottom-left, the dock's padding),
+        // so Today, Inbox and Pinned are searchable with the sidebar closed,
+        // on a phone too. Wide panes already carry the header search trigger.
+        let dock_search = compact.then(|| {
+            let env = crate::delu_mobile::env(cx);
+            div()
+                .absolute()
+                .left(px(crate::delu_mobile::bottom_bar::bar_pad(env.size.0)))
+                .bottom(px((env.safe.bottom - 2.).max(8.)))
+                .child(crate::delu_mobile::bottom_bar::phone_search_button(
+                    env.size.0,
+                    std::rc::Rc::new(|window: &mut Window, cx: &mut App| {
+                        window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
+                    }),
+                ))
+                .into_any_element()
+        });
         div()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -1931,6 +1950,7 @@ impl Workspace {
             .child(crate::design::motion::slide_x(slide, heading))
             .child(crate::design::motion::slide_x(slide, cols))
             .child(crate::design::motion::slide_x(slide, list))
+            .children(dock_search)
             .into_any_element()
     }
 
