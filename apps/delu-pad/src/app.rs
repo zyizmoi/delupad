@@ -3341,8 +3341,10 @@ impl Workspace {
         self.view = view;
         // A list page has no editor to take the keys, so the workspace root takes them:
         // otherwise a key pressed on the page reaches no handler. Deferred: the frame that draws
-        // the page is still on this window's stack.
-        if matches!(view, View::Quick(_)) {
+        // the page is still on this window's stack. Trash is a list page too, and the Graph's
+        // keys come home to the root the same way (`gx_find_cancel`): without this their keys
+        // (⌘N included) reach no handler until something on the page is clicked.
+        if matches!(view, View::Quick(_) | View::Trash | View::Graph) {
             let (window, focus) = (self.window, self.focus.clone());
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
