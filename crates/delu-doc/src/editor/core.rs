@@ -1847,18 +1847,34 @@ impl Core {
     /// is never read: a title held outside the blocks (a docxml `<title>`)
     /// stays out, exactly as in that copy, while a title that is also a
     /// block (a Markdown note's `# Title` line) rides along in both.
-    /// `None` when the note has no blocks. The selection is not read or changed.
+    /// `None` when the note has no blocks, or only blank ones (a title over an
+    /// empty body: writing an empty clipboard item would clobber whatever was
+    /// copied before, and ⌘A+⌘C copies nothing there either). The selection is
+    /// not read or changed.
     pub fn copied_all(&self) -> Option<(String, Vec<Block>)> {
         if self.doc.blocks.is_empty() {
             return None;
         }
-        let blocks = self.doc.blocks.clone();
-        let text = Document {
-            blocks: blocks.clone(),
-            ..Default::default()
+        fn blank(b: &Block) -> bool {
+            matches!(
+                b.kind,
+                BlockKind::Text
+                    | BlockKind::Heading { .. }
+                    | BlockKind::Bullet
+                    | BlockKind::Ordered { .. }
+                    | BlockKind::Todo { .. }
+                    | BlockKind::Quote
+            ) && b.text.is_empty()
+                && b.children.iter().all(blank)
         }
-        .plain_text();
-        Some((strip_clash_tokens(&text), blocks))
+        // No clone for the text: `plain_text` walks blocks only (the title is never
+        // in it), so the document itself reads directly; the one clone returned is
+        // the payload's.
+        let text = strip_clash_tokens(&self.doc.plain_text());
+        if text.trim().is_empty() && self.doc.blocks.iter().all(blank) {
+            return None;
+        }
+        Some((text, self.doc.blocks.clone()))
     }
 
     /// The plain text of one selection (blocks joined with `\n`).
@@ -11370,6 +11386,21 @@ mod tests {
             c.copied(),
             Some((text, blocks)),
             "selecting everything then copying gives the copy-all payload"
+        );
+    }
+
+    /// A title over an empty body has nothing to copy: `copied_all` is `None`
+    /// (no empty clipboard item), matching ⌘A+⌘C there, which cannot
+    /// block-select a lone empty paragraph either.
+    #[test]
+    fn copied_all_copies_nothing_from_an_empty_body() {
+        let c = doc("<title>Head</title><p></p>");
+        assert_eq!(c.copied_all(), None);
+        let c = doc("<title>Head</title><p></p><p></p>");
+        assert_eq!(
+            c.copied_all(),
+            None,
+            "several blank paragraphs still copy nothing"
         );
     }
 
