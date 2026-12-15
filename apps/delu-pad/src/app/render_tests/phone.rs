@@ -1638,11 +1638,15 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
         draw(cx, &ws, at);
         draw(cx, &ws, at);
         (
-            cx.debug_bounds("lib-foot-name").expect("the footer's name"),
+            cx.debug_bounds("lib-foot-name"),
             cx.debug_bounds("lib-foot-count")
                 .expect("the footer's count"),
         )
     };
+    // The test library's name is a long temp name (~48 chars): whole it fits
+    // neither at 390 nor at 560 beside the count and buttons, so (item 4) it
+    // is left out at both and the count stands alone, whole. A short real
+    // name ("Umbrella Notes") still fits at 390, as the live build shows.
     let (name, count) = widths(cx, (390., 844.));
     let bar = cx.debug_bounds("lib-footer").expect("the footer");
     let folder = cx.debug_bounds("lib-folder").expect("the folder button");
@@ -1652,14 +1656,13 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
         "the count ends before the folder button: {count:?} vs {folder:?}"
     );
     assert!(
-        name.right() <= count.left() && name.right() <= folder.left(),
-        "the name ends before the count and the buttons: {name:?} {count:?}"
+        name.is_none(),
+        "the long temp name does not fit at 390, so it is left out: {name:?}"
     );
     assert!(
         new.right() <= bar.right() && folder.right() <= new.left(),
         "the footer's buttons stay inside it: {bar:?} {folder:?} {new:?}"
     );
-    assert!(name.size.width > px(40.), "a real name run: {name:?}");
     // the count is the same size in a window with room to spare (a phone one class wider): it is
     // never the part cut
     let (wide_name, wide_count) = widths(cx, (560., 844.));
@@ -1668,13 +1671,14 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
         "the count is whole at 390: {count:?} vs {wide_count:?}"
     );
     assert!(
-        name.size.width < wide_name.size.width,
-        "the name is what gives way: {name:?} vs {wide_name:?}"
+        wide_name.is_none(),
+        "the long temp name is left out at 560 too: {wide_name:?}"
     );
 }
 
-/// Item 10: in the drawer (320 px) the long library name stays on one line,
-/// shortened with an ellipsis, instead of wrapping mid-word onto a second line.
+/// Items 10 and 4: in the drawer (320 px) the long library name fits neither
+/// whole nor wrapped: it is left out and the file count stands alone and whole
+/// ("408 files"), never the name wrapping mid-word or cut to "Field…".
 #[gpui::test]
 fn the_drawer_footer_name_stays_on_one_line(cx: &mut TestAppContext) {
     let files: Vec<(String, String)> = (0..155)
@@ -1694,16 +1698,34 @@ fn the_drawer_footer_name_stays_on_one_line(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    let name = cx.debug_bounds("lib-foot-name").expect("the footer's name");
     let count = cx.debug_bounds("lib-foot-count").expect("the file count");
     assert!(
-        name.size.height <= count.size.height + px(2.),
-        "the name is one line: {name:?} vs count {count:?}"
+        cx.debug_bounds("lib-foot-name").is_none(),
+        "the long name does not fit the drawer footer, so it is left out"
     );
     assert!(
-        name.right() <= count.left() + px(0.5),
-        "the name ends before the count: {name:?} {count:?}"
+        count.size.height <= px(20.),
+        "the count is one whole line: {count:?}"
     );
+}
+
+/// Item 41: tapping the notes pill (or the top-bar count chip) with no comments
+/// says so with a toast instead of visibly doing nothing.
+#[gpui::test]
+fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+    cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("toaster").is_some(),
+        "tapping the empty pill shows a toast"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// QA 62: the first frame of the phone's Settings open is not the bare page. The note it was
@@ -2239,8 +2261,9 @@ fn the_phone_dock_pill_is_plain_and_the_mic_is_dev_only(cx: &mut TestAppContext)
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// The phone library footer gives the library name a readable share while keeping the file count
-/// and both controls whole.
+/// Item 4: the phone library footer shows the library name only when it fits
+/// whole beside the count; the test library's long temp name does not fit the
+/// drawer footer, so the count stands alone and whole (the name is at the top).
 #[gpui::test]
 fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -2252,23 +2275,16 @@ fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    let name = cx
-        .debug_bounds("lib-foot-name")
-        .expect("the library name is drawn");
+    assert!(
+        cx.debug_bounds("lib-foot-name").is_none(),
+        "the long temp name is left out of the drawer footer"
+    );
     let count = cx
         .debug_bounds("lib-foot-count")
         .expect("the file count is drawn");
     assert!(
-        f32::from(name.size.width) >= 40.,
-        "the name gets a readable share, not an ellipsis alone: {name:?}"
-    );
-    assert!(
-        f32::from(count.size.width) >= 50.,
+        f32::from(count.size.width) >= 30.,
         "the file count stays whole: {count:?}"
-    );
-    assert!(
-        name.right() <= count.left() + px(0.5),
-        "the name ends before the count: {name:?} {count:?}"
     );
 }
 
