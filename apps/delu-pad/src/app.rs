@@ -639,7 +639,7 @@ pub struct Workspace {
     /// as it was made, it goes to the 回收站 (设置 › 关闭时删除空白笔记).
     quick_made: Option<(String, String)>,
     /// When a New note button last made its note (the double-press guard's memory).
-    last_new_note_press: Option<std::time::Instant>,
+    last_new_note_press: Option<Instant>,
     pub shortcut_recording: Option<String>,
     pub shortcut_strokes: Vec<String>,
     /// The failed change: (action, message); an empty action is page-wide.
@@ -2791,7 +2791,7 @@ impl Workspace {
         if click_count > 1 {
             return false;
         }
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         // The double-tap window: GPUI's own constant on Linux is 400 ms, and the
         // desktop systems' double-click intervals sit in the same span.
         if let Some(t) = self.last_new_note_press
