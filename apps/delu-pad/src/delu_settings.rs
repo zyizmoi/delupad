@@ -1413,6 +1413,57 @@ pub(crate) fn seed_local_probing(cx: &mut App) {
     cx.global_mut::<ReaderUi>().local_probe = LocalProbe::Probing;
 }
 
+/// The one local search's due check, shared by the Settings page opening and
+/// Getting started's AI screen: one search, one state (`ReaderUi`), whoever
+/// opens a surface that shows the local row first. A look is due when the
+/// chosen provider is this computer (and no saved custom address is refused)
+/// and the probe is idle, or settled (found or not found) before this panel
+/// spent its one re-look. Flipping to Probing synchronously here means a
+/// re-render cannot spawn a second probe; the caller spawns
+/// [`Workspace::spawn_local_probe`] with the returned generation. Manual
+/// retries ([`Workspace::reader_probe_local_now`]) ignore this due check.
+pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
+    if !cx.has_global::<ReaderUi>() {
+        return None;
+    }
+    let prefs = crate::settings::prefs().reader;
+    let p = effective_provider(&prefs);
+    if p != Provider::OnThisComputer || p.saved_custom_refused(&prefs) {
+        return None;
+    }
+    let ui = cx.global_mut::<ReaderUi>();
+    let due = ui.local_probe == LocalProbe::Idle
+        || ((ui.local_probe == LocalProbe::NotFound || ui.local_found.is_some())
+            && !ui.local_rechecked);
+    if !due {
+        return None;
+    }
+    ui.local_probe = LocalProbe::Probing;
+    ui.local_rechecked = true;
+    ui.local_probe_gen += 1;
+    Some(ui.local_probe_gen)
+}
+
+/// Sets the test-only local probe transport (a fake server on this computer).
+#[cfg(test)]
+pub(crate) fn set_local_http_for_test(cx: &mut App, http: Option<crate::delu_egress::HttpArc>) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().local_http_test = http;
+    }
+}
+
+/// The shared probe state and how many models it found, for render tests.
+#[cfg(test)]
+pub(crate) fn local_probe_snapshot(cx: &App) -> (LocalProbe, usize) {
+    match cx.try_global::<ReaderUi>() {
+        Some(ui) => (
+            ui.local_probe,
+            ui.local_found.as_ref().map_or(0, |f| f.models.len()),
+        ),
+        None => (LocalProbe::Idle, 0),
+    }
+}
+
 /// Seeds one provider's check answer for render tests (the transport is a
 /// failing stub under test, so the answer is planted, not awaited).
 #[cfg(test)]
@@ -2381,6 +2432,9 @@ pub(crate) struct ReaderUi {
     /// not-found (or a failed read cleared the found server): opening the
     /// panel looks again once, never polls.
     local_rechecked: bool,
+    /// Test-only local probe transport (a fake server on this computer);
+    /// always `None` in the app, where the real loopback transport serves.
+    local_http_test: Option<crate::delu_egress::HttpArc>,
     /// Why the last custom address was refused, in plain words.
     local_error: Option<String>,
     /// The key's Remove confirmation is open.
@@ -2601,6 +2655,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         local_editing: false,
         local_custom_open: None,
         local_rechecked: false,
+        local_http_test: None,
         local_error: None,
         removing: false,
         account,
@@ -3616,20 +3671,7 @@ impl Workspace {
         // Opening this page looks once for a server on this computer when the row is
         // chosen: nothing at launch, and no polling while the page stays closed (the
         // state flips synchronously here so a re-render cannot spawn a second probe).
-        if p == Provider::OnThisComputer
-            && !p.saved_custom_refused(&prefs)
-            && (cx.global::<ReaderUi>().local_probe == LocalProbe::Idle
-                || ((cx.global::<ReaderUi>().local_probe == LocalProbe::NotFound
-                    || cx.global::<ReaderUi>().local_found.is_some())
-                    && !cx.global::<ReaderUi>().local_rechecked))
-        {
-            let generation = {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.local_probe = LocalProbe::Probing;
-                ui.local_rechecked = true;
-                ui.local_probe_gen += 1;
-                ui.local_probe_gen
-            };
+        if let Some(generation) = begin_local_probe_if_due(cx) {
             let ws = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
                 let _ = ws.update(cx, |w, cx| w.spawn_local_probe(generation, cx));
@@ -4208,6 +4250,7 @@ impl Workspace {
     /// wraps the list in its roving group; only the row heads are members.
     pub(crate) fn gs_connect_list(
         &self,
+        live: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -4225,36 +4268,58 @@ impl Workspace {
             order.sort_by_key(|q| matches!(q, Provider::NotConnected) || q.is_dev_proxy());
         }
         let picked = effective_provider(&prefs);
+        // One search, one state: showing the chosen local row opens the same
+        // discovery the Settings page opens, first run included (the due
+        // check flips Probing synchronously, so re-renders never re-spawn).
+        if let Some(generation) = begin_local_probe_if_due(cx) {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |w, cx| w.spawn_local_probe(generation, cx));
+            })
+            .detach();
+        }
+        // The picked tile + open detail report their painted bounds (live
+        // screen only) for the card's scroll-into-view; cleared here so a
+        // closed detail never scrolls for stale boxes.
+        let tile_cell = self.getting_started.tile_bounds.clone();
+        let detail_cell = self.getting_started.detail_bounds.clone();
+        if live {
+            tile_cell.set(None);
+            detail_cell.set(None);
+        }
         let mut out: Vec<AnyElement> = Vec::new();
         for q in order {
             // Two columns on wider cards, one on a phone (the 230 px minimum
             // is what wraps it); an opened row's detail takes the full width.
-            out.push(
-                div()
-                    .flex_1()
-                    .min_w(px(230.))
-                    .child(self.provider_row(q, &prefs, &secrets, signed_in, true, cx))
-                    .into_any_element(),
-            );
+            let tile = div()
+                .flex_1()
+                .min_w(px(230.))
+                .relative()
+                .child(self.provider_row(q, &prefs, &secrets, signed_in, true, cx));
+            let tile = if live && q == picked && picked != Provider::NotConnected {
+                let cell = tile_cell.clone();
+                tile.child(
+                    canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+            } else {
+                tile
+            };
+            out.push(tile.into_any_element());
             if q == picked && picked != Provider::NotConnected {
-                out.push(
+                let detail = div()
+                    .id("reader-gs-detail")
+                    .debug_selector(|| "reader-gs-detail".into())
+                    .relative()
+                    .pt(px(10.))
+                    .pb(px(6.))
+                    .child(
+                        crate::design::motion::arrive(
+                            format!("gs-ai-detail-{q:?}"),
+                            self.gs_connect_detail(window, cx),
                     div()
                         .w_full()
                         .child(
-                            div()
-                                .id("reader-gs-detail")
-                                .debug_selector(|| "reader-gs-detail".into())
-                                .pt(px(10.))
-                                .pb(px(6.))
-                                .child(
-                                    crate::design::motion::arrive(
-                                        format!("gs-ai-detail-{q:?}"),
-                                        self.gs_connect_detail(window, cx),
-                                    )
-                                    .from(0., 0.)
-                                    .over(crate::design::motion::SHORT),
-                                )
-                                .into_any_element(),
                         )
                         .into_any_element(),
                 );
@@ -5289,7 +5354,10 @@ impl Workspace {
     /// the no-proxy transport. Nothing is polled; the answer lands once.
     pub(crate) fn spawn_local_probe(&mut self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let http = crate::delu_egress::local_http();
+            let http = cx
+                .try_read_global::<ReaderUi, _>(|ui, _| ui.local_http_test.clone())
+                .flatten()
+                .unwrap_or_else(crate::delu_egress::local_http);
             let found = delu_llm::discover_local_server(&*http, 1_500).await;
             let _ = this.update(cx, |w, cx| w.finish_local_probe(generation, found, cx));
         })
@@ -5547,6 +5615,18 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().child(line)),
         );
         if bare {
+            // Getting started's bare detail still ends a fruitless search with
+            // Try again: the tour must never sit on looking/not-found with no
+            // way to look again.
+            let settled_found = found.as_ref().is_some_and(|f| !f.models.is_empty());
+            if probe != LocalProbe::Probing && !settled_found && !refused_custom {
+                col = col.child(
+                    div().flex().gap(px(8.)).child(
+                        button("reader-local-retry", "Try again", 34.)
+                            .on_click(cx.listener(|w, _, _, cx| w.reader_probe_local_now(cx))),
+                    ),
+                );
+            }
             return col.into_any_element();
         }
         col = col.child(
@@ -8498,6 +8578,12 @@ mod tests {
         assert_eq!(
             local_status_line(None, LocalProbe::Probing, &prefs, false),
             ("Looking for Ollama or LM Studio\u{2026}".into(), false)
+        );
+        // Idle is not looking: nothing searched yet reads as not found (with
+        // Try again), never as a search that never ends.
+        assert_eq!(
+            local_status_line(None, LocalProbe::Idle, &prefs, false),
+            ("Open Ollama or LM Studio, then try again.".into(), false)
         );
         assert_eq!(
             local_status_line(None, LocalProbe::NotFound, &prefs, false),
