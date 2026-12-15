@@ -1,8 +1,9 @@
 //! Getting started: the first-run pop-up flow (docs/spec/specs/getting-started.md).
 //!
-//! Six screens over the open note: what Delupad does, how typing works, how its questions
-//! work, how notes and ideas draw as a Graph (with the on-device similar-notes switch in
-//! place), how to connect AI, and how the page looks. Every pick writes
+//! Five screens over the open note: where notes live, how typing works, how notes and
+//! ideas draw as a Graph (linking by hand first, with the on-device similar-notes switch
+//! in place), how the page looks, and finally Meet Delu — its questions and connecting
+//! your AI. Everything before the last screen needs no AI. Every pick writes
 //! uses (`set_pref`, `apply_theme`, `set_paragraph_focus`), so skipping keeps whatever was
 //! picked. The flow calls no provider, opens no panel and edits no note: its samples are
 //! drawn here and discarded. State is one small struct per window, read during renders the
@@ -110,7 +111,7 @@ pub(crate) struct Flow {
     /// that writes no `seen` cannot reopen itself on the next frame. Not reset
     /// by `start`: a reopen is explicit and never re-arms the auto-offer.
     pub auto_offered: bool,
-    /// 0 welcome, 1 start typing, 2 it asks, 3 the Graph, 4 add AI, 5 how it looks.
+    /// 0 where your notes live, 1 start typing, 2 the Graph, 3 how it looks, 4 Meet Delu.
     pub step: usize,
     /// The similar-notes model was found on this device (None: not checked yet).
     pub meaning_present: Option<bool>,
@@ -135,7 +136,7 @@ pub(crate) struct Flow {
     /// Start writing was pressed with a typed, unsaved key: the note naming the
     /// fix is showing on the last screen (spec §5.5).
     pub unsaved_note: bool,
-    /// Screen 3's sample card.
+    /// The Meet Delu sample card's answer state (screen 5).
     pub sample_end: SampleEnd,
     /// Bumped on every open and screen change: arrival element ids key off it.
     pub seq: u32,
@@ -650,6 +651,7 @@ impl Workspace {
         {
             return;
         }
+        Self::clear_reader_typed_key(cx);
         self.getting_started.end();
         self.set_pref(|p| p.getting_started_seen = true, cx);
         cx.notify();
@@ -663,6 +665,7 @@ impl Workspace {
     /// never consume the first run. No notes folder is created here either:
     /// nothing was answered yet, and the next launch offers the flow again.
     pub(crate) fn gs_end_back(&mut self, cx: &mut Context<Self>) {
+        Self::clear_reader_typed_key(cx);
         self.getting_started.end();
         self.getting_started.auto_offered = true;
         cx.notify();
@@ -859,7 +862,7 @@ impl Workspace {
         let _ = cx;
     }
 
-    /// Loads the four bundled page themes for screen 5, once per window: the Settings
+    /// Loads the four bundled page themes for screen 4 (How it looks), once per window: the Settings
     /// picker's lazy load, bounded to the bundled catalogue (user themes stay Settings').
     fn gs_ensure_bundled(&mut self, cx: &mut Context<Self>) {
         if self.getting_started.bundled_loaded {
@@ -870,7 +873,7 @@ impl Workspace {
         crate::themes::load_bundled(&id, || cx.text_system().all_font_names());
     }
 
-    // -- screen 5's picks, each through the Settings handlers' own writes --
+    // -- screen 4's picks, each through the Settings handlers' own writes --
 
     /// Look: System / Light / Dark, the `appearance` key.
     pub(crate) fn gs_set_look(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -1183,15 +1186,10 @@ impl Workspace {
         if !self.gs_shown(cx, cx.entity_id()) {
             return false;
         }
-        // A text field owns its keys outright (typed characters reach it only
-        // while the event still propagates to the input handler); the same for
-        // a focused control's arrows, which its bubble handler takes first
-        // (segmented groups, roving rows) — the card handler then walks the
-        // flow for a plain button that left the arrow untaken.
-        if crate::design::focus::typing(window) {
-            return false;
-        }
         match key {
+            // Escape leaves the whole flow even with the caret in a field
+            // (the field's Cancel binding has already run by now; gs_end
+            // discards whatever it left, spec §5.5).
             "escape" => {
                 self.gs_end(window, cx);
                 true
@@ -1449,7 +1447,7 @@ const GS_PHONE_NODES: &[GsNode] = &[
             serif: false,
             bold: true,
         }),
-        tag_at: Some([110., 172.]),
+        tag_at: Some([110., 182.]),
     },
     GsNode {
         p: [268., 44.],
@@ -1902,29 +1900,25 @@ fn phrase_rects(
                 let s = phrase.start.max(ls);
                 let e = phrase.end.min(le);
                 if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
-                    let width_of = |seg: &str, window: &Window| -> f32 {
-                        if seg.is_empty() {
-                            0.
-                        } else {
-                            f32::from(
-                                window
-                                    .text_system()
-                                    .shape_line(
-                                        SharedString::from(seg.to_owned()),
-                                        px(font_size),
-                                        &[run(seg.len())],
-                                        None,
-                                    )
-                                    .width,
-                            )
-                        }
+                    // The shaped line's own glyph positions, not a re-shaping
+                    // of the prefix alone (a trailing space measures short
+                    // apart, pulling the mark onto the punctuation before
+                    // the phrase).
+                    let x_of = |byte: usize, fallback: f32| -> f32 {
+                        line.runs()
+                            .iter()
+                            .flat_map(|r| r.glyphs.iter())
+                            .find(|g| g.index >= byte)
+                            .map_or(fallback, |g| f32::from(g.position.x))
                     };
-                    let x0 = width_of(&text[ls..s], window);
-                    let w = width_of(&text[s..e], window);
-                    rects.push(Bounds::new(
-                        point(bounds.left() + px(x0), bounds.top() + px(row as f32 * lh)),
-                        size(px(w), px(lh)),
-                    ));
+                    let x0 = x_of(s, 0.);
+                    let x1 = x_of(e, f32::from(line.width()));
+                    if x1 > x0 {
+                        rects.push(Bounds::new(
+                            point(bounds.left() + px(x0), bounds.top() + px(row as f32 * lh)),
+                            size(px(x1 - x0), px(lh)),
+                        ));
+                    }
                 }
             }
             row += 1;
@@ -2481,7 +2475,8 @@ impl Workspace {
     }
 
     /// The footer: progress dots (the active one's colour crossfades on a step change),
-    /// Skip (advances; on the Download screen and the last it finishes, like the primary), Back (always in
+    /// Skip (advances; inert on the last screen, where Start writing already
+    /// finishes the flow), Back (always in
     /// the row — its slot is reserved, invisible and inert on screen 1, so nothing shifts),
     /// primary. The footer itself never moves between screens (spec §12.2).
     fn gs_footer(&self, step: usize, btn_h: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -3257,7 +3252,7 @@ impl Workspace {
                                 "gs-fair",
                                 tr("有道理", "Fair point"),
                                 2,
-                                32.,
+                                if compact { 48. } else { 32. },
                                 false,
                                 false,
                                 true,
@@ -3270,7 +3265,7 @@ impl Workspace {
                                 "gs-sample-dismiss",
                                 tr("忽略", "Dismiss"),
                                 2,
-                                32.,
+                                if compact { 48. } else { 32. },
                                 false,
                                 false,
                                 true,
@@ -3278,19 +3273,18 @@ impl Workspace {
                                 true,
                                 |w, _, cx| w.gs_sample_dismiss(cx),
                             ))
-                            .child(gs_button(
-                                cx,
-                                "gs-argue",
-                                tr("反驳", "Argue back"),
-                                2,
-                                32.,
-                                false,
-                                false,
-                                true,
-                                false,
-                                true,
-                                |_w, _, _| {},
-                            )),
+                            // Argue back is sample text, plainly not a control:
+                            // the sample answers Fair point and Dismiss only.
+                            .child(
+                                div()
+                                    .h(px(if compact { 48. } else { 32. }))
+                                    .flex()
+                                    .items_center()
+                                    .px(px(8.))
+                                    .text_size(px(12.5))
+                                    .text_color(c(Token::Ink2))
+                                    .child(tr("反驳", "Argue back")),
+                            ),
                     );
                 }
                 let card = div()
@@ -3591,11 +3585,13 @@ impl Workspace {
                     |w, _, cx| w.gs_pick_graph_rent(cx),
                 ))
                 .child(
+                    // Demoted sample row: only Rent control picks in this
+                    // sample, so City budget reads as greyed, not offered.
                     div()
                         .px(px(8.))
                         .py(px(if compact { 12. } else { 7. }))
                         .text_size(px(13.5))
-                        .text_color(c(Token::Ink2))
+                        .text_color(c(Token::Ink3))
                         .child(tr("城市预算", "City budget")),
                 );
             let picker = crate::design::motion::arrive(
@@ -3701,7 +3697,11 @@ impl Workspace {
                     .items_center()
                     .gap(px(10.))
                     .child(
-                        crate::settings::switch("gs-similar", on)
+                        crate::settings::switch_labeled(
+                            "gs-similar",
+                            on,
+                            tr("查找主题相同的笔记", "Find notes about the same thing"),
+                        )
                             .report_bounds()
                             .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
                     )
@@ -3859,6 +3859,7 @@ impl Workspace {
             let thumb = div()
                 .id(SharedString::from(format!("gs-thumb-{id}")))
                 .when(live, |d| d.debug_selector(move || format!("gs-thumb-{id}")))
+                .aria_label(name)
                 .flex_1()
                 .min_w_0()
                 .min_h(px(48.))
@@ -3875,7 +3876,6 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .cursor_default()
-                .on_click(cx.listener(move |w, _, _, cx| w.gs_set_theme(id, cx)))
                 .child(bars)
                 .child(
                     div()
@@ -3886,13 +3886,19 @@ impl Workspace {
                         .text_center()
                         .child(name),
                 );
-            thumbs = thumbs.child(thumb);
+            // A roving member like the connect rows: Tab reaches the picked
+            // thumb, arrows pick as they move, Enter/Space picks too.
+            thumbs = thumbs.child(
+                crate::design::focus::focusable(thumb, 10.)
+                    .picked(selected)
+                    .on_click(cx.listener(move |w, _, _, cx| w.gs_set_theme(id, cx))),
+            );
         }
         let page_group = div()
             .flex()
             .flex_col()
             .child(label(tr("页面", "Page")))
-            .child(thumbs);
+            .child(crate::design::focus::Roving::new("gs-page", thumbs).picks());
         // Text size: the three presets, preselected by the size in force.
         let body = crate::themes::active().num("page.size");
         let pt = crate::themes::doc_size_pt(&pr.doc_size, body);
@@ -3937,7 +3943,11 @@ impl Workspace {
                     .child(tr("其他段落变淡", "Dim other paragraphs")),
             )
             .child(
-                crate::settings::switch("gs-fog", fog_on)
+                crate::settings::switch_labeled(
+                    "gs-fog",
+                    fog_on,
+                    tr("其他段落变淡", "Dim other paragraphs"),
+                )
                     .report_bounds()
                     .on_click(cx.listener(|w, _, _, cx| w.gs_toggle_fog(cx))),
             );
@@ -4235,13 +4245,13 @@ mod gs_graph_tests {
 
     /// Every label box clears every line, disc and other label, at the sizes the
     /// flow actually draws (desktop from a 600 px medium card down, phone from
-    /// 360 px up): the owner's complaint was colliding labels. Discs are tested
+    /// 320 px up): the owner's complaint was colliding labels. Discs are tested
     /// settled and at the settle's start, where they sit 7 px nearer the parent.
     #[test]
     fn getting_started_graph_labels_never_touch_a_line_disc_or_label() {
         for (nodes, lw, lh, scales) in [
             (GS_DESKTOP_NODES, 640., 240., &[0.72f32, 0.85, 1.0, 1.1][..]),
-            (GS_PHONE_NODES, 340., 210., &[0.85f32, 1.0, 1.1][..]),
+            (GS_PHONE_NODES, 340., 210., &[0.79f32, 0.85, 1.0, 1.1][..]),
         ] {
             let parent = nodes[0].p;
             for &s in scales {
