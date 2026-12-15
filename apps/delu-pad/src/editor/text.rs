@@ -2051,18 +2051,15 @@ fn wiki_right_pad(next: Option<char>) -> f32 {
     }
 }
 
-/// Item 13: the chip fill's right extension past its last segment's rect, so the
-/// fill's inside pad is WIKI_PAD on both sides. Mid-text the rect already ends at
-/// the shifted end position (the left pad and the tucked right pad are in the
-/// glyph shift at that index), so extend only what the tuck took back: before
-/// punctuation the advance tucks to 1 px but the fill stays even. At the text's
-/// end the rect ends at the last glyph, so the full pad belongs there.
-fn wiki_fill_right(next: Option<char>, at_text_end: bool) -> f32 {
-    if at_text_end {
-        WIKI_PAD
-    } else {
-        WIKI_PAD - wiki_right_pad(next)
-    }
+/// Item 5 (round 3): the chip fill's right extension past its last segment's
+/// rect. The fill's inside pad is WIKI_PAD on both sides of the link's own
+/// words, and punctuation stands outside the fill, close by: mid-text the rect
+/// already ends at the shifted end position (the left pad is in the glyph
+/// shift at that index, the punctuation's own 1 px tuck puts it just past the
+/// fill's edge), so extend nothing. At the text's end the rect ends at the last
+/// glyph, so the full pad belongs there.
+fn wiki_fill_right(_next: Option<char>, at_text_end: bool) -> f32 {
+    if at_text_end { WIKI_PAD } else { 0. }
 }
 
 /// A `[[wiki]]` link: drawn as a chip in the ink colour (design/mockup.html `.wl`), not as a link.
@@ -5156,16 +5153,19 @@ mod tests {
         assert_eq!(wiki_right_pad(None), WIKI_PAD);
     }
 
-    /// Item 13: the fill is even on both sides mid-text (the tuck is in the rect,
-    /// so extend back what it took: 0 before a space, 4 before a comma) and at
-    /// the text's end, punctuation or not.
+    /// Item 5 (round 3): the fill's inside pad is WIKI_PAD on both sides of the
+    /// link's own words, and punctuation stands OUTSIDE the fill, tucked 1 px
+    /// past its edge by the glyph shift: mid-text the fill extends nothing past
+    /// the segment rect (its right edge already carries the left pad's shift),
+    /// whatever follows; only at the text's end does the full pad belong there.
     #[test]
     fn a_chip_fill_is_symmetric() {
         use super::{WIKI_PAD, wiki_fill_right};
         assert_eq!(wiki_fill_right(Some(' '), false), 0.);
         assert_eq!(wiki_fill_right(Some('y'), false), 0.);
-        assert_eq!(wiki_fill_right(Some(','), false), WIKI_PAD - 1.);
-        assert_eq!(wiki_fill_right(Some('.'), false), WIKI_PAD - 1.);
+        assert_eq!(wiki_fill_right(Some(','), false), 0.);
+        assert_eq!(wiki_fill_right(Some('.'), false), 0.);
+        assert_eq!(wiki_fill_right(Some(')'), false), 0.);
         assert_eq!(wiki_fill_right(None, true), WIKI_PAD);
         assert_eq!(wiki_fill_right(Some('.'), true), WIKI_PAD);
     }
