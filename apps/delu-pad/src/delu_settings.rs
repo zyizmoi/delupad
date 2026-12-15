@@ -5349,7 +5349,11 @@ impl Workspace {
                             .into_any_element()
                     }),
             );
-        if probe != LocalProbe::Probing {
+        // Try again belongs to the states with nothing to show: still looking is
+        // excluded above, and a server with models needs no nudge (opening the model
+        // menu refetches its list). A found server with no models keeps the button.
+        let settled_found = found.as_ref().is_some_and(|f| !f.models.is_empty());
+        if probe != LocalProbe::Probing && !settled_found {
             col = col.child(
                 div().flex().gap(px(8.)).child(
                     button("reader-local-retry", "Try again", 34.)

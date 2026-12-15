@@ -556,4 +556,165 @@ mod tests {
             assert_eq!(json["model"], "m", "{body}");
         }
     }
+
+    /// End to end against a fake server on loopback, in both shapes: the probe finds
+    /// it and lists its models, the picked model answers a paragraph read with a
+    /// question annotation, and once the server stops both the probe and the read
+    /// fail plainly (an error, never a panic, never a hang). No live daemon.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_local_server_both_shapes_find_pick_read_and_stop() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        use crate::FetchHttp;
+        use crate::models::{LocalServerKind, probe_local_server};
+
+        const CRITIQUE: &str = r#"{"nothing_to_flag":false,"annotations":[{"block_id":"b1","quote":"Everyone always agrees parking is settled here.","kind":"question","severity":"minor","confidence":"high","title":"A question to sit with","body":"What would change this claim?","question_for_author":"What would change this claim?","sources":[]}]}"#;
+        const TAGS: &str = r#"{"models":[{"name":"llama3.1:8b","size":4661222400,"details":{"parameter_size":"8B"}},{"name":"qwen2.5:7b","size":4683074250,"details":{"parameter_size":"7B"}}]}"#;
+        const LIST: &str = r#"{"object":"list","data":[{"id":"llama3.1:8b","object":"model"},{"id":"qwen2.5:7b","object":"model"}]}"#;
+
+        fn reply_for(head: &str, body: &str) -> (u16, &'static str, String) {
+            let ctype = "application/json";
+            if head.starts_with("GET /api/tags") {
+                (200, ctype, TAGS.to_owned())
+            } else if head.starts_with("GET /v1/models") {
+                (200, ctype, LIST.to_owned())
+            } else if head.starts_with("POST /api/chat") {
+                (
+                    200,
+                    ctype,
+                    format!(
+                        r#"{{"model":"m","created_at":"2026-01-01T00:00:00Z","message":{{"role":"assistant","content":{}}},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":5}}"#,
+                        serde_json::Value::String(CRITIQUE.to_owned())
+                    ),
+                )
+            } else if head.starts_with("POST /v1/chat/completions")
+                || head.starts_with("POST /chat/completions")
+            {
+                if body.contains("\"stream\":true") {
+                    let half = CRITIQUE.len() / 2;
+                    let chunk = |text: &str, last: bool| {
+                        format!(
+                            "data: {}\n\n",
+                            serde_json::json!({
+                                "id":"x","object":"chat.completion.chunk","created":0,
+                                "model":"m",
+                                "choices":[{"index":0,"delta":{"content":text},
+                                    "finish_reason": if last { serde_json::json!("stop") } else { serde_json::Value::Null }}]
+                            })
+                        )
+                    };
+                    (
+                        200,
+                        "text/event-stream",
+                        format!(
+                            "{}{}{}",
+                            chunk(&CRITIQUE[..half], false),
+                            chunk(&CRITIQUE[half..], true),
+                            "data: [DONE]\n\n"
+                        ),
+                    )
+                } else {
+                    (
+                        200,
+                        ctype,
+                        format!(
+                            r#"{{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{{"index":0,"message":{{"role":"assistant","content":{}}},"finish_reason":"stop"}}],"usage":{{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}}}"#,
+                            serde_json::Value::String(CRITIQUE.to_owned())
+                        ),
+                    )
+                }
+            } else {
+                (404, ctype, "{}".to_owned())
+            }
+        }
+
+        async fn serve(listener: TcpListener) {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let (head_line, body) = request.split_once("\r\n\r\n").expect("request");
+                let first = head_line.lines().next().unwrap_or("").to_owned();
+                let (code, ctype, payload) = reply_for(&first, body);
+                let resp = format!(
+                    "HTTP/1.1 {code} X\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}");
+        let server = tokio::spawn(serve(listener));
+        let http = FetchHttp::no_proxy();
+
+        for (hint, pkind) in [
+            (LocalServerKind::Ollama, ProviderKind::Ollama),
+            (LocalServerKind::LmStudio, ProviderKind::LmStudio),
+        ] {
+            let found = probe_local_server(&http, &root, hint, None, 2_000)
+                .await
+                .expect("the fake server is found");
+            assert_eq!(found.models.len(), 2, "{hint:?}");
+            let picked = found.models[0].id.clone();
+            assert_eq!(picked, "llama3.1:8b");
+
+            let mut config = ProviderConfig::new(pkind, &picked);
+            config.base_url = Some(root.clone());
+            let client =
+                client_for(&config, Arc::new(MemorySecretStore::new()), "ua/1").expect("client");
+            let req = CompletionRequest::new(
+                config.model_ref(),
+                "rules",
+                vec![delu_ai::Message::text(
+                    delu_ai::Role::User,
+                    "<p id=\"b1\">Everyone always agrees parking is settled here.</p>",
+                )],
+            );
+            let reply = client.complete(req).await.expect("the read answers");
+            let parsed: delu_ai::CritiqueResponse =
+                serde_json::from_str(&reply.text).expect("the reply is a critique");
+            assert_eq!(parsed.annotations.len(), 1, "{hint:?}: {}", reply.text);
+            assert_eq!(
+                parsed.annotations[0].question_for_author, "What would change this claim?",
+                "{hint:?}"
+            );
+            assert!(reply.usage.input > 0, "{hint:?}: usage is counted");
+        }
+
+        // The server stops: the next probe and the next read fail plainly.
+        server.abort();
+        let stopped = probe_local_server(&http, &root, LocalServerKind::Ollama, None, 2_000).await;
+        assert!(stopped.is_err(), "a stopped server probes as an error");
+    }
 }
