@@ -1,0 +1,16 @@
+{
+  "annotations": [
+    {
+      "block_id": "b1",
+      "quote": "Four-day school weeks are worth a trial",
+      "kind": "assumption",
+      "fallacy_name": "",
+      "severity": "minor",
+      "confidence": "high",
+      "title": "Trial Assessment",
+      "body": "The note suggests a trial is warranted, but it doesn't specify criteria or a timeframe for evaluation. What benchmarks are being considered?",
+      "question_for_author": "What metrics will be used to determine the success of the trial?","sources":[]
+    }
+  ],
+  "nothing_to_flag": true
+}

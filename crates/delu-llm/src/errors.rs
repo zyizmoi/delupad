@@ -97,6 +97,15 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
             if status == 400 && (body.contains("response_format") || body.contains("json_schema")) {
                 return LlmError::SchemaRefused;
             }
+            if status == 400
+                && (body.contains("reasoning_effort")
+                    || (body.contains("reasoning")
+                        && (body.contains("not supported")
+                            || body.contains("unsupported")
+                            || body.contains("unknown"))))
+            {
+                return LlmError::ReasoningRefused;
+            }
             match status {
                 401 | 403 => LlmError::Auth,
                 429 => LlmError::RateLimited {

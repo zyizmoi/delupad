@@ -148,6 +148,7 @@ pub fn client_for(
         creds: Creds::Store(secrets),
         user_agent: user_agent.to_owned(),
         no_schema: Arc::default(),
+        no_reasoning: Arc::default(),
     }))
 }
 
@@ -169,6 +170,7 @@ pub fn client_for_dev_proxy(
         creds: Creds::Store(secrets),
         user_agent: user_agent.to_owned(),
         no_schema: Arc::default(),
+        no_reasoning: Arc::default(),
     }))
 }
 
@@ -189,6 +191,7 @@ pub fn client_with_bearer(
         creds: Creds::Bearer(source),
         user_agent: user_agent.to_owned(),
         no_schema: Arc::default(),
+        no_reasoning: Arc::default(),
     }))
 }
 
@@ -218,6 +221,7 @@ struct Configured {
     /// Addresses that refused a structured-output schema this session
     /// (shared across the per-call clones below).
     no_schema: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    no_reasoning: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 /// Headers every call to `provider` carries. `user_agent` is the caller's, so this crate needs no
@@ -301,11 +305,13 @@ impl LlmClient for Configured {
                 creds: self.creds.clone(),
                 user_agent: self.user_agent.clone(),
                 no_schema: self.no_schema.clone(),
+                no_reasoning: self.no_reasoning.clone(),
             };
             crate::offload(async move {
                 let auth = this.auth().await?;
                 RigClient::new(auth)
                     .with_schema_memory(this.no_schema.clone())
+                    .with_reasoning_memory(this.no_reasoning.clone())
                     .complete(req)
                     .await
             })
@@ -330,11 +336,14 @@ impl LlmClient for Configured {
                 creds: self.creds.clone(),
                 user_agent: self.user_agent.clone(),
                 no_schema: self.no_schema.clone(),
+                no_reasoning: self.no_reasoning.clone(),
             };
             let memory = this.no_schema.clone();
+            let reasoning = this.no_reasoning.clone();
             let auth = crate::offload(async move { this.auth().await }).await??;
             RigClient::new(auth)
                 .with_schema_memory(memory)
+                .with_reasoning_memory(reasoning)
                 .complete_stream(req, sink)
                 .await
         })
@@ -980,6 +989,125 @@ mod tests {
                 "response_format sent: {body}"
             );
         }
+        // Thinking is switched off per request on this computer: native
+        // Ollama takes `think: false`, the /v1 local servers take
+        // `reasoning_effort: "none"`.
+        for body in &bodies[0..3] {
+            assert!(body.contains("\"think\":false"), "Ollama think off: {body}");
+        }
+        for body in &bodies[3..] {
+            assert!(
+                body.contains("reasoning_effort"),
+                "reasoning off sent: {body}"
+            );
+        }
+    }
+
+    /// A typed loopback server that refuses `reasoning_effort` with a 400
+    /// naming it: the call is retried once without the field, the refusal
+    /// is remembered for this address, and the next call goes straight.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_reasoning_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{CompletionRequest, Message, Role, SessionKey, Thinking};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                seen.lock().expect("bodies").push(request.clone());
+                let (code, payload) = if request.contains("reasoning_effort") {
+                    (
+                        "400 Bad Request",
+                        r#"{"error":{"message":"reasoning_effort is not supported by this server"}}"#,
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        r#"{"id":"x","object":"chat.completion","created":0,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}"#,
+                    )
+                };
+                let head = format!(
+                    "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(payload.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+        });
+        let config = delu_ai::ProviderConfig::new(
+            delu_ai::ProviderKind::OpenAiCompatible {
+                base_url: root.clone(),
+            },
+            "test-model",
+        );
+        let client =
+            client_for(&config, Arc::new(MemorySecretStore::new()), "test/1.0").expect("client");
+        let shaped = || {
+            let mut r = CompletionRequest::new(
+                delu_ai::ModelRef {
+                    provider: delu_ai::ProviderKind::OpenAiCompatible {
+                        base_url: root.clone(),
+                    },
+                    model: "test-model".into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            );
+            r.system_cache = None;
+            r.session_key = SessionKey::new("s1").ok();
+            r.thinking = Thinking::Low;
+            r.max_output_tokens = Some(200);
+            r
+        };
+        let first = client.complete(shaped()).await.expect("retry answers");
+        assert_eq!(first.text, "{}");
+        let second = client
+            .complete(shaped())
+            .await
+            .expect("remembered call answers");
+        assert_eq!(second.text, "{}");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("reasoning_effort"), "first offered it");
+        assert!(!bodies[1].contains("reasoning_effort"), "retry without it");
+        assert!(!bodies[2].contains("reasoning_effort"), "remembered");
     }
 
     /// A custom server that refuses `response_format` with a 400: the call is

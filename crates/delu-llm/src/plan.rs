@@ -503,7 +503,9 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
         r.options = std::mem::take(&mut r.options).cache_key(k.as_str());
     }
     match (&req.model.provider, req.thinking) {
-        (ProviderKind::Anthropic, Thinking::Off) => r = r.reasoning(Reasoning::Off),
+        (ProviderKind::Anthropic, Thinking::Off) | (ProviderKind::Ollama, _) => {
+            r = r.reasoning(Reasoning::Off);
+        }
         (
             ProviderKind::Anthropic
             | ProviderKind::OpenAi
@@ -526,13 +528,24 @@ fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
         }
         // Gateways: rig refuses the portable option ("no option mapping is known"), so an
         // asked-for effort goes in as the OpenAI-compatible field; Off sends nothing.
-        // A server on this computer takes no effort field either: left out,
-        // so a thinking tier can never fail a local read.
-        (_, Thinking::Off)
-        | (
-            ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::OpenAiCompatible { .. },
-            _,
-        ) => {}
+        // On this computer, thinking is switched off per request instead: Ollama
+        // takes `think: false` (rig's Off; the daemon resolves it to the lowest
+        // level for models that cannot disable it), and the /v1 servers take
+        // `reasoning_effort: "none"` (Ollama's OpenAI surface maps "none" to
+        // `think: false`; LM Studio's REST reasoning setting is "off"). A
+        // server that refuses the field is remembered by the client and asked
+        // again without it, so it can never fail a local read.
+        (ProviderKind::LmStudio, _) => {
+            if !req.no_reasoning_effort {
+                r = r.additional_params(serde_json::json!({ "reasoning_effort": "none" }));
+            }
+        }
+        (ProviderKind::OpenAiCompatible { .. }, _) if req.model.provider.is_local() => {
+            if !req.no_reasoning_effort {
+                r = r.additional_params(serde_json::json!({ "reasoning_effort": "none" }));
+            }
+        }
+        (_, Thinking::Off) => {}
         // OpenCode Go: the effort names each model lists (see `delu_ai::wire_effort`).
         (ProviderKind::OpenCodeGo | ProviderKind::OpenCode, t) => {
             if let Some(e) = delu_ai::wire_effort(&req.model.model, t) {
