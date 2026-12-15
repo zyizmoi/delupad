@@ -466,22 +466,33 @@ fn an_explicit_flush_cancels_the_pending_autosave_timer(cx: &mut TestAppContext)
     assert!(saved.contains("CCC"), "{saved}");
 }
 
-/// Pause (window inactive) flushes the open note even while a tree write
-/// is on its way: `flush` settles the queued write itself, so the guard
-/// that used to skip the flush at pause only left the last words to die
-/// with the process (round-7 review). The observer body is exercised
-/// through `flush_on_window_inactive` — the test platform cannot be
-/// deactivated from this crate.
-#[gpui::test]
-fn window_inactive_flushes_the_open_note_with_a_tree_write_pending(cx: &mut TestAppContext) {
-    use crate::tree_writes::{PendingRename, TreeWrite};
+/// Recovery copies on disk (this test's isolated data dir) whose XML
+/// carries `needle`.
+fn recovery_files_with(needle: &str) -> Vec<std::path::PathBuf> {
+    let root = delu_doc::app_dirs::data_dir().join("recovery");
+    let mut found = Vec::new();
+    let Ok(keys) = std::fs::read_dir(&root) else {
+        return found;
+    };
+    for key in keys.flatten() {
+        let Ok(files) = std::fs::read_dir(key.path()) else {
+            continue;
+        };
+        for f in files.flatten() {
+            let p = f.path();
+            if p.extension().is_some_and(|x| x == "xml")
+                && std::fs::read_to_string(&p).is_ok_and(|s| s.contains(needle))
+            {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
+/// Type `CCC` (unsaved, autosave timer armed) into the open note of `ws`.
+fn type_ccc_unsaved(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     use delu_doc::editor::core::{Pos, Selection};
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    let path = ws.read_with(cx, |w, _| {
-        let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
-    });
     ws.update_in(cx, |w, window, cx| {
         let ed = w.editor.clone().expect("editor");
         ed.update(cx, |e, _| {
@@ -497,6 +508,29 @@ fn window_inactive_flushes_the_open_note_with_a_tree_write_pending(cx: &mut Test
         });
         w.schedule_save(window, cx);
         assert!(w.save_task.is_some(), "the autosave timer is armed");
+    });
+}
+
+/// Pause (window inactive) with a tree write on its way (round-2 review
+/// Q3): no synchronous settle at pause (that could block behind a batch
+/// lock), a recovery copy is written at once without the lock, and the
+/// landed waiter flushes as soon as the write lands; the landed normal
+/// save discards the recovery copy. The observer body is exercised
+/// through `flush_on_window_inactive` — the test platform cannot be
+/// deactivated from this crate.
+#[gpui::test]
+fn window_inactive_with_a_tree_write_pending_recovers_then_flushes_when_landed(
+    cx: &mut TestAppContext,
+) {
+    use crate::tree_writes::{PendingRename, TreeWrite};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
         let (id, title) = {
             let cur = w.current.clone().expect("open");
             let t = w
@@ -519,15 +553,67 @@ fn window_inactive_flushes_the_open_note_with_a_tree_write_pending(cx: &mut Test
             w.tree_writes_pending(),
             "the rename write is on its way at pause"
         );
-        w.flush_on_window_inactive(cx);
-        assert!(!w.unsaved, "pause flushed despite the pending write");
+        w.flush_on_window_inactive(window, cx);
         assert!(
-            !w.tree_writes_pending(),
-            "settling made the queued write itself"
+            w.unsaved,
+            "pause did not settle synchronously behind the pending write"
+        );
+        assert!(
+            !recovery_files_with("CCC").is_empty(),
+            "the recovery copy was written at once, without the lock"
         );
     });
+    cx.run_until_parked();
     let saved = std::fs::read_to_string(&path).expect("read");
-    assert!(saved.contains("CCC"), "{saved}");
+    assert!(saved.contains("CCC"), "landed flush saved: {saved}");
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the landed normal save discarded its recovery copy"
+    );
+}
+
+/// Pause while a file task (folder import / many-delete batch) is busy:
+/// the recovery copy is written at once and pause does not block; when
+/// the batch guard drops, the landed waiter flushes and discards the
+/// recovery copy. Dying while busy is covered at the store level
+/// (`recovery_written_under_the_batch_lock_comes_back_and_never_overwrites`
+/// in delu-doc): the copy written here is the one that comes back.
+#[gpui::test]
+fn window_inactive_while_a_file_task_is_busy_recovers_without_blocking(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        assert!(w.store.file_task_busy());
+        w.flush_on_window_inactive(window, cx);
+        assert!(
+            w.unsaved,
+            "pause returned without waiting for the busy batch"
+        );
+        guard
+    });
+    assert!(
+        !recovery_files_with("CCC").is_empty(),
+        "the recovery copy was written at once while busy"
+    );
+    drop(guard);
+    cx.run_until_parked();
+    let still = ws.read_with(cx, |w, _| w.unsaved);
+    assert!(!still, "the landed waiter flushed when the batch ended");
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCC"), "landed flush saved: {saved}");
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the landed normal save discarded its recovery copy"
+    );
 }
 
 /// Two windows on one note (#488): the first has a background save on its way holding the text so far, types
