@@ -1432,6 +1432,233 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The source in short: the site and page, the scheme stripped, one line
+    /// cut with an ellipsis when long; the full address on hover.
+    fn gx_cite_source_line(source: &str) -> gpui::Stateful<gpui::Div> {
+        let short = source
+            .strip_prefix("https://")
+            .or_else(|| source.strip_prefix("http://"))
+            .unwrap_or(source)
+            .to_owned();
+        let sel_source = source.to_owned();
+        div()
+            .id(SharedString::from(format!("gx-cite-source-{sel_source}")))
+            .debug_selector(move || format!("gx-cite-source-{sel_source}"))
+            .min_w_0()
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .font_family(mono())
+            .text_size(px(11.5))
+            .text_color(c(Token::Ink2))
+            .tip(source, None)
+            .child(short)
+    }
+
+    /// Open the other note at its citation of `source`: at the cites edge's
+    /// anchored quote when it has one, else at the line naming the source.
+    pub(crate) fn gx_cite_open(
+        &mut self,
+        other: &str,
+        edge: &delu_graph::EdgeId,
+        source: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(q) = self
+            .gx_why(edge, cx)
+            .iter()
+            .find(|q| q.note.as_str() == other)
+            .cloned()
+        {
+            self.gx_open_at_quote(other, q.block as usize, &q.exact, window, cx);
+            return;
+        }
+        let Some(id) = entry_by_rel(&self.entries, other).map(|e| e.id.clone()) else {
+            return;
+        };
+        self.seed_title_from_graph_label(&id, window);
+        if !self.try_open(&id, window, cx) {
+            return;
+        }
+        self.gx.expanded = None;
+        let Some(ed) = self.editor.clone() else {
+            return;
+        };
+        ed.update(cx, |e, cx| {
+            let mut blocks = Vec::new();
+            e.core.doc.for_each_block(|b| blocks.push(b.id));
+            for (ord, bid) in blocks.iter().enumerate() {
+                if e.select_exact_in_block(ord, source) {
+                    e.scroll_to_block(*bid, cx);
+                    break;
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    /// One shared-citation card: proposal-card geometry and type — kind label
+    /// with the Graph's citation sample, the other note's title in bold, the
+    /// source in short, Open at the citation. Several notes on one source
+    /// share the card (the source once), each its own clickable row.
+    fn gx_cite_card(
+        &self,
+        cite: &crate::delu_graph::core::SharedCite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let source = cite.source.clone();
+        let sel = format!("gx-cite-card-{source}");
+        let title_of_rel = |rel: &str| {
+            entry_by_rel(&self.entries, rel)
+                .map(|e| e.title.clone())
+                .unwrap_or_else(|| {
+                    rel.rsplit('/')
+                        .next()
+                        .unwrap_or(rel)
+                        .trim_end_matches(".md")
+                        .to_owned()
+                })
+        };
+        let mut card = div()
+            .id(SharedString::from(format!("ci-{source}")))
+            .debug_selector(move || sel.clone())
+            .flex()
+            .flex_col()
+            .p(px(8.))
+            .pt(px(10.))
+            .mb(px(8.))
+            .mx(px(-8.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Raised))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight(600.))
+                    .text_color(c(Token::Ink))
+                    .child(sample(Filter::Cites, false, 28., c(Token::Raised)))
+                    .child(div().min_w_0().child("Same source")),
+            );
+        if cite.others.len() == 1 {
+            let o = &cite.others[0];
+            let rel = o.other.as_str().to_owned();
+            let title = title_of_rel(&rel);
+            let el = gpui::ElementId::Name(SharedString::from(format!("ci-{source}-head")));
+            let handle = crate::design::focus::handle(&el, window, cx);
+            let focused = crate::design::focus::showing(&el, window, cx);
+            let (rel_c, edge_c, src_c) = (rel.clone(), o.edge.clone(), source.clone());
+            let (rel_k, edge_k, src_k) = (rel.clone(), o.edge.clone(), source.clone());
+            let (rel_b, edge_b, src_b) = (rel.clone(), o.edge.clone(), source.clone());
+            let open_sel = format!("gx-cite-open-{source}-{rel}");
+            card = card
+                .track_focus(&handle)
+                .tab_index(0)
+                .cursor_pointer()
+                .when(focused, |d| d.border_2().border_color(c(Token::Focus)))
+                .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
+                    }
+                }))
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.gx_cite_open(&rel_c, &edge_c, &src_c, window, cx)
+                }))
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight(650.))
+                        .text_color(c(Token::Ink))
+                        .child(title),
+                )
+                .child(div().mt(px(2.)).child(Self::gx_cite_source_line(&source)))
+                .child(
+                    div().mt(px(10.)).flex().child(
+                        btn(SharedString::from(open_sel.clone()), "Open")
+                            .h(px(26.))
+                            .px(px(8.))
+                            .text_size(px(12.))
+                            .debug_selector(move || open_sel.clone())
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_cite_open(&rel_b, &edge_b, &src_b, window, cx)
+                            })),
+                    ),
+                );
+        } else {
+            card = card.child(div().mt(px(6.)).child(Self::gx_cite_source_line(&source)));
+            for o in &cite.others {
+                let rel = o.other.as_str().to_owned();
+                let title = title_of_rel(&rel);
+                let el =
+                    gpui::ElementId::Name(SharedString::from(format!("ci-{source}-{rel}-head")));
+                let handle = crate::design::focus::handle(&el, window, cx);
+                let focused = crate::design::focus::showing(&el, window, cx);
+                let (rel_c, edge_c, src_c) = (rel.clone(), o.edge.clone(), source.clone());
+                let (rel_k, edge_k, src_k) = (rel.clone(), o.edge.clone(), source.clone());
+                let (rel_b, edge_b, src_b) = (rel.clone(), o.edge.clone(), source.clone());
+                let open_sel = format!("gx-cite-open-{source}-{rel}");
+                let note_sel = format!("gx-cite-note-{source}-{rel}");
+                card = card.child(
+                    div()
+                        .id(el.clone())
+                        .track_focus(&handle)
+                        .tab_index(0)
+                        .debug_selector(move || note_sel.clone())
+                        .mt(px(4.))
+                        .mx(px(-6.))
+                        .px(px(6.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .when(focused, |d| d.bg(c(Token::Paper3)))
+                        .hover(|s| s.bg(c(Token::Paper3)))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
+                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
+                            }
+                        }))
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.gx_cite_open(&rel_c, &edge_c, &src_c, window, cx)
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight(650.))
+                                .text_color(c(Token::Ink))
+                                .child(title),
+                        )
+                        .child(
+                            btn(SharedString::from(open_sel.clone()), "Open")
+                                .h(px(26.))
+                                .px(px(8.))
+                                .text_size(px(12.))
+                                .flex_none()
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.gx_cite_open(&rel_b, &edge_b, &src_b, window, cx)
+                                })),
+                        ),
+                );
+            }
+        }
+        card.into_any_element()
+    }
+
     /// A group heading directly above its own items (gallery `.gh`): the label in
     /// ink-3 semibold, its count at the right in mono. Callers push it only when
     /// the group has items — an empty group has no heading.

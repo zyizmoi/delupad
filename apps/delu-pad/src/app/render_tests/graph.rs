@@ -3345,6 +3345,100 @@ fn shared_citations_stand_under_related_and_never_hide_a_near_hit(cx: &mut TestA
     set_for_test(None);
 }
 
+/// Review round 6: three notes on one source share one card (the source
+/// once, each note its own row), and the card counts once — the same number
+/// in the chip, All, the top bar and the Graph, all of which read
+/// `gx_panel_counts`. A long address stays inside the card.
+#[gpui::test]
+fn one_same_source_card_with_three_notes_counts_once(cx: &mut TestAppContext) {
+    let url = "https://example.com/a/very/long/path/to/a/study/of/parking/quotas/everywhere";
+    let files: Vec<(String, String)> = [
+        (
+            "Parking",
+            "Blue badges and kerbside plans dominate the council meeting this week. Residents argue about permits while shopkeepers worry about deliveries and evening trade.",
+        ),
+        (
+            "Alpha",
+            "Sourdough starters need feeding every morning or they sulk and sour. A warm kitchen corner, a clean jar, and patience make the crumb open and sing.",
+        ),
+        (
+            "Beta",
+            "Ferries to the island leave twice a day in winter and the crossing turns rough. Pack layers, book the early sailing, and expect gulls to follow the wake.",
+        ),
+        (
+            "Gamma",
+            "The allotment rota covers Saturdays through October and the shed roof leaks. Bring gloves for bramble clearing and label the bean rows before sowing.",
+        ),
+    ]
+    .iter()
+    .map(|(t, body)| (t.to_string(), format!("# {t}\n\n{body}\n\n{t} cites {url} here.\n")))
+    .collect();
+    let (ws, cx) = open_link_panel(cx, &files, "Parking");
+    let (counts, cites, elsewhere) = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        (
+            w.gx_panel_counts(&me, cx),
+            w.gx_cites(&me, cx).clone(),
+            w.gx_elsewhere(&me, cx).len(),
+        )
+    });
+    assert_eq!(cites.len(), 1, "one shared source: {cites:?}");
+    assert_eq!(cites[0].others.len(), 3, "three sharing notes");
+    // One card with three notes counts as ONE item (the same number in the
+    // chip, All, the top bar and the Graph — all read gx_panel_counts); any
+    // elsewhere similar cards are the only other Related rows here.
+    assert_eq!(
+        counts.related - elsewhere,
+        1,
+        "the card counts once: {counts:?} (elsewhere similar: {elsewhere})"
+    );
+    assert_eq!(counts.all, counts.related, "in All too: {counts:?}");
+    assert_eq!(
+        counts.tensions + counts.links,
+        0,
+        "nothing else: {counts:?}"
+    );
+    let card = format!("gx-cite-card-{}", cites[0].source);
+    let card_b = bounds_of(cx, &card).expect("the one card");
+    let src_b = bounds_of(cx, &format!("gx-cite-source-{}", cites[0].source))
+        .expect("the source line, once");
+    assert!(
+        f32::from(src_b.origin.x + src_b.size.width)
+            <= f32::from(card_b.origin.x + card_b.size.width) + 1.,
+        "the long source stays inside the card: source {src_b:?} card {card_b:?}"
+    );
+    for o in &cites[0].others {
+        let sel = format!("gx-cite-note-{}-{}", cites[0].source, o.other.as_str());
+        assert!(
+            bounds_of(cx, &sel).is_some(),
+            "row for {}",
+            o.other.as_str()
+        );
+    }
+    // Each row opens its own note at the citation.
+    let beta = cites[0]
+        .others
+        .iter()
+        .find(|o| o.other.as_str().contains("Beta"))
+        .expect("Beta shares the source");
+    let beta_sel = format!("gx-cite-note-{}-{}", cites[0].source, beta.other.as_str());
+    let b = bounds_of(cx, &beta_sel).expect("Beta's row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let beta_id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == beta.other.as_str())
+            .map(|e| e.id.clone())
+            .expect("Beta's entry")
+    });
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(beta_id),
+        "Beta's row opened Beta"
+    );
+}
+
 /// Review Medium: keyboard focus stays on the card it was on when a result
 /// lands above it — the ring follows the card's identity, not its list index.
 #[gpui::test]
