@@ -28,8 +28,22 @@ const RETRY: Duration = Duration::from_secs(1);
 /// After a sync, our own checkout shows up as edits for a moment; they are not edits.
 pub(crate) const SETTLE_MS: u64 = 3_000;
 
-/// Where the access token lives: the system keychain, or (with no keychain, and in every
-/// debug build) this session only.
+/// Throwaway service names for a release-profile test run: never the app's real keychain
+/// entries, current or legacy. Debug-profile tests keep secrets in memory and never reach
+/// them.
+#[cfg(test)]
+fn test_services() -> (&'static str, &'static str) {
+    static CURRENT: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("delu-pad-test-sync-{}", std::process::id()));
+    static LEGACY: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("delu-pad-test-sync-{}-legacy", std::process::id()));
+    (CURRENT.as_str(), LEGACY.as_str())
+}
+
+/// Where the access token lives: the system keychain (service `Delupad sync and git`,
+/// [`delu_native::SYNC_GIT_SERVICE`]; entries left under the legacy `app.delu.pad`
+/// service migrate on first read), or (with no keychain, and in every debug build) this
+/// session only.
 pub(crate) struct Secrets {
     // Shared so a Delu Sync round on GPUI's background executor can hold the same
     // keychain store git sync reads synchronously on the UI thread.
@@ -50,7 +64,7 @@ impl Secrets {
             delu_native::SYNC_GIT_LEGACY_SERVICE,
         );
         if !crate::delu_settings::SESSION_ONLY_DEV
-            && let Ok(s) = delu_native::NativeSecretStore::open("app.delu.pad", None)
+            && let Ok(s) = delu_native::NativeSecretStore::open_migrating(service, legacy, None)
         {
             return Self {
                 store: std::sync::Arc::new(s),
