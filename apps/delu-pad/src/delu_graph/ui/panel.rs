@@ -3208,6 +3208,24 @@ impl Workspace {
             }
             d.into_any_element()
         };
+        // The reader's stopped or paused state, in the bar's own words (one
+        // shared line): the panel never contradicts the bar.
+        let now_ms = crate::delu_reader::clock::now_ms();
+        if self.reader.stopped_active(now_ms)
+            && let Some(s) = self.reader.stopped.as_ref()
+        {
+            out.push(note(
+                "gx-reader-stopped",
+                crate::delu_reader::state::stopped_line(s),
+                Some("automatic reads stop until it clears \u{b7} Check me can still be tried"),
+            ));
+        } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held) {
+            let mut line = phrase.to_owned();
+            if let Some(f) = line.get_mut(0..1) {
+                f.make_ascii_uppercase();
+            }
+            out.push(note("gx-reader-held", line, None));
+        }
         match state {
             LiveState::DesktopOnly => {
                 out.push(note(

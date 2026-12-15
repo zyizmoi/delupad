@@ -20,14 +20,19 @@ pub(crate) const CONTROL: f32 = 48.;
 /// (the old `dock-mic` flag folded in) and is off in every build, dev recipes included.
 pub(crate) const DOCK_MIC: bool = cfg!(feature = "voice");
 
-/// The pill's text: "4 notes", "1 note", "0 notes", or "reading ¶6" while the reader works. The
-/// hold is the banner's news, never the dock's.
-pub(crate) fn pill_text(count: usize, reading: Option<usize>) -> String {
-    match (reading, count) {
-        (Some(p), _) => format!("reading \u{b6}{p}"),
-        (None, 0) => "0 notes".to_owned(),
-        (None, 1) => "1 note".to_owned(),
-        (None, n) => format!("{n} notes"),
+/// The pill's text: the count first, then the short state word when the
+/// reader has one: "9 notes · waiting", "9 notes · reading", "9 notes ·
+/// stopped", "4 notes" at rest. The hold is the banner's news, never the
+/// dock's.
+pub(crate) fn pill_text(count: usize, word: &str) -> String {
+    let count = match count {
+        1 => "1 note".to_owned(),
+        n => format!("{n} notes"),
+    };
+    if word.is_empty() {
+        count
+    } else {
+        format!("{count} \u{b7} {word}")
     }
 }
 
@@ -68,6 +73,7 @@ pub(crate) struct BottomBarActions {
 pub(crate) fn phone_bottom_bar(
     count: usize,
     reading: Option<usize>,
+    word: &str,
     safe_bottom: f32,
     width: f32,
     check_dy: f32,
@@ -79,7 +85,9 @@ pub(crate) fn phone_bottom_bar(
         (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
-    let label = pill_text(count, reading);
+    // Below 360 the state word gives way before the count does (the dock's
+    // own fold); at 390 and 360 the pill reads "9 notes · waiting" whole.
+    let label = pill_text(count, if width >= TIGHT_BELOW { word } else { "" });
     div()
         .w_full()
         .flex_none()
@@ -268,18 +276,21 @@ mod tests {
 
     #[test]
     fn pill_text_counts_and_reads() {
-        assert_eq!(pill_text(4, None), "4 notes");
-        assert_eq!(pill_text(1, None), "1 note");
-        assert_eq!(pill_text(0, None), "0 notes");
-        assert_eq!(pill_text(4, Some(6)), "reading \u{b6}6");
-        assert_eq!(pill_text(2, None), "2 notes");
-        assert_eq!(pill_text(5, None), "5 notes");
+        assert_eq!(pill_text(4, ""), "4 notes");
+        assert_eq!(pill_text(1, ""), "1 note");
+        assert_eq!(pill_text(9, "waiting"), "9 notes \u{b7} waiting");
+        assert_eq!(pill_text(9, "reading"), "9 notes \u{b7} reading");
+        assert_eq!(pill_text(9, "stopped"), "9 notes \u{b7} stopped");
+        assert_eq!(pill_text(9, "nothing new"), "9 notes \u{b7} nothing new");
+        assert_eq!(pill_text(0, ""), "0 notes");
+        assert_eq!(pill_text(2, ""), "2 notes");
+        assert_eq!(pill_text(5, ""), "5 notes");
     }
 
     /// The hold is the banner's news; the dock and its pill keep stating the count.
     #[test]
     fn the_dock_shows_the_count_while_held() {
-        assert_eq!(pill_text(5, None), "5 notes");
-        assert_eq!(pill_text(0, None), "0 notes");
+        assert_eq!(pill_text(5, ""), "5 notes");
+        assert_eq!(pill_text(0, ""), "0 notes");
     }
 }

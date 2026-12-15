@@ -341,16 +341,21 @@ fn bar_plan_for(
     let mut room = if keep_folder { room - folder } else { room };
     let links;
     let (mic, mic_label);
+    // On the wide desktop the status words come before Links: the bar always
+    // says what Delu is doing, even where Links must fold (1024 with the
+    // sidebar open keeps "1 note · waiting" and drops Links).
+    let words;
     if mic_first {
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
+        words = take(&mut room, words_extra);
         links = links_w > 0. && take(&mut room, links_w);
     } else {
         links = links_w > 0. && take(&mut room, links_w);
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
+        words = take(&mut room, words_extra);
     }
-    let words = take(&mut room, words_extra);
     // The palette trigger last: leftover room only, field form first, icon form when only
     // that fits (widths are 0 beside the sidebar, where its field is the entry).
     let palette_field = extras.palette_field > 0. && take(&mut room, extras.palette_field);
@@ -2054,7 +2059,8 @@ impl Workspace {
         let reading = self.reader.busy();
         let status = self.reader.status_text();
         // the worried mark while the status says that something Delu tried went wrong
-        let delu_mark = crate::delu_face::mark(self.reader.troubled());
+        let bare = self.reader.bar_status();
+        let delu_mark = crate::delu_face::mark(bare.worried);
         let status = if touch && !long_status {
             status
                 .split_once(" \u{b7} ")
@@ -2194,23 +2200,39 @@ impl Workspace {
         } else {
             0.
         };
-        // The status words beyond the folded counter, measured at their own size.
+        // The status words beyond the counter, measured at their own size. The
+        // counter is always reserved (COUNTER_W in the room), so the fold drops
+        // the state word first and the count stays; a held bar's words never
+        // fold (the fixed cost applied below).
         let words_extra = if reader {
-            let n = self.reader.live().count();
-            let counter = if n == 1 {
-                "1 note".to_owned()
-            } else {
-                format!("{n} notes")
-            };
-            let full = if long_status {
-                format!("Delu \u{b7} {status}")
-            } else {
-                status.clone()
-            };
             let size = if touch { 13.5 } else { 12.5 };
-            (bar_text_w(window, &full, size, FontWeight(600.))
-                - bar_text_w(window, &counter, size, FontWeight(600.)))
-            .max(0.)
+            if held {
+                let n = self.reader.live().count();
+                let counter = if n == 1 {
+                    "1 note".to_owned()
+                } else {
+                    format!("{n} notes")
+                };
+                let full = if long_status {
+                    format!("Delu \u{b7} {status}")
+                } else {
+                    status.clone()
+                };
+                (bar_text_w(window, &full, size, FontWeight(600.))
+                    - bar_text_w(window, &counter, size, FontWeight(600.)))
+                .max(0.)
+            } else if bare.word.is_empty() {
+                0.
+            } else {
+                let extra = if self.reader.live().count() > 0 {
+                    format!("\u{b7} {}", bare.word)
+                } else if long_status {
+                    format!("Delu \u{b7} {}", bare.word)
+                } else {
+                    bare.word.clone()
+                };
+                bar_text_w(window, &extra, size, FontWeight(600.))
+            }
         } else {
             0.
         };
@@ -2415,6 +2437,7 @@ impl Workspace {
                     div()
                         .id("reader-status")
                         .debug_selector(|| "reader-status".into())
+                        .relative()
                         .flex_none()
                         .flex()
                         .items_center()
@@ -2460,12 +2483,14 @@ impl Workspace {
                                         })
                                 })),
                         )
-                        .when(!wide, |d| {
+                        .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
+                        .when(!wide && bare.word != "stopped", |d| {
                             d.cursor_pointer().on_click(
                                 cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
                             )
                         }),
                 )
+                .children(stopped_pop)
                 // the design's order: status, Links, Check me, more (the schedule lives in
                 // Settings and the palette; a non-default choice rides the status words)
                 .children(links_el)
@@ -3111,6 +3136,18 @@ mod tests {
         assert!((folder_w("Essays") - 76.).abs() < 6.);
         assert!((folder_w("Reading notes") - 119.).abs() < 6.);
         assert!((links_w() - 76.).abs() < 6.);
+    }
+
+    /// On the wide desktop the status words outrank Links: at a tight room the
+    /// bar keeps "1 note · waiting" and drops Links, never the state word.
+    #[test]
+    fn the_state_words_outrank_links_on_the_wide_desktop() {
+        use super::*;
+        let p = bar_plan_for(120., 0., 0., 55., 76., Extras::default(), true);
+        assert!(p.words, "the state word is kept");
+        assert!(!p.links, "Links folds first");
+        let p = bar_plan_for(200., 0., 0., 55., 76., Extras::default(), true);
+        assert!(p.words && p.links, "both fit with room to spare");
     }
 
     /// QA 45 item 1: the folder is kept while it fits, the title giving up room first.

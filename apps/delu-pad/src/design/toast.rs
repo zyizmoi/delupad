@@ -44,6 +44,9 @@ const LIFE_ACTION: f32 = 8.;
 const FADE: f32 = 0.16;
 /// Above the window's bottom edge (DESIGN.md, Toasts: bottom centre).
 const BOTTOM: f32 = 40.;
+/// On a phone-width window the toasts sit above the dock (48 px controls, 8 px
+/// above them, 8 px clear), never over the search, notes and Check me buttons.
+const PHONE_BOTTOM: f32 = 72.;
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -748,7 +751,11 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
                 .anchor(Anchor::BottomLeft)
-                .position(point(px(0.), window.viewport_size().height - px(BOTTOM)))
+                .position(point(
+                    px(0.),
+                    window.viewport_size().height
+                        - px(if vw < px(600.) { PHONE_BOTTOM } else { BOTTOM }),
+                ))
                 .child(
                     div()
                         .id("toaster-strip")

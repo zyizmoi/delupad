@@ -1060,6 +1060,14 @@ impl Bridge {
     )]
     pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
+        // The note's pending-read sidecar goes with it (ids and hashes only,
+        // never text, so a leftover would be inert; deleting keeps the
+        // folder honest and stops a recreated note inheriting stale hashes).
+        if let Some((_, file)) = self.pending_file(path) {
+            let _ = drive(delu_ports::Vault::remove(&self.vault, &file));
+        }
+        self.pending_saved.remove(path);
+        self.pending_restored.remove(path);
         self.ws.external_remove(&vp);
         Ok(())
     }
