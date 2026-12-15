@@ -2043,7 +2043,7 @@ fn the_tablet_drawer_keeps_its_own_footer_and_rows(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, (820., 1100.));
-    for selector in ["sb-footer", "sb-new", "sb-settings"] {
+    for selector in ["sb-footer", "tr-new-note-new-note", "sb-settings"] {
         assert!(
             cx.debug_bounds(selector).is_some(),
             "{selector} stays in the tablet drawer"

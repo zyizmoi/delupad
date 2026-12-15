@@ -1,7 +1,8 @@
-//! The persistent New note button (design-notes §11.3): labelled in the sidebar by
-//! the search field, compact in the top bar with no sidebar beside the page, one tap
-//! on the phone library and on an open note -- every form running `new_doc`, the ⌘N
-//! action, so each creates where ⌘N does with the caret in the title.
+//! The persistent New note button (design-notes §11.3): the first quick row in
+//! the sidebar (or the tablet drawer), pen-plus-words in the top bar with no
+//! sidebar beside the page, one tap on the phone library and on an open note --
+//! every form running `new_doc`, the ⌘N action, so each creates where ⌘N does
+//! with the caret in the title.
 
 use super::{draw, editor_focused, open_in_subfolder, open_with_note};
 use crate::app::View;
@@ -28,8 +29,8 @@ fn open_empty_folder(
 }
 
 /// Every width, sidebar open and closed: exactly one labelled form with the sidebar
-/// (`sb-new-note` on the desktop, `sb-new` in the tablet drawer), exactly the compact
-/// form in the top bar without it. Touch forms are 48 dp targets.
+/// (`sb-new-note` on the desktop, the touch row in the tablet drawer), exactly the
+/// compact form in the top bar without it (pen and words while the bar has room).
 #[gpui::test]
 fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppContext) {
     for (w, h) in [(1024., 800.), (1440., 900.)] {
@@ -47,8 +48,8 @@ fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppCo
                     .debug_bounds("sb-new-note")
                     .expect("the labelled sidebar New note with the sidebar open");
                 assert!(
-                    f32::from(btn.size.height) >= 34. && f32::from(btn.size.width) > 120.,
-                    "a labelled Lg button at {w}: {btn:?}"
+                    f32::from(btn.size.height) == 28. && f32::from(btn.size.width) > 120.,
+                    "the 28 px quick row beside Today at {w}: {btn:?}"
                 );
                 assert!(
                     cx.debug_bounds("tb-new-note").is_none(),
@@ -59,6 +60,12 @@ fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppCo
                     cx.debug_bounds("tb-new-note").is_some(),
                     "the compact top-bar New note with the sidebar closed at {w}"
                 );
+                if w >= 1440. {
+                    assert!(
+                        cx.debug_bounds("tb-new-note-label").is_some(),
+                        "its words show while the wide bar has room at {w}"
+                    );
+                }
                 assert!(
                     cx.debug_bounds("sb-new-note").is_none(),
                     "no sidebar button without a sidebar at {w}"
@@ -83,11 +90,11 @@ fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppCo
     draw(cx, &ws, (768., 1024.));
     draw(cx, &ws, (768., 1024.));
     let btn = cx
-        .debug_bounds("sb-new")
-        .expect("the labelled drawer New note with the drawer open");
+        .debug_bounds("tr-new-note-new-note")
+        .expect("the labelled drawer New note row with the drawer open");
     assert!(
-        f32::from(btn.size.height) >= 48. && f32::from(btn.size.width) > 48.,
-        "a labelled 48 dp touch button in the tablet drawer, not an icon: {btn:?}"
+        f32::from(btn.size.height) >= 44. && f32::from(btn.size.width) > 48.,
+        "the New note row at the tablet drawer's touch height, not an icon: {btn:?}"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
@@ -148,9 +155,9 @@ fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContex
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// From a note inside a folder the button's label names that folder ("New note ·
-/// in Essays" -- its one line, so no sidebar row ever moves), and it creates
-/// there -- beside the open note, in its folder -- exactly as ⌘N itself then does.
+/// From a note inside a folder the button's tooltip names that folder ("New note
+/// in Essays"; the label itself stays plain "New note"), and it creates there --
+/// beside the open note, in its folder -- exactly as ⌘N itself then does.
 #[gpui::test]
 fn sidebar_new_note_creates_where_cmd_n_does_in_the_open_folder(cx: &mut TestAppContext) {
     let (ws, cx, _dir) = open_in_subfolder(cx);
@@ -164,7 +171,7 @@ fn sidebar_new_note_creates_where_cmd_n_does_in_the_open_folder(cx: &mut TestApp
     assert_eq!(
         ws.read_with(cx, |w, _| w.new_note_folder()),
         Some("Essays".to_string()),
-        "the target folder the label names is the open note's folder"
+        "the target folder its tooltip names is the open note's folder"
     );
     let (essays, before) = ws.update(cx, |w, _| {
         (
@@ -228,10 +235,11 @@ fn sidebar_new_note_creates_where_cmd_n_does_in_the_open_folder(cx: &mut TestApp
     );
 }
 
-/// An empty folder keeps one New note on screen: the centred block's primary. The
-/// persistent sidebar and top-bar buttons stand down there.
+/// An empty folder: the sidebar button stays -- a button the owner relies on
+/// must not move or vanish -- while the top-bar pen stands down and the centred
+/// block's primary owns the page's action.
 #[gpui::test]
-fn an_empty_folder_shows_one_new_note(cx: &mut TestAppContext) {
+fn sidebar_new_note_stays_on_an_empty_folder(cx: &mut TestAppContext) {
     let (ws, cx) = open_empty_folder(cx);
     for open in [true, false] {
         ws.update(cx, |w, cx| {
@@ -245,22 +253,27 @@ fn an_empty_folder_shows_one_new_note(cx: &mut TestAppContext) {
             cx.debug_bounds("folder-new-note").is_some(),
             "the empty block's primary (sidebar open: {open})"
         );
-        assert!(
-            cx.debug_bounds("sb-new-note").is_none(),
-            "no sidebar New note competing with it (sidebar open: {open})"
-        );
+        if open {
+            assert!(
+                cx.debug_bounds("sb-new-note").is_some(),
+                "the sidebar New note stays on an empty folder (sidebar open: {open})"
+            );
+        }
         assert!(
             cx.debug_bounds("tb-new-note").is_none(),
-            "no top-bar New note competing with it (sidebar open: {open})"
+            "no top-bar New note on an empty folder (sidebar open: {open})"
         );
     }
 }
 
 /// Keyboard reachable: Tab-walking from the window's root handle (the editor's Tab
-/// indents, so the keys start there) must reach the button, and Enter on it must
-/// create the note -- the shared `focus::control` path every Button takes, whose
-/// ring shows under keyboard modality. Stops before it (the sidebar toggle) answer
-/// Enter without creating; the walk puts each one back and moves on.
+/// indents, so the keys start there) must reach the row -- identified by its
+/// `NewNoteRow` key context in the focused element's context stack, as
+/// getting_started.rs identifies its primary -- and Enter on it must create
+/// the note, the shared `focus::control` path every Button takes. The walk
+/// only observes focus, so stops before it (the search field among them) are
+/// passed over without being answered (answering the search field would open
+/// the palette and trap the walk inside it).
 #[gpui::test]
 fn tab_reaches_sidebar_new_note_and_enter_creates(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -271,49 +284,33 @@ fn tab_reaches_sidebar_new_note_and_enter_creates(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
-    let (note, before) = ws.update(cx, |w, _| {
-        (
-            w.current.clone().expect("a note is open"),
-            w.store.list().len(),
-        )
-    });
+    let before = ws.update(cx, |w, _| w.store.list().len());
     ws.update_in(cx, |w, window, cx| {
         let root = w.focus.clone();
         window.focus(&root, cx);
     });
     let mut created = false;
     for _ in 0..60 {
-        cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
-        cx.simulate_keystrokes("enter");
-        // GPUI clicks a focused control on the key release, which the test
-        // platform's keystroke dispatch does not send (as in getting_started.rs).
-        let keystroke = gpui::Keystroke::parse("enter").expect("enter parses");
-        cx.update(|window, cx| {
-            use gpui::InputEvent as _;
-            window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
-        });
-        cx.run_until_parked();
-        if ws.update(cx, |w, _| w.store.list().len()) > before {
-            created = true;
+        if reached {
             break;
         }
-        // Not the button: put back whatever Enter answered (a shut sidebar, an
-        // opened palette or page) and walk on from the next stop.
-        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("tab");
         cx.run_until_parked();
-        ws.update_in(cx, |w, window, cx| {
-            w.sidebar_open = true;
-            w.sidebar_auto_hidden = false;
-            w.shell.lib_open = false;
-            if w.view != View::Doc {
-                w.open(&note, window, cx);
-            }
-            cx.notify();
-        });
-        cx.run_until_parked();
-        draw(cx, &ws, (1440., 900.));
+        reached = on_row(cx);
     }
-    assert!(created, "Tab + Enter reached New note and created a note");
+    assert!(reached, "Tab reached the sidebar New note row");
+    cx.simulate_keystrokes("enter");
+    // GPUI clicks a focused control on the key release, which the test
+    // platform's keystroke dispatch does not send (as in getting_started.rs).
+    let keystroke = gpui::Keystroke::parse("enter").expect("enter parses");
+    cx.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        ws.update(cx, |w, _| w.store.list().len()) > before,
+        "Enter on the row created a note"
+    );
     assert!(editor_focused(&ws, cx), "the created note takes the keys");
 }

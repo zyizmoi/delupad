@@ -622,6 +622,11 @@ impl Workspace {
             } else {
                 c(Token::Ink2)
             })
+            // The New note row is an action, not a page: ink at 600 at rest,
+            // never the selected fill (its gallery form, §11.3).
+            .when(key == "new-note", |d| {
+                d.text_color(c(Token::Ink)).font_weight(FontWeight(600.))
+            })
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.)).child(
                     div().absolute().inset_0().when(cfg!(test), |d| {
@@ -734,6 +739,12 @@ impl Workspace {
             })
             .children(more_btn)
             .children(press)
+            .when(key == "new-note", |d| {
+                d.tip(
+                    &self.new_note_tip(),
+                    Some(crate::shortcuts::hint("workspace::NewDoc", "⌘N")),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
@@ -780,6 +791,10 @@ impl Workspace {
                         window.focus(&w.focus, cx);
                         cx.notify();
                     }
+                } else if key == "new-note" {
+                    w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
+                    w.new_doc(window, cx);
                 } else if folder {
                     // The name opens the folder page (navigation spec §14 Q1); the drawer closes
                     // over it, as opening a note does. Its chevron is the fold.
