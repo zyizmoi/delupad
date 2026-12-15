@@ -1984,6 +1984,33 @@ pub(crate) fn local_status_line(
     }
 }
 
+/// The well-known app a saved root names, by its literal form (a trailing
+/// `/v1` aside): a typed `http://127.0.0.1:11434/v1` is simply Ollama.
+pub(crate) fn known_kind_for_root(root: &str) -> Option<LocalKind> {
+    let bare = root
+        .trim_end_matches('/')
+        .strip_suffix("/v1")
+        .unwrap_or_else(|| root.trim_end_matches('/'));
+    if bare == delu_llm::OLLAMA_ROOT {
+        Some(LocalKind::Ollama)
+    } else if bare == delu_llm::LMSTUDIO_ROOT {
+        Some(LocalKind::LmStudio)
+    } else {
+        None
+    }
+}
+
+/// The manual line for an answer that could not be read, by provider kind:
+/// a local model asks for a larger one; a cloud model asks for another try.
+/// (A valid read that found nothing keeps its own "read \u{b7} nothing to ask".)
+pub(crate) fn unreadable_line(local: bool) -> &'static str {
+    if local {
+        "Delu couldn't read this model's answer. Try a larger model."
+    } else {
+        "Delu couldn't read the answer. Try again."
+    }
+}
+
 /// The line for a failed reader call (typed error in hand): a local model that
 /// stopped answering (or took too long) gets the shared local line; every other
 /// failure keeps its own plain line. A free function because call sites holding
@@ -1993,6 +2020,14 @@ pub(crate) fn bridge_failure_line(
     e: &crate::delu_reader::bridge::BridgeError,
 ) -> String {
     use crate::delu_reader::bridge::BridgeError;
+    // An unreadable cloud answer (local ones settle as NothingUsable and
+    // never reach here): one shared line, not the process error's wording.
+    if matches!(
+        e,
+        BridgeError::Reader(delu_reader::ReaderError::Response(_))
+    ) {
+        return unreadable_line(false).into();
+    }
     if let BridgeError::Reader(delu_reader::ReaderError::Llm(llm)) = e
         && let delu_ai::LlmError::Network(msg) = llm
     {
@@ -2014,6 +2049,10 @@ pub(crate) fn local_panel_line(prefs: &ReaderPrefs, failure: &delu_reader::Plain
         && let Some(line) = local_failure_line(prefs, timed_out)
     {
         return line;
+    }
+    // An unreadable answer says so plainly here too, local or cloud.
+    if failure.line == "the model's answer didn't come through" {
+        return unreadable_line(prefs.provider.is_local()).into();
     }
     failure.display_line()
 }
@@ -3580,7 +3619,8 @@ impl Workspace {
         if p == Provider::OnThisComputer
             && !p.saved_custom_refused(&prefs)
             && (cx.global::<ReaderUi>().local_probe == LocalProbe::Idle
-                || (cx.global::<ReaderUi>().local_probe == LocalProbe::NotFound
+                || ((cx.global::<ReaderUi>().local_probe == LocalProbe::NotFound
+                    || cx.global::<ReaderUi>().local_found.is_some())
                     && !cx.global::<ReaderUi>().local_rechecked))
         {
             let generation = {
@@ -5269,6 +5309,7 @@ impl Workspace {
                 ui.local_custom_open = None;
                 ui.local_found = None;
                 ui.local_probe = LocalProbe::Idle;
+                ui.local_probe_gen += 1;
                 ui.local_rechecked = false;
             }
             self.set_pref(|p| p.reader.local_address.clear(), cx);
@@ -5345,21 +5386,12 @@ impl Workspace {
                     // Stored as the literal it resolved to, never the typed
                     // name: nothing downstream re-resolves a literal. A typed
                     // well-known address simply becomes that app (its own
-                    // kind, its own rules), with no stale custom address left.
-                    let bare = found
-                        .root
-                        .trim_end_matches('/')
-                        .strip_suffix("/v1")
-                        .unwrap_or(found.root.trim_end_matches('/'));
-                    let known = if bare == delu_llm::OLLAMA_ROOT {
-                        Some(LocalKind::Ollama)
-                    } else if bare == delu_llm::LMSTUDIO_ROOT {
-                        Some(LocalKind::LmStudio)
-                    } else {
-                        None
-                    };
+                    // kind, its own rules), with no stale custom address left;
+                    // classification reads the literal, so a `localhost`
+                    // spelling of a well-known address lands there too.
                     let addr = delu_llm::loopback_literal(&found.root)
                         .unwrap_or_else(|_| found.root.clone());
+                    let known = known_kind_for_root(&addr);
                     w.set_pref(
                         |p| {
                             p.reader.local_kind = known.unwrap_or(LocalKind::Custom);
@@ -8301,6 +8333,35 @@ mod tests {
             net("connection refused").friendly(),
             "a cloud failure keeps its own line"
         );
+        // An unreadable answer is its own named result, never "nothing new".
+        assert_eq!(
+            unreadable_line(true),
+            "Delu couldn't read this model's answer. Try a larger model."
+        );
+        assert_eq!(
+            unreadable_line(false),
+            "Delu couldn't read the answer. Try again."
+        );
+        let resp = BridgeError::Reader(delu_reader::ReaderError::Response(
+            delu_ai::ProcessError::InvalidJson("x".into()),
+        ));
+        assert_eq!(
+            bridge_failure_line(&cloud, &resp),
+            "Delu couldn't read the answer. Try again."
+        );
+        let unreadable = delu_reader::PlainFailure {
+            line: "the model's answer didn't come through".into(),
+            action: delu_reader::FailureAction::TryAgain,
+            reset_ms: None,
+        };
+        assert_eq!(
+            local_panel_line(&prefs, &unreadable),
+            "Delu couldn't read this model's answer. Try a larger model."
+        );
+        assert_eq!(
+            local_panel_line(&cloud, &unreadable),
+            "Delu couldn't read the answer. Try again."
+        );
         for (line, want) in [
             (
                 "couldn't reach the model",
@@ -8390,6 +8451,23 @@ mod tests {
                 true
             )
         );
+    }
+
+    #[test]
+    fn a_well_known_root_names_its_app() {
+        assert_eq!(
+            known_kind_for_root("http://127.0.0.1:11434"),
+            Some(LocalKind::Ollama)
+        );
+        assert_eq!(
+            known_kind_for_root("http://127.0.0.1:11434/v1"),
+            Some(LocalKind::Ollama)
+        );
+        assert_eq!(
+            known_kind_for_root("http://127.0.0.1:1234/v1"),
+            Some(LocalKind::LmStudio)
+        );
+        assert_eq!(known_kind_for_root("http://127.0.0.1:8080/v1"), None);
     }
 
     #[test]

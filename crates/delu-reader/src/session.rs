@@ -60,6 +60,36 @@ struct NoteState {
     /// A pending read restored from the sidecar still waits to be sent:
     /// restored reads start one at a time, 90 s apart, across notes.
     restored_pending: bool,
+    /// Blocks (by id + text hash) whose local reply already came back
+    /// unreadable once: they earn one automatic retry, then settle (see
+    /// `finish`). An edit changes the hash, so edited text retries afresh.
+    weak_retried: std::collections::BTreeSet<(delu_ai::BlockId, u64)>,
+}
+
+/// Settles an unreadable local reply against the one-retry rule: blocks
+/// whose (id, text hash) already spent their retry complete the run
+/// (settled until the text changes); fresh blocks fail the run (left
+/// unchecked for one automatic retry) and are remembered.
+fn settle_weak_local(st: &mut NoteState, run: &PendingRun, run_id: u64) {
+    use std::hash::{Hash, Hasher};
+    let key = |b: &delu_ai::BlockText| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        b.text.hash(&mut h);
+        (b.block_id.clone(), h.finish())
+    };
+    if run
+        .plan
+        .blocks
+        .iter()
+        .all(|b| st.weak_retried.contains(&key(b)))
+    {
+        st.engine.run_completed(run_id);
+    } else {
+        for b in &run.plan.blocks {
+            st.weak_retried.insert(key(b));
+        }
+        st.engine.run_failed(run_id);
+    }
 }
 
 /// Starts of automatic runs across the whole library inside the last hour
@@ -554,6 +584,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 frontier: None,
                 streaming: None,
                 restored_pending: false,
+                weak_retried: std::collections::BTreeSet::new(),
             },
         );
         Ok(())
@@ -1342,13 +1373,15 @@ impl<L: LlmClient> ReaderSession<L> {
                 .filter(|a| run.within_scope(a))
                 .collect::<Vec<delu_ai::ValidatedAnnotation>>(),
             Err(e) => {
-                // A local model whose answer cannot be used (broken JSON, a reply cut
-                // off at the cap) settles with nothing new, never as a failure to
-                // retry: its blocks count as read until their text changes. A call
-                // that never produced a usable reply (network, auth) still fails.
+                // A local model whose answer cannot be read (broken JSON, a reply cut
+                // off at the cap) is not read-and-empty: the blocks stay unchecked
+                // for one automatic retry and settle only after the second
+                // unreadable answer (an edit re-arms them: the key includes the
+                // text hash). A manual press replans regardless. A call that never
+                // produced a reply (network, auth) still fails.
                 let weak_local = Self::weak_local_rejectable(&run, &e);
                 if weak_local {
-                    st.engine.run_completed(run_id);
+                    settle_weak_local(st, &run, run_id);
                     st.streaming = None;
                     return Ok(RunOutcome::NothingUsable);
                 }
@@ -2236,29 +2269,55 @@ mod tests {
 
     /// A weak local answer (broken JSON) settles as nothing usable: no error, no
     /// retry. The same reply from a cloud provider still fails the run.
+    /// An unreadable local answer (broken JSON) is not read-and-empty: the
+    /// blocks stay unchecked for one automatic retry, then settle until
+    /// their text changes; a manual press always reads again.
     #[test]
-    fn a_broken_local_reply_settles_as_nothing_usable() {
-        let one_para = "# T\n\nEveryone always agrees that minimum parking mandates are \
+    fn a_broken_local_reply_retries_once_then_settles() {
+        let para = "Everyone always agrees that minimum parking mandates are \
             essential for every growing city, and nobody has ever shown that they cause any harm \
-            to housing supply, so the debate is settled.\n";
+            to housing supply, so the debate is settled.";
+        let one_para = format!("# T\n\n{para}\n");
         let (mut ws, mut session, path, llm) = setup_with(
-            MockLlm::with_responses(["{not json"]),
+            MockLlm::with_responses(["{not json", "{still not json", "{never json"]),
             ProviderKind::Ollama,
-            one_para,
+            &one_para,
         );
+        session
+            .restore_pending(&ws, &path, &[delu_ai::content_hash(para)], &[], 0)
+            .unwrap();
         futures::executor::block_on(async {
-            let run = session
-                .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+            // Automatic path: the owed paragraph is pending, so tick plans it.
+            let first = session.tick(&ws, 0, ENV);
+            assert_eq!(first.len(), 1, "the automatic read plans once");
+            let outcome = session
+                .run(&mut ws, first.into_iter().next().unwrap(), 1_000)
+                .await
                 .unwrap();
-            let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::NothingUsable);
+            // Not settled: the automatic path plans the same block once more.
+            let retry = session.tick(&ws, 200_000, ENV);
+            assert_eq!(retry.len(), 1, "one automatic retry stays available");
+            let outcome = session
+                .run(&mut ws, retry.into_iter().next().unwrap(), 201_000)
+                .await
+                .unwrap();
             assert_eq!(outcome, RunOutcome::NothingUsable);
         });
-        assert_eq!(llm.calls(), 1);
+        assert_eq!(llm.calls(), 2);
         assert!(
-            session.tick(&ws, 200_000, ENV).is_empty(),
-            "a weak answer is not asked about again until the text changes"
+            session.tick(&ws, 400_000, ENV).is_empty(),
+            "after the one retry the blocks settle until their text changes"
         );
-        assert_eq!(llm.calls(), 1, "no retry happened");
+        // A press reads again even settled.
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 401_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 402_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::NothingUsable);
+        });
+        assert_eq!(llm.calls(), 3, "the press was one more call, no loop");
 
         let (mut ws, mut session, path, _llm) = setup_with(
             MockLlm::with_responses(["{not json"]),
