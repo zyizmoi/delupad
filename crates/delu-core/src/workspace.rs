@@ -28,6 +28,11 @@ pub struct Workspace<V, C, I> {
     pub(crate) clock: C,
     pub(crate) ids: I,
     pub(crate) index: Index,
+    /// Ids minted by this workspace since it opened: a first annotation
+    /// on such a note records its home at once (the mint is this moment's,
+    /// even when an `ensure_note_id` for a check ran just before), while
+    /// an id the file already carried waits for the full-list plan.
+    pub(crate) session_minted: std::collections::HashSet<NoteId>,
 }
 
 /// True for Markdown files outside `.delu`, `.git` and `.obsidian`.
@@ -69,6 +74,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             clock,
             ids,
             index,
+            session_minted: std::collections::HashSet::new(),
         })
     }
 

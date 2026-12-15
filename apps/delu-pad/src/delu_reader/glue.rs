@@ -1029,7 +1029,7 @@ impl Workspace {
             let owned: std::collections::HashSet<&delu_annot::NoteId> =
                 delu_ids.iter().flatten().collect();
             let mut cleared = false;
-            for (stem, _, has_cards) in &logs {
+            for (stem, _, has_cards, _) in &logs {
                 if !has_cards || owned.contains(stem) {
                     continue;
                 }

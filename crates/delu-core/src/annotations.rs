@@ -209,34 +209,36 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
     async fn ensure_note_id_shift(
         &mut self,
         path: &VaultPath,
-    ) -> Result<(NoteId, usize, usize), Error> {
+    ) -> Result<(NoteId, usize, usize, bool), Error> {
         let note = self
             .note(path)
             .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
         if let Some(id) = &note.id
             && self.index.id_count(id) < 2
         {
-            return Ok((id.clone(), 0, 0));
+            return Ok((id.clone(), 0, 0, false));
         }
         // A duplicated id (a copy not yet repaired) is never filed under:
         // this note mints its own below and its delu-id line is replaced;
         // the shared log keeps only the keeper's cards (the repair plan
         // sorts ownership out by quoted text).
         if let Some(id) = self.index.unfiled(path) {
-            return Ok((id.clone(), 0, 0));
+            return Ok((id.clone(), 0, 0, false));
         }
         let id = NoteId::new(self.ids.new_id());
         let old = utf8(path, self.vault.read(path).await?)?;
         if delu_md::frontmatter_broken(&old) {
             self.index.remember_unfiled(path, id.clone());
-            return Ok((id, 0, 0));
+            self.session_minted.insert(id.clone());
+            return Ok((id, 0, 0, true));
         }
         let new = delu_md::frontmatter_set(&old, "delu-id", id.as_str());
         self.vault.write(path, new.as_bytes()).await?;
         let at = common_prefix_chars(&old, &new);
         let inserted = new.chars().count().saturating_sub(old.chars().count());
         self.index.insert(path, new);
-        Ok((id, at, inserted))
+        self.session_minted.insert(id.clone());
+        Ok((id, at, inserted, true))
     }
 
     /// Creates an annotation over a char range of the note.
@@ -264,7 +266,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
                 len,
             });
         }
-        let (note_id, at, inserted) = self.ensure_note_id_shift(path).await?;
+        let (note_id, at, inserted, minted_now) = self.ensure_note_id_shift(path).await?;
         let shift = |o: usize| if o >= at { o + inserted } else { o };
         let text = self.text(path).unwrap_or_default();
         let mut anchor =
@@ -296,10 +298,15 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             at: now,
             annotation,
         };
-        // The first annotation of a note also records its home in the
-        // same append: one write, no extra per key press.
+        // The first annotation of a note whose id was minted in this moment
+        // also records its home in the same append: one write, no extra per
+        // key press. A pre-existing file id writes no home here: this
+        // mirror may be capped or missing the other carriers, so the
+        // full-list repair plan records the home instead.
         let mut events = Vec::new();
-        if self.load_events(&note_id).await?.is_empty() {
+        if (minted_now || self.session_minted.contains(&note_id))
+            && self.load_events(&note_id).await?.is_empty()
+        {
             events.push(Event::Home {
                 event_id: self.event_id(),
                 at: now,
@@ -323,11 +330,22 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         if delu_annot::home_path(&events) == Some(path.as_str()) {
             return Ok(());
         }
+        // Stamped after the log's newest Home, never before it: a device
+        // whose clock is behind an ahead-clock device's Home would
+        // otherwise write a recording that never wins, and re-write it
+        // on every plan.
+        let now = self.clock.now_ms();
+        let at = events
+            .iter()
+            .filter(|e| matches!(e, Event::Home { .. }))
+            .map(delu_annot::Event::at)
+            .max()
+            .map_or(now, |last| (last + 1).max(now));
         self.append_events(
             log,
             &[Event::Home {
                 event_id: self.event_id(),
-                at: self.clock.now_ms(),
+                at,
                 path: path.as_str().to_owned(),
             }],
         )
