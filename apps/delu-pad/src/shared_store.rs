@@ -1288,6 +1288,19 @@ impl SharedStore {
     pub fn file_path(&self, id: &str) -> Option<PathBuf> {
         self.on(id, |s| s.file_path(id)).flatten()
     }
+    /// The note's delu-id as the parsed cache holds it: outer `None` when
+    /// not parsed yet (identity unknown without a read).
+    pub fn cached_note_id(&self, id: &str) -> Option<Option<String>> {
+        self.on(id, |s| s.cached_note_id(id)).flatten()
+    }
+
+    /// True when the note's file still has the stamp this store last
+    /// wrote for it: our own save, not an outside change.
+    pub fn written_stamp_matches(&self, id: &str) -> bool {
+        self.on(id, |s| s.written_stamp_matches(id))
+            .unwrap_or(false)
+    }
+
     pub fn front_matter_of(&self, id: &str) -> String {
         self.on(id, |s| s.front_matter_of(id)).unwrap_or_default()
     }

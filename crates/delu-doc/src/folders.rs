@@ -32,6 +32,7 @@ impl Store {
             }
         }
         Self {
+            written_stamp: std::cell::RefCell::new(std::collections::HashMap::new()),
             file_changes: vec![],
             top_dir: self.top_dir.clone(),
             index: hash(&self.index, only),

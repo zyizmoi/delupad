@@ -598,6 +598,7 @@ fn ten_notes_with_one_foreign_id_are_never_touched() {
         .map(|(i, text)| delu_core::NoteSnapshot {
             path: p(&format!("N{i}.md")),
             text: text.clone(),
+            modified: 0,
         })
         .collect();
     assert!(
@@ -684,10 +685,12 @@ fn plan_strips_the_copy_and_keeps_the_quote_holder() {
         delu_core::NoteSnapshot {
             path: p(ESSAY_PATH),
             text: vault.get_string(ESSAY_PATH).unwrap(),
+            modified: 0,
         },
         delu_core::NoteSnapshot {
             path: copy_path.clone(),
             text: edited.clone(),
+            modified: 0,
         },
     ];
     let logs = vec![delu_core::LogSnapshot {
@@ -710,9 +713,9 @@ fn plan_strips_the_copy_and_keeps_the_quote_holder() {
     );
 }
 
-/// When no note holds the quotes, the first by path keeps the id.
+/// When no note holds the quotes, the older file keeps the id.
 #[test]
-fn plan_falls_back_to_path_order_when_no_note_holds_the_quotes() {
+fn plan_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
     let vault = fixture();
     let mut ws = open(vault.clone());
     annotate(&mut ws);
@@ -728,10 +731,12 @@ fn plan_falls_back_to_path_order_when_no_note_holds_the_quotes() {
         delu_core::NoteSnapshot {
             path: p(ESSAY_PATH),
             text: away.clone(),
+            modified: 100,
         },
         delu_core::NoteSnapshot {
             path: copy_path.clone(),
             text: away,
+            modified: 200,
         },
     ];
     let logs = vec![delu_core::LogSnapshot {
@@ -808,10 +813,12 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         delu_core::NoteSnapshot {
             path: p("A.md"),
             text: a_text.into(),
+            modified: 0,
         },
         delu_core::NoteSnapshot {
             path: p("B.md"),
             text: b_bare.clone(),
+            modified: 0,
         },
     ];
     let logs = vec![delu_core::LogSnapshot {
@@ -843,10 +850,12 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         delu_core::NoteSnapshot {
             path: p("A.md"),
             text: vault.get_string("A.md").unwrap(),
+            modified: 0,
         },
         delu_core::NoteSnapshot {
             path: p("B.md"),
             text: vault.get_string("B.md").unwrap(),
+            modified: 0,
         },
     ];
     let logs2 = vec![
@@ -897,10 +906,12 @@ fn plan_never_attaches_a_multi_home_card_by_adoption() {
         delu_core::NoteSnapshot {
             path: p("Keeper.md"),
             text: vault.get_string("Keeper.md").unwrap(),
+            modified: 0,
         },
         delu_core::NoteSnapshot {
             path: p("Other.md"),
             text: vault.get_string("Other.md").unwrap(),
+            modified: 0,
         },
     ];
     let logs = vec![delu_core::LogSnapshot {
@@ -952,10 +963,12 @@ fn two_devices_planning_the_same_library_converge() {
             delu_core::NoteSnapshot {
                 path: p("A.md"),
                 text: vault.get_string("A.md").unwrap(),
+                modified: 0,
             },
             delu_core::NoteSnapshot {
                 path: p("B.md"),
                 text: vault.get_string("B.md").unwrap(),
+                modified: 0,
             },
         ];
         let logs = vec![delu_core::LogSnapshot {
@@ -1000,6 +1013,7 @@ fn plan_on_a_large_healthy_library_is_empty() {
         notes.push(delu_core::NoteSnapshot {
             path: p(path),
             text: text.clone(),
+            modified: 0,
         });
     }
     for i in (0..5000u64).step_by(10) {

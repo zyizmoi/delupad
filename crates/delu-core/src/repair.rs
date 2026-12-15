@@ -17,6 +17,9 @@ pub struct NoteSnapshot {
     pub path: VaultPath,
     /// The note's text as read from its file.
     pub text: String,
+    /// The file's modification time, seconds (ordering only: the older
+    /// file keeps a contested id; 0 when unknown).
+    pub modified: u64,
 }
 
 /// One annotation log of the snapshot: its id and its raw lines.
@@ -105,7 +108,8 @@ fn move_mint(source: &NoteId, home: &VaultPath) -> NoteId {
 ///
 /// Rules, all by quoted text:
 /// - notes sharing one `delu-id:`: the holder of the log's quoted words
-///   (else the first in snapshot order) keeps it; the others lose the line.
+///   (else the older file, then path order) keeps it; the others lose
+///   the line.
 /// - a held log: a card whose words live in exactly one other note moves
 ///   there (that note's own id, minted deterministically when it has
 ///   none); a card in several notes stays and is never attached through
@@ -219,11 +223,16 @@ impl<'a> PlanCtx<'a> {
                 .collect();
             let keeper = group
                 .iter()
-                .find(|n| quotes.iter().all(|q| n.text.contains(q.as_str())))
-                .unwrap_or(&group[0]);
+                .find(|n| !quotes.is_empty() && quotes.iter().all(|q| n.text.contains(q.as_str())))
+                .unwrap_or_else(|| {
+                    group
+                        .iter()
+                        .min_by_key(|n| (n.modified, n.path.as_str()))
+                        .unwrap_or(&group[0])
+                });
             self.keepers.insert(id.clone(), keeper.path.clone());
             for n in group {
-                if n.path != keeper.path {
+                if n.path != keeper.path && !delu_md::frontmatter_broken(&n.text) {
                     self.stripped.push(n.path.clone());
                 }
             }
@@ -326,6 +335,13 @@ impl<'a> PlanCtx<'a> {
                 continue;
             };
             if Some(&home) == keeper.as_ref() {
+                continue;
+            }
+            if self
+                .by_path
+                .get(&home)
+                .is_some_and(|n| delu_md::frontmatter_broken(&n.text))
+            {
                 continue;
             }
             let to = self.target_for(id, &home);
