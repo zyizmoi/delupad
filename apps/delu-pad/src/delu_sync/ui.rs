@@ -602,7 +602,7 @@ impl Workspace {
                 .child(if cfg!(feature = "voice") {
                     "Sync copies .delu/ too: Delu's notes, the relation log and any kept voice transcripts."
                 } else {
-                    "Sync copies .delu/ too: Delu's notes and the relation log."
+                    "Sync copies .delu/ too: Delu's notes, the relation log and any voice transcripts left by older builds."
                 })
                 .into_any_element(),
         ];

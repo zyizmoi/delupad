@@ -16,7 +16,7 @@ It is a fast native app with Notion-style blocks, stores everything as plain Mar
 
 | | |
 |---|---|
-| **Platforms** | macOS, Windows and Linux desktops, the same app in a web browser, and Android. Phones and tablets get the full app, not a companion: first the web build in a mobile browser (installable), then a native Android build. iOS is not planned as a native app, but the web build runs there |
+| **Platforms** | macOS, Windows and Linux desktops, the same app in a web browser, and Android. Phones and tablets get the full app, not a companion: first the web build in a mobile browser (installable), then a native Android build. A native iOS app is planned much later, after Android; until then the web build runs there |
 | **Who it's for** | People who write to think: essayists, researchers, students, engineers with a notes habit |
 | **The job** | Get the words down, then get challenged on them |
 | **Promise 1** | Starts in under 400 ms, stays light on memory, uses no CPU when idle (targets in §7) |
@@ -638,7 +638,7 @@ gantt
 |---|---|
 | Web engine on desktop? | No. GPUI is a hard rule |
 | License | Open source, MIT |
-| Platforms | macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. iOS is not planned |
+| Platforms | macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. A native iOS app is planned much later, after Android |
 | Mobile | The full app on phones and tablets (changed 4 Dec 2026; the companion is scrapped): web build first, then native Android with GPUI |
 | Where annotations live | In the vault (`.delu/`). Platform-agnostic formats are a core principle |
 | Sync | Works with any external tool, plus optional built-in git and optional Delu Sync (native builds; off on web and in the closed beta), with no account required |

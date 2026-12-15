@@ -68,7 +68,7 @@ The download site counts downloads (file, version, country, curl or browser); th
 - Web
 - Android app (the same GPUI code, run natively)
 
-There is no native iOS app planned, and the web build runs in a browser there. The closed beta package is macOS and Linux only. Feature status on each platform is in [docs/spec/parity.md](docs/spec/parity.md).
+A native iOS app is planned much later, after Android; until then the web build runs in a browser there. The closed beta package is macOS and Linux only. Feature status on each platform is in [docs/spec/parity.md](docs/spec/parity.md).
 
 ## Repo layout
 

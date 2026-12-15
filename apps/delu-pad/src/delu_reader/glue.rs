@@ -3203,6 +3203,11 @@ impl Workspace {
             return self.reader_toggle_margin(window, cx);
         }
         self.dismiss_soft_keyboard(window, cx);
+        // Item 41: with no comments there is no sheet to show: say so instead of
+        // a tap that visibly does nothing.
+        if self.reader.live().count() == 0 && self.reader.selected.is_none() {
+            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing here yet", cx);
+        }
     }
 
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {
