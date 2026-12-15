@@ -43,6 +43,13 @@ describe("POST /e", () => {
     expect(parseClicks(beacon([{ n: "question_tab", l: "steel", s: "delu" }]))?.[0]?.label).toBe("steel");
     expect(parseClicks(beacon([{ n: "questions_play", l: "stop", s: "delu" }]))).toBeNull();
   });
+  test("the hero's two buttons and the bench questions keep their labels", () => {
+    expect(parseClicks(beacon([{ n: "hero_try", s: "hero" }]))?.[0]?.name).toBe("hero_try");
+    expect(parseClicks(beacon([{ n: "bench_ask", l: "rent", s: "try" }]))?.[0]?.label).toBe("rent");
+    expect(parseClicks(beacon([{ n: "bench_ask", l: "flat", s: "try" }]))).toBeNull();
+    expect(parseClicks(beacon([{ n: "hero_where_it_runs", s: "hero" }]))).toBeNull();
+    expect(parseClicks(beacon([{ n: "nav_beta", s: "promise" }]))).toBeNull();
+  });
   test("next has no label and refuses one", () => {
     expect(parseClicks(beacon([{ n: "next_click", s: "delu" }]))?.[0]?.name).toBe("next_click");
     expect(parseClicks(beacon([{ n: "next_click", l: "steel", s: "delu" }]))).toBeNull();
