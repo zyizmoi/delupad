@@ -1462,6 +1462,12 @@ pub(crate) fn set_local_http_for_test(cx: &mut App, http: Option<crate::delu_egr
     }
 }
 
+/// Whether the model menu is open, for render tests.
+#[cfg(test)]
+pub(crate) fn model_menu_open(cx: &App) -> bool {
+    cx.try_global::<ReaderUi>().is_some_and(|ui| ui.model_open)
+}
+
 /// The shared probe state and how many models it found, for render tests.
 #[cfg(test)]
 pub(crate) fn local_probe_snapshot(cx: &App) -> (LocalProbe, usize) {
@@ -2865,6 +2871,35 @@ fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<
         )
 }
 
+/// Try again, as a real button: a tab stop with the app's focus ring and
+/// Enter/Space activation (the plain `button` div above is mouse-only).
+/// Shared by Settings and the tour, the two surfaces that show this part.
+/// (In the tour, activating it starts a search whose bare detail then drops
+/// the button; the tour layer puts focus back on the local tile — see
+/// `gs_scroll_focus`.)
+fn try_again_button(cx: &mut Context<Workspace>) -> AnyElement {
+    let btn = crate::design::Button::outline("reader-local-retry")
+        .label("Try again")
+        .sized(if td() {
+            crate::design::ButtonSize::Touch
+        } else {
+            crate::design::ButtonSize::Lg
+        })
+        .report_bounds()
+        .on_click(cx.listener(|w, _, _, cx| {
+            w.reader_probe_local_now(cx);
+            // The tour layer hands focus back to the local tile on its next
+            // render (this button drops out of the bare detail while the
+            // search runs); Settings has no layer to do it, and there the
+            // button stays put, so the flag is only read by the tour.
+            w.getting_started.tile_refocus = true;
+        }));
+    div()
+        .debug_selector(|| "reader-local-retry".into())
+        .child(btn)
+        .into_any_element()
+}
+
 fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     let (w, h, k) = if td() {
         (44., 26., 22.)
@@ -3656,7 +3691,7 @@ impl Workspace {
     }
 
     /// The "Delu AI" page body.
-    pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn reader_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
         let (secrets, editing, store_failed, model_open, field, removing, signed_in, advanced) = {
@@ -3758,7 +3793,7 @@ impl Workspace {
             cx,
             false,
         );
-        let model = self.model_field(&prefs, model_open, cx);
+        let model = self.model_field(&prefs, model_open, window, cx);
         let keyed = has_key(&secrets, p)
             || builtin::present(p)
             || p.is_dev_proxy()
@@ -4173,6 +4208,7 @@ impl Workspace {
                 10.,
             )
             .picked(on)
+            .report_bounds()
             .on_click(on_pick)
             .into_any_element();
         }
@@ -4247,6 +4283,7 @@ impl Workspace {
             if t { 10. } else { 6. },
         )
         .picked(on)
+        .report_bounds()
         .on_click(on_pick)
         .into_any_element()
     }
@@ -4259,7 +4296,7 @@ impl Workspace {
     pub(crate) fn gs_connect_list(
         &self,
         live: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         ensure_ui(cx);
@@ -4369,7 +4406,11 @@ impl Workspace {
     /// `key_field` with no model field and no Test key (`bare`). Saving goes through
     /// the same paths and stores; the consent sheet never opens over the flow
     /// (`delu_consent::key_saved` stands down while it is up).
-    pub(crate) fn gs_connect_detail(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn gs_connect_detail(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
         let p = effective_provider(&prefs);
@@ -4413,7 +4454,7 @@ impl Workspace {
         store_failed: bool,
         removing: bool,
         field: &Entity<TextField>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
         bare: bool,
     ) -> AnyElement {
@@ -4630,7 +4671,7 @@ impl Workspace {
         // "On this computer" has its own detail: the probe's answer, the custom
         // address and its optional key. It never shows the key face or a Test button.
         if p == Provider::OnThisComputer {
-            return self.local_server_field(prefs, bare, cx);
+            return self.local_server_field(prefs, bare, window, cx);
         }
         if caps.auth == Auth::SignIn {
             let (account, waiting, failed) = {
@@ -5607,6 +5648,7 @@ impl Workspace {
         &self,
         prefs: &ReaderPrefs,
         bare: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (probe, found, error, local_field, local_editing, custom_open, typed) = {
@@ -5636,7 +5678,7 @@ impl Workspace {
             let models = found.as_ref().map_or(0, |f| f.models.len());
             if found.is_some() && models > 1 {
                 let open = cx.global::<ReaderUi>().model_open;
-                return self.model_field(prefs, open, cx);
+                return self.model_field(prefs, open, window, cx);
             }
             if found.is_some() && models == 1 {
                 return div().into_any_element();
@@ -5655,12 +5697,7 @@ impl Workspace {
                     .child(line),
             );
             if probe != LocalProbe::Probing && !refused_custom {
-                col = col.child(
-                    div().flex().gap(px(8.)).child(
-                        button("reader-local-retry", "Try again", 34.)
-                            .on_click(cx.listener(|w, _, _, cx| w.reader_probe_local_now(cx))),
-                    ),
-                );
+                col = col.child(div().flex().gap(px(8.)).child(try_again_button(cx)));
             }
             return col.into_any_element();
         }
@@ -5705,12 +5742,7 @@ impl Workspace {
         // menu refetches its list). A found server with no models keeps the button.
         let settled_found = found.as_ref().is_some_and(|f| !f.models.is_empty());
         if probe != LocalProbe::Probing && !settled_found && !refused_custom {
-            col = col.child(
-                div().flex().gap(px(8.)).child(
-                    button("reader-local-retry", "Try again", 34.)
-                        .on_click(cx.listener(|w, _, _, cx| w.reader_probe_local_now(cx))),
-                ),
-            );
+            col = col.child(div().flex().gap(px(8.)).child(try_again_button(cx)));
         }
         // Another app on this computer; most people never need it: behind a small
         // control, closed by default, open while a custom address is in use (or
@@ -5991,7 +6023,37 @@ impl Workspace {
         .detach();
     }
 
-    fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The model face's toggle (mouse click, or Enter/Space through the
+    /// keyboard click synthesis on the now-focusable face).
+    fn toggle_model_menu(
+        &mut self,
+        provider: Provider,
+        menu_long: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (open_now, filter_focus) = {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.model_open = !ui.model_open;
+            ui.model_filter.clear();
+            (ui.model_open, ui.model_filter_focus.clone())
+        };
+        if open_now {
+            self.reader_fetch_models(provider, cx);
+            if menu_long && let Some(fh) = filter_focus {
+                window.on_next_frame(move |window, cx| window.focus(&fh, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn model_field(
+        &self,
+        prefs: &ReaderPrefs,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         use crate::design::{MenuItem, Popover};
         let provider = effective_provider(prefs);
         // No provider, no model to pick: the field (and its "No models yet" face) stays hidden.
@@ -6123,19 +6185,7 @@ impl Workspace {
                     .inset_0(),
             )
             .on_click(cx.listener(move |w, _, window, cx| {
-                let (open_now, filter_focus) = {
-                    let ui = cx.global_mut::<ReaderUi>();
-                    ui.model_open = !ui.model_open;
-                    ui.model_filter.clear();
-                    (ui.model_open, ui.model_filter_focus.clone())
-                };
-                if open_now {
-                    w.reader_fetch_models(provider, cx);
-                    if menu_long && let Some(fh) = filter_focus {
-                        window.on_next_frame(move |window, cx| window.focus(&fh, cx));
-                    }
-                }
-                cx.notify();
+                w.toggle_model_menu(provider, menu_long, window, cx);
             }));
         let menu = bounds.get().filter(|_| open && !list.is_empty()).map(|at| {
             let close = |_: &mut Self, cx: &mut Context<Self>| {
@@ -6302,7 +6352,9 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(face)
+                    .child(crate::design::focus::control(
+                        face, 6., true, false, true, window, cx,
+                    ))
                     .children(manage_usage)
                     .children(menu),
             )

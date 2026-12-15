@@ -4078,7 +4078,11 @@ impl Workspace {
         self.go(crate::nav_history::Dir::Back, window, cx);
     }
 
-    pub(crate) fn render_settings(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_settings(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
             && crate::delu_settings::phone_list_open(cx)
         {

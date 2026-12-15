@@ -542,7 +542,10 @@ needs no key, and neither does a model running on this computer.
   sits on "Looking…" without a search running, and the search
   always ends — found, or not found with Try again in the detail
   — within its short timeouts. A server that starts while the
-  screen is open is found by that same Try again. The state is
+  screen is open is found by that same Try again; Try again and
+  the model choice are tab stops after the tile (Enter and
+  Space work them, and focus returns to the tile when Try again
+  drops out while a search runs). The state is
   said once, on the tile: below it stands only what the tile
   cannot show — the model choice when more than one model
   answered, or the try-again guidance when nothing usable did;
@@ -801,7 +804,12 @@ tour; the consent and selection-bar suites must stay green untouched.
     screen 4, Right picks the next bundled theme through the same
     roving machinery as the connect rows, and the flow does not
     advance. (Review round 1, M2.)
-25. `first_run_local_probe_finds_fake_ollama`,
+25. `try_again_is_a_tab_stop_after_the_tile` and
+    `model_choice_opens_by_keyboard` — Tab reaches Try again in
+    its natural place after the tiles and the model choice after
+    it, Space and Enter work them, and focus returns to the tile
+    when the button drops out while searching.
+26. `first_run_local_probe_finds_fake_ollama`,
     `first_run_local_probe_found_many_shows_model_choice`,
     `first_run_local_probe_down_ends_not_found`,
     `first_run_local_probe_slow_server_finds`,
@@ -814,7 +822,7 @@ tour; the consent and selection-bar suites must stay green untouched.
     Settings then reads the same state. Below the tile the state
     is not repeated: one found model leaves it empty, more than
     one shows only the model choice.
-26. `meet_delu_detail_scrolls_into_view_mouse`,
+27. `meet_delu_detail_scrolls_into_view_mouse`,
     `meet_delu_detail_scrolls_into_view_keyboard`,
     `meet_delu_local_detail_open_on_arrival_scrolls_into_view`,
     `meet_delu_zen_detail_scrolls_into_view`,
