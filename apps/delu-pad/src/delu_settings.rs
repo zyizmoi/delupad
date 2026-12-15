@@ -1169,11 +1169,21 @@ impl ReaderPrefs {
             .filter(|(_, on)| *on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // The kinds turned off with a switch, by name: a local run asks for
+        // its tier kinds minus these, so tier kinds without a switch
+        // (question, evidence gap, ambiguity) stay on for local models.
+        let disabled_kinds = KINDS
+            .iter()
+            .zip(self.kinds)
+            .filter(|(_, on)| !*on)
+            .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
+            .collect();
         delu_ai::ReaderSettings {
             mode,
             max_per_run: usize::from(self.max_notes),
             on_battery_manual_only: self.battery_on_ask,
             enabled_kinds,
+            disabled_kinds,
             on_save: self.on_save_check,
             ..delu_ai::ReaderSettings::default()
         }
@@ -7387,12 +7397,31 @@ mod tests {
         };
         p.kinds[2] = false;
         let s = p.to_settings();
+        assert_eq!(s.disabled_kinds, vec![delu_ai::Kind::Fallacy]);
         assert_eq!(s.mode, delu_ai::Mode::Manual);
         assert_eq!(s.max_per_run, 2);
         assert!(!s.on_battery_manual_only);
         assert_eq!(s.enabled_kinds.len(), 4);
         assert!(!s.enabled_kinds.contains(&delu_ai::Kind::Fallacy));
         assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 5);
+        assert!(
+            ReaderPrefs::default()
+                .to_settings()
+                .disabled_kinds
+                .is_empty()
+        );
+        // Assumption is KINDS[3]: with it off, a local run keeps the three
+        // switchless tier kinds; with every switch off, all five are disabled.
+        let mut p = ReaderPrefs::default();
+        p.kinds[3] = false;
+        assert_eq!(
+            p.to_settings().disabled_kinds,
+            vec![delu_ai::Kind::Assumption]
+        );
+        let mut p = ReaderPrefs::default();
+        p.kinds = [false; 5];
+        assert_eq!(p.to_settings().disabled_kinds.len(), 5);
+        assert!(p.to_settings().enabled_kinds.is_empty());
     }
 
     #[test]

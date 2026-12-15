@@ -55,6 +55,11 @@ pub struct ReaderSettings {
     pub on_battery_manual_only: bool,
     /// Kinds the user wants.
     pub enabled_kinds: Vec<Kind>,
+    /// Kinds the user has turned off with a switch. Only kinds that have a
+    /// switch can be in here; a local run asks for the local-tier kinds
+    /// minus these, so the tier kinds without a switch stay on. Cloud runs
+    /// read `enabled_kinds` only, unchanged.
+    pub disabled_kinds: Vec<Kind>,
     /// Lowest confidence shown from automatic runs.
     pub min_confidence_auto: Confidence,
     /// Also read on an explicit save (the host calls
@@ -74,6 +79,7 @@ impl Default for ReaderSettings {
             hourly_cap: 12,
             on_battery_manual_only: true,
             enabled_kinds: Kind::ALL.to_vec(),
+            disabled_kinds: Vec::new(),
             min_confidence_auto: Confidence::Medium,
             on_save: false,
         }

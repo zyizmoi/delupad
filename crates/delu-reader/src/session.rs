@@ -1285,7 +1285,20 @@ impl<L: LlmClient> ReaderSession<L> {
         plan.min_severity_auto = self.min_severity_for(task);
         if model.provider.is_local() {
             plan.local_limit = true;
-            plan.kinds.retain(|k| LOCAL_TIER_KINDS.contains(k));
+            // The tier kinds minus what the person has really turned off.
+            // Only a kind with a switch can be off (`disabled_kinds` comes
+            // from the switches); the tier kinds without a switch (question,
+            // evidence gap, ambiguity) are always on for a local model, even
+            // though they never appear in a cloud run's kinds.
+            let disabled = self
+                .notes
+                .get(path)
+                .map_or_else(Vec::new, |st| st.engine.settings().disabled_kinds.clone());
+            plan.kinds = LOCAL_TIER_KINDS
+                .iter()
+                .filter(|k| !disabled.contains(k))
+                .copied()
+                .collect();
             // The title is context for a local model, never a block under
             // review: small models quote the title line itself and waste
             // the card on it. It stays in the snapshot above, so the model
@@ -1355,6 +1368,7 @@ impl<L: LlmClient> ReaderSession<L> {
         if plan.manual {
             request.truncated_retry_ceiling = Some(delu_ai::CHECK_ME_TRUNCATED_CEILING);
         }
+        let no_kinds = plan.local_limit && plan.kinds.is_empty();
         PendingRun {
             path: path.clone(),
             plan,
@@ -1363,6 +1377,7 @@ impl<L: LlmClient> ReaderSession<L> {
             earlier,
             allowed: Vec::new(),
             too_long,
+            no_kinds,
         }
     }
 
@@ -1452,6 +1467,9 @@ impl<L: LlmClient> ReaderSession<L> {
         // A run prepare declined to send (over the local model's known context) settles
         // here without a call ever happening: its blocks count as read, so the same
         // note is not replanned at it until its text changes.
+        if run.no_kinds {
+            return Err(ReaderError::NoKinds);
+        }
         if run.too_long_for_model() {
             st.engine.run_completed(run_id);
             st.streaming = None;
@@ -2703,6 +2721,146 @@ mod tests {
                 "{kind:?}: title stays in the snapshot as context"
             );
         }
+    }
+
+    /// Records the requests it is sent, answers nothing-to-flag.
+    #[derive(Default)]
+    struct CaptureLlm {
+        seen: std::sync::Mutex<Vec<delu_ai::CompletionRequest>>,
+    }
+
+    impl delu_ai::LlmClient for CaptureLlm {
+        fn complete(
+            &self,
+            req: delu_ai::CompletionRequest,
+        ) -> delu_ai::LlmFuture<'_, Result<delu_ai::CompletionResponse, delu_ai::LlmError>>
+        {
+            self.seen.lock().expect("seen").push(req);
+            Box::pin(futures::future::ready(Ok(delu_ai::CompletionResponse {
+                text: "{\"annotations\":[],\"nothing_to_flag\":true}".into(),
+                usage: delu_ai::Usage::default(),
+                model: "mock".into(),
+            })))
+        }
+    }
+
+    /// From the app's default switch state (five switched kinds, none off)
+    /// to the request a local model is actually sent: the schema enum and
+    /// the prompt's kind list are the four local-tier kinds. Assumption off
+    /// leaves three; every tier kind off runs nothing and says so. A cloud
+    /// run with the same settings keeps exactly the five switched kinds.
+    #[test]
+    fn local_kinds_come_from_switches_to_the_request_body() {
+        use delu_ai::{Kind, ProviderKind};
+        let switched = [
+            Kind::Counterpoint,
+            Kind::Steelman,
+            Kind::Fallacy,
+            Kind::Assumption,
+            Kind::Contradiction,
+        ];
+        let run_case = |provider: ProviderKind, disabled: Vec<Kind>| {
+            let vault = MemoryVault::new();
+            vault.put("n.md", TWO_PARAS).unwrap();
+            let mut ws = futures::executor::block_on(Workspace::open(
+                vault,
+                FixedClock::new(0),
+                SeqIdGen::new("id"),
+            ))
+            .unwrap();
+            let capture = std::sync::Arc::new(CaptureLlm::default());
+            let settings = delu_ai::ReaderSettings {
+                enabled_kinds: switched
+                    .iter()
+                    .copied()
+                    .filter(|k| !disabled.contains(k))
+                    .collect(),
+                disabled_kinds: disabled,
+                ..delu_ai::ReaderSettings::default()
+            };
+            let mut session = ReaderSession::new(
+                std::sync::Arc::clone(&capture),
+                ModelRef {
+                    provider,
+                    model: "mock".into(),
+                },
+                settings,
+            );
+            let path = VaultPath::new("n.md").unwrap();
+            session.open_note(&ws, &path).unwrap();
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = futures::executor::block_on(session.run(&mut ws, run, 2_000));
+            (capture, outcome)
+        };
+        let enum_of = |capture: &CaptureLlm, i: usize| -> Vec<String> {
+            let seen = capture.seen.lock().expect("seen");
+            seen[i]
+                .json_schema
+                .as_ref()
+                .and_then(|s| s.pointer("/properties/annotations/items/properties/kind/enum"))
+                .and_then(serde_json::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        // Default switches: four tier kinds reach the local request.
+        let (capture, outcome) = run_case(ProviderKind::Ollama, vec![]);
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let mut got = enum_of(&capture, 0);
+        got.sort();
+        assert_eq!(
+            got,
+            ["ambiguity", "assumption", "evidence_gap", "question"],
+            "every card kind a local model may raise is offered"
+        );
+        if let Ok(out) = std::env::var("DELU_REQUEST_BODY_OUT") {
+            let seen = capture.seen.lock().expect("seen");
+            let body = serde_json::to_string_pretty(&seen[0]).expect("body");
+            std::fs::write(&out, body).expect("write request body");
+        }
+        // Assumption switched off: three remain.
+        let (capture, _) = run_case(ProviderKind::LmStudio, vec![Kind::Assumption]);
+        let mut got = enum_of(&capture, 0);
+        got.sort();
+        assert_eq!(got, ["ambiguity", "evidence_gap", "question"]);
+        // Everything a local model may raise is off: no call, and told.
+        let (capture, outcome) = run_case(ProviderKind::Ollama, delu_ai::LOCAL_TIER_KINDS.to_vec());
+        assert!(
+            matches!(outcome, Err(ReaderError::NoKinds)),
+            "told, not silent: {outcome:?}"
+        );
+        assert_eq!(capture.seen.lock().expect("seen").len(), 0, "no check runs");
+        // Cloud with the same default switches, unchanged byte for byte:
+        // the prompt names exactly the five switched kinds (question,
+        // evidence_gap and ambiguity never reach a cloud prompt today),
+        // while the schema still lists every kind as it always has.
+        let (capture, _) = run_case(ProviderKind::Anthropic, vec![]);
+        let text: String = {
+            let seen = capture.seen.lock().expect("seen");
+            seen[0]
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .map(|p| p.text.clone())
+                .collect()
+        };
+        assert!(
+            text.contains(
+                "Kinds for this run: counterpoint, steelman, fallacy, assumption, contradiction"
+            ),
+            "cloud prompt kinds unchanged: {text:.300}"
+        );
+        assert_eq!(
+            enum_of(&capture, 0).len(),
+            8,
+            "cloud schema unchanged (all kinds)"
+        );
     }
 
     /// An unreadable local answer (broken JSON) is not read-and-empty: the

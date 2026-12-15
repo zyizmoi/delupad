@@ -2446,8 +2446,15 @@ impl Workspace {
                     }) => {
                         let raw_dropped: usize = drops.iter().map(|(_, n)| n).sum();
                         if validated > 0 || raw_dropped > 0 {
+                            // Cards shown while streaming were already stored
+                            // (finish_card), so the stored count is theirs.
                             super::decide::log_drops(
-                                "critique", model, validated, unlocated, 0, &drops,
+                                "critique",
+                                model,
+                                validated,
+                                unlocated,
+                                streamed_cards,
+                                &drops,
                             );
                         }
                         if manual && validated == 0 && raw_dropped > 0 {

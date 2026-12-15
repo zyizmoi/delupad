@@ -32,10 +32,14 @@ pub struct PendingRun {
     pub(crate) allowed: Vec<(delu_ai::BlockId, std::ops::Range<usize>)>,
     /// The request does not fit the local model's known context, even after shrinking
     /// (no earlier passages, one paragraph under review). It is never sent: `call` and
-    /// `call_stream` refuse it without touching the client, and `finish` settles the
+    /// call_stream` refuse it without touching the client, and `finish` settles the
     /// run as [`RunOutcome::TooLong`] so the paragraph is not asked about again until
     /// its text changes.
     pub(crate) too_long: bool,
+    /// Every kind a local model may raise is turned off: never sent, and
+    /// `finish` fails it as [`ReaderError::NoKinds`](crate::ReaderError::NoKinds)
+    /// so the person is told instead of a silent nothing.
+    pub(crate) no_kinds: bool,
 }
 
 impl PendingRun {
@@ -70,6 +74,11 @@ impl PendingRun {
         &self,
         llm: &'a L,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if self.no_kinds {
+            return Box::pin(future::ready(Err(LlmError::Unsupported(
+                "all kinds are off".into(),
+            ))));
+        }
         if self.too_long {
             return Box::pin(future::ready(Err(LlmError::Unsupported(
                 "the note does not fit this model".into(),
@@ -93,6 +102,12 @@ impl PendingRun {
         llm: &'a L,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if self.no_kinds {
+            let _ = sink;
+            return Box::pin(future::ready(Err(LlmError::Unsupported(
+                "all kinds are off".into(),
+            ))));
+        }
         if self.too_long {
             let _ = sink;
             return Box::pin(future::ready(Err(LlmError::Unsupported(

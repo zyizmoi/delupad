@@ -28,6 +28,9 @@ pub enum ReaderError {
     /// Feedback actions apply to AI annotations only.
     #[error("not an AI annotation: {0}")]
     NotAiAnnotation(String),
+    /// Every kind a local model may raise is turned off: no check runs.
+    #[error("all kinds are off")]
+    NoKinds,
 }
 
 impl ReaderError {
@@ -57,6 +60,9 @@ impl ReaderError {
             }
             Self::NoSuchAnnotation(_) | Self::NotAiAnnotation(_) => {
                 "That note is gone or not Delu's to change.".into()
+            }
+            Self::NoKinds => {
+                "All kinds are off. Turn one back on in Settings \u{203a} Delu AI.".into()
             }
         }
     }
