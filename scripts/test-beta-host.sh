@@ -47,17 +47,14 @@ PLIST
 codesign --force --sign - --deep "$APP" >/dev/null 2>&1 || fail "could not ad-hoc sign the fixture app"
 codesign --verify --deep --strict "$APP" >/dev/null 2>&1 || fail "fixture app signature does not verify"
 
-STAGE="$WORK/stage"
-mkdir -p "$STAGE"
-ditto "$APP" "$STAGE/Delupad.app"
-ln -s /Applications "$STAGE/Applications"
-
 VERSION=0.2.0-beta.1
 SRV="$WORK/server/releases/$VERSION"
 mkdir -p "$SRV"
 NAME_HOST="delu-pad-$VERSION+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
 NAME_OTHER="delu-pad-$VERSION+20261213T0000Z-macos-$OTHER_ARCH-unsigned.dmg"
-hdiutil create -volname Delupad -srcfolder "$STAGE" -ov -format UDZO "$SRV/$NAME_HOST" >/dev/null 2>&1 || fail "could not create the fixture disk image"
+# Laid out through the real packaging path (make-dmg.sh writes the .DS_Store
+# window): beta-upload.sh refuses a disk image without the layout, dry-run too.
+platforms/macos/make-dmg.sh "$APP" "$SRV/$NAME_HOST" >/dev/null 2>&1 || fail "could not create the fixture disk image"
 cp "$SRV/$NAME_HOST" "$SRV/$NAME_OTHER"
 
 write_sums() {
@@ -203,6 +200,7 @@ mkdir -p "$UP"
 make_sidecar() { (cd "$(dirname "$1")" && shasum -a 256 "$(basename "$1")" >"$(basename "$1").sha256"); }
 make_sidecar "$SRV/$NAME_HOST"
 OUT=$(scripts/beta-upload.sh "$SRV/$NAME_HOST" 2>&1) || fail "clean numbered-beta upload dry run failed: $OUT"
+printf '%s' "$OUT" | grep -q "layout check passed" || fail "clean upload dry run did not report the layout check: $OUT"
 printf '%s' "$OUT" | grep -q "key scan passed" || fail "clean upload dry run did not report the key scan: $OUT"
 printf '%s' "$OUT" | grep -q "cf r2 objects put" || fail "upload plan does not show the cf commands: $OUT"
 printf '%s' "$OUT" | grep -q "caching is set by the beta downloads Worker" || fail "upload plan does not print the Worker caching step: $OUT"
@@ -226,7 +224,7 @@ planted_dmg() {
   mkdir -p "$stage2"
   ditto "$APP" "$stage2/Delupad.app"
   printf '"%s"' "$1" >>"$stage2/Delupad.app/Contents/MacOS/delu-pad"
-  hdiutil create -volname Delupad -srcfolder "$stage2" -ov -format UDZO "$2" >/dev/null 2>&1 || return 1
+  platforms/macos/make-dmg.sh "$stage2/Delupad.app" "$2" >/dev/null 2>&1 || return 1
   make_sidecar "$2"
 }
 planted_dmg 'oc_sk_testtoken1234567890' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" || fail "could not build planted oc_sk_ image"

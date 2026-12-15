@@ -10,7 +10,7 @@ use delu_git::{COMMIT_IDLE_MS, CommitDebounce, Credentials};
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::Context;
+use gpui::{App, Context, Global};
 
 use super::EmbedPhase;
 use super::embed::{self, HttpFetch, MODEL_FILES};
@@ -28,8 +28,23 @@ const RETRY: Duration = Duration::from_secs(1);
 /// After a sync, our own checkout shows up as edits for a moment; they are not edits.
 pub(crate) const SETTLE_MS: u64 = 3_000;
 
-/// Where the access token lives: the system keychain, or (with no keychain, and in every
-/// debug build) this session only.
+/// Throwaway service names for a release-profile test run: never the app's real keychain
+/// entries, current or legacy. Debug-profile tests keep secrets in memory and never reach
+/// them.
+#[cfg(test)]
+fn test_services() -> (&'static str, &'static str) {
+    static CURRENT: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("delu-pad-test-sync-{}", std::process::id()));
+    static LEGACY: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("delu-pad-test-sync-{}-legacy", std::process::id()));
+    (CURRENT.as_str(), LEGACY.as_str())
+}
+
+/// Where the access token lives: the system keychain (service `Delupad sync and git`,
+/// [`delu_native::SYNC_GIT_SERVICE`]; entries left under the legacy `app.delu.pad`
+/// service migrate on first read), or (with no keychain, and in every debug build) this
+/// session only.
+#[derive(Clone)]
 pub(crate) struct Secrets {
     // Shared so a Delu Sync round on GPUI's background executor can hold the same
     // keychain store git sync reads synchronously on the UI thread.
@@ -42,8 +57,15 @@ impl Secrets {
     /// The keychain if there is one, else memory (and `in_keychain` says so). A debug build
     /// never opens it: see `crate::delu_settings::SESSION_ONLY_DEV`.
     pub(crate) fn open() -> Self {
+        #[cfg(test)]
+        let (service, legacy) = test_services();
+        #[cfg(not(test))]
+        let (service, legacy) = (
+            delu_native::SYNC_GIT_SERVICE,
+            delu_native::SYNC_GIT_LEGACY_SERVICE,
+        );
         if !crate::delu_settings::SESSION_ONLY_DEV
-            && let Ok(s) = delu_native::NativeSecretStore::open("app.delu.pad", None)
+            && let Ok(s) = delu_native::NativeSecretStore::open_migrating(service, legacy, None)
         {
             return Self {
                 store: std::sync::Arc::new(s),
@@ -60,7 +82,30 @@ impl Secrets {
             in_keychain: false,
         }
     }
+}
 
+struct SharedSecrets(Secrets);
+impl Global for SharedSecrets {}
+
+/// The one sync/git secret store of the app, opened on first use (like
+/// `crate::delu_settings::secrets` for the AI keys): every window clones a handle to
+/// the same store, so the legacy keychain service is asked at most once per name per
+/// process however many windows are open. Nothing else in the app opens this store.
+pub(crate) fn shared_secrets(cx: &mut App) -> Secrets {
+    if !cx.has_global::<SharedSecrets>() {
+        cx.set_global(SharedSecrets(Secrets::open()));
+    }
+    cx.global::<SharedSecrets>().0.clone()
+}
+
+/// The shared sync store if it has been opened already: for a render that must not
+/// be the thing that opens it.
+pub(crate) fn shared_secrets_if_opened(cx: &App) -> Option<Secrets> {
+    cx.has_global::<SharedSecrets>()
+        .then(|| cx.global::<SharedSecrets>().0.clone())
+}
+
+impl Secrets {
     pub(crate) fn token(&self, remote: &str) -> Option<String> {
         drive(self.store.get(&delu_git::token_secret_key(remote)))?
             .ok()?
@@ -646,7 +691,7 @@ impl Workspace {
             return;
         }
         let user = prefs::get().user_name().to_owned();
-        let secrets = self.sync.native.secrets.get_or_insert_with(Secrets::open);
+        let secrets = shared_secrets(cx);
         let creds = secrets.credentials(&target.remote, &user);
         let n = &mut self.sync.native;
         n.running = true;
@@ -1097,5 +1142,18 @@ mod tests {
     #[test]
     fn a_debug_build_opens_no_keychain() {
         assert!(!Secrets::open().in_keychain);
+    }
+
+    /// One app-wide sync store: a second window's handle is the same store, so a
+    /// legacy name is asked about once however many windows open it.
+    #[gpui::test]
+    fn two_windows_share_the_one_sync_store(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            assert!(shared_secrets_if_opened(cx).is_none());
+            let first = shared_secrets(cx);
+            let second = shared_secrets(cx);
+            assert!(Arc::ptr_eq(&first.store_arc(), &second.store_arc()));
+            assert!(shared_secrets_if_opened(cx).is_some());
+        });
     }
 }

@@ -50,7 +50,7 @@ if [ -z "$libdir" ] || ! ls "$libdir"/libcore-*.rlib > /dev/null 2>&1; then
 fi
 
 features=()
-if [ -n "${PERF_HUD:-}" ]; then features=(--features perf-hud,dock-mic); fi
+if [ -n "${PERF_HUD:-}" ]; then features=(--features perf-hud); fi
 note=
 [ ${#features} -eq 0 ] || note=" with the Perf HUD (the debug APK's features)"
 echo "android-check: cargo ndk -t arm64-v8a check -p delu-pad --profile android$note (the APK's target)"

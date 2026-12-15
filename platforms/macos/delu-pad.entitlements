@@ -11,8 +11,9 @@
   <key>com.apple.security.network.client</key><true/>
   <!-- the ChatGPT sign-in's callback listens on 127.0.0.1 only (crates/delu-native/src/loopback.rs) -->
   <key>com.apple.security.network.server</key><true/>
-  <!-- voice notes -->
-  <key>com.apple.security.device.audio-input</key><true/>
+  <!-- No audio-input entitlement: voice capture is off in every build (the `voice`
+       feature, guard no-voice). System-keyboard dictation types through the text
+       system and needs no microphone access from the app. -->
   <!-- Sparkle's sandbox installer services (vendor/sparkle; only reachable when the
        `updater` feature is compiled in, which shipped builds do not do until Developer
        ID signing). The names are the bundle id plus Sparkle's -spks/-spki suffixes. -->

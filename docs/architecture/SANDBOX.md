@@ -9,7 +9,11 @@ Owner decision, 4 Dec 2026: the macOS build is sandboxed from now on, so it is A
 | `files.bookmarks.app-scope` | the library folders' bookmarks |
 | `network.client` | AI providers, git sync, the embedding download, web images |
 | `network.server` | not in the first list; the ChatGPT sign-in listens on 127.0.0.1 for its callback (`delu-native/src/loopback.rs`). Drop it if sign-in is dropped |
-| `device.audio-input` | voice notes (with `NSMicrophoneUsageDescription` in Info.plist) |
+No microphone entitlement ships: voice capture is planned and off in every build (the
+`voice` cargo feature, `cargo xtask guard no-voice`), so the entitlements carry no
+`device.audio-input` and the Info.plist no microphone usage description. System-keyboard
+dictation still works: macOS delivers it as committed text through the text system, which
+needs neither.
 
 ## Library folders
 
@@ -53,7 +57,7 @@ The sandboxed app cannot see the old `~/Library/Application Support/delu-pad` or
 3. Add Folder on a folder in Documents, quit (⌘Q), start again: it is listed and opens with no panel. `folders.json` in the container has its `bookmark`.
 4. Rename the folder in Finder, start again: it follows (the path in `folders.json` changes).
 5. Delete and recreate the folder, start again: a toast asks for it; Add Folder on it opens it.
-6. Record a voice note (the microphone prompt appears once); sign in or use an AI key; a git sync over https.
+6. Sign in or use an AI key; a git sync over https. (No microphone prompt appears: voice capture is off.)
 7. In Console, filter on `sandbox` and `deny` while doing these; a `deny` line names the entitlement or path that is missing.
 
 ## Owner steps for the follow-ups (not launched here; a signed build is needed)
@@ -64,4 +68,4 @@ Use a Mac that still has the old unsandboxed build's data, or make some: with th
 2. **First grant.** The sidebar lists each old folder with "choose this folder once to let it in" and one toast names them. Add Folder on one: it opens and stays after quitting and starting again, with no panel. The entry now has a `bookmark` in `folders.json`.
 3. **Notifications.** Add a reminder a minute ahead on a note. The first one asks for permission to send notifications (System Settings > Notifications > Delupad afterwards); then a banner with the note's title appears. Console, filter `sandbox` and `deny`: no `appleevent` denial.
 4. **Command-line tool.** Settings > Command line > Copy install command; paste it in Terminal (it asks for your password); `delu --help` and `delu list` work and list the folders the app has. `codesign -d --entitlements - "/Applications/Delupad.app/Contents/MacOS/delu"` shows no `app-sandbox`; the same on the .app shows it.
-5. **SSH key.** In Settings > Sync, turn sync on and type an ssh remote (`git@github.com:you/notes.git`). An "SSH key" row appears. Choose... and pick a key without a passphrase (press ⌘⇧. to see `.ssh`); the toast says saved and the row says saved. Sync now pushes. Pick a `.pub` file and a key with a passphrase: each is refused with its own message. Keychain Access shows an item under service `app.delu.pad` named `git-ssh-key:<host>`.
+5. **SSH key.** In Settings > Sync, turn sync on and type an ssh remote (`git@github.com:you/notes.git`). An "SSH key" row appears. Choose... and pick a key without a passphrase (press ⌘⇧. to see `.ssh`); the toast says saved and the row says saved. Sync now pushes. Pick a `.pub` file and a key with a passphrase: each is refused with its own message. Keychain Access shows an item under service `Delupad sync and git` named `git-ssh-key:<host>` (an SSH key saved by an older build sits under the legacy service `app.delu.pad` until its remote is next used, then moves).
