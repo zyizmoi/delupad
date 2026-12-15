@@ -115,11 +115,12 @@ if (motionOn) {
 
   mm.add(
     {
-      // Exact partition: `other` is the complement of `wide`, so every window size runs
-      // exactly one branch. (The old 59.99em cap left 60em to 77.5em tall windows with
-      // no scene at all and the CSS starting states stuck hidden.)
+      // Exact partition: `other` is the true negation of `wide`, so every window size
+      // runs exactly one branch, fractional sizes included (77.49em/51.99em caps left a
+      // hairline gap a zoomed window could hit; the old 59.99em cap left the whole
+      // 60em to 77.5em tall band with no scene and starting states stuck hidden).
       wide: "(min-width: 77.5em) and (min-height: 52em)",
-      other: "(max-width: 77.49em), (max-height: 51.99em)",
+      other: "not all and (min-width: 77.5em) and (min-height: 52em)",
     },
     (context) => {
       const wide = Boolean(context.conditions?.wide);
