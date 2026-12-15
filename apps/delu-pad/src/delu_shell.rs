@@ -377,13 +377,15 @@ fn bar_plan_for(
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
         links = links_w > 0. && take(&mut room, links_w);
-        if !links {
-            links_icon = links_icon_w > 0. && take(&mut room, links_icon_w);
+        if !links && links_w > 0. {
+            // A zero icon width means the caller already charged it as a
+            // fixed cost (the button itself never folds): show the glyph.
+            links_icon = links_icon_w <= 0. || take(&mut room, links_icon_w);
         }
     } else {
         links = links_w > 0. && take(&mut room, links_w);
-        if !links {
-            links_icon = links_icon_w > 0. && take(&mut room, links_icon_w);
+        if !links && links_w > 0. {
+            links_icon = links_icon_w <= 0. || take(&mut room, links_icon_w);
         }
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
@@ -2535,13 +2537,27 @@ impl Workspace {
         } else {
             0.
         };
+        // The Links glyph is a fixed cost too at desktop widths (charged
+        // here, asked at zero in the plan; the word is the upgrade, charged
+        // on top): the button itself never folds. Below 700 the phone fold
+        // keeps its own way.
+        let charged_icon = has_links && window.viewport_size().width >= px(700.);
+        let room = if charged_icon {
+            room - links_w.min(39.)
+        } else {
+            room
+        };
         let mut plan = bar_plan_for(
             room,
             title_slack,
             crumb_w,
             words_extra,
-            links_w,
-            if has_links { 39. } else { 0. },
+            if charged_icon {
+                (links_w - 39.).max(0.)
+            } else {
+                links_w
+            },
+            if charged_icon { 0. } else { 39. },
             extras,
             env.layout.docked() && !touch,
         );

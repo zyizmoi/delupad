@@ -1,0 +1,1 @@
+{"annotations":[{"block_id":"b1","quote":"Teenagers learn better when rested","kind":"question","fallacy_name":"","severity":"minor","confidence":"high","title":"What 'better' means","body":"Could the author define 'learn better'? Is it measured consistently?","question_for_author":"How is 'learning better' operationally defined?","sources":[]}],"nothing_to_flag":true}

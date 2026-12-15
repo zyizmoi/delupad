@@ -138,8 +138,6 @@ fn merge_drop_counts(
     base
 }
 
-/// Settles an unreadable local reply against the one-retry rule: blocks
-/// whose (id, text hash) already spent their retry complete the run
 /// (settled until the text changes); fresh blocks fail the run (left
 /// unchecked for one automatic retry) and are remembered.
 fn settle_weak_local(st: &mut NoteState, run: &PendingRun, run_id: u64) {
@@ -1489,23 +1487,31 @@ impl<L: LlmClient> ReaderSession<L> {
             st.streaming = None;
             return Ok(RunOutcome::TooLong);
         }
-        let validate_drops: delu_ai::DropCounts;
+        let mut validate_drops: delu_ai::DropCounts = Vec::new();
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
-            delu_ai::try_process_response_counted(
+            let (processed, counts) = delu_ai::try_process_response_counted(
                 &run.plan,
                 &r.text,
                 &run.snapshot,
                 &run.earlier_blocks(),
                 &self.feedback,
                 now,
-            )
-            .map_err(ReaderError::from)
+            );
+            validate_drops = counts;
+            processed.map_err(ReaderError::from)
         }) {
-            Ok((v, drops)) => {
-                validate_drops = drops;
-                v.into_iter()
-                    .filter(|a| run.within_scope(a))
-                    .collect::<Vec<delu_ai::ValidatedAnnotation>>()
+            Ok(v) => {
+                let before = v.len();
+                let kept: Vec<delu_ai::ValidatedAnnotation> =
+                    v.into_iter().filter(|a| run.within_scope(a)).collect();
+                if kept.len() < before {
+                    let extra = std::collections::BTreeMap::from([(
+                        delu_ai::DropReason::OutsideScope.as_str(),
+                        before - kept.len(),
+                    )]);
+                    validate_drops = merge_drop_counts(validate_drops, &extra);
+                }
+                kept
             }
             Err(e) => {
                 // A local model whose answer cannot be read (broken JSON, a reply cut
@@ -1520,7 +1526,7 @@ impl<L: LlmClient> ReaderSession<L> {
                     st.streaming = None;
                     return Ok(RunOutcome::NothingUsable {
                         unlocated: 0,
-                        drops: Vec::new(),
+                        drops: validate_drops,
                     });
                 }
                 st.engine.run_failed(run_id);
