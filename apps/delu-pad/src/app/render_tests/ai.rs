@@ -8,7 +8,8 @@
 )]
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_words,
+    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_text,
+    select_words, text_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1598,6 +1599,105 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
             let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644));
         }
     }
+}
+
+/// After Cancel on the comment's dialog the comment still waits (its
+/// words in the field, the failure recorded), but the note itself keeps
+/// autosaving: note edits reach the file while proceed-actions stay
+/// blocked on the comment.
+#[gpui::test]
+fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("words that will not save", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    // A flush that must not lose the comment: its own dialog, then Cancel.
+    ws.update(cx, |w, cx| {
+        w.save_before(cx, |_, _, _| {});
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| matches!(
+            w.confirm,
+            Some(crate::app::Confirm::CommentSaveFailed)
+        )),
+        "setup: the comment's dialog is up"
+    );
+    ws.update(cx, |w, cx| w.dismiss_confirm(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert!(w.confirm.is_none(), "setup: Cancel closed the dialog");
+        assert!(
+            w.reader.comment_failed.is_some(),
+            "the comment still waits after Cancel"
+        );
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "words that will not save",
+            "its words stayed in the field"
+        );
+    });
+    let (block, len) = text_block(&ws, cx);
+    let note_path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.current.clone().expect("the note is open"))
+            .expect("the note file")
+    });
+    // Type in the note and let the autosave timer fire.
+    select_text(&ws, cx, block, len, len);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes(" appended");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let on_disk = std::fs::read_to_string(&note_path).expect("read the note file");
+    assert!(
+        on_disk.contains("appended"),
+        "the autosave after Cancel wrote the note: {on_disk:?}"
+    );
+    // A second edit, saved through flush before its timer could fire: the
+    // note write goes through while the comment still blocks proceed.
+    cx.simulate_keystrokes(" again");
+    draw(cx, &ws, (1440., 900.));
+    let flushed = ws.update(cx, |w, cx| w.flush(cx));
+    assert!(
+        !flushed,
+        "flush still refuses to proceed over the waiting comment"
+    );
+    let on_disk = std::fs::read_to_string(&note_path).expect("read the note file");
+    assert!(
+        on_disk.contains("again"),
+        "flush wrote the note edit anyway: {on_disk:?}"
+    );
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            w.reader.comment_failed.is_some(),
+            "only the comment is still waiting"
+        );
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "words that will not save",
+            "and its words are still in the field"
+        );
+    });
+    sidecar_thawed(&dir, &files);
 }
 
 /// A half-typed reply is never sent by itself, but it is kept: switch

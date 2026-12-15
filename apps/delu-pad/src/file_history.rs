@@ -332,22 +332,55 @@ impl Workspace {
         self.file_history.redo.retain(|r| r.token != token);
     }
 
-    /// 撤销 / 重做 in the Edit menu: the folders' next steps by name while ⌘Z is theirs (`capture_file_history`);
-    /// none (plain 撤销 / 重做) while it is a page's, whose steps have no names.
+    /// Where ⌘Z / ⌘⇧Z go right now: the folders' history, the open
+    /// document's own (routed from the margin, which counts with the
+    /// page), or down the focused path (the editor's own binding, a
+    /// field's own undo). The second value says whether the open document
+    /// holds the keys (for the graph refresh after its undo). One rule for
+    /// the chord (`capture_file_history`) and the Edit menu
+    /// (`undo_menu_names`) so a label can never promise a different undo
+    /// than the keys deliver.
+    fn undo_routing(&self, window: &Window, cx: &App) -> (UndoTarget, bool) {
+        let editor_holds = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).holds_focus(window, cx));
+        let margin_holds = self.reader.focus.contains_focused(window, cx);
+        let doc_keys = self.view == View::Doc && (editor_holds || margin_holds);
+        if files_take_undo(
+            self.rename.is_some() || self.search_open || self.move_dlg.is_some(),
+            doc_keys,
+        ) {
+            return (UndoTarget::Files, doc_keys);
+        }
+        let field_holds = self
+            .reader
+            .reply_field
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+            || self
+                .reader
+                .note_field
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+        if self.view == View::Doc && margin_holds && !editor_holds && !field_holds {
+            (UndoTarget::Document, doc_keys)
+        } else {
+            (UndoTarget::Focused, doc_keys)
+        }
+    }
+
+    /// 撤销 / 重做 in the Edit menu: the folders' next steps by name while
+    /// ⌘Z is theirs (`undo_routing`); none (plain 撤销 / 重做) while it is a
+    /// page's or a field's, whose steps have no names.
     pub(crate) fn undo_menu_names(
         &self,
         window: &Window,
         cx: &App,
     ) -> (Option<String>, Option<String>) {
-        let doc_keys = self.view == View::Doc
-            && self
-                .editor
-                .as_ref()
-                .is_some_and(|e| e.read(cx).holds_focus(window, cx));
-        if !files_take_undo(
-            self.rename.is_some() || self.search_open || self.move_dlg.is_some(),
-            doc_keys,
-        ) {
+        if self.undo_routing(window, cx).0 != UndoTarget::Files {
             return (None, None);
         }
         let name = |r: &Record, redo: bool| {
@@ -391,40 +424,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let editor_holds = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).holds_focus(window, cx));
-        let margin_holds = self.reader.focus.contains_focused(window, cx);
-        let doc_keys = self.view == View::Doc && (editor_holds || margin_holds);
+        let (target, doc_keys) = self.undo_routing(window, cx);
         if doc_keys {
             self.graph_undo_pending = true;
         }
-        if !files_take_undo(
-            self.rename.is_some() || self.search_open || self.move_dlg.is_some(),
-            doc_keys,
-        ) {
-            let field_holds = self
-                .reader
-                .reply_field
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-                || self
-                    .reader
-                    .note_field
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window);
-            if self.view == View::Doc && margin_holds && !editor_holds && !field_holds {
+        match target {
+            UndoTarget::Files => {
+                cx.stop_propagation();
+                self.file_history.requests.push_back(redo);
+                self.run_file_history(window, cx);
+            }
+            UndoTarget::Document => {
                 cx.stop_propagation();
                 self.undo_from_margin(redo, window, cx);
             }
-            return;
+            // The editor's own binding or the focused field's own undo
+            // gets the chord on its way down.
+            UndoTarget::Focused => {}
         }
-        cx.stop_propagation();
-        self.file_history.requests.push_back(redo);
-        self.run_file_history(window, cx);
     }
 
     /// The open document's own undo, routed from `capture_file_history`
@@ -826,6 +843,17 @@ impl Workspace {
         .detach();
         cx.notify();
     }
+}
+
+/// Whose ⌘Z / ⌘⇧Z is, at this moment (`Workspace::undo_routing`): the
+/// folders' history, the open document's (reached from the margin, whose
+/// card holds the keys but no field does), or the focused path's own
+/// (the editor's binding, a field's undo).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UndoTarget {
+    Files,
+    Document,
+    Focused,
 }
 
 /// Whose ⌘Z it is: the folders', unless a field of the workspace's own (重命名, 搜索, 移动到) or the open
