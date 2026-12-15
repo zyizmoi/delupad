@@ -20,10 +20,11 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   skip_link: [""],
   nav_home: [""],
   nav_beta: [""],
-  hero_where_it_runs: [""],
   foot_where_it_runs: [""],
   hero_meet_delu: [""],
+  hero_try: [""],
   graph_mode: ["all", "tensions"],
+  bench_ask: ["work", "torch", "rent"],
   underline_to_card: ["assume", "contra", "steel", "fallacy"],
   question_tab: ["assume", "contra", "steel", "fallacy"],
   questions_play: ["play", "pause"],
@@ -36,7 +37,7 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** The page's sections, plus the header and footer. */
-export const SECTIONS: readonly string[] = ["nav", "hero", "delu", "promise", "graph", "speed", "files", "beta", "footer", "other"];
+export const SECTIONS: readonly string[] = ["nav", "hero", "delu", "writes", "graph", "try", "speed", "files", "beta", "footer", "other"];
 
 export const MAX_BODY = 2048;
 export const MAX_EVENTS = 10;
