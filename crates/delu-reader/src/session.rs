@@ -528,6 +528,24 @@ impl<L: LlmClient> ReaderSession<L> {
         let mut tracker = BlockTracker::default();
         tracker.sync(delu_md::parse(text).blocks(), None);
         let key = note_key(ws, path);
+        // A rename the caller never announced (the file watcher saw the new
+        // path first): the tracked state — tracker, engine, a run in flight
+        // — moves to the new path instead of starting over or stranding the
+        // old entry. Only a file-carried id can match another path; a
+        // path-keyed note's key is its own path. Two files sharing one id
+        // (a copy not yet repaired) take turns holding the state; repair at
+        // library open removes that state.
+        if key.as_str() != path.as_str()
+            && let Some(old) = self
+                .notes
+                .iter()
+                .find(|(p, st)| *p != path && st.key == key)
+                .map(|(p, _)| p.clone())
+            && let Some(st) = self.notes.remove(&old)
+        {
+            self.notes.insert(path.clone(), st);
+            return Ok(());
+        }
         let mut engine = ReaderEngine::new(key.clone(), self.settings.clone());
         if let Some(g) = &self.gate {
             engine.set_gate(Arc::clone(g));
@@ -568,6 +586,26 @@ impl<L: LlmClient> ReaderSession<L> {
     /// Stops tracking a note. A run still in flight for it is discarded when it finishes.
     pub fn close_note(&mut self, path: &VaultPath) {
         self.notes.remove(path);
+    }
+
+    /// The note at `from` is now at `to` (its title was typed, or it moved):
+    /// its tracker, engine and any run in flight move with it, so a check
+    /// started under the old path lands on the renamed note. The note's key
+    /// is unchanged when it has a file-carried id; a path-keyed note is
+    /// rekeyed to the new path (its feedback moves with it).
+    pub fn rename_note(&mut self, from: &VaultPath, to: &VaultPath) {
+        if from == to {
+            return;
+        }
+        let Some(mut st) = self.notes.remove(from) else {
+            return;
+        };
+        if st.key.as_str() == from.as_str() {
+            let new_key = NoteId::new(to.as_str());
+            self.feedback.rekey_note(&st.key, &new_key);
+            st.key = new_key;
+        }
+        self.notes.insert(to.clone(), st);
     }
 
     /// Matches the note's current text against what the session knows and tells the engine
@@ -1212,6 +1250,34 @@ impl<L: LlmClient> ReaderSession<L> {
         self.finish(ws, run, result, now).await
     }
 
+    /// Where a run's note is now: its path when nothing moved, else the path
+    /// carrying its note id, else the tracked entry whose engine still holds
+    /// this run in flight (a path-keyed note has no id to follow). `None`
+    /// when the note is gone.
+    fn resolve_run_path<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        run: &PendingRun,
+    ) -> Option<VaultPath> {
+        if ws.text(&run.path).is_some() && self.notes.contains_key(&run.path) {
+            return Some(run.path.clone());
+        }
+        if let Some(n) = ws.note_by_id(&delu_annot::NoteId::new(run.plan.note_id.as_str()))
+            && self.notes.contains_key(&n.path)
+        {
+            return Some(n.path.clone());
+        }
+        self.notes
+            .iter()
+            .find(|(_, st)| {
+                st.engine
+                    .in_flight()
+                    .is_some_and(|p| p.run_id == run.plan.run_id)
+            })
+            .map(|(p, _)| p.clone())
+            .filter(|p| ws.text(p).is_some())
+    }
+
     /// Applies a model reply. If a reviewed block changed since the run started, the reply is
     /// dropped and nothing is stored. Otherwise each validated annotation is anchored at its
     /// quote, stored through the workspace as an AI annotation, and returned.
@@ -1226,14 +1292,14 @@ impl<L: LlmClient> ReaderSession<L> {
         result: Result<CompletionResponse, LlmError>,
         now: u64,
     ) -> Result<RunOutcome, ReaderError> {
-        let path = run.path.clone();
-        if ws.text(&path).is_none() {
-            self.notes.remove(&path);
+        // The note may have been renamed while the call was out (its title
+        // was typed): the run lands on the renamed note, found by its id or
+        // by the in-flight run itself. Gone for good: discarded, and
+        // nothing is written anywhere.
+        let Some(path) = self.resolve_run_path(ws, &run) else {
+            self.notes.remove(&run.path);
             return Ok(RunOutcome::Discarded);
-        }
-        if !self.notes.contains_key(&path) {
-            return Ok(RunOutcome::Discarded);
-        }
+        };
         // Edits the editor never reported still cancel the run here.
         self.sync(ws, &path, None, now)?;
         // The reply is checked against the feedback as filed under the note's current key.
@@ -1337,10 +1403,9 @@ impl<L: LlmClient> ReaderSession<L> {
         card: &str,
         now: u64,
     ) -> Result<Vec<Annotation>, ReaderError> {
-        let path = run.path.clone();
-        if ws.text(&path).is_none() || !self.notes.contains_key(&path) {
+        let Some(path) = self.resolve_run_path(ws, run) else {
             return Ok(Vec::new());
-        }
+        };
         self.sync(ws, &path, None, now)?;
         let mut plan = run.plan.clone();
         plan.note_id = self.sync_key(ws, &path)?;

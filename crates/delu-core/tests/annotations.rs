@@ -588,3 +588,79 @@ fn two_notes_with_one_id_are_reported_and_not_reanchored_over_each_other() {
     let anns = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap();
     assert_eq!(anns[0].state, State::Open);
 }
+/// The note holding the quotes keeps the id (and its log); a copy edited
+/// away from the quotes loses only its `id:` line; when no note holds them
+/// the older file wins; a loser mints fresh when annotated; a repair
+/// changes nothing the second time.
+#[test]
+fn repair_gives_the_id_to_the_note_holding_the_quotes() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let id = note_id(&ws);
+    let copy_path = p("Essays/Parking Essay copy.md");
+    let edited = vault
+        .get_string(ESSAY_PATH)
+        .unwrap()
+        .replace(QUOTE, "nothing like it at all");
+    vault.put("Essays/Parking Essay copy.md", &edited).unwrap();
+    block_on(ws.external_change(&copy_path, edited.as_bytes())).unwrap();
+    assert_eq!(ws.duplicate_note_ids().len(), 1);
+
+    let changed = block_on(ws.repair_duplicate_note_ids()).unwrap();
+    assert!(changed.contains(&(p(ESSAY_PATH), Some(delu_core::NoteId::new(&id)))));
+    assert!(changed.contains(&(copy_path.clone(), None)));
+    // The loser lost only the id line; the winner's log is intact.
+    assert_eq!(
+        vault.get_string("Essays/Parking Essay copy.md").unwrap(),
+        delu_md::frontmatter_remove(&edited, "id")
+    );
+    assert_eq!(block_on(ws.annotations(&p(ESSAY_PATH))).unwrap().len(), 1);
+    assert_eq!(block_on(ws.annotations(&copy_path)).unwrap().len(), 0);
+    assert_eq!(ws.duplicate_note_ids().len(), 0);
+    assert_eq!(
+        block_on(ws.repair_duplicate_note_ids()).unwrap().len(),
+        0,
+        "idempotent"
+    );
+    // Annotating the loser mints a fresh id, not the shared one.
+    let (s, e) = span(&edited, "nothing like it");
+    block_on(ws.add_annotation(
+        &copy_path,
+        NewAnnotation::new(Kind::Comment, Author::User, s, e),
+    ))
+    .unwrap();
+    let loser_id = ws.note(&copy_path).unwrap().id.clone().unwrap();
+    assert_ne!(loser_id.as_str(), id);
+    assert_eq!(block_on(ws.annotations(&copy_path)).unwrap().len(), 1);
+}
+
+#[test]
+fn repair_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let id = note_id(&ws);
+    let copy = vault.get_string(ESSAY_PATH).unwrap();
+    let copy_path = p("Essays/Parking Essay copy.md");
+    vault.put("Essays/Parking Essay copy.md", &copy).unwrap();
+    block_on(ws.external_change(&copy_path, copy.as_bytes())).unwrap();
+    // Both texts move away from the quote: no holder remains. The original
+    // was put first (older tick), so it keeps the id.
+    let away = copy.replace(QUOTE, "nothing like it at all");
+    block_on(ws.external_change(&p(ESSAY_PATH), away.as_bytes())).unwrap();
+    block_on(ws.external_change(&copy_path, away.as_bytes())).unwrap();
+    let changed = block_on(ws.repair_duplicate_note_ids()).unwrap();
+    assert!(changed.contains(&(p(ESSAY_PATH), Some(delu_core::NoteId::new(&id)))));
+    assert!(changed.contains(&(copy_path.clone(), None)));
+    assert_eq!(
+        ws.note(&p(ESSAY_PATH))
+            .unwrap()
+            .id
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        id
+    );
+    assert!(ws.note(&copy_path).unwrap().id.is_none());
+}

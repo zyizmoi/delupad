@@ -6897,6 +6897,39 @@ impl Store {
         crate::markdown::front_matter_without_bom(&layout).to_string()
     }
 
+    /// Sets (or, with `None`, removes) a Markdown note's frontmatter `id:`
+    /// — the reader's durable note identity — touching nothing else in the
+    /// file. The editor's loaded baseline follows, so its next save
+    /// neither refuses over the change nor drops the line (saves preserve
+    /// the frontmatter on disk). No version snapshot: this is metadata,
+    /// not an edit to the author's text. `true` when the file changed.
+    /// A note that is not a library Markdown file is left alone (`false`).
+    pub fn set_note_id(&mut self, id: &str, note_id: Option<&str>) -> Result<bool> {
+        let _lock = self.begin_write()?;
+        let Some(m) = self.index.get(id) else {
+            return Ok(false);
+        };
+        if !m.markdown || m.local() || m.attachment() {
+            return Ok(false);
+        }
+        let path = self.path(id);
+        let text = crate::vfs::read_to_string(&path)?;
+        let new = match note_id {
+            Some(v) => delu_md::frontmatter_set(&text, "id", v),
+            None => delu_md::frontmatter_remove(&text, "id"),
+        };
+        if new == text {
+            return Ok(false);
+        }
+        self.write_file(&path, new.as_bytes())?;
+        self.gates.note_written(id, new.clone());
+        if self.loaded.borrow().contains_key(id) {
+            self.loaded.borrow_mut().insert(id.to_string(), new);
+        }
+        self.parsed.remove(id);
+        Ok(true)
+    }
+
     /// Where a 本机文件 is.
     pub fn local_path(&self, id: &str) -> Option<PathBuf> {
         self.index.get(id)?.path.as_ref().map(PathBuf::from)
@@ -9996,6 +10029,30 @@ mod tests {
             crate::markdown::parse_file(held, "Note？", None).title.text,
             "Note?"
         );
+    }
+
+    /// The reader's `id:` splice: only that line changes, the editor's next
+    /// save keeps it (and does not refuse over the baseline moving), and
+    /// removing it restores the author's bytes.
+    #[test]
+    fn set_note_id_splices_only_the_id_line_and_survives_a_save() {
+        let text = "---\ntags: [x]\n---\n\nBody words.\n";
+        let (lib, mut s) = lib_with("note-id", &[("Note.md", text)]);
+        let id = id_of(&mut s, "Note.md");
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        assert!(s.set_note_id(&id, Some("abc123")).unwrap());
+        let (_, now) = only_md(&lib);
+        assert_eq!(now, "---\ntags: [x]\nid: abc123\n---\n\nBody words.\n");
+        assert!(!s.set_note_id(&id, Some("abc123")).unwrap(), "idempotent");
+        // The editor's own save after the splice: baseline followed, line kept.
+        d.title = crate::model::RichText::plain("Note");
+        s.save_editor(&id, &d).unwrap();
+        let (_, now) = only_md(&lib);
+        assert!(now.contains("\nid: abc123\n"), "{now:?}");
+        assert!(s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert!(!now.contains("abc123"), "{now:?}");
+        assert!(now.contains("Body words."), "{now:?}");
     }
 
     /// `My Post.md` with `title: My Post` (Obsidian, Hugo, Jekyll): a rename leaves the key.

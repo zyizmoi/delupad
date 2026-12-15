@@ -474,7 +474,18 @@ impl Workspace {
             .and_then(|t| self.store.top_path(t))
             == Some(root.clone());
         if mirror && let Some(b) = self.reader.bridge.as_mut() {
-            for p in digest.notes.iter().filter(|p| Some(*p) != open.as_ref()) {
+            // Pure creates/edits first (a rename's new path adopts its id
+            // from the old path's still-live entry), then removals free
+            // their paths, then paths that were both removed and created
+            // in this batch sync onto a freed entry — a new note at a
+            // reused path inherits nothing from its predecessor.
+            let removed: std::collections::HashSet<&str> =
+                digest.removed.iter().map(String::as_str).collect();
+            for p in digest
+                .notes
+                .iter()
+                .filter(|p| Some(*p) != open.as_ref() && !removed.contains(p.as_str()))
+            {
                 if let Ok(text) = std::fs::read_to_string(root.join(p)) {
                     let _ = b.sync_note(p, &text);
                 }
@@ -482,7 +493,17 @@ impl Workspace {
             for p in digest.removed.iter().filter(|p| Some(*p) != open.as_ref()) {
                 let _ = b.remove_note(p);
             }
+            for p in digest
+                .notes
+                .iter()
+                .filter(|p| Some(*p) != open.as_ref() && removed.contains(p.as_str()))
+            {
+                if let Ok(text) = std::fs::read_to_string(root.join(p)) {
+                    let _ = b.sync_note(p, &text);
+                }
+            }
         }
+        self.reader_drain_id_writes();
         if mirror {
             self.graph_changed(
                 digest.notes.to_vec(),

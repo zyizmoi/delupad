@@ -115,6 +115,75 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             .collect()
     }
 
+    /// Repairs notes that share one frontmatter ID (a file copied with its
+    /// `id:` line, by hand, by sync, or by an older build's path-derived
+    /// ids): the note holding the annotations' quoted text keeps the ID and
+    /// its log; every other note loses only its `id:` line — its text is
+    /// otherwise untouched and nothing is deleted — and mints a fresh ID
+    /// if it is ever annotated. When the quotes do not pick one owner (no
+    /// annotations, or several notes hold them), the older file keeps the
+    /// ID (vault modification time, then path order), so two devices
+    /// opening the same synced library repair it the same way. Returns the
+    /// assignments made: `(path, Some(id))` kept/set, `(path, None)` with
+    /// the `id:` line removed. Idempotent: a second call returns nothing.
+    ///
+    /// # Errors
+    /// A port failure (a loser whose file cannot be rewritten).
+    pub async fn repair_duplicate_note_ids(
+        &mut self,
+    ) -> Result<Vec<(VaultPath, Option<NoteId>)>, Error> {
+        let mut changed = Vec::new();
+        for (id, paths) in self.duplicate_note_ids() {
+            let quotes: Vec<String> = delu_annot::fold(&self.load_events(&id).await?)
+                .iter()
+                .map(|a| a.anchor.exact.clone())
+                .filter(|q| !q.is_empty())
+                .collect();
+            let holds_all = |ws: &Self, p: &VaultPath| {
+                ws.text(p)
+                    .is_some_and(|t| quotes.iter().all(|q| t.contains(q)))
+            };
+            let holders: Vec<VaultPath> = paths
+                .iter()
+                .filter(|p| holds_all(self, p))
+                .cloned()
+                .collect();
+            let pool_owned: Vec<VaultPath> = if holders.is_empty() {
+                paths.clone()
+            } else {
+                holders
+            };
+            // The oldest file among the pool keeps the ID; path order breaks ties.
+            let mut owner: Option<VaultPath> = None;
+            let mut owner_stamp = i64::MAX;
+            for p in &pool_owned {
+                let stamp = self.vault.stat(p).await.map_or(i64::MAX, |m| m.modified_ms);
+                if owner.is_none() || stamp < owner_stamp {
+                    owner = Some(p.clone());
+                    owner_stamp = stamp;
+                }
+            }
+            let Some(owner) = owner else { continue };
+            for p in &paths {
+                if *p == owner {
+                    continue;
+                }
+                let Some(text) = self.text(p).map(str::to_owned) else {
+                    continue;
+                };
+                let stripped = delu_md::frontmatter_remove(&text, "id");
+                if stripped == text {
+                    continue;
+                }
+                self.vault.write(p, stripped.as_bytes()).await?;
+                self.index.insert(p, stripped);
+                changed.push((p.clone(), None));
+            }
+            changed.push((owner, Some(id)));
+        }
+        Ok(changed)
+    }
+
     /// A note's current text, as last read or written.
     pub fn text(&self, path: &VaultPath) -> Option<&str> {
         self.index.get(path).map(|e| e.text.as_str())
