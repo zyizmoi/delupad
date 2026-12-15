@@ -1171,6 +1171,43 @@ mod tests {
         );
     }
 
+    /// The gemma3 captures quote the note's title line (block b1 in the
+    /// snapshot context). The title is not a block under review, so the
+    /// card is dropped as paragraph-not-found, never landed on the title.
+    #[test]
+    fn title_quotes_never_land_when_title_is_context() {
+        let p = plan();
+        // Snapshot context carries the title (b0); the review set (b1..) does not.
+        let mut snapshot = vec![BlockText::new(
+            "b0",
+            "Congestion charges should reach the suburbs",
+        )];
+        snapshot.extend(p.blocks.iter().cloned());
+        // The captures also carry nothing_to_flag: true, which wins before
+        // locating; flip it to reach the locate rule this test is about.
+        let congestion =
+            include_str!("../../delu-reader/tests/fixtures/gemma3-congestion-content.txt")
+                .replace("\"nothing_to_flag\": true", "\"nothing_to_flag\": false");
+        let (out, drops) =
+            try_process_response_counted(&p, &congestion, &snapshot, &[], &Feedback::default(), 99)
+                .expect("parses");
+        assert!(out.is_empty(), "title card must not land: {out:?}");
+        assert_eq!(
+            drops
+                .iter()
+                .find(|(d, _)| *d == "quote_not_found")
+                .map_or(0, |(_, n)| *n),
+            1,
+            "{drops:?}"
+        );
+        let four_day = include_str!("../../delu-reader/tests/fixtures/gemma3-four-day-content.txt")
+            .replace("\"nothing_to_flag\": true", "\"nothing_to_flag\": false");
+        let (out, _) =
+            try_process_response_counted(&p, &four_day, &snapshot, &[], &Feedback::default(), 99)
+                .expect("parses");
+        assert!(out.is_empty(), "title card must not land: {out:?}");
+    }
+
     #[test]
     fn accepts_exact_and_normalised_quotes() {
         let p = plan();

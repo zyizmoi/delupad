@@ -94,6 +94,9 @@ pub struct RigClient {
     /// Endpoints (provider + base) that refused a structured-output schema
     /// this session: their calls go without it from the first try.
     no_schema: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// Endpoints that refused the local reasoning-off field this session:
+    /// their calls go without it from the first try.
+    no_reasoning: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl Default for RigClient {
@@ -115,6 +118,23 @@ fn schema_refused(e: &LlmError) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a failed call may be asked once more without the local
+/// reasoning-off field: the refusal named that field, the provider is a
+/// local /v1 server (not Ollama native, whose `think: false` the daemon
+/// always accepts), and the field was actually sent.
+/// Whether the local reasoning-off field applies to this request at all
+/// (the /v1 local dialects; Ollama native takes `think: false` instead).
+fn reasoning_retry_applies(req: &CompletionRequest) -> bool {
+    req.model.provider.is_local() && !matches!(req.model.provider, delu_ai::ProviderKind::Ollama)
+}
+
+fn reasoning_retry(req: &CompletionRequest, e: &LlmError) -> bool {
+    !req.no_reasoning_effort
+        && matches!(e, LlmError::ReasoningRefused)
+        && req.model.provider.is_local()
+        && !matches!(req.model.provider, delu_ai::ProviderKind::Ollama)
 }
 
 /// Whether a failed call may be asked once more without the schema: the
@@ -139,6 +159,7 @@ impl RigClient {
             timeout,
             local_timeout,
             no_schema: std::sync::Arc::default(),
+            no_reasoning: std::sync::Arc::default(),
         }
     }
 
@@ -151,6 +172,16 @@ impl RigClient {
         memory: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
     ) -> Self {
         self.no_schema = memory;
+        self
+    }
+
+    /// Shares the reasoning-refusal memory (see [`Self::with_schema_memory`]).
+    #[must_use]
+    pub fn with_reasoning_memory(
+        mut self,
+        memory: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    ) -> Self {
+        self.no_reasoning = memory;
         self
     }
 
@@ -170,6 +201,18 @@ impl RigClient {
 
     fn remember_no_schema(&self, req: &CompletionRequest) {
         if let Ok(mut s) = self.no_schema.lock() {
+            s.insert(self.schema_key(req));
+        }
+    }
+
+    fn reasoning_remembered(&self, req: &CompletionRequest) -> bool {
+        self.no_reasoning
+            .lock()
+            .is_ok_and(|s| s.contains(&self.schema_key(req)))
+    }
+
+    fn remember_no_reasoning(&self, req: &CompletionRequest) {
+        if let Ok(mut s) = self.no_reasoning.lock() {
             s.insert(self.schema_key(req));
         }
     }
@@ -203,6 +246,16 @@ impl LlmClient for RigClient {
             } else {
                 first.clone()
             };
+            let req = if !req.no_reasoning_effort
+                && reasoning_retry_applies(&req)
+                && self.reasoning_remembered(&req)
+            {
+                let mut bare = req.clone();
+                bare.no_reasoning_effort = true;
+                bare
+            } else {
+                req
+            };
             let sent_with_schema = req.json_schema.is_some();
             match self.send(&req).await {
                 Ok(reply) => Ok(reply),
@@ -211,6 +264,15 @@ impl LlmClient for RigClient {
                     // itself: ask once more without it and remember for this
                     // address, so the next call goes straight. Cloud kinds
                     // and generic 400s never take this path.
+                    if reasoning_retry(&req, &e) {
+                        self.remember_no_reasoning(&first);
+                        let mut bare = first.clone();
+                        bare.no_reasoning_effort = true;
+                        return match self.send(&bare).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _)) => Err(e),
+                        };
+                    }
                     if schema_retry(&first, sent_with_schema, &e) {
                         self.remember_no_schema(&first);
                         let mut bare = first.clone();
@@ -274,6 +336,12 @@ impl LlmClient for RigClient {
             && self.schema_remembered(&req)
         {
             req.json_schema = None;
+        }
+        if !req.no_reasoning_effort
+            && reasoning_retry_applies(&req)
+            && self.reasoning_remembered(&req)
+        {
+            req.no_reasoning_effort = true;
         }
         self.stream(&req, sink)
     }
@@ -343,6 +411,15 @@ impl RigClient {
             match self.attempt_stream(&req, sink).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, emitted, text_emitted, truncated_usage)) => {
+                    if emitted == 0 && text_emitted == 0 && reasoning_retry(&req, &e) {
+                        self.remember_no_reasoning(&req);
+                        let mut bare = req.clone();
+                        bare.no_reasoning_effort = true;
+                        return match self.attempt_stream(&bare, sink).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _, _, _)) => Err(e),
+                        };
+                    }
                     // A local server refused the schema before anything was
                     // emitted: ask once more without it (nothing to replay)
                     // and remember for this address, as in `complete`.
@@ -869,6 +946,7 @@ mod tests {
             timeout,
             local_timeout,
             no_schema: std::sync::Arc::default(),
+            no_reasoning: std::sync::Arc::default(),
         }
     }
 
@@ -1038,6 +1116,100 @@ mod tests {
         assert!(bodies[0].contains("response_format"), "first offered it");
         assert!(!bodies[1].contains("response_format"), "retry without it");
         assert!(!bodies[2].contains("response_format"), "remembered");
+    }
+
+    /// The streamed twin of the reasoning-refusal retry: a loopback server
+    /// that refuses `reasoning_effort` on the streaming path is asked once
+    /// more without it while nothing was emitted, then remembered.
+    #[tokio::test]
+    async fn a_streamed_reasoning_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{LlmClient, Message, ModelRef, ProviderKind, Role};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                seen.lock().expect("bodies").push(request.clone());
+                if request.contains("reasoning_effort") {
+                    let payload = r#"{"error":{"message":"reasoning_effort is not supported"}}"#;
+                    let head = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(payload.as_bytes()).await;
+                } else {
+                    let body = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\ndata: [DONE]\n\n";
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(body.as_bytes()).await;
+                }
+                let _ = sock.flush().await;
+            }
+        });
+        let client = local_client(
+            root.clone(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+        let req = || {
+            CompletionRequest::new(
+                ModelRef {
+                    provider: ProviderKind::LmStudio,
+                    model: "test-model".into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            )
+        };
+        let mut sink = |_: delu_ai::StreamEvent| {};
+        let first = client.complete_stream(req(), &mut sink).await;
+        let _ = first.expect("streamed reasoning retry answers");
+        let second = client.complete_stream(req(), &mut sink).await;
+        let _ = second.expect("remembered streamed call answers");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("reasoning_effort"), "first offered it");
+        assert!(!bodies[1].contains("reasoning_effort"), "retry without it");
+        assert!(!bodies[2].contains("reasoning_effort"), "remembered");
     }
 
     #[tokio::test]

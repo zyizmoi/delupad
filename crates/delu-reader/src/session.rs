@@ -1212,6 +1212,30 @@ impl<L: LlmClient> ReaderSession<L> {
 
     /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
     /// the best related blocks from other notes.
+    /// The note's blocks in document order (the prompt context) and the
+    /// title block's id (the first level-1 heading), if tracked.
+    fn snapshot_and_title<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+    ) -> (Vec<BlockText>, Option<delu_ai::BlockId>) {
+        let mut snapshot = Vec::new();
+        let mut title_block: Option<delu_ai::BlockId> = None;
+        if let (Some(text), Some(st)) = (ws.text(path), self.notes.get(path)) {
+            for (i, b) in delu_md::parse(text).blocks().iter().enumerate() {
+                if title_block.is_none()
+                    && matches!(b.kind, delu_md::BlockKind::Heading { level: 1, .. })
+                {
+                    title_block = st.tracker.id_at(i).cloned();
+                }
+                if let Some(id) = st.tracker.id_at(i) {
+                    snapshot.push(BlockText::new(id.clone(), b.text.clone()));
+                }
+            }
+        }
+        (snapshot, title_block)
+    }
+
     fn prepare<V: Vault, C: Clock, I: IdGen>(
         &self,
         ws: &Workspace<V, C, I>,
@@ -1221,14 +1245,7 @@ impl<L: LlmClient> ReaderSession<L> {
         // The engine was made before the note may have had an id: file the run under the
         // note's current key, which the post-processing checks against.
         plan.note_id = note_key(ws, path);
-        let mut snapshot = Vec::new();
-        if let (Some(text), Some(st)) = (ws.text(path), self.notes.get(path)) {
-            for (i, b) in delu_md::parse(text).blocks().iter().enumerate() {
-                if let Some(id) = st.tracker.id_at(i) {
-                    snapshot.push(BlockText::new(id.clone(), b.text.clone()));
-                }
-            }
-        }
+        let (snapshot, title_block) = self.snapshot_and_title(ws, path);
         let st = self.notes.get(path);
         // A local model never asks for contradictions (see below), so earlier passages
         // would only spend its context: none are retrieved for one. This is also the
@@ -1269,6 +1286,13 @@ impl<L: LlmClient> ReaderSession<L> {
         if model.provider.is_local() {
             plan.local_limit = true;
             plan.kinds.retain(|k| LOCAL_TIER_KINDS.contains(k));
+            // The title is context for a local model, never a block under
+            // review: small models quote the title line itself and waste
+            // the card on it. It stays in the snapshot above, so the model
+            // still reads it. Cloud runs are unchanged.
+            if let Some(title) = &title_block {
+                plan.blocks.retain(|b| &b.block_id != title);
+            }
         }
         // The build, twice at most: a local request over the model's known context is
         // first shrunk to one paragraph under review (earlier passages are already gone
@@ -2607,6 +2631,80 @@ mod tests {
 
     /// A weak local answer (broken JSON) settles as nothing usable: no error, no
     /// retry. The same reply from a cloud provider still fails the run.
+    /// An empty answer and a thinking-only truncated answer are unreadable,
+    /// never a silent read-and-empty: a manual local press settles as
+    /// `NothingUsable` (the honest line upstream), for both shapes.
+    #[test]
+    fn an_empty_or_truncated_local_answer_is_nothing_usable() {
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_results([Err(delu_ai::LlmError::Truncated), Ok(String::new())]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 2_000).await.unwrap();
+            assert!(
+                matches!(outcome, RunOutcome::NothingUsable { .. }),
+                "thinking-only truncation: {outcome:?}"
+            );
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 4_000).await.unwrap();
+            assert!(
+                matches!(outcome, RunOutcome::NothingUsable { .. }),
+                "empty answer: {outcome:?}"
+            );
+        });
+        assert_eq!(llm.calls(), 2);
+    }
+
+    /// For a local model the title block is context, never under review:
+    /// `prepare` drops it from the plan's blocks while the snapshot still
+    /// carries its text. A cloud plan keeps whatever it was given.
+    #[test]
+    fn the_title_is_context_not_review_for_local_models() {
+        for (kind, excluded) in [
+            (ProviderKind::Ollama, true),
+            (ProviderKind::Anthropic, false),
+        ] {
+            let (ws, mut session, path, _llm) = setup_with(MockLlm::new(), kind.clone(), TWO_PARAS);
+            session.open_note(&ws, &path).unwrap();
+            let ids: Vec<delu_ai::BlockId> = session
+                .notes
+                .get(&path)
+                .expect("open")
+                .tracker
+                .ids_in_order();
+            assert!(ids.len() >= 3, "title plus two paragraphs: {ids:?}");
+            let (title_id, para_id) = (ids[0].clone(), ids[1].clone());
+            let plan = {
+                let st = session.notes.get_mut(&path).expect("open");
+                st.engine.track_block(&title_id, "# T", 0);
+                st.engine
+                    .track_block(&para_id, "Everyone always agrees with this.", 0);
+                st.engine
+                    .manual_request(&[title_id.clone(), para_id.clone()], 0)
+                    .unwrap()
+            };
+            let run = session.prepare(&ws, &path, plan);
+            let planned: Vec<&delu_ai::BlockId> =
+                run.plan.blocks.iter().map(|b| &b.block_id).collect();
+            assert_eq!(
+                planned.contains(&&title_id),
+                !excluded,
+                "{kind:?}: title under review = {planned:?}"
+            );
+            assert!(
+                run.snapshot.iter().any(|b| b.block_id == title_id),
+                "{kind:?}: title stays in the snapshot as context"
+            );
+        }
+    }
+
     /// An unreadable local answer (broken JSON) is not read-and-empty: the
     /// blocks stay unchecked for one automatic retry, then settle until
     /// their text changes; a manual press always reads again.
