@@ -152,11 +152,20 @@ pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
 /// forge prompt tags or markup), URL schemes dropped (so no renderer can linkify it), cut to
 /// `max_words` words.
 fn clean(s: &str, max_words: usize) -> String {
+    clean_words(s, max_words, true)
+}
+
+/// Titles: cut at the word limit only, never at a sentence.
+fn clean_plain(s: &str, max_words: usize) -> String {
+    clean_words(s, max_words, false)
+}
+
+fn clean_words(s: &str, max_words: usize, sentences: bool) -> String {
     let filtered: String = unescape_line_breaks(s)
         .chars()
         .filter(|c| c.is_whitespace() || !(c.is_control() || matches!(c, '<' | '>')))
         .collect();
-    truncate_words(&strip_url_schemes(&filtered), max_words)
+    truncate_words(&strip_url_schemes(&filtered), max_words, sentences)
 }
 
 fn proposes_wording(text: &str) -> bool {
@@ -398,7 +407,8 @@ fn unrepeat_question(body: &str, question: String) -> String {
             .to_owned()
     };
     let nq = norm(&question);
-    if !nq.is_empty() && norm(body).contains(&nq) {
+    let padded_body = format!(" {} ", norm(body));
+    if !nq.is_empty() && padded_body.contains(&format!(" {nq} ")) {
         String::new()
     } else {
         question
@@ -515,7 +525,7 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         .and_then(Confidence::parse)
         .unwrap_or(Confidence::Medium);
 
-    let mut title = clean(str_field(item, "title").unwrap_or_default(), TITLE_WORDS);
+    let mut title = clean_plain(str_field(item, "title").unwrap_or_default(), TITLE_WORDS);
     // A card needs content: body or question with actual words (any route).
     if !has_words(&body) && !has_words(&question) {
         return Err(DropReason::MissingField);
@@ -1312,6 +1322,33 @@ mod tests {
             !out[0].body.contains("supports this claim and more"),
             "not cut mid-sentence: {}",
             out[0].body
+        );
+    }
+
+    /// A short question that is only part of a body word is a different
+    /// question: whole words compare, not substrings.
+    #[test]
+    fn a_question_inside_a_body_word_still_shows() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("Whatever the data shows, the claim holds for now.");
+        a["question_for_author"] = json!("What?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].question_for_author, "What?");
+    }
+
+    /// Titles cut at the word limit, never at sentences.
+    #[test]
+    fn titles_are_never_sentence_cut() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["title"] = json!("Dr. Smith argues that cities should grow fast now");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].title,
+            "Dr. Smith argues that cities should grow fast"
         );
     }
 

@@ -1210,18 +1210,30 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
-    /// The kinds a local run asks for: the local tier minus what the person
-    /// has really turned off. Only a kind with a switch can be off
-    /// (`disabled_kinds` comes from the switches); the tier kinds without a
-    /// switch (question, evidence gap, ambiguity) are always on for a local
-    /// model, even though they never appear in a cloud run's kinds.
+    /// Whether any kind switch is on, from the engine settings.
+    fn any_switch_on(&self, path: &VaultPath) -> bool {
+        self.notes
+            .get(path)
+            .is_some_and(|st| !st.engine.settings().enabled_kinds.is_empty())
+    }
+
+    /// The kinds turned off with a switch, from the engine settings.
     fn disabled_kinds(&self, path: &VaultPath) -> Vec<delu_ai::Kind> {
         self.notes
             .get(path)
             .map_or_else(Vec::new, |st| st.engine.settings().disabled_kinds.clone())
     }
 
-    fn local_kinds(disabled: &[delu_ai::Kind]) -> Vec<delu_ai::Kind> {
+    /// The kinds a local run asks for: nothing when every switch is off,
+    /// else the local tier minus what the person has really turned off.
+    /// Only a kind with a switch can be off (`disabled_kinds` comes from
+    /// the switches); the tier kinds without a switch (question, evidence
+    /// gap, ambiguity) are on whenever any switch is on, even though they
+    /// never appear in a cloud run's kinds.
+    fn local_kinds(disabled: &[delu_ai::Kind], any_switch_on: bool) -> Vec<delu_ai::Kind> {
+        if !any_switch_on {
+            return Vec::new();
+        }
         LOCAL_TIER_KINDS
             .iter()
             .filter(|k| !disabled.contains(k))
@@ -1304,7 +1316,7 @@ impl<L: LlmClient> ReaderSession<L> {
             plan.local_limit = true;
             // Tier kinds minus switched-off kinds; see `local_kinds`. The title
             // stays snapshot context, never under review (see the title test).
-            plan.kinds = Self::local_kinds(&self.disabled_kinds(path));
+            plan.kinds = Self::local_kinds(&self.disabled_kinds(path), self.any_switch_on(path));
             if let Some(title) = &title_block {
                 plan.blocks.retain(|b| &b.block_id != title);
             }

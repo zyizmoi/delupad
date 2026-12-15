@@ -204,6 +204,7 @@ pub(crate) const RUN_KINDS: &str = "Kinds for this run:";
 /// The system text: the static rules and the settings that stay put between runs. The run's
 /// kinds change per paragraph and gate, so they are not here (they would bust the cache).
 fn system_with_settings(input: &PromptInput) -> String {
+    use std::fmt::Write as _;
     let language = input
         .language
         .as_deref()
@@ -215,9 +216,26 @@ fn system_with_settings(input: &PromptInput) -> String {
         input.max_per_block, input.max_per_run
     );
     if input.model.provider.is_local() {
-        out.push_str(
-            "\nLocal-model limit: use only question, assumption, evidence_gap and ambiguity \
-             kinds. Never name a fallacy, and do not use counterpoint, steelman or contradiction.",
+        // Name only this run's kinds (the tier kinds it may actually use).
+        let run_kinds: Vec<&str> = input
+            .enabled_kinds
+            .iter()
+            .filter(|k| crate::LOCAL_TIER_KINDS.contains(k))
+            .map(|k| k.as_str())
+            .collect();
+        let names = if run_kinds.is_empty() {
+            crate::LOCAL_TIER_KINDS
+                .iter()
+                .map(|k| k.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            run_kinds.join(", ")
+        };
+        let _ = write!(
+            out,
+            "\nLocal-model limit: use only {names} kinds. \
+             Never name a fallacy, and do not use counterpoint, steelman or contradiction."
         );
     }
     out

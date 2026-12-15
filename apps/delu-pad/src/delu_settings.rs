@@ -7424,6 +7424,101 @@ mod tests {
         assert!(p.to_settings().enabled_kinds.is_empty());
     }
 
+    /// Through the real Settings switches: every switch off sends nothing
+    /// locally and says so; one switch on keeps the switchless tier kinds.
+    #[test]
+    fn everything_off_from_the_real_switches_sends_nothing_locally() {
+        use std::sync::Arc;
+
+        use delu_ai::{
+            CompletionRequest, CompletionResponse, LlmClient, LlmFuture, ModelRef, ProviderKind,
+            Usage,
+        };
+        use delu_core::Workspace;
+        use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+        use delu_reader::{BlockRef, ReaderSession};
+
+        #[derive(Default)]
+        struct Capture {
+            seen: std::sync::Mutex<Vec<CompletionRequest>>,
+        }
+        impl LlmClient for Capture {
+            fn complete(
+                &self,
+                req: CompletionRequest,
+            ) -> LlmFuture<'_, Result<CompletionResponse, delu_ai::LlmError>> {
+                self.seen.lock().expect("seen").push(req);
+                Box::pin(futures::future::ready(Ok(CompletionResponse {
+                    text: "{\"annotations\":[],\"nothing_to_flag\":true}".into(),
+                    usage: Usage::default(),
+                    model: "mock".into(),
+                })))
+            }
+        }
+        let run_with = |prefs: &ReaderPrefs| {
+            let vault = MemoryVault::new();
+            vault
+                .put(
+                    "n.md",
+                    "# Title\n\nEveryone always agrees with this claim here.\n",
+                )
+                .unwrap();
+            let mut ws = futures::executor::block_on(Workspace::open(
+                vault,
+                FixedClock::new(0),
+                SeqIdGen::new("id"),
+            ))
+            .unwrap();
+            let capture = Arc::new(Capture::default());
+            let mut session = ReaderSession::new(
+                Arc::clone(&capture),
+                ModelRef {
+                    provider: ProviderKind::Ollama,
+                    model: "mock".into(),
+                },
+                prefs.to_settings(),
+            );
+            let path = VaultPath::new("n.md").unwrap();
+            session.open_note(&ws, &path).unwrap();
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = futures::executor::block_on(session.run(&mut ws, run, 2_000));
+            (capture, outcome)
+        };
+        // Every switch off: nothing sent, and told.
+        let mut prefs = ReaderPrefs::default();
+        prefs.kinds = [false; 5];
+        let (capture, outcome) = run_with(&prefs);
+        assert!(
+            matches!(outcome, Err(delu_reader::ReaderError::NoKinds)),
+            "told: {outcome:?}"
+        );
+        assert_eq!(capture.seen.lock().expect("seen").len(), 0, "no check runs");
+        // One switch on (Counterpoint), Assumption off: the switchless
+        // tier kinds are asked for, assumption is not.
+        let mut prefs = ReaderPrefs::default();
+        prefs.kinds = [true, false, false, false, false];
+        let (capture, outcome) = run_with(&prefs);
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let seen = capture.seen.lock().expect("seen");
+        assert_eq!(seen.len(), 1);
+        let kinds = seen[0]
+            .json_schema
+            .as_ref()
+            .and_then(|s| s.pointer("/properties/annotations/items/properties/kind/enum"))
+            .and_then(serde_json::Value::as_array)
+            .map_or_else(Vec::new, |a| {
+                a.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
+        let mut sorted = kinds.clone();
+        sorted.sort();
+        assert_eq!(sorted, ["ambiguity", "evidence_gap", "question"]);
+    }
+
     #[test]
     fn capabilities_name_what_a_browser_cannot_do() {
         assert_eq!(Provider::ChatGpt.caps().auth, Auth::SignIn);

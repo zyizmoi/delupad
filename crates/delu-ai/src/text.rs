@@ -260,10 +260,11 @@ fn push_trimmed(s: &str, a: usize, b: usize, out: &mut Vec<(usize, usize)>) {
 }
 
 /// Truncates to at most `n` words, keeping paragraph breaks. When the
-/// limit cuts a paragraph, the cut lands at the end of its last whole
-/// sentence (never mid-sentence) when one fits; with no sentence end in
-/// reach it cuts at the word limit.
-pub(crate) fn truncate_words(s: &str, n: usize) -> String {
+/// limit cuts a paragraph and `sentences` is set, the cut lands at the end
+/// of its last whole sentence when that keeps at least half the budget;
+/// otherwise the words to the limit, closed with an ellipsis. Titles pass
+/// `sentences: false` and cut at the word limit only.
+pub(crate) fn truncate_words(s: &str, n: usize, sentences: bool) -> String {
     let mut budget = n;
     let mut out = String::new();
     let mut breaks = 0usize;
@@ -281,7 +282,8 @@ pub(crate) fn truncate_words(s: &str, n: usize) -> String {
             budget -= words.len();
             out.push_str(&words.join(" "));
         } else {
-            out.push_str(&sentence_cut(&words[..budget].join(" ")));
+            let kept = words[..budget].join(" ");
+            out.push_str(&cut_overlong(&kept, budget, sentences));
             break;
         }
         if budget == 0 {
@@ -291,28 +293,113 @@ pub(crate) fn truncate_words(s: &str, n: usize) -> String {
     out
 }
 
-/// The text up to and including its last sentence end (`.`, `?` or `!`
-/// followed by a space or the end), or the whole text when there is none.
-fn sentence_cut(s: &str) -> String {
+/// A paragraph cut at the word limit: at most `budget` words in `kept`.
+/// Sentence-aware cuts end at a whole sentence (never leaving an open
+/// quote or emphasis); too little kept that way falls back to the words
+/// plus an ellipsis.
+fn cut_overlong(kept: &str, budget: usize, sentences: bool) -> String {
+    if !sentences {
+        return kept.to_owned();
+    }
+    match sentence_cut(kept) {
+        Some(cut) if cut.split_whitespace().count() * 2 >= budget => cut,
+        _ => format!("{}…", close_or_cut(kept)),
+    }
+}
+
+/// The text up to and including its last sentence end, if any. `.` counts
+/// only when the word before it is no abbreviation, initial or title
+/// (`U.S.`, `e.g.`, `Dr.`, `No.`, `J.` never end a sentence); `?` and `!`
+/// always count; the CJK end marks `。！？` count anywhere. An open quote
+/// or emphasis opener left by the cut is removed with what it opened.
+fn sentence_cut(s: &str) -> Option<String> {
+    const ABBREV: [&str; 33] = [
+        "al", "approx", "apr", "aug", "cos", "dec", "dept", "dr", "est", "etc", "feb", "fig",
+        "figs", "inc", "jan", "jr", "jul", "jun", "ltd", "mar", "may", "mr", "mrs", "ms", "no",
+        "nov", "oct", "prof", "sep", "sept", "sr", "st", "vs",
+    ];
     let chars: Vec<(usize, char)> = s.char_indices().collect();
     let mut cut: Option<usize> = None;
     for (idx, (byte, c)) in chars.iter().enumerate() {
-        if matches!(c, '.' | '?' | '!') {
-            let next = chars.get(idx + 1).map(|(_, c)| *c);
-            if next.is_none() || next == Some(' ') {
+        match c {
+            '。' | '！' | '？' => cut = Some(byte + c.len_utf8()),
+            '.' | '?' | '!' => {
+                let next = chars.get(idx + 1).map(|(_, c)| *c);
+                if next.is_some_and(|n| n != ' ') {
+                    continue;
+                }
+                if *c == '.' {
+                    let token: String = s[..*byte]
+                        .chars()
+                        .rev()
+                        .take_while(|ch| ch.is_ascii_alphabetic() || *ch == '.')
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect();
+                    let token = token.trim_start_matches('.');
+                    if token.chars().count() == 1
+                        || token.contains('.')
+                        || ABBREV.contains(&token.to_lowercase().as_str())
+                    {
+                        continue;
+                    }
+                }
                 cut = Some(byte + c.len_utf8());
             }
+            _ => {}
         }
     }
-    cut.map_or_else(|| s.to_owned(), |end| s[..end].to_owned())
+    cut.map(|end| close_or_cut(&s[..end]))
+}
+
+/// Removes a trailing open quote or emphasis opener (and what it opened):
+/// with an odd count of `"` or `**`, cut before the last opener.
+fn close_or_cut(s: &str) -> String {
+    let mut cut = s.len();
+    if s.matches('"').count() % 2 == 1
+        && let Some(at) = s.rfind('"')
+    {
+        cut = cut.min(at);
+    }
+    if s.matches("**").count() % 2 == 1
+        && let Some(at) = s.rfind("**")
+    {
+        cut = cut.min(at);
+    }
+    s[..cut].trim_end().to_owned()
 }
 
 /// Turns a model's escaped line breaks (the two characters `\` + `n`) into
-/// real breaks, outside code fences and inline code. A single break between
-/// two word characters stays as written (a path or code fragment), as does
-/// one right after a colon (a drive path); a doubled break always converts.
+/// real breaks, outside code fences and inline code. Conservative, because
+/// a correct `\n` (LaTeX, regex, a path) must survive: a doubled break
+/// always converts; a single one converts only directly after a sentence
+/// end (`.`, `?`, `!`, `。`, `！`, `？`, spaces after one aside) when a
+/// capital letter, a digit, a list mark, a CJK letter or the end follows
+/// and the letters after it are no known command or token. When in doubt,
+/// the text stays as written.
 #[must_use]
 pub(crate) fn unescape_line_breaks(s: &str) -> String {
+    const COMMANDS: [&str; 18] = [
+        "nabla",
+        "near",
+        "neq",
+        "newline",
+        "ngt",
+        "nle",
+        "nlt",
+        "nmid",
+        "notin",
+        "nu",
+        "ncong",
+        "nparallel",
+        "nshortmid",
+        "nsubseteq",
+        "nsupseteq",
+        "ntrianglerighteq",
+        "nvdash",
+        "ne",
+    ];
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
     let mut in_fence = false;
@@ -346,21 +433,32 @@ pub(crate) fn unescape_line_breaks(s: &str) -> String {
                 pairs += 1;
                 j += 2;
             }
-            let prev = out.chars().last();
+            let prev = out.chars().rev().find(|ch| *ch != ' ');
             let next = chars.get(j);
+            let following_word: String = chars[j..]
+                .iter()
+                .take_while(|ch| ch.is_ascii_alphabetic())
+                .collect();
+            let next_ok = match next {
+                None => true,
+                Some(ch) => {
+                    ch.is_uppercase()
+                        || ch.is_ascii_digit()
+                        || matches!(ch, '-' | '*' | '•')
+                        || ('\u{4e00}'..='\u{9fff}').contains(ch)
+                }
+            };
             let convert = pairs >= 2
-                || prev.is_none()
-                || prev == Some(' ')
-                || matches!(prev, Some('.' | '!' | '?' | ';' | ')' | '"'))
-                || next.is_none()
-                || matches!(next, Some(' ' | '.' | '!' | '?' | ',' | ';' | ')'));
+                || (matches!(prev, Some('.' | '?' | '!' | '。' | '！' | '？'))
+                    && next_ok
+                    && !COMMANDS.contains(&following_word.to_lowercase().as_str()));
             if convert {
+                while out.ends_with(' ') {
+                    out.pop();
+                }
                 out.extend(std::iter::repeat_n('\n', pairs.min(2)));
             } else {
-                out.extend(std::iter::repeat_n('\\', 1));
-                out.push('n');
-                // Remaining pairs of the run stay literal too.
-                for _ in 1..pairs {
+                for _ in 0..pairs {
                     out.push_str("\\n");
                 }
             }
@@ -426,6 +524,88 @@ fn strip_once(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a doubled break converts freely; a single one converts only
+    /// directly after a sentence end when a capital, digit, list mark, CJK
+    /// letter or the end follows — never inside a token.
+    #[test]
+    fn escaped_breaks_convert_conservatively() {
+        let cases: [(&str, &str); 16] = [
+            ("\\nu is a symbol.", "\\nu is a symbol."),
+            ("x \\nabla y", "x \\nabla y"),
+            ("x \\neq y", "x \\neq y"),
+            ("\"\\n\"", "\"\\n\""),
+            ("Use \\n to match a break.", "Use \\n to match a break."),
+            ("C:\\notes\\today", "C:\\notes\\today"),
+            ("regex \\d+\\n\\s end", "regex \\d+\\n\\s end"),
+            ("First.\\n\\nSecond para.", "First.\n\nSecond para."),
+            ("First.\\nSecond para.", "First.\nSecond para."),
+            ("First. \\nSecond para.", "First.\nSecond para."),
+            ("Satz eins.\\nZweiter Satz.", "Satz eins.\nZweiter Satz."),
+            ("Wort\\nWort bleibt.", "Wort\\nWort bleibt."),
+            ("第一句。\\n第二句。", "第一句。\n第二句。"),
+            ("第一句。\\n\\n第二句。", "第一句。\n\n第二句。"),
+            ("Done.\\n- item", "Done.\n- item"),
+            ("Done.\\n5 items", "Done.\n5 items"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(unescape_line_breaks(input), expected, "input {input:?}");
+        }
+        assert_eq!(unescape_line_breaks("End.\\n"), "End.\n");
+        assert_eq!(unescape_line_breaks("`a\\nb`"), "`a\\nb`");
+        assert_eq!(unescape_line_breaks("```\na\\nb\n```"), "```\na\\nb\n```");
+    }
+
+    /// Abbreviations, initials and titles are not sentence ends; a cut
+    /// that keeps under half the limit keeps the words plus an ellipsis;
+    /// an open quote is cut away; CJK end marks count.
+    #[test]
+    fn sentence_cuts_are_sentence_aware() {
+        let filler = |n: usize, from: usize| -> String {
+            (from..from + n)
+                .map(|i| format!("word{i}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        // U.S. is not an end: the cut lands at the next real end.
+        let body = format!(
+            "{} The U.S. policy affects many cities and towns across the whole region today. {}",
+            filler(25, 0),
+            filler(40, 25)
+        );
+        let cut = truncate_words(&body, 60, true);
+        assert!(cut.ends_with("today."), "cut at real sentence end: {cut}");
+        // A tiny first sentence does not collapse the body: words to the
+        // limit, closed with an ellipsis.
+        let body = format!("Short. {}", filler(70, 0));
+        let cut = truncate_words(&body, 60, true);
+        assert!(cut.ends_with('…'), "ellipsis close: {cut}");
+        assert_eq!(
+            cut.split_whitespace().count(),
+            60,
+            "60 words closed by the mark: {cut}"
+        );
+        // An unclosed quote is cut away, along with what it opened.
+        let body = format!(
+            "{} He said \"the claim is settled and {}",
+            filler(30, 0),
+            filler(40, 30)
+        );
+        let cut = truncate_words(&body, 60, true);
+        assert!(!cut.contains('"'), "no open quote left: {cut}");
+        // CJK end marks are sentence ends.
+        let body = format!("{} 这是第二句。 {}", filler(40, 0), filler(40, 40));
+        let cut = truncate_words(&body, 60, true);
+        assert!(cut.ends_with('。'), "CJK cut: {cut}");
+        // No. 5 and initials are not ends.
+        let body = format!(
+            "{} No. 5 was answered by J. Smith in full today. {}",
+            filler(30, 0),
+            filler(40, 30)
+        );
+        let cut = truncate_words(&body, 60, true);
+        assert!(cut.ends_with("today."), "initial/title aware: {cut}");
+    }
 
     #[test]
     fn finds_exact_and_normalised() {
