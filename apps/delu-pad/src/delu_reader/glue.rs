@@ -2634,15 +2634,17 @@ impl Workspace {
         // Not while another read is already running (the pill says so), and
         // not when the note has no comments yet: the bar's "nothing new"
         // already says it there, and a toast on top would double it.
-        if manual
-            && open
-            && live
-            && trouble.is_none()
-            && !added
-            && empty_validated.is_some()
-            && !self.reader.busy()
-            && self.reader.live().count() > 0
-        {
+        if nothing_to_add_toast(
+            manual,
+            open,
+            live,
+            trouble.is_none(),
+            added,
+            empty_validated.is_some(),
+            self.reader.busy(),
+            self.reader.live().count(),
+            streamed_cards,
+        ) {
             self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
         }
     }
@@ -4776,6 +4778,27 @@ mod hint_tests {
     use super::*;
 
     #[test]
+    fn nothing_to_add_never_beside_a_card_this_check_made() {
+        // (manual, open, live, trouble_none, added, empty, busy, live_cards, streamed)
+        let base = (true, true, true, true, false, true, false, 1, 0);
+        assert!(nothing_to_add_toast(
+            base.0, base.1, base.2, base.3, base.4, base.5, base.6, base.7, base.8
+        ));
+        // Cards streamed in by this very check: never "nothing to add".
+        assert!(!nothing_to_add_toast(
+            base.0, base.1, base.2, base.3, base.4, base.5, base.6, base.7, 1
+        ));
+        // A card landed at finish: not empty either.
+        assert!(!nothing_to_add_toast(
+            base.0, base.1, base.2, base.3, true, base.5, base.6, base.7, base.8
+        ));
+        // Automatic reads stay silent.
+        assert!(!nothing_to_add_toast(
+            false, base.1, base.2, base.3, base.4, base.5, base.6, base.7, base.8
+        ));
+    }
+
+    #[test]
     fn uncertain_hint_names_where_the_note_sits_now() {
         assert_eq!(
             Workspace::uncertain_hint(Some("The objection I keep dodging".into())),
@@ -4787,4 +4810,31 @@ mod hint_tests {
             "Two paragraphs read alike."
         );
     }
+}
+
+/// Whether a finished manual check says "Nothing to add" out loud: asked
+/// for by the person, on screen, landed nothing new, nothing running, the
+/// note already has comments (so the bar alone would double it) — and this
+/// very check did not just stream cards in, which would put the toast
+/// beside a card it made itself.
+fn nothing_to_add_toast(
+    manual: bool,
+    open: bool,
+    live: bool,
+    trouble_none: bool,
+    added: bool,
+    empty: bool,
+    busy: bool,
+    live_cards: usize,
+    streamed_cards: usize,
+) -> bool {
+    manual
+        && open
+        && live
+        && trouble_none
+        && !added
+        && empty
+        && !busy
+        && live_cards > 0
+        && streamed_cards == 0
 }
