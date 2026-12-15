@@ -1540,6 +1540,136 @@ fn writing_surface_an_inferred_mark_ends_on_space_and_shrinks_on_backspace(
     assert_eq!(marked, None, "the mark is gone once the word commits");
 }
 
+/// Gboard's autocorrect arrives as deleteSurroundingText + commitText; when the two
+/// deliveries coalesce (recorded on the Pixel 7, 15 Dec 2026) the diff against the
+/// uncorrected word lands inside the marked word: "tommorow" -> "tomorrow " diffs to
+/// replacing "morow" with "orrow ". Typing that diff over the whole marked word lost
+/// its first letters ("orrow"); the splice must land at its own range instead.
+#[gpui::test]
+fn a_coalesced_autocorrect_diff_splices_inside_the_marked_word(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    let read = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            let e = ed.read(cx);
+            (
+                e.core
+                    .text_of(block)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default(),
+                e.marked.clone(),
+            )
+        })
+    };
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(end..end), "tommorow", Some(8..8), window, cx);
+        });
+    });
+    // The coalesced correction: diff inside the marked word, not over it.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(Some(end + 3..end + 8), "orrow ", window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(
+        text, "A paragraph.tomorrow ",
+        "the correction lands whole: {text:?}"
+    );
+    assert_eq!(
+        marked, None,
+        "the correction commits the word: no mark survives for the next letter to replace over"
+    );
+    // The next letter starts a fresh mark at its own range, not over the word.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_and_mark_text_in_range(Some(end + 9..end + 9), "b", Some(1..1), window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(
+        text, "A paragraph.tomorrow b",
+        "the next letter lands after the word: {text:?}"
+    );
+    assert_eq!(marked, Some((block, end + 9..end + 10)));
+}
+
+/// The same autocorrect as two deliveries (the usual case): deleteSurroundingText
+/// removes the marked word, commitText inserts the correction. Recorded companion
+/// to the coalesced diff above (Pixel 7, 15 Dec 2026).
+#[gpui::test]
+fn a_delete_then_commit_autocorrect_lands_whole(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    // The trailing space is load-bearing (the word follows it); markdown trims
+    // it at a paragraph end, so the fixture carries a letter after the caret.
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nwe will x\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = 8; // byte offset just after "we will "
+        (block, end)
+    });
+    let read = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            let e = ed.read(cx);
+            (
+                e.core
+                    .text_of(block)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default(),
+                e.marked.clone(),
+            )
+        })
+    };
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            // Commit-per-letter "recieve", inferred as a whole-word mark.
+            e.replace_and_mark_text_in_range(Some(end..end), "recieve", Some(7..7), window, cx);
+        });
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            // deleteSurroundingText(7, 0), then commitText("receive ").
+            e.replace_text_in_range(Some(end..end + 7), "", window, cx);
+            e.replace_text_in_range(Some(end..end), "receive ", window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(
+        text, "we will receive x",
+        "both deliveries land whole: {text:?}"
+    );
+    assert_eq!(marked, None, "the committed correction is not marked");
+}
+
 /// An InputConnection reset with the keyboard up reported the body paragraph's 281 UTF-16
 /// units while the caret was in a 13-unit heading. The old clamp turned that into a full-block
 /// delete; a range the editor never reported must leave both text and caret alone.

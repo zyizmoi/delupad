@@ -51,7 +51,9 @@ impl PlatformAtlas for NoopAtlas {
         false
     }
 }
-use super::ime_edit::{compose_replacement, inferred_replacement, utf16_diff, utf16_len};
+use super::ime_edit::{
+    SupersededEcho, compose_replacement, inferred_replacement, utf16_diff, utf16_len,
+};
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;
 use parking_lot::Mutex;
@@ -108,6 +110,9 @@ struct WindowState {
     /// echo: when we apply an edit and Android re-broadcasts the resulting
     /// state, the broadcast matches `last_ime_state` and we drop it.
     last_ime_state: Option<TextInputStateSnapshot>,
+    /// delu 0174 android-ime-superseded-echo: the IME text the last push to the
+    /// IME replaced, for one delivery (see `ime_edit::SupersededEcho`).
+    superseded_ime_echo: SupersededEcho,
     /// The focused field the last delivery was diffed for. A delivery whose handler's
     /// focus identity differs belongs to the previous field (see `dispatch_text_event`).
     last_handler_focus: Option<FocusId>,
@@ -305,6 +310,7 @@ impl AndroidWindow {
                 sprite_atlas: Some(Arc::new(NoopAtlas) as Arc<dyn PlatformAtlas>),
                 gpu_specs: None,
                 last_ime_state: None,
+                superseded_ime_echo: SupersededEcho::default(),
                 last_handler_focus: None,
                 keyboard_visible: false,
                 keyboard_dismissed: false,
@@ -745,6 +751,27 @@ impl AndroidWindow {
             return;
         };
 
+        // delu 0174 android-ime-superseded-echo: a snapshot the IME took before
+        // our last push can arrive after it (Enter: the editor splits the block
+        // and pushes the new block's text, then the IME's finish-composing
+        // delivery of the old block lands). Diffed against the pushed baseline
+        // it re-inserts the whole old text — the repeated-paragraph corruption
+        // recorded on the Pixel 7. The first delivery after a push whose text
+        // is the superseded one is that echo: drop it, keep the pushed baseline.
+        if self
+            .state
+            .borrow_mut()
+            .superseded_ime_echo
+            .take_if_echo(&state.text)
+        {
+            log::info!(
+                "dispatch_text_event: superseded IME echo dropped; utf16 {}",
+                utf16_len(&state.text)
+            );
+            self.state.borrow_mut().input_handler = handler;
+            return;
+        }
+
         let prev_text = previous.text.as_str();
         let prev_compose = previous.compose_range();
         let new_text = state.text.as_str();
@@ -921,8 +948,14 @@ impl AndroidWindow {
             let our_snapshot = TextInputStateSnapshot::from(&authoritative);
             app.set_text_input_state(authoritative);
             // Treat our push as the new "last delivery" so the IME's echo
-            // diffs to a no-op instead of replaying the same edit.
-            self.state.borrow_mut().last_ime_state = Some(our_snapshot);
+            // diffs to a no-op instead of replaying the same edit. delu 0174:
+            // remember the delivery this push supersedes, for the one queued
+            // snapshot that still carries it (see the echo check above).
+            let mut state_borrow = self.state.borrow_mut();
+            state_borrow
+                .superseded_ime_echo
+                .supersede(state.text.clone());
+            state_borrow.last_ime_state = Some(our_snapshot);
         }
     }
 
@@ -1123,7 +1156,9 @@ impl AndroidWindow {
             // Forget the IME's last state so the next time the keyboard
             // pops we re-baseline against the editor's *then-current* text
             // rather than diffing against a stale buffer.
-            self.state.borrow_mut().last_ime_state = None;
+            let mut state_borrow = self.state.borrow_mut();
+            state_borrow.last_ime_state = None;
+            state_borrow.superseded_ime_echo.clear();
         }
         self.state.borrow_mut().keyboard_visible = want_visible;
     }
@@ -1154,9 +1189,25 @@ impl AndroidWindow {
     fn push_editor_state_to_ime(&self, app: &android_activity::AndroidApp) {
         let Some(pushed) = self.editor_state() else { return };
         let snapshot = TextInputStateSnapshot::from(&pushed);
+        // delu 0174: the baseline this push replaces may still be in flight as
+        // a queued delivery; `dispatch_text_event` drops its echo (see
+        // `SupersededEcho`). A push that changes nothing replaces nothing.
+        let superseded = self
+            .state
+            .borrow()
+            .last_ime_state
+            .as_ref()
+            .map(|last| last.text.clone());
         app.set_text_input_state(pushed);
         // Our own push is the new "last delivery", so the IME's echo diffs to a no-op.
-        self.state.borrow_mut().last_ime_state = Some(snapshot);
+        let mut state_borrow = self.state.borrow_mut();
+        match superseded {
+            Some(text) if text != snapshot.text => {
+                state_borrow.superseded_ime_echo.supersede(text);
+            }
+            _ => {}
+        }
+        state_borrow.last_ime_state = Some(snapshot);
     }
 
     /// While the keyboard is up, the editor may move under the IME: a tap moves the caret, the
@@ -1186,8 +1237,14 @@ impl AndroidWindow {
         let Some(now) = self.editor_state() else { return };
         if TextInputStateSnapshot::from(&now) != last {
             let snapshot = TextInputStateSnapshot::from(&now);
+            let superseded = last.text.clone();
             app.set_text_input_state(now);
-            self.state.borrow_mut().last_ime_state = Some(snapshot);
+            // delu 0174: supersede the replaced baseline for one delivery.
+            let mut state_borrow = self.state.borrow_mut();
+            if superseded != snapshot.text {
+                state_borrow.superseded_ime_echo.supersede(superseded);
+            }
+            state_borrow.last_ime_state = Some(snapshot);
         }
     }
 }
