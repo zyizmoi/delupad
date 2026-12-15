@@ -92,6 +92,11 @@ steps:
     description: the opt-in updater is built but off in every shipped graph (beta, release, web release) until Developer ID signing (cargo xtask guard no-updater)
     run: 'scripts/xtask.sh guard no-updater'
 
+  - name: no-voice
+    depends: xtask-build
+    description: voice capture is off in every shipped and dev graph, no recipe passes it, and no platform manifest asks for the microphone (cargo xtask guard no-voice)
+    run: 'scripts/xtask.sh guard no-voice'
+
   # vendor/gpui/crates is upstream at vendor/gpui/upstream.toml's rev plus vendor/gpui/patches, and nothing else:
   # an edit there that was not saved as a patch fails here. It reads the upstream clone in ~/.cache/delu-pad/gpui
   # (DELU_GPUI_DIR) and fetches the pinned rev only when the cache lacks it.
@@ -167,6 +172,7 @@ steps:
       scripts/test-clean-agents.sh
       scripts/test-clean-agents-auto.sh
       scripts/test-beta-host.sh
+      scripts/test-dmg-layout.sh
       scripts/test-sccache-tmpdir.sh
 
   # Off the build path like script-tests: the beta downloads Worker tests against a

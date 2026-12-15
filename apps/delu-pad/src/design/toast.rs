@@ -75,6 +75,10 @@ impl Toast {
             born: Instant::now(),
         }
     }
+    #[cfg_attr(
+        not(feature = "voice"),
+        allow(dead_code, reason = "only a filed voice note hops the glad face")
+    )]
     /// Delu's glad face (22 px) in place of the mark; it hops once, just after the toast starts.
     pub fn glad(mut self) -> Self {
         self.glad = true;

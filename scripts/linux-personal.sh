@@ -211,7 +211,7 @@ print -rn -- "$key" | docker run --rm -i --platform linux/amd64 \
   "${target_args[@]}" \
   -e CARGO_TARGET_DIR=/cargo-target \
   -e RUSTUP_TOOLCHAIN="$channel" \
-  -e DELU_APP_FEATURES=personal,perf-hud,dock-mic \
+  -e DELU_APP_FEATURES=personal,perf-hud \
   -e DELU_PERSONAL=1 \
   -e DELU_DIST_DIR=/out \
   -e DELU_STAMP="$stamp" \

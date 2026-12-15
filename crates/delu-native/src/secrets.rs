@@ -6,7 +6,7 @@ use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
 
 use crate::error::Error;
 use crate::file_secrets::EncryptedFileStore;
-use crate::keychain::KeyringSecretStore;
+use crate::keychain::{KeyringSecretStore, MigratingSecretStore};
 
 /// Where secrets are actually kept. Show this to the user: a file is weaker than a keychain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,8 +46,8 @@ pub struct FileFallback {
 /// ```
 #[derive(Debug)]
 pub enum NativeSecretStore {
-    /// The OS keychain.
-    Keychain(KeyringSecretStore),
+    /// The OS keychain (a [`MigratingSecretStore`] over the current and legacy services).
+    Keychain(MigratingSecretStore<KeyringSecretStore, KeyringSecretStore>),
     /// The encrypted-file fallback.
     File(EncryptedFileStore),
 }
@@ -64,8 +64,38 @@ impl NativeSecretStore {
     /// fallback; [`Error::SecretsFile`] if the fallback file cannot be opened with its
     /// passphrase.
     pub fn open(service: &str, fallback: Option<FileFallback>) -> Result<Self, Error> {
-        let keychain = KeyringSecretStore::platform(service).and_then(|k| {
-            k.probe().map_err(|e| match e {
+        Self::open_store(
+            KeyringSecretStore::platform(service)
+                .map(|current| MigratingSecretStore::new(current, None)),
+            fallback,
+        )
+    }
+
+    /// Opens the platform keychain under `service`, migrating each entry from
+    /// `legacy_service` on first read (see [`MigratingSecretStore`]). The probe reads the
+    /// current service only, so opening never asks the legacy service about anything.
+    /// With the encrypted-file fallback there is no service split to migrate: the file
+    /// holds one set of names, and entries already in it read as they are.
+    ///
+    /// # Errors
+    /// As [`Self::open`].
+    pub fn open_migrating(
+        service: &str,
+        legacy_service: &str,
+        fallback: Option<FileFallback>,
+    ) -> Result<Self, Error> {
+        Self::open_store(
+            KeyringSecretStore::platform_migrating(service, legacy_service),
+            fallback,
+        )
+    }
+
+    fn open_store(
+        keychain: Result<MigratingSecretStore<KeyringSecretStore, KeyringSecretStore>, Error>,
+        fallback: Option<FileFallback>,
+    ) -> Result<Self, Error> {
+        let keychain = keychain.and_then(|k| {
+            k.current().probe().map_err(|e| match e {
                 PortError::Io(m) | PortError::Unsupported(m) => Error::SecretsFile(m),
                 other => Error::SecretsFile(other.to_string()),
             })?;
