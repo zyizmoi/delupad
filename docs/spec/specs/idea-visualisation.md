@@ -686,14 +686,14 @@ One call checks up to 5 pairs. Each pair sends the two best-matching blocks (not
 | `relation` | `supports`, `expands_on`, `pulls_against`, `same_question` or `none` |
 | `from` | `a` or `b`, for the two directed relations |
 | `quote_a`, `quote_b` | Verbatim, at most 200 characters each |
-| `reason` | **One line, at most 140 characters, in Delu's margin voice: a question or an observation about how the two passages relate.** Never advice on wording, never a sentence the writer could paste, no Markdown, no wikilinks |
+| `reason` | **One line, at most 140 characters, in Delu's margin voice: a question or an observation about how the two passages relate.** Never advice on wording, never a sentence the writer could paste, no Markdown, no wikilinks. The passages are labelled for the model as "this note" and the other note's title, and the reason must use those names: the prompt's internal passage letters (`a`/`b`) never reach the person (owner, 15 Dec 2026) |
 | `confidence` | low, medium, high. Low is dropped on automatic runs |
 
 Checked on the device before anything is shown:
 
 1. The reply matches the schema.
 2. **Both quotes are found word for word** in their notes (`quote_in_text`, the reader's existing check). A miss drops the proposal. This is the "both passages found word for word" line on the card.
-3. The reason is one line within the limit, and is not itself a copy of either quote. A reason that fails drops the proposal, because a proposal is always shown with its label, its two quotes and its reason.
+3. The reason is one line within the limit, and is not itself a copy of either quote. A reason that fails drops the proposal, because a proposal is always shown with its label, its two quotes and its reason. One exception: a reason still using the internal passage names loses only the line — the proposal stands without it, and the card shows no reason line.
 4. The pair is not already related by that type, dismissed or removed (`history`).
 
 What survives is appended as a `proposed` event with its evidence and reason (§8.3). The reason is shown on the proposal card in sans and nowhere else. It is never inserted into a note, and Confirm does not carry it: the frontmatter gets the key and the wikilink only.
