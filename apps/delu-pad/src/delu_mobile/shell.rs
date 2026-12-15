@@ -2124,6 +2124,19 @@ impl Workspace {
     /// sheet first, so closing the drawer never dumps the writer back into a stale sheet.
     pub(crate) fn toggle_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mobile.drawer = !self.mobile.drawer;
+        if self.mobile.drawer {
+            // One layer at a time: end any selection drag held over the note. Behind the
+            // drawer the touch layer is unmounted, so its lift handlers never fire and a
+            // stranded drag would keep edge-scrolling and extending with no finger down.
+            // Both ends: the mouse drag's (`end_drag`, without a final position) and the
+            // touch layer's.
+            if let Some(ed) = self.editor.clone() {
+                ed.update(cx, |e, cx| {
+                    e.end_drag(None, cx);
+                    e.touch_sel_drag_end(cx);
+                });
+            }
+        }
         if self.mobile.drawer && self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
         }
