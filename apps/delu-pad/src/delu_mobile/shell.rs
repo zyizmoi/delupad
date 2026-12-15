@@ -2449,9 +2449,11 @@ impl Workspace {
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w2.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
             }),
-            new_note: Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = w6.update(cx, |w, cx| w.new_doc(window, cx));
-            }),
+            new_note: Rc::new(
+                move |window: &mut Window, cx: &mut App, click_count: usize| {
+                    let _ = w6.update(cx, |w, cx| w.new_note_from_button(click_count, window, cx));
+                },
+            ),
             new_note_tip: self.new_note_tip(),
             check: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| {

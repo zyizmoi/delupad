@@ -78,7 +78,9 @@ pub(crate) fn page_header(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_with(
+    let title_w =
+        crate::delu_shell::bar_text_w(window, crate::settings::text(title), 13., FontWeight(650.));
+    page_header_impl(
         ws,
         crate::shell::chrome::crumb_title_named(crate::settings::text(title), "trash-title"),
         false,
@@ -128,6 +130,37 @@ fn page_header_impl(
 ) -> Stateful<Div> {
     use crate::shell::chrome::{self, Toggle};
     let phone = crate::delu_mobile::metrics::current().phone();
+    // The New note ghost at the right (design-notes §11.3): the same component as
+    // the document bar's, pen plus words while the pane has room for them, the
+    // pen alone when it hasn't -- only with no sidebar beside the page (beside
+    // it, the sidebar's row is the entry), never on the phone bar. `extra_right_w`
+    // is what the caller appends after it (Trash's own controls), measured whole.
+    let beside = crate::delu_mobile::sidebar_beside(ws.layout_seen, ws.sidebar_open);
+    let show_new = new_note && !phone && !beside;
+    let new_note_el = show_new.then(|| {
+        let touch = crate::delu_mobile::touch_targets();
+        let bh = if touch { 44. } else { 28. };
+        let pane_w = f32::from(window.viewport_size().width)
+            - if beside { ws.sidebar_w(window) } else { 0. };
+        let toggle_on = chrome::bar_owns_toggle();
+        let left_w = f32::from(chrome::lead())
+            + chrome::leading_w(toggle_on, true)
+            + f32::from(chrome::gap());
+        let word = crate::delu_shell::bar_text_w(
+            window,
+            crate::settings::tr("新建笔记", "New note"),
+            if touch { 14.5 } else { 12.5 },
+            FontWeight(600.),
+        );
+        let gap = f32::from(chrome::gap());
+        let room =
+            pane_w - left_w - title_w - extra_right_w - f32::from(chrome::bar_pr()) - (bh + gap);
+        if room >= word + 42. + gap {
+            ws.new_note_top_labelled(bh, window, cx)
+        } else {
+            ws.new_note_compact("tb-new-note", bh, cx)
+        }
+    });
     // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
     // Beside a docked sidebar the sidebar's own header hands it over while the room moves, at the
     // same window position; at rest it draws the toggle itself when the sidebar is away.
@@ -220,7 +253,11 @@ impl Workspace {
         trash_location_name(parent, &self.front_top_name())
     }
 
-    pub(crate) fn render_trash(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_trash(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // 清空回收站: a labelled button, only when there is something to empty.
         let empty = (!self.trash.is_empty()).then(|| {
             Button::ghost("trash-empty")
