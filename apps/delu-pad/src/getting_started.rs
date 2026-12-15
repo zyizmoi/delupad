@@ -2504,7 +2504,15 @@ impl Workspace {
             .getting_started
             .flight
             .map(|fl| self.getting_started.shown_pos(fl.from_step));
-        let mut dots = div().flex().items_center().gap(px(6.)).mr_auto();
+        // The dots give way first: at 320 the footer stays one row and the
+        // dots clip before Skip/Back/primary ever wrap.
+        let mut dots = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .mr_auto()
+            .min_w_0()
+            .overflow_hidden();
         for i in 0..shown.len() {
             let col = if i == pos {
                 mix(rest, ink, dot_t)
@@ -2522,9 +2530,9 @@ impl Workspace {
         };
         let mut row = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(8.))
-            .flex_wrap()
             .mt(px(if btn_h >= 48. { 16. } else { 24. }));
         row = row.child(dots);
         let skip = gs_button(
@@ -3510,10 +3518,12 @@ impl Workspace {
             .text_size(px(size))
             .line_height(px(lh))
             .text_color(c(Token::Ink));
-        sentence = sentence.child(tr(
+        // Each text piece is a shrinkable flex item: a bare string child is
+        // one unbreakable item and runs past the card at narrow widths.
+        sentence = sentence.child(div().min_w_0().child(tr(
             "这些规则决定谁能住在这里，",
             "These rules shape who can live here, as",
-        ));
+        )));
         if self.getting_started.graph_linked {
             sentence = sentence.child(
                 div()
@@ -3542,7 +3552,7 @@ impl Workspace {
                 |w, _, cx| w.gs_toggle_graph_pick(cx),
             ));
         }
-        sentence = sentence.child(tr("所示。", " shows."));
+        sentence = sentence.child(div().min_w_0().child(tr("所示。", " shows.")));
         let mut demo = div()
             .when(live, |d| d.debug_selector(|| "gs-graph-link-demo".into()))
             .flex()

@@ -2514,3 +2514,112 @@ fn page_thumbs_pick_by_keyboard(cx: &mut TestAppContext) {
     );
     crate::design::motion::set_test_level(None);
 }
+
+fn note_title_and_body(
+    ws: &gpui::Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (String, String) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        (e.core.doc.title.plain_text(), e.core.doc.plain_text())
+    })
+}
+
+/// At 320 wide the Graph sample sentence wraps inside its card (never past
+/// the right edge) at the default and the largest text size, and the footer
+/// stays one row (dots give way first) on Graph and Meet Delu alike.
+#[gpui::test]
+fn graph_sentence_wraps_and_footer_stays_one_row_at_320(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 2);
+    for large in [false, true] {
+        if large {
+            ws.update(cx, |w, cx| {
+                w.set_pref(|p| p.doc_size = "large".to_owned(), cx)
+            });
+        }
+        draw(cx, &ws, (320., 700.));
+        let c = card(cx);
+        let demo = cx
+            .debug_bounds("gs-graph-link-demo")
+            .expect("the link demo box");
+        assert!(
+            demo.left() >= c.left() && demo.right() <= c.right(),
+            "the sample sentence stays inside the card at 320 (large={large}): demo {demo:?} card {c:?}"
+        );
+        let back = cx.debug_bounds("gs-back").expect("Back");
+        let next = cx.debug_bounds("gs-next").expect("Continue");
+        assert!(
+            (f32::from(back.origin.y) - f32::from(next.origin.y)).abs() <= 1.
+                && next.right() <= c.right(),
+            "the footer is one row at 320 (large={large}): back {back:?} next {next:?} card {c:?}"
+        );
+    }
+    // Meet Delu at 320, largest text: footer still one row.
+    ws.update_in(cx, |w, window, cx| {
+        w.gs_next(window, cx);
+        w.gs_next(window, cx);
+    });
+    draw(cx, &ws, (320., 700.));
+    let c = card(cx);
+    let back = cx.debug_bounds("gs-back").expect("Back");
+    let next = cx.debug_bounds("gs-next").expect("Start writing");
+    assert!(
+        (f32::from(back.origin.y) - f32::from(next.origin.y)).abs() <= 1.
+            && next.right() <= c.right(),
+        "Meet Delu's footer is one row at 320: back {back:?} next {next:?} card {c:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Keys typed while the flow is up never reach the note behind it, at
+/// desktop and phone sizes: plain typing, navigation, and typing into the
+/// Meet Delu key field all leave the open note byte-identical.
+#[gpui::test]
+fn flow_keys_never_change_the_note_behind(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let before = note_title_and_body(&ws, cx);
+    for (w, h) in [(1440., 900.), (390., 844.), (320., 700.)] {
+        open_flow(&ws, cx, 4);
+        draw(cx, &ws, (w, h));
+        cx.simulate_input("hello there");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_keystrokes("space");
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        draw(cx, &ws, (w, h));
+        assert_eq!(
+            note_title_and_body(&ws, cx),
+            before,
+            "plain flow keys left the note alone at {w}x{h}"
+        );
+        // Typing into the AI key field goes to the field, not the note.
+        draw(cx, &ws, (1440., 1400.));
+        click(cx, "OpenAI");
+        draw(cx, &ws, (1440., 1400.));
+        click(cx, "reader-key");
+        draw(cx, &ws, (1440., 1400.));
+        cx.simulate_input("sk-typed-key-1111");
+        cx.run_until_parked();
+        assert_eq!(
+            note_title_and_body(&ws, cx),
+            before,
+            "the typed key went to the field at {w}x{h}, not the note"
+        );
+        // Close the flow the honest way (Escape discards the typed key).
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(
+            !ws.read_with(cx, |w, _| w.getting_started.open),
+            "Escape closed the flow at {w}x{h}"
+        );
+        assert_eq!(
+            note_title_and_body(&ws, cx),
+            before,
+            "Escape reached no editor at {w}x{h}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
