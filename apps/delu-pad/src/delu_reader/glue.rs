@@ -2656,6 +2656,12 @@ impl Workspace {
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = Some(id.to_owned());
         crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
+        let draft = self
+            .reader
+            .reply_drafts
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
         self.reader
             .reply_field
             .update(cx, |f, cx| f.set_text(&draft, cx));
