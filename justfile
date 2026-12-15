@@ -204,7 +204,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, no-mock, patches, secrets, version, size, screenshots, english, no-nucleo ('just guard brand').
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, no-mock, no-voice, patches, secrets, version, size, screenshots, english, no-nucleo ('just guard brand').
 guard *args:
     cargo xtask guard "$@"
 
@@ -251,3 +251,8 @@ check-no-updater:
 # Fail if the Perf HUD feature can reach a release or CI build.
 check-no-perf-hud:
     cargo xtask guard no-perf-hud
+
+# Fail if the voice feature can reach any build, shipped or dev (owner, 15 Dec 2026).
+# The voice feature stays a by-hand test switch only; no recipe passes it.
+check-no-voice:
+    cargo xtask guard no-voice

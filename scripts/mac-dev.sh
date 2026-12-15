@@ -57,9 +57,9 @@ if [ -f "$root/.release-feed-local.sh" ]; then
 fi
 build() {
   # perf-hud: the two personal dev builds (debug and RELEASE=1) carry the Perf HUD; the
-  # release, web and CI builds never pass the feature. dock-mic rides along: the phone dock's
-  # mic is present in dev builds and hidden in production.
-  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features perf-hud,dock-mic,updater)
+  # release, web and CI builds never pass the feature. Voice stays off here too: no dev
+  # recipe passes the `voice` feature (guard no-voice).
+  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features perf-hud,updater)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.
