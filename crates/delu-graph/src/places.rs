@@ -103,6 +103,14 @@ impl Places {
         serde_json::to_string(self).unwrap_or_default()
     }
 
+    /// The tracked notes as `(current path, id seen there)`: the last
+    /// known path per id, for repair incumbency.
+    pub fn tracked_ids(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.tracked
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.id.as_deref()))
+    }
+
     /// Where the note that was at `path` is now (`path` itself if it never moved).
     #[must_use]
     pub fn resolve<'a>(&'a self, path: &'a str) -> &'a str {

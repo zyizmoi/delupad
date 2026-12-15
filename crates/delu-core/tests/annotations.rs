@@ -602,7 +602,7 @@ fn ten_notes_with_one_foreign_id_are_never_touched() {
         })
         .collect();
     assert!(
-        delu_core::plan_repairs(&notes, &[]).is_empty(),
+        delu_core::plan_repairs(&notes, &[], &std::collections::HashMap::new()).is_empty(),
         "a foreign id: is never ours to repair"
     );
     for (i, text) in originals.iter().enumerate() {
@@ -697,7 +697,7 @@ fn plan_strips_the_copy_and_keeps_the_quote_holder() {
         id: delu_core::NoteId::new(&id),
         text: log(&vault, &id),
     }];
-    let plan = delu_core::plan_repairs(&notes, &logs);
+    let plan = delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new());
     assert!(
         plan.actions
             .contains(&delu_core::RepairAction::StripDeluId {
@@ -743,7 +743,7 @@ fn plan_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
         id: delu_core::NoteId::new(&id),
         text: log(&vault, &id),
     }];
-    let plan = delu_core::plan_repairs(&notes, &logs);
+    let plan = delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new());
     assert!(
         plan.actions
             .contains(&delu_core::RepairAction::StripDeluId { path: copy_path }),
@@ -751,20 +751,14 @@ fn plan_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
     );
 }
 
-fn apply_plan_for_test(ws: &mut common::Ws, vault: &MemoryVault, plan: &delu_core::RepairPlan) {
+fn apply_plan_for_test(ws: &mut common::Ws, plan: &delu_core::RepairPlan) {
     for action in &plan.actions {
         match action {
             delu_core::RepairAction::AssignDeluId { path, id } => {
-                let text = vault.get_string(path.as_str()).unwrap();
-                let new = delu_md::frontmatter_set(&text, "delu-id", id.as_str());
-                vault.put(path.as_str(), &new).unwrap();
-                block_on(ws.external_change(path, new.as_bytes())).unwrap();
+                block_on(ws.set_own_id_line(path, Some(id))).unwrap();
             }
             delu_core::RepairAction::StripDeluId { path } => {
-                let text = vault.get_string(path.as_str()).unwrap();
-                let new = delu_md::frontmatter_remove(&text, "delu-id");
-                vault.put(path.as_str(), &new).unwrap();
-                block_on(ws.external_change(path, new.as_bytes())).unwrap();
+                block_on(ws.set_own_id_line(path, None)).unwrap();
             }
             delu_core::RepairAction::MoveCard {
                 annotation,
@@ -838,8 +832,8 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
             text: log(&vault, b_mint.as_str()),
         },
     ];
-    let plan = delu_core::plan_repairs(&notes, &logs);
-    apply_plan_for_test(&mut ws, &vault, &plan);
+    let plan = delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new());
+    apply_plan_for_test(&mut ws, &plan);
 
     let a_anns = block_on(ws.annotations(&p("A.md"))).unwrap();
     assert_eq!(a_anns.len(), 1);
@@ -885,7 +879,7 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
             text: log(&vault, b_id.as_str()),
         },
     ];
-    let plan2 = delu_core::plan_repairs(&notes2, &logs2);
+    let plan2 = delu_core::plan_repairs(&notes2, &logs2, &std::collections::HashMap::new());
     assert!(plan2.is_empty(), "{plan2:?}");
 }
 
@@ -935,7 +929,7 @@ fn plan_never_attaches_a_multi_home_card_by_adoption() {
         id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
         text: log(&vault, "00000000000009515GDCKH559V"),
     }];
-    let plan = delu_core::plan_repairs(&notes, &logs);
+    let plan = delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new());
     // No adoption: the shared card would attach to Keeper through the
     // unique card. The unique card moves; the shared one stays orphaned.
     assert!(
@@ -1000,7 +994,7 @@ fn two_devices_planning_the_same_library_converge() {
                 text: log(&vault, b_mint.as_str()),
             },
         ];
-        delu_core::plan_repairs(&notes, &logs)
+        delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new())
     };
     let (pa, pb) = (build(), build());
     assert_eq!(pa, pb, "one deterministic plan on both devices");
@@ -1048,6 +1042,186 @@ fn plan_on_a_large_healthy_library_is_empty() {
             text: log(&vault, &id),
         });
     }
-    let plan = delu_core::plan_repairs(&notes, &logs);
+    let plan = delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new());
     assert!(plan.is_empty(), "{plan:?}");
+}
+
+/// Finder copies keep the original's modification time, so time ties and
+/// the quote is in every carrier: the base name must win over copy names
+/// (`x copy`, `x copy 2`) whatever the snapshot order.
+#[test]
+fn plan_dup_equal_times_keeps_the_base_name_over_finder_copies() {
+    let vault = MemoryVault::new();
+    let text = "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# Inbox test three\n\nShops should open on Sundays.\n";
+    vault.put("Inbox test three.md", text).unwrap();
+    let mut ws = open(vault.clone());
+    let (hs, he) = span(text, "Shops should open");
+    block_on(ws.add_annotation(
+        &p("Inbox test three.md"),
+        NewAnnotation::new(Kind::Question, Author::User, hs, he),
+    ))
+    .unwrap();
+    let make = |path: &str| delu_core::NoteSnapshot {
+        path: p(path),
+        text: text.to_string(),
+        modified: 100,
+    };
+    // Copies first: snapshot order must not elect the keeper.
+    let notes = vec![
+        make("Inbox test three copy 2.md"),
+        make("Inbox test three copy.md"),
+        make("Inbox test three.md"),
+    ];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
+        text: log(&vault, "00000000000009515GDCKH559V"),
+    }];
+    let plan = delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new());
+    assert!(
+        plan.actions
+            .contains(&delu_core::RepairAction::StripDeluId {
+                path: p("Inbox test three copy.md")
+            }),
+        "{plan:?}"
+    );
+    assert!(
+        plan.actions
+            .contains(&delu_core::RepairAction::StripDeluId {
+                path: p("Inbox test three copy 2.md")
+            }),
+        "{plan:?}"
+    );
+    assert!(
+        !plan.actions.iter().any(|a| matches!(
+            a,
+            delu_core::RepairAction::StripDeluId { path } if path.as_str() == "Inbox test three.md"
+        )),
+        "the original keeps the id: {plan:?}"
+    );
+}
+
+/// A card a mirror id-line strip marked stale, whose quoted words never
+/// changed, goes back to Open by re-attach in its holder's log.
+#[test]
+fn plan_reattaches_a_stale_card_whose_words_are_unchanged() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let id = note_id(&ws);
+    let ann = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap()[0].clone();
+    block_on(ws.set_state(&p(ESSAY_PATH), &ann.id, State::Stale)).unwrap();
+    let notes = vec![delu_core::NoteSnapshot {
+        path: p(ESSAY_PATH),
+        text: vault.get_string(ESSAY_PATH).unwrap(),
+        modified: 0,
+    }];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new(&id),
+        text: log(&vault, &id),
+    }];
+    let plan = delu_core::plan_repairs(&notes, &logs, &std::collections::HashMap::new());
+    assert!(
+        plan.actions.iter().any(|a| matches!(
+            a,
+            delu_core::RepairAction::Reattach { log, id: aid, .. } if log.as_str() == id && *aid == ann.id
+        )),
+        "{plan:?}"
+    );
+    apply_plan_for_test(&mut ws, &plan);
+    let after = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(after[0].state, State::Open);
+}
+
+/// The incumbent (path that already had the id) wins even when the
+/// original was edited after the copy was made (newer time, cp -p-equal
+/// copy time at creation): provenance beats time and name.
+#[test]
+fn plan_dup_incumbent_wins_over_a_newer_original() {
+    let vault = MemoryVault::new();
+    let text = "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# Inbox test three\n\nShops should open on Sundays.\n";
+    vault.put("Inbox test three.md", text).unwrap();
+    let mut ws = open(vault.clone());
+    let (hs, he) = span(text, "Shops should open");
+    block_on(ws.add_annotation(
+        &p("Inbox test three.md"),
+        NewAnnotation::new(Kind::Question, Author::User, hs, he),
+    ))
+    .unwrap();
+    let make = |path: &str, modified: u64| delu_core::NoteSnapshot {
+        path: p(path),
+        text: text.to_string(),
+        modified,
+    };
+    let notes = vec![
+        make("Inbox test three copy.md", 100),
+        make("Inbox test three.md", 200),
+    ];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
+        text: log(&vault, "00000000000009515GDCKH559V"),
+    }];
+    let incumbents = std::collections::HashMap::from([(
+        delu_core::NoteId::new("00000000000009515GDCKH559V"),
+        p("Inbox test three.md"),
+    )]);
+    let plan = delu_core::plan_repairs(&notes, &logs, &incumbents);
+    assert!(
+        plan.actions
+            .contains(&delu_core::RepairAction::StripDeluId {
+                path: p("Inbox test three copy.md")
+            }),
+        "{plan:?}"
+    );
+    assert!(
+        !plan.actions.iter().any(|a| matches!(
+            a,
+            delu_core::RepairAction::StripDeluId { path } if path.as_str() == "Inbox test three.md"
+        )),
+        "the incumbent keeps the id: {plan:?}"
+    );
+}
+
+/// Incumbent path gone (the original was renamed while the app was
+/// closed): fall through to the copy-name tie-break at equal times.
+#[test]
+fn plan_dup_gone_incumbent_falls_back_to_the_base_name() {
+    let vault = MemoryVault::new();
+    let text = "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# Old name\n\nShops should open on Sundays.\n";
+    vault.put("Old name.md", text).unwrap();
+    let mut ws = open(vault.clone());
+    let (hs, he) = span(text, "Shops should open");
+    block_on(ws.add_annotation(
+        &p("Old name.md"),
+        NewAnnotation::new(Kind::Question, Author::User, hs, he),
+    ))
+    .unwrap();
+    let make = |path: &str| delu_core::NoteSnapshot {
+        path: p(path),
+        text: text.to_string(),
+        modified: 100,
+    };
+    let notes = vec![make("Old name copy.md"), make("Renamed note.md")];
+    let logs = vec![delu_core::LogSnapshot {
+        id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
+        text: log(&vault, "00000000000009515GDCKH559V"),
+    }];
+    let incumbents = std::collections::HashMap::from([(
+        delu_core::NoteId::new("00000000000009515GDCKH559V"),
+        p("Old name.md"),
+    )]);
+    let plan = delu_core::plan_repairs(&notes, &logs, &incumbents);
+    assert!(
+        plan.actions
+            .contains(&delu_core::RepairAction::StripDeluId {
+                path: p("Old name copy.md")
+            }),
+        "{plan:?}"
+    );
+    assert!(
+        !plan.actions.iter().any(|a| matches!(
+            a,
+            delu_core::RepairAction::StripDeluId { path } if path.as_str() == "Renamed note.md"
+        )),
+        "the renamed original (not a copy name) keeps the id: {plan:?}"
+    );
 }
