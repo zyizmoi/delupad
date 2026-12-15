@@ -208,7 +208,7 @@ impl gpui::Render for ToastStripProbe {
                     .id("beneath-toast")
                     .absolute()
                     .left(px(10.))
-                    .top(px(210.))
+                    .top(px(170.))
                     .w(px(380.))
                     .h(px(70.))
                     .debug_selector(|| "beneath-toast".to_string())

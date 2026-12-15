@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, UNDO_SECS};
+use super::state::{Card, Detached, Hl, NOTHING_MS, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -901,6 +901,7 @@ impl Workspace {
                 b.hold_unread();
                 // The old provider's used-up plan says nothing about this one.
                 self.reader.stopped = None;
+                self.reader.stopped_open = false;
             }
         }
         self.graph_push_llm(
@@ -962,6 +963,7 @@ impl Workspace {
             .is_some_and(|s| s.until_ms.is_some_and(|t| t <= now))
         {
             self.reader.stopped = None;
+            self.reader.stopped_open = false;
         }
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
@@ -992,6 +994,7 @@ impl Workspace {
         // Cache the bar's waiting words before any gate ask: a paragraph
         // finished just now already reads as waiting, not idle.
         self.reader.wake_at = self.reader.bridge.as_ref().and_then(|b| b.next_wake(now));
+        let gate_was = self.reader.gate_nothing;
         self.reader.gate_nothing = match (&self.reader.path, &self.reader.bridge) {
             (Some(p), Some(b)) => b
                 .gate_skips(p)
@@ -1056,6 +1059,11 @@ impl Workspace {
                 .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
             _ => false,
         };
+        // A fresh gate skip starts its "nothing new" seconds; a skip record
+        // that merely persists does not restart them on every look.
+        if self.reader.gate_nothing && !gate_was {
+            self.reader.nothing_until = now + NOTHING_MS;
+        }
         if self.reader.wake_at.is_some() || self.reader.gate_nothing {
             cx.notify();
         }
@@ -2192,6 +2200,7 @@ impl Workspace {
         });
         if result.is_ok() {
             self.reader.stopped = None;
+            self.reader.stopped_open = false;
         }
         let mut trouble = None;
         let mut empty_validated: Option<usize> = None;
@@ -2229,9 +2238,11 @@ impl Workspace {
             Some(why) => self.reader_trouble_at(key, why.clone(), cx),
             // A streamed reply whose cards already landed is not "nothing":
             // the finish validates zero new cards because they streamed in.
-            None if empty_validated.is_some() && streamed_cards == 0 => self
-                .reader
-                .set_line_at(key, Some("read \u{b7} nothing to ask".into())),
+            None if empty_validated.is_some() && streamed_cards == 0 => {
+                self.reader
+                    .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
+                self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+            }
             None => self.reader.set_line_at(key, None),
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
@@ -2287,11 +2298,20 @@ impl Workspace {
         // the whole of it (no phrase is left on the note); an automatic read stays silent,
         // as BRIEF section 5.4 says. A check whose note is not on screen says nothing here:
         // its cards, or lack of them, are on its own note when it opens.
-        if manual && open && live && trouble.is_none() && !added && empty_validated.is_some() {
-            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
-        }
         self.reader.prune_parked();
         self.reader_evaluate(cx);
+        // Not while another read is already running (the pill says so): one
+        // of the two would be wrong. The bar's "nothing new" carries it.
+        if manual
+            && open
+            && live
+            && trouble.is_none()
+            && !added
+            && empty_validated.is_some()
+            && !self.reader.busy()
+        {
+            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
+        }
     }
 
     /// Test seam: settle a run the engine has already dropped, to pin the failure line.

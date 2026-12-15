@@ -6,7 +6,7 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use delu_annot::{Annotation, Author, Kind, State};
-use gpui::{AppContext, Context, Entity, FocusHandle, Subscription, Task};
+use gpui::{AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Subscription, Task};
 
 use super::bridge::Bridge;
 use super::kinds;
@@ -517,6 +517,14 @@ pub(crate) struct DeluReader {
     /// The gate looked at the waiting paragraph and asked for nothing:
     /// the bar says so instead of idle.
     pub(crate) gate_nothing: bool,
+    /// Until when "nothing new" shows after an empty read or a gate skip
+    /// (ms on the app clock; 0 = not showing).
+    pub(crate) nothing_until: u64,
+    /// The stopped line's popover is open (the bar's status was clicked).
+    pub(crate) stopped_open: bool,
+    /// Where the bar's status cluster was last drawn (the stopped popover
+    /// hangs from it, measured each frame like the library menu's bounds).
+    pub(crate) status_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// A remote provider is ready but this device has not confirmed where its text goes.
     pub(crate) consent_held: bool,
     /// The gate inside the provider client, shared with the graph and the voice surfaces.
@@ -599,6 +607,9 @@ impl DeluReader {
             stopped: None,
             wake_at: None,
             gate_nothing: false,
+            nothing_until: 0,
+            stopped_open: false,
+            status_bounds: Rc::new(RefCell::new(None)),
             consent_held: false,
             hold: None,
             window_active: true,
@@ -822,7 +833,11 @@ impl DeluReader {
             out.push_str(" \u{b7} Check me to try");
             return out;
         }
-        if let Some(e) = self.error() {
+        // A "nothing to ask" line from an empty read expires with its window;
+        // a failure stays until a new attempt lands.
+        if let Some(e) = self.error()
+            && !(e == "read \u{b7} nothing to ask" && now >= self.nothing_until)
+        {
             return e.to_owned();
         }
         // Waiting: a finished paragraph is owed a read at `wake_at` (the
@@ -836,9 +851,9 @@ impl DeluReader {
             }
         });
         // Nothing to ask: the last read landed no notes, or the gate
-        // looked at the paragraph and passed it by. Shown only while
-        // nothing else is owed, so it never covers a wait.
-        let nothing = self.gate_nothing && self.wake_at.is_none();
+        // looked at the paragraph and passed it by, for a few seconds only
+        // (`nothing_until`), then the count alone. Never over a wait.
+        let nothing = self.wake_at.is_none() && now < self.nothing_until;
         let n = self.live().count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
@@ -884,12 +899,79 @@ impl DeluReader {
     /// battery"); the consent hold has its own line above, and a lost window nobody sees.
     /// Without this the bar says "idle" while Enter and ⌘S do nothing.
     fn held_suffix(&self) -> Option<&'static str> {
-        match self.held {
-            "on battery" => Some("paused on battery"),
-            "low-power mode" => Some("paused in low-power mode"),
-            "daily limit reached" => Some("paused at the daily limit"),
-            "no provider ready" => Some("paused: no provider ready"),
-            _ => None,
+        held_phrase(self.held)
+    }
+
+    /// The bar's short state (see [`BarStatus`]): the word beside the count,
+    /// its tooltip form and the worried face. The count itself is drawn by
+    /// the bar around this; with no cards the bar reads "Delu · waiting".
+    pub(crate) fn bar_status(&self) -> BarStatus {
+        let now = super::clock::now_ms();
+        if self.read_only {
+            return BarStatus {
+                word: String::new(),
+                tip: delu_annot::UPDATE_NOTICE.into(),
+                worried: false,
+            };
+        }
+        if self.stopped_active(now) {
+            let s = self.stopped.as_ref().expect("stopped is active");
+            return BarStatus {
+                word: "stopped".into(),
+                tip: stopped_line(s),
+                worried: true,
+            };
+        }
+        if let Some(run) = self.run() {
+            return BarStatus {
+                word: "reading".into(),
+                tip: run
+                    .progress
+                    .as_ref()
+                    .map_or_else(|| "Reading\u{2026}".into(), |p| p.shown.clone()),
+                worried: false,
+            };
+        }
+        if self.replying_here() {
+            return BarStatus {
+                word: "reading".into(),
+                tip: "Reading\u{2026}".into(),
+                worried: false,
+            };
+        }
+        // The nothing-to-ask line is not a failure word: inside its seconds
+        // the bar says "nothing new" (below), after them the count alone.
+        if let Some(e) = self.error()
+            && e != "read \u{b7} nothing to ask"
+        {
+            return BarStatus {
+                word: e.to_owned(),
+                tip: e.to_owned(),
+                worried: self.troubled(),
+            };
+        }
+        if let Some(t) = self.wake_at {
+            return BarStatus {
+                word: "waiting".into(),
+                tip: if t > now {
+                    format!("Waiting to read \u{b7} {}", in_about(now, t))
+                } else {
+                    "Waiting to read\u{2026}".into()
+                },
+                worried: false,
+            };
+        }
+        if now < self.nothing_until {
+            return BarStatus {
+                word: "nothing new".into(),
+                tip: "Read \u{b7} nothing to ask".into(),
+                worried: false,
+            };
+        }
+        BarStatus {
+            word: String::new(),
+            tip: String::new(),
+            worried: self.troubled(),
         }
     }
 
@@ -937,6 +1019,29 @@ fn is_troubled(read_only: bool, reading: bool, error: Option<&str>, failure: Opt
 mod tests {
     use super::*;
     use delu_annot::{Anchor, Annotation};
+
+    #[test]
+    fn stopped_line_and_short_date_read_plainly() {
+        let s = Stopped {
+            label: "plan limit reached".into(),
+            // 2026-12-22T00:00:00Z
+            until_ms: Some(1_797_897_600_000),
+            hint: Some("try the free model in Settings".into()),
+        };
+        assert_eq!(
+            stopped_line(&s),
+            "Plan limit reached \u{b7} resets 22 Dec \u{b7} Try the free model in Settings"
+        );
+        assert_eq!(short_date_ms(1_797_897_600_000), "22 Dec");
+        let bare = Stopped {
+            label: "plan limit reached".into(),
+            until_ms: None,
+            hint: None,
+        };
+        assert_eq!(stopped_line(&bare), "Plan limit reached");
+        assert_eq!(held_phrase("on battery"), Some("paused on battery"));
+        assert_eq!(held_phrase("stopped"), None);
+    }
 
     #[test]
     fn the_mark_is_worried_only_while_the_status_says_the_failure() {

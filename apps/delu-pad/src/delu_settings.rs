@@ -370,7 +370,11 @@ impl Provider {
             Provider::OpenRouter => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             // The picked model answers the light and heavy tiers at their efforts
             // (`delu_ai::tiers`); only the decision tier is fixed (Jev).
-            Provider::OpenCodeGo => &[delu_ai::GO_LIGHT_MODEL, delu_ai::GO_HY4_MODEL],
+            Provider::OpenCodeGo => &[
+                delu_ai::GO_LIGHT_MODEL,
+                delu_ai::GO_HY4_MODEL,
+                delu_ai::GO_BUILTIN_KEY_MODEL,
+            ],
             Provider::OpenCode => &[
                 delu_ai::OPENCODE_DEFAULT_MODEL,
                 delu_ai::OPENCODE_FREE_FLASH_MODEL,
@@ -395,9 +399,9 @@ impl Provider {
     }
 
     /// The picker menu for this provider: the curated models first, then the live
-    /// `/models` feed when it answered, then the bundled models.dev snapshot. Capped
-    /// so an aggregator's hundreds of models cannot flood the menu; the saved model
-    /// always survives the cap.
+    /// `/models` feed when it answered, then the bundled models.dev snapshot. Every
+    /// model the key can use is listed (the menu scrolls); the saved model is
+    /// always among them.
     #[must_use]
     pub fn effective_models(self, live: Option<&[String]>, saved: &str) -> Vec<String> {
         let mut out: Vec<String> = self.models().iter().map(|s| (*s).to_owned()).collect();
@@ -419,7 +423,6 @@ impl Provider {
                 push(&model.id);
             }
         }
-        out.truncate(24);
         if !saved.is_empty() && !out.iter().any(|x| x == saved) {
             out.push(saved.to_owned());
         }
@@ -453,6 +456,10 @@ impl Provider {
     /// A short line under a model in the menu: which jobs it answers.
     #[must_use]
     pub fn model_note(self, id: &str) -> Option<&'static str> {
+        // Free models are marked on every provider (the picker row's description).
+        if id == delu_ai::GO_BUILTIN_KEY_MODEL || id == delu_ai::OPENCODE_FREE_FLASH_MODEL {
+            return Some("Free");
+        }
         if !self.is_go() {
             return None;
         }
@@ -4707,6 +4714,13 @@ impl Workspace {
             if provider == Provider::OpenCode {
                 for row in &rows {
                     let mut desc = row.tag.clone();
+                    if row.free {
+                        desc = if desc.is_empty() {
+                            "Free".to_owned()
+                        } else {
+                            format!("{desc} \u{b7} Free")
+                        };
+                    }
                     if unavailable.as_deref() == Some(row.id.as_str()) {
                         desc = if desc.is_empty() {
                             "Not available with this key".to_owned()
@@ -6116,7 +6130,19 @@ mod tests {
     #[test]
     fn opencode_go_lists_readable_models_and_a_pick_persists() {
         let p = Provider::OpenCodeGo;
-        assert_eq!(p.models(), &["deepseek-v4.1-flash", "hy4-flash"]);
+        assert_eq!(
+            p.models(),
+            &[
+                "deepseek-v4.1-flash",
+                "hy4-flash",
+                delu_ai::GO_BUILTIN_KEY_MODEL
+            ]
+        );
+        assert_eq!(
+            p.model_note(delu_ai::GO_BUILTIN_KEY_MODEL),
+            Some("Free"),
+            "the free model is marked in the picker"
+        );
         assert_eq!(Provider::model_label("hy4-flash"), "Hy4 Flash");
         assert_eq!(
             Provider::model_label("claude-haiku-5-5"),
@@ -6137,6 +6163,19 @@ mod tests {
         assert_eq!(back.model(), "hy4-flash");
         r.model = "gone".into();
         assert_eq!(r.model(), "deepseek-v4.1-flash");
+    }
+
+    #[test]
+    fn the_picker_list_is_not_cut() {
+        // Every model the key can use is listed, however many the feed returns:
+        // the free model must never fall off the end of a capped list.
+        let live: Vec<String> = (0..60).map(|i| format!("model-{i}")).collect();
+        let list = Provider::OpenCodeGo.effective_models(Some(&live), "");
+        assert!(list.len() >= 63, "{}", list.len());
+        assert!(list.iter().any(|m| m == delu_ai::GO_BUILTIN_KEY_MODEL));
+        assert!(list.iter().any(|m| m == "model-59"));
+        let saved = Provider::OpenCodeGo.effective_models(None, "muse-ember-1.1-free");
+        assert!(saved.iter().any(|m| m == "muse-ember-1.1-free"));
     }
 
     /// A09-14: Fewer like this turns the kind off in the saved preferences.
