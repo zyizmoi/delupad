@@ -1629,10 +1629,14 @@ impl Workspace {
                                     .is_some_and(|q| q.cut),
                             )
                         });
+                    // Stable identity, not list position (review Medium): a result
+                    // landing above must not move the focus ring to another card.
+                    let stable = h.edge.id.as_str().to_owned();
                     out.push(self.gx_passage_card(
                         window,
+                        &format!("gx-similar-row-{stable}"),
                         &format!("gx-similar-row-{i}"),
-                        &format!("gx-similar-open-{i}"),
+                        &format!("gx-similar-open-{stable}"),
                         None,
                         None,
                         &title_of(h),
@@ -1644,16 +1648,21 @@ impl Workspace {
                 }
             }
         }
+        let cites = self.gx_cites(me, cx);
         let qs = hops(&[EdgeType::SameQuestion]);
         let agree = hops(&[EdgeType::Supports, EdgeType::ExpandsOn]);
         if show(PanelFilter::Related)
-            && (!qs.is_empty() || !agree.is_empty() || !related_prop.is_empty() || !tags.is_empty())
+            && (!qs.is_empty()
+                || !agree.is_empty()
+                || !related_prop.is_empty()
+                || !tags.is_empty()
+                || !cites.is_empty())
         {
             out.push(
                 self.gx_group_head(
                     "related",
                     "Related",
-                    qs.len() + agree.len() + related_prop.len() + tags.len(),
+                    qs.len() + agree.len() + related_prop.len() + tags.len() + cites.len(),
                 )
                 .into_any_element(),
             );
@@ -1717,7 +1726,7 @@ impl Workspace {
                     out.push(preview);
                 }
             }
-            for (i, h) in agree.iter().enumerate() {
+            for h in agree.iter() {
                 let rel = h
                     .other
                     .note()
@@ -1735,11 +1744,34 @@ impl Workspace {
                 };
                 out.push(self.gx_row(
                     window,
-                    &format!("ag-{i}"),
+                    &format!("ag-{}", h.edge.id.as_str()),
                     arrow,
                     &title_of(h),
                     &format!("{} \u{b7} {}", h.edge.ty.label(), day_month(h.edge.at)),
                     &theirs,
+                    &row_ref,
+                    cx,
+                ));
+                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                    out.push(preview);
+                }
+            }
+            // One row per shared source, in plain words (review High): the other
+            // note's Cites edge is the row's pick, so it previews and opens like
+            // every other row. A cites row never hides a near passage from the
+            // same note (see `gx_related_entry_notes`).
+            for c in cites.iter() {
+                let row_ref = ExpandedRow::Edge {
+                    edge: c.edge.clone(),
+                    other: c.other.as_str().to_owned(),
+                };
+                out.push(self.gx_row(
+                    window,
+                    &format!("ci-{}", c.source),
+                    "",
+                    &format!("Both cite {}", c.source),
+                    "",
+                    "",
                     &row_ref,
                     cx,
                 ));
@@ -1906,6 +1938,7 @@ impl Workspace {
         &self,
         window: &mut Window,
         slug: &str,
+        sel: &str,
         open_sel: &str,
         no_sel: Option<&str>,
         dismiss_idx: Option<usize>,
@@ -1924,9 +1957,10 @@ impl Workspace {
         // Padding and border width never change with state (Hallmark: state is
         // surface, never geometry): the picked card gains a surface and its
         // actions, and its text stays exactly where it was (owner, 15 Dec 2026).
+        let sel = sel.to_owned();
         let mut card = div()
             .id(SharedString::from(slug.clone()))
-            .debug_selector(move || slug.clone())
+            .debug_selector(move || sel.clone())
             .flex()
             .flex_col()
             .p(px(8.))
@@ -2848,12 +2882,14 @@ impl Workspace {
         let search_missing = meaning_on
             && crate::delu_sync::capability::meaning_search(self)
                 == crate::delu_sync::capability::MeaningSearch::NeedsDownload;
-        let (text, working, failed) = if let Some(e) = &st.error {
+        // Checking before an old error (review Medium): while a check runs, the
+        // line says so; the failure shows again only if that check fails too.
+        let (text, working, failed) = if st.checking {
+            ("Looking for tensions\u{2026}".to_owned(), true, None)
+        } else if let Some(e) = &st.error {
             // One plain line from the shared mapping (`delu_reader::plain_llm_failure`):
             // never the provider's raw body, which stays in the call log.
             (e.display_line(), false, Some(e.action))
-        } else if st.checking {
-            ("Looking for tensions\u{2026}".to_owned(), true, None)
         } else {
             match st.phase {
                 Phase::Building { done, total } => (
@@ -2888,6 +2924,11 @@ impl Workspace {
                     None,
                 ),
                 Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, None),
+                Phase::Ready if st.pending_recheck => (
+                    "Checks this note after your next edit".to_owned(),
+                    false,
+                    None,
+                ),
                 Phase::Ready => {
                     if search_missing {
                         // "Up to date" alone would lie while the search model is
@@ -3018,6 +3059,9 @@ impl Workspace {
             |ws, clicks, _, cx| {
                 if clicks >= 2 {
                     ws.connections_width = PANEL_DEFAULT_W;
+                    // The reset is saved like every other width change (review
+                    // Medium): showing the default is not keeping it.
+                    ws.gx_panel_save_width(cx);
                     cx.notify();
                     return;
                 }
@@ -3068,6 +3112,7 @@ impl Workspace {
             |ws, clicks, cx| {
                 if clicks >= 2 {
                     ws.connections_width = PANEL_DEFAULT_W;
+                    ws.gx_panel_save_width(cx);
                     cx.notify();
                 }
             },
@@ -3956,11 +4001,15 @@ impl Workspace {
                         block: hit.block,
                         basis: delu_graph::content_hash(&hit.hit_text),
                     };
+                    // Stable identity, not list position (review Medium): the
+                    // row a result lands above keeps its focus ring and actions.
+                    let stable = format!("{}-{}", hit.key.as_str(), hit.block);
                     out.push(self.gx_passage_card(
                         window,
+                        &format!("gx-live-hit-{stable}"),
                         &format!("gx-live-hit-{j}"),
-                        &format!("gx-live-open-{j}"),
-                        Some(&format!("gx-live-no-{j}")),
+                        &format!("gx-live-open-{stable}"),
+                        Some(&format!("gx-live-no-{stable}")),
                         Some(orig_idx),
                         &title,
                         &plain_evidence(&shown_quote(&hit.quote, hit.cut)),

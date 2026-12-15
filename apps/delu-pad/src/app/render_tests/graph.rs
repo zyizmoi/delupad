@@ -1809,14 +1809,15 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
+    let no_sel = format!("gx-live-no-{other}-1");
     assert!(
-        cx.debug_bounds("gx-live-no-0").is_none(),
+        bounds_of(cx, &no_sel).is_none(),
         "actions stay hidden until the card is picked"
     );
     let card = cx.debug_bounds("gx-live-hit-0").expect("the hit card");
     cx.simulate_click(card.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
-    let no = cx.debug_bounds("gx-live-no-0").expect("Not related button");
+    let no = bounds_of(cx, &no_sel).expect("Not related button");
     cx.simulate_click(no.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
@@ -3027,6 +3028,11 @@ fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
     (ws, cx)
 }
 
+/// Bounds by a runtime selector (the test context's own takes `&'static str`).
+fn bounds_of(cx: &mut VisualTestContext, sel: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+    cx.update(|window, _| window.debug_bounds(sel))
+}
+
 /// A panel-open window over `files` with `title`'s note open and the graph
 /// built (the counts test's path): entries listing settles parsed first, so
 /// the backlink scan and the graph hops both see every note.
@@ -3583,6 +3589,11 @@ fn the_panel_resizes_by_its_left_edge(cx: &mut TestAppContext) {
         (f32::from(panel.size.width) - 380.).abs() <= 1.,
         "double-click restored the default: {panel:?}"
     );
+    let saved = ws.read_with(cx, |w, _| w.store.settings().connections_width);
+    assert!(
+        saved.is_some_and(|v| (v - 380.).abs() <= 1.),
+        "the double-click reset is kept across restarts: {saved:?}"
+    );
     cx.simulate_mouse_up(edge, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.run_until_parked();
 }
@@ -3975,8 +3986,9 @@ the valley does differently at all.";
         "the cut passage card shows at 390"
     );
     draw(cx, &ws, (1440., 900.));
+    let open_sel = format!("gx-live-open-{other}-1");
     assert!(
-        cx.debug_bounds("gx-live-open-0").is_none(),
+        bounds_of(cx, &open_sel).is_none(),
         "actions stay hidden until the card is picked"
     );
     let row = cx
@@ -3984,9 +3996,7 @@ the valley does differently at all.";
         .expect("the hit card picks in place");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
-    let open = cx
-        .debug_bounds("gx-live-open-0")
-        .expect("the picked card's Open button");
+    let open = bounds_of(cx, &open_sel).expect("the picked card's Open button");
     cx.simulate_click(open.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, cx| {

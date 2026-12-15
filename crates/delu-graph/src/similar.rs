@@ -28,7 +28,11 @@ pub struct SimilarConfig {
     /// Lowest raw cosine for an edge.
     pub min_cosine: f32,
     /// Lowest raw cosine for a passage query (`query_passages`, the panel's
-    /// near-this-paragraph hits). Higher than the edge floor on purpose: a
+    /// near-this-paragraph hits). A per-model calibration, not a universal
+    /// constant: this default was measured on the shipped static model
+    /// (potion-base-8M, the app's only downloadable embedder) — set it from
+    /// measurements on any other model before trusting it there (review Low).
+    /// Higher than the edge floor on purpose: a
     /// short query's vector sits near the middle of the space, so unrelated
     /// passages reach 0.4 raw cosine easily (measured on the static model,
     /// 15 Dec 2026: "The bus is ours." scored 0.51 against a bus passage and

@@ -205,6 +205,14 @@ impl Checked {
         self.seen.contains(key)
     }
 
+    /// Any pair already checked under the current prompt version: false after
+    /// a prompt bump (every stored key is an older version's) and before the
+    /// first check — the footer then cannot claim "Up to date" (review Medium).
+    pub(crate) fn has_current_version(&self) -> bool {
+        let suffix = format!(":{PROMPT_VERSION}");
+        self.seen.iter().any(|k| k.ends_with(&suffix))
+    }
+
     /// Remembers a result, forgetting the oldest beyond [`CHECKED_KEEP`].
     pub(crate) fn add(&mut self, key: String) {
         if self.seen.insert(key.clone()) {

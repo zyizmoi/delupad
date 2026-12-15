@@ -147,6 +147,15 @@ pub(crate) const LISTED: [EdgeType; 8] = [
     EdgeType::SimilarTo,
 ];
 
+/// One citation source this note shares with another: both cite it, and `edge`
+/// is the other note's Cites edge to it (the panel row's pick).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedCite {
+    pub source: String,
+    pub other: NoteKey,
+    pub edge: delu_graph::EdgeId,
+}
+
 /// The state of one library's graph.
 pub(crate) struct GraphCore {
     root: PathBuf,
@@ -632,6 +641,45 @@ impl GraphCore {
                 (!group.is_empty()).then_some((*ty, group))
             })
             .collect()
+    }
+
+    /// Sources both this note and one other note cite, one row per source
+    /// (the first other note, in key order, stands for it). Cites point at no
+    /// note, so `connections` never lists them; the panel's Related group
+    /// shows them through here (review High, 15 Dec 2026).
+    pub(crate) fn shared_cites(&self, path: &str) -> Vec<SharedCite> {
+        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
+            return Vec::new();
+        };
+        let Ok(shared) = engine.shared(&key, EdgeType::Cites) else {
+            return Vec::new();
+        };
+        let mut out: Vec<SharedCite> = Vec::new();
+        for (other, hubs) in shared {
+            let mut q = NeighbourQuery::new(other.clone());
+            q.limit = 500;
+            let hops = engine.neighbours(&q).unwrap_or_default();
+            for hub in hubs {
+                let delu_graph::Endpoint::Source { key: source, .. } = hub else {
+                    continue;
+                };
+                if out.iter().any(|c| c.source == source) {
+                    continue;
+                }
+                let Some(hop) = hops.iter().find(|h| {
+                    h.edge.ty == EdgeType::Cites
+                        && matches!(&h.other, delu_graph::Endpoint::Source { key: k, .. } if *k == source)
+                }) else {
+                    continue;
+                };
+                out.push(SharedCite {
+                    source,
+                    other: other.clone(),
+                    edge: hop.edge.id.clone(),
+                });
+            }
+        }
+        out
     }
 
     /// Neighbours up to `depth` steps out.
