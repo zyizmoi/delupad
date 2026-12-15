@@ -2441,6 +2441,7 @@ impl Workspace {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
         let count = self.reader.live().count();
+        let bare = self.reader.bar_status();
         let reading = self
             .reader
             .reading()
@@ -2481,11 +2482,12 @@ impl Workspace {
                 let _ = w5.update(cx, |w, cx| w.voice_mic_release(window, cx));
             }),
             listening: self.voice.listening(),
-            troubled: self.reader.troubled(),
+            troubled: bare.worried,
         };
         phone_bottom_bar(
             count,
             reading,
+            &bare.word,
             safe,
             super::env(cx).size.0,
             self.shell.check_hop(window),

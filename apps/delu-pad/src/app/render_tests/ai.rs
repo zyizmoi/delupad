@@ -250,6 +250,266 @@ fn enter_at_the_end_of_a_paragraph_reads_it_once(cx: &mut TestAppContext) {
     assert_eq!(mock.calls(), 1, "the finished paragraph was read once");
 }
 
+/// Owner repro (beta.2 Mac app): four short paragraphs (<25 words each),
+/// Enter after each ("After each paragraph"), let time pass. Each paragraph
+/// must be read: the first at once, the rest coalesced after the 90 s gap.
+/// Goes through the real editor -> caret-left -> sync -> gate -> tick path.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext) {
+    let text = "# Parking\n";
+    let (ws, cx) = open_with_text(cx, text);
+    // The owner's provider: OpenCode Go, so the Jev gate is asked first.
+    draw(cx, &ws, (1360., 900.));
+    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader.window_active = true;
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    // The caret rests in the empty paragraph under the title, as after
+    // opening a fresh note and clicking into the body.
+    ws.update(cx, |w, cx| {
+        use delu_doc::editor::core::{Pos, Selection};
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            cx.notify();
+        });
+    });
+    let http_before = http.seen().len();
+    // Pin the reader clock so the 90 s gap can be crossed by holding time
+    // forward instead of waiting in real time.
+    let t0 = crate::delu_reader::clock::now_ms();
+    crate::delu_reader::clock::hold_now_ms(t0);
+    let paras = [
+        "Parking minimums are a land tax dressed as safety.",
+        "The council voted for them in secret last winter.",
+        "Shoppers circle the block three times before buying coffee.",
+        "Nobody checks the numbers before the rent goes up.",
+    ];
+    for p in paras {
+        cx.simulate_input(p);
+        cx.simulate_keystrokes("enter");
+        pump_clock(cx, 20);
+    }
+    // Inside the gap: the rest are waiting, never lost.
+    let waiting = ws.read_with(cx, |w, _| w.reader.status_text());
+    assert!(
+        waiting.contains("waiting to read"),
+        "the bar says the finished paragraphs are waiting out the gap: {waiting}"
+    );
+    // Let the gap end: one coalesced run for the three waiting paragraphs.
+    crate::delu_reader::clock::hold_now_ms(t0 + 95_000);
+    ws.update(cx, |w, cx| w.reader_evaluate(cx));
+    for _ in 0..200 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        if mock.calls() >= 2 {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let calls = mock.calls();
+    let gates = gate_posts(&http, http_before);
+    crate::delu_reader::clock::release_now_ms();
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(
+        calls, 2,
+        "first paragraph at once, the other three coalesced after the gap"
+    );
+    assert!(gates >= 1, "the gate was asked before the reads");
+}
+
+/// A used-up plan stops automatic reads and says so on the bar, with what
+/// to do; Check me can still be tried, and a success clears the stop.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppContext) {
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    let (mock, _http) = auto_read_ready(&ws, cx, (1360., 900.));
+    ws.update(cx, |w, _| {
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
+        });
+    });
+    select_words(&ws, cx, "for all of us.");
+    cx.simulate_input("for all of us, every time.");
+    cx.simulate_keystrokes("enter");
+    pump_clock(cx, 30);
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    assert_eq!(mock.calls(), 0, "stopped: no automatic read was sent");
+    // H1: the on-save automatic path knows "stopped" too.
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.on_save_check = true, cx);
+    });
+    select_words(&ws, cx, "every time.");
+    cx.simulate_input("every single time.");
+    ws.update(cx, |w, cx| w.reader_after_save(cx));
+    pump_clock(cx, 20);
+    assert_eq!(mock.calls(), 0, "stopped: the on-save path sent nothing");
+    assert!(
+        status.contains("stopped") && status.contains("plan limit"),
+        "the bar says stopped and why: {status}"
+    );
+    let tip = ws.read_with(cx, |w, _| w.reader.bar_status().tip.clone());
+    assert!(
+        tip.contains("Plan limit used up"),
+        "the popover sentence: {tip}"
+    );
+    // L2: one core kind — consent held wins over waiting in both
+    // formatters; stopped wins over replying in both.
+    ws.update(cx, |w, _| {
+        w.reader.stopped = None;
+        w.reader.consent_held = true;
+        w.reader.wake_at = Some(crate::delu_reader::clock::now_ms() + 60_000);
+    });
+    let (long, short) = ws.read_with(cx, |w, _| {
+        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    });
+    assert_eq!(long, "held until you choose");
+    assert_eq!(
+        short, "",
+        "the short word never claims waiting under consent"
+    );
+    ws.update(cx, |w, _| {
+        w.reader.consent_held = false;
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
+        });
+        w.reader.replying = Some("n1".into());
+    });
+    let (long, short) = ws.read_with(cx, |w, _| {
+        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    });
+    assert!(long.starts_with("stopped"), "{long}");
+    assert_eq!(short, "stopped");
+    ws.update(cx, |w, _| {
+        w.reader.replying = None;
+        w.reader.wake_at = None;
+    });
+    // M3: the stop persists device-locally and restores under the same
+    // stamp; a model change (new stamp) clears it instead.
+    ws.update(cx, |w, cx| {
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
+        });
+        w.reader_persist_stopped(cx);
+        w.reader.stopped = None;
+    });
+    let saved = crate::settings::prefs().reader;
+    assert_eq!(saved.stopped_line.as_deref(), Some("plan limit used up"));
+    ws.update(cx, |w, cx| {
+        let stamp = w.reader_stamp_now(cx);
+        w.reader_restore_stopped(&stamp, cx);
+    });
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.stopped.is_some()),
+        "a same-stamp restart restores the stop"
+    );
+    // A model change (new stamp, prefs swapped directly so no client is
+    // rebuilt mid-test) clears the remembered stop instead.
+    let orig_prefs = crate::settings::prefs();
+    let mut changed = orig_prefs.clone();
+    changed.reader.model = "claude-sonnet-5-5".into();
+    crate::settings::set_prefs_for_test(changed);
+    ws.update(cx, |w, cx| {
+        w.reader.stopped = None;
+        let stamp = w.reader_stamp_now(cx);
+        w.reader_restore_stopped(&stamp, cx);
+    });
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.stopped.is_none()),
+        "a model change clears the remembered stop"
+    );
+    assert!(
+        crate::settings::prefs().reader.stopped_line.is_none(),
+        "and clears the record"
+    );
+    crate::settings::set_prefs_for_test(orig_prefs);
+    // Check me can still be tried; a success clears the stop. Resync first
+    // (the mismatch leg rebuilt the client), then put the mock back behind
+    // the now-current choice so no later sync replaces it.
+    ws.update(cx, |w, cx| w.reader_sync_client(cx));
+    let http = delu_ports::ReplayHttp::new();
+    let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let client = crate::delu_egress::Egress::with_fake_llm_http(shared, http, true);
+    let hold = client.test_hold();
+    hold.set(false);
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        },
+        test_double: false,
+        refusal: None,
+        hold: hold.clone(),
+        builtin_key: false,
+    };
+    ws.update(cx, |w, _| {
+        let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
+        bridge.set_client(&built);
+        w.reader.test_double = false;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+    });
+    ws.update(cx, |w, _| {
+        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
+        });
+    });
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..40 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if mock.calls() >= 1 {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    assert!(mock.calls() >= 1, "Check me was sent while stopped");
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(
+        !status.contains("stopped"),
+        "a successful Check me clears the stop: {status}"
+    );
+}
+
 /// Enter inside an untouched paragraph splits it without changing any words:
 /// no gate call and no read, however long the settle wait.
 #[cfg(not(target_family = "wasm"))]
@@ -686,8 +946,9 @@ fn deleting_the_caret_paragraph_reads_nothing_at_once_at(
 
 /// Undoing an Enter split merges the halves again and the caret lands in the surviving
 /// paragraph: nothing is read at once — the pre-undo index points at the next paragraph.
-/// The split is made near the paragraph's start, so the first half is under the word floor
-/// and leaving it at the split reads nothing (no run, no cooldown) before the undo.
+/// The split is made near the paragraph's start; it is a pure split (no
+/// words changed), so leaving the first half at the split reads nothing
+/// (no run, no cooldown) before the undo.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn undoing_a_split_reads_nothing_at_once(cx: &mut TestAppContext) {
@@ -1263,7 +1524,7 @@ fn pasting_twenty_words_reads_once(cx: &mut TestAppContext) {
     assert_eq!(after_paste, calls_before + 1, "the inline paste read once");
     assert_eq!(after_paste_gates, 1);
 
-    // The newline case on a fresh note (a new >=25-word paragraph, no cooldown
+    // The newline case on a fresh note (a new paragraph, no cooldown
     // from the case above): one gate, one read.
     let text = format!("# Parking\n\n{LONG_A}\n");
     let (ws, cx) = open_with_text(cx, &text);
@@ -3583,8 +3844,16 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
     draw(cx, &ws, (390., 844.));
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles.iter().any(|t| t == "Nothing to add"),
-        "the manual check answers out loud: {titles:?}"
+        !titles.iter().any(|t| t == "Nothing to add"),
+        "no toast on top of the bar's nothing-new: {titles:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to ask")),
+        "the bar carries the nothing-new"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.bar_status().word),
+        "nothing new"
     );
     assert!(
         !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),

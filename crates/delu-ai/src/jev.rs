@@ -175,7 +175,27 @@ impl JevGate {
     /// A description when the status is not 2xx or the body has no `answers`.
     pub fn parse_response(resp: &HttpResponse) -> Result<RemoteSignals, String> {
         if !resp.is_success() {
-            return Err(format!("decision model returned status {}", resp.status));
+            // Carry what the host needs to remember a limit: the retry-after
+            // headers and a snippet of the body (which may name the reset).
+            // Never the key: headers and body only, truncated.
+            let header = |name: &str| {
+                resp.headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v.trim().to_owned())
+            };
+            let retry = header("retry-after-ms")
+                .map(|v| format!(" retry_after_ms={v}"))
+                .or_else(|| header("retry-after").map(|v| format!(" retry_after={v}")))
+                .unwrap_or_default();
+            let body: String = String::from_utf8_lossy(&resp.body)
+                .chars()
+                .take(200)
+                .collect();
+            return Err(format!(
+                "decision model returned status {}{} {body}",
+                resp.status, retry
+            ));
         }
         let v: Value =
             serde_json::from_slice(&resp.body).map_err(|e| format!("unreadable answer: {e}"))?;
