@@ -2274,6 +2274,54 @@ mod tests {
     }
 
     #[test]
+    fn the_pending_sidecar_holds_hashes_only_and_an_removed_note_takes_it() {
+        // The sidecar is `.delu/pending/<id>.txt`: two comma-separated lines of
+        // numbers (owed block hashes, recent run starts), never note text.
+        // Removing the note removes its sidecar with it.
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let edited = format!("# Cars\n\n{PARA_A}\n\n{PARA_B}\n\n{PARA_C_EDITED}\n");
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let mut b = with_mock(
+            Bridge::open(
+                &by_name(ESSAY),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        written(&mut b, 1);
+        let t0 = now_ms();
+        let run = b
+            .tick_at(t0, env(true, false, false))
+            .into_iter()
+            .next()
+            .expect("the finished paragraph reads");
+        let result = drive(run.call(&*b.client())).unwrap();
+        b.finish(run, result).unwrap();
+        b.sync_note("Cars.md", &edited).unwrap();
+        b.leave("Cars.md", None, Some(PARA_B)).unwrap();
+        let pending_dir = dir.join(".delu").join("pending");
+        let files: Vec<_> = std::fs::read_dir(&pending_dir)
+            .expect("the pending sidecar was written")
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(files.len(), 1, "one sidecar per note: {files:?}");
+        let content = std::fs::read_to_string(files[0].path()).unwrap();
+        assert!(
+            content
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == ',' || c == '\n'),
+            "hashes and run starts only, never note text: {content:?}"
+        );
+        b.remove_note("Cars.md").unwrap();
+        assert!(
+            !files[0].path().exists(),
+            "removing the note removes its pending sidecar"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_hourly_cap_blocks_until_an_hour_has_passed() {
         let mut b = bridge();
         b.apply_settings(ReaderSettings {
