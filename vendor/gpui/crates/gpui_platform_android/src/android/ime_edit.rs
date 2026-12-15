@@ -2430,7 +2430,10 @@ mod caret_placement_roundtrip_tests {
     //! at once). Crossed edits with a diverged editor (hardware-key
     //! edits racing IME snapshots) stay covered by the deterministic
     //! dispatch tests (`crossed_edit_*`); this harness's editor never
-    //! diverges on its own, so it cannot reach that path honestly.
+    //! diverges on its own, so it cannot reach that path honestly. Its
+    //! editor transforms (Markdown/typographic shortcuts on unmark) are
+    //! likewise not modelled, and its text is a single block, so block
+    //! splits (Enter, pasted newlines) are out of scope here.
     use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, utf16_len};
     use std::ops::Range;
 
@@ -2757,11 +2760,14 @@ mod caret_placement_roundtrip_tests {
             true
         }
 
-        /// Hide then show: the composition commits (mark cleared) and the
-        /// reconnect pushes the editor state as the new baseline
-        /// generation; the keyboard buffer becomes the editor's.
+        /// Hide then show: the dispatch baseline is forgotten
+        /// (`ime_dispatch.hide()`) and the reconnect pushes the editor
+        /// state (always `compose: None`) as the new baseline generation;
+        /// the keyboard buffer becomes the editor's. The editor's live
+        /// mark itself survives a hide in the real window (no unmark call
+        /// at the hide sites), so it is kept here too: range-trusting
+        /// ApplyMark ignores it and the plain path's mark rules handle it.
         fn hide_show(&mut self) {
-            self.editor.mark = None;
             let snap = ImeSnapshot {
                 text: self.editor.text.clone(),
                 selection: self.editor.caret..self.editor.caret,
