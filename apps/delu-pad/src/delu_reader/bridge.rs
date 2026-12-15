@@ -179,6 +179,11 @@ pub(crate) struct Bridge {
     /// several times, so the Home event is written only when a sync
     /// confirms the name final (see `flush_pending_home`).
     pending_home: HashMap<NoteId, String>,
+    /// Paths whose note moved to another top-level folder (landed): a
+    /// check or annotation finishing later for such a path mints/redirects
+    /// through the vault to the new top, even when the note had no id yet
+    /// while the move ran.
+    moved_paths: HashMap<String, std::path::PathBuf>,
     /// Recorded home path per delu-id (from the logs' Home events):
     /// the one record of who had the id first.
     home_by_id: HashMap<NoteId, String>,
@@ -285,6 +290,19 @@ impl fmt::Debug for Bridge {
     }
 }
 
+/// Quitting with a rename not yet settled by a sync: the deferred home is
+/// written now (best-effort, one poll). A hard kill loses it instead; the
+/// stale-home repair problem records the carrier at the next open.
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        for (_, path) in self.pending_home.drain() {
+            if let Ok(vp) = Self::path(&path) {
+                let _ = drive(self.ws.append_home(&vp));
+            }
+        }
+    }
+}
+
 impl Bridge {
     /// A bridge over `notes` (path, Markdown) with sidecars kept under `root` when given.
     pub(crate) fn open(
@@ -335,6 +353,7 @@ impl Bridge {
             repair_remembered: HashMap::new(),
             repair_planned: std::collections::HashSet::new(),
             pending_home: HashMap::new(),
+            moved_paths: HashMap::new(),
             home_by_id: HashMap::new(),
         };
         // Repairs are planned over the whole library off the window
@@ -412,6 +431,48 @@ impl Bridge {
             }
         }
         Ok(applied)
+    }
+
+    /// The mirror note id of the note at `path`, if it has one.
+    pub(crate) fn note_id_at(&self, path: &str) -> Option<String> {
+        let vp = Self::path(path).ok()?;
+        self.ws
+            .note(&vp)
+            .and_then(|n| n.id.clone())
+            .map(|i| i.as_str().to_owned())
+    }
+
+    /// Hold `id`'s appends in the vault while its note moves between tops.
+    pub(crate) fn gate_id(&self, id: &str) {
+        self.vault.gate_id(id);
+    }
+
+    /// Release a held id to where its note ended up (see `SidecarVault::release_id`).
+    pub(crate) fn release_id(&self, id: &str, dest: Option<std::path::PathBuf>) {
+        self.vault.release_id(id, dest);
+    }
+
+    /// Remember that the note at `path` landed in `dest` (its top-level
+    /// folder), so appends for it through this bridge go there.
+    pub(crate) fn note_moved_to(&mut self, path: &str, dest: std::path::PathBuf) {
+        self.moved_paths.insert(path.to_string(), dest);
+    }
+
+    /// A note at `path` landed in another top: mint its id if it has none
+    /// yet and point the vault's appends at the destination, before any
+    /// append of this operation runs.
+    fn ensure_redirect(&mut self, path: &str) {
+        let Some(dest) = self.moved_paths.get(path).cloned() else {
+            return;
+        };
+        let Ok(vp) = Self::path(path) else { return };
+        if let Some(id) = drive(self.ws.ensure_note_id(&vp))
+            .and_then(Result::ok)
+            .map(|i| i.as_str().to_owned())
+            .or_else(|| self.note_id_at(path))
+        {
+            self.vault.release_id(&id, Some(dest));
+        }
     }
 
     /// The repair inputs this bridge already holds: every log in the
@@ -538,18 +599,26 @@ impl Bridge {
             })
     }
 
+    /// The recorded home path of `id` (from its log's Home events), if any.
+    pub(crate) fn home_of(&self, id: &NoteId) -> Option<&str> {
+        self.home_by_id.get(id).map(String::as_str)
+    }
+
     /// Which log stems / duplicated ids need a plan, from index-held
     /// facts only: a log with cards no note owns or with no Home event
     /// (and not remembered at this content, not already planned this
-    /// open), or a delu-id two notes carry. The owned-but-homeless case
-    /// is what records the lone carrier's home once at first open, so a
-    /// later copy crisis never has to infer it. Pure over its inputs so
-    /// tests can count decisions.
+    /// open), a delu-id two notes carry, or a lone carrier away from
+    /// its recorded home (`stale_homes`, computed from the index: a
+    /// rename then quit, or a rename outside the app). The
+    /// owned-but-homeless case is what records the lone carrier's home
+    /// once at first open, so a later copy crisis never has to infer
+    /// it. Pure over its inputs so tests can count decisions.
     pub(crate) fn repair_problems(
         logs: &[(NoteId, u64, bool, bool)],
         delu_ids: &[Option<NoteId>],
         remembered: &HashMap<NoteId, u64>,
         planned: &std::collections::HashSet<NoteId>,
+        stale_homes: &[NoteId],
     ) -> Vec<NoteId> {
         let mut owned: std::collections::HashSet<&NoteId> = std::collections::HashSet::new();
         let mut counts: HashMap<&NoteId, usize> = HashMap::new();
@@ -573,6 +642,20 @@ impl Bridge {
                 && remembered.get(stem) != Some(hash)
                 && !planned.contains(stem)
                 && !out.contains(stem)
+            {
+                out.push(stem.clone());
+            }
+        }
+        // A lone carrier away from its recorded home plans once per
+        // content (the plan records the new home; the remembered hash
+        // then matches and it never plans again for the same log).
+        for stem in stale_homes {
+            if out.contains(stem) || planned.contains(stem) {
+                continue;
+            }
+            if let Some((_, hash, has_cards, _)) = logs.iter().find(|(s, _, _, _)| s == stem)
+                && *has_cards
+                && remembered.get(stem) != Some(hash)
             {
                 out.push(stem.clone());
             }
@@ -734,6 +817,13 @@ impl Bridge {
     pub(crate) fn sync_note(&mut self, path: &str, md: &str) -> Result<bool, BridgeError> {
         let vp = Self::path(path)?;
         let file_id = Self::effective_id(md);
+        // A new note at a path whose old note moved away: the path record
+        // no longer describes this note (its id has no redirect).
+        if let Some(id) = &file_id
+            && !self.vault.has_redirect(id)
+        {
+            self.moved_paths.remove(path);
+        }
         match &file_id {
             Some(id) => {
                 self.file_ids.insert(path.to_owned(), id.clone());
@@ -1320,6 +1410,7 @@ impl Bridge {
     ) -> Result<RunOutcome, BridgeError> {
         let now = now_ms();
         let run_path = run.path().as_str().to_owned();
+        self.ensure_redirect(&run_path);
         let plan_id = NoteId::new(run.plan().note_id.as_str());
         let out = drive(self.session.finish(&mut self.ws, run, result, now))
             .ok_or(BridgeError::NotReady)??;
@@ -1482,6 +1573,7 @@ impl Bridge {
         body: &str,
     ) -> Result<AnnotationId, BridgeError> {
         let vp = Self::path(path)?;
+        self.ensure_redirect(path);
         let (start, end) = self.mirror_range(&vp, selected, before, after)?;
         let mut new = delu_core::NewAnnotation::new(kind, delu_annot::Author::User, start, end);
         new.body = body.to_owned();
@@ -2344,6 +2436,264 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A rename outside the app: the lone carrier sits away from its
+    /// recorded home, which is a repair problem recorded at the next open.
+    #[test]
+    fn a_rename_outside_the_app_is_recorded_at_the_next_open() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let id = {
+            let mut b = with_mock(
+                Bridge::open(
+                    &[("Cars.md".into(), ESSAY.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            b.annotate_user(
+                "Cars.md",
+                Kind::Highlight,
+                "Everyone hates parking",
+                "",
+                "",
+                "",
+            )
+            .unwrap();
+            b.note_id_at("Cars.md").unwrap()
+        };
+        let spliced = delu_md::frontmatter_set(ESSAY, "delu-id", &id);
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Other.md".into(), spliced.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let did = delu_annot::NoteId::new(&id);
+        assert_eq!(b.home_of(&did), Some("Cars.md"));
+        let mut texts = vec![("Other.md".to_owned(), spliced)];
+        assert!(plan_once(&mut b, &mut texts), "the stale home plans");
+        let log = b
+            .log_snapshots()
+            .into_iter()
+            .find(|l| l.id == did)
+            .unwrap()
+            .text;
+        assert_eq!(
+            delu_annot::home_path(&delu_annot::parse_jsonl(&log).events),
+            Some("Other.md")
+        );
+        assert!(!plan_once(&mut b, &mut texts), "recorded: never again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rename, then quit before any sync settles the name (the deferred
+    /// home is lost with the process): the stale-home problem records
+    /// the carrier at the next open.
+    #[test]
+    fn a_rename_then_quit_is_recorded_at_the_next_open() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user(
+            "Cars.md",
+            Kind::Highlight,
+            "Everyone hates parking",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        let id = b.note_id_at("Cars.md").unwrap();
+        let spliced = delu_md::frontmatter_set(ESSAY, "delu-id", &id);
+        std::fs::write(dir.join("Cars.md"), &spliced).unwrap();
+        b.rename("Cars.md", "New name.md").unwrap();
+        assert_eq!(b.pending_home.len(), 1, "settled only by a later sync");
+        b.pending_home.clear(); // the quit: deferred home lost with the process
+        drop(b);
+        std::fs::rename(dir.join("Cars.md"), dir.join("New name.md")).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("New name.md".into(), spliced.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let did = delu_annot::NoteId::new(&id);
+        assert_eq!(
+            b.home_of(&did),
+            Some("Cars.md"),
+            "the quit lost the new home"
+        );
+        let mut texts = vec![("New name.md".to_owned(), spliced)];
+        assert!(
+            plan_once(&mut b, &mut texts),
+            "the stale home plans at open"
+        );
+        let log = b
+            .log_snapshots()
+            .into_iter()
+            .find(|l| l.id == did)
+            .unwrap()
+            .text;
+        assert_eq!(
+            delu_annot::home_path(&delu_annot::parse_jsonl(&log).events),
+            Some("New name.md")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// While an id moves, its appends wait in memory (still shown) and land
+    /// merged in the new top at release: 263 appends during the move all
+    /// arrive, and the old top's disk log is untouched meanwhile.
+    #[test]
+    fn appends_during_a_move_wait_then_land_in_the_new_top() {
+        let root_a = std::env::temp_dir().join(format!("delu-gate-a-{}", uuid::Uuid::new_v4()));
+        let root_b = std::env::temp_dir().join(format!("delu-gate-b-{}", uuid::Uuid::new_v4()));
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(root_a.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user(
+            "Cars.md",
+            Kind::Highlight,
+            "Everyone hates parking",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        let did = b.note_id_at("Cars.md").unwrap();
+        let spliced = delu_md::frontmatter_set(ESSAY, "delu-id", &did);
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::write(root_a.join("Cars.md"), &spliced).unwrap();
+        let disk_log = root_a
+            .join(".delu/annotations")
+            .join(format!("{did}.jsonl"));
+        let before = std::fs::read_to_string(&disk_log).unwrap();
+        b.gate_id(&did);
+        for i in 0..263 {
+            b.annotate_user(
+                "Cars.md",
+                Kind::Comment,
+                "Everyone hates parking",
+                "",
+                "",
+                &format!("note {i}"),
+            )
+            .unwrap();
+        }
+        assert_eq!(b.annotations("Cars.md").len(), 264, "all shown from memory");
+        assert_eq!(
+            std::fs::read_to_string(&disk_log).unwrap(),
+            before,
+            "the old top's disk log is untouched while held"
+        );
+        // The move itself (the store carries the disk log over).
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
+        let entry = sa
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Cars.md")
+            .unwrap()
+            .id;
+        sa.move_across(&mut sb, &entry, None, delu_doc::store::Place::Before(None))
+            .unwrap();
+        b.release_id(&did, Some(root_b.clone()));
+        let landed = std::fs::read_to_string(
+            root_b
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap();
+        let events = delu_annot::parse_jsonl(&landed).events;
+        assert_eq!(events.len(), 265, "home + 264 created, all arrived");
+        assert!(
+            !disk_log.exists(),
+            "the store removed the source carry; the held appends went to the new top only"
+        );
+        let _ = std::fs::remove_dir_all(&root_a);
+        let _ = std::fs::remove_dir_all(&root_b);
+    }
+
+    /// A check that finishes after the move appends in the new top: the
+    /// source bridge's vault redirects the id after the landed release.
+    #[test]
+    fn a_check_finishing_after_the_move_appends_in_the_new_top() {
+        let root_a = std::env::temp_dir().join(format!("delu-gate-a-{}", uuid::Uuid::new_v4()));
+        let root_b = std::env::temp_dir().join(format!("delu-gate-b-{}", uuid::Uuid::new_v4()));
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(root_a.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let run = b.check_me("Cars.md").unwrap();
+        let result = {
+            let client = b.client();
+            drive(run.call(&*client)).unwrap()
+        };
+        // The note has no id yet (the check mints at finish): the move
+        // carries no log, and the path record redirects the finish.
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::write(root_a.join("Cars.md"), ESSAY).unwrap();
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
+        let entry = sa
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Cars.md")
+            .unwrap()
+            .id;
+        sa.move_across(&mut sb, &entry, None, delu_doc::store::Place::Before(None))
+            .unwrap();
+        b.note_moved_to("Cars.md", root_b.clone());
+        b.finish(run, result).unwrap();
+        let did = b.note_id_at("Cars.md").unwrap();
+        let a_log = std::fs::read_to_string(
+            root_a
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap_or_default();
+        let b_log = std::fs::read_to_string(
+            root_b
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap();
+        let created = |t: &str| {
+            delu_annot::parse_jsonl(t)
+                .events
+                .iter()
+                .filter(|e| matches!(e, delu_annot::Event::Created { .. }))
+                .count()
+        };
+        assert_eq!(created(&a_log), 0, "nothing from the finish stayed behind");
+        assert!(
+            created(&b_log) >= 1,
+            "the check landed in the new top: {b_log}"
+        );
+        let _ = std::fs::remove_dir_all(&root_a);
+        let _ = std::fs::remove_dir_all(&root_b);
+    }
+
     /// A beta.2-shaped library: the log is named by the old path hash, the
     /// note file has no `delu-id:` line and the log has no Home. The first
     /// open's plan adopts the log by its quote, splices the id and records
@@ -2509,6 +2859,7 @@ mod tests {
             &delu_ids,
             &b.repair_remembered,
             &b.repair_planned,
+            &[],
         );
         assert_eq!(problems, vec![orphan.clone()], "the orphan needs one pass");
         b.repair_now().unwrap();
@@ -2562,6 +2913,7 @@ mod tests {
                 &delu_ids,
                 &b.repair_remembered,
                 &b.repair_planned,
+                &[],
             );
             assert!(problems.is_empty(), "autosaves never re-plan: {problems:?}");
         }
@@ -2581,6 +2933,7 @@ mod tests {
             &delu_ids2,
             &b.repair_remembered,
             &b.repair_planned,
+            &[],
         );
         assert!(
             problems.contains(&copied_id),
@@ -2606,11 +2959,25 @@ mod tests {
             .iter()
             .map(|(_, t)| delu_md::own_note_id(t).map(delu_annot::NoteId::new))
             .collect();
+        // Stale homes, as glue computes them from the index.
+        let stale: Vec<delu_annot::NoteId> = ids
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                let id = id.as_ref()?;
+                if ids.iter().flatten().filter(|x| *x == id).count() != 1 {
+                    return None;
+                }
+                let home = b.home_of(id)?;
+                (home.to_lowercase() != texts[i].0.to_lowercase()).then(|| id.clone())
+            })
+            .collect();
         let problems = Bridge::repair_problems(
             &b.log_states(),
             &ids,
             &b.repair_remembered,
             &b.repair_planned,
+            &stale,
         );
         if problems.is_empty() {
             return false;
@@ -2807,6 +3174,7 @@ mod tests {
                 &ids_after,
                 &b.repair_remembered,
                 &b.repair_planned,
+                &[],
             )
             .is_empty(),
             "remembered: no further plan until something moves"

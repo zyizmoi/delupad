@@ -34,6 +34,22 @@ pub(crate) fn support() -> Support {
     Support::CURRENT
 }
 
+/// The one place that decides where an append to a note's log goes: while an
+/// id is moving between top-level folders its writes are held (memory only,
+/// so the comments still show) and flushed, merged, to where the note ended
+/// up — the destination on a landed move, here on a failed one. A landed
+/// move leaves a redirect behind, so a check finishing afterwards still
+/// appends to the new top's log through this vault.
+#[derive(Debug, Default)]
+pub(crate) struct AppendGate {
+    /// Note ids whose move is running (writes deferred, not persisted).
+    held: std::collections::HashSet<String>,
+    /// Vault path -> latest memory text not yet on any disk.
+    deferred: std::collections::HashMap<String, String>,
+    /// Note id -> the top-level folder its log lives in now (after a move).
+    redirect: std::collections::HashMap<String, PathBuf>,
+}
+
 /// A [`MemoryVault`] whose `.delu/` files are also kept in `root/.delu/` when `root` is set.
 /// The notes themselves are never written to disk from here.
 #[derive(Debug, Clone)]
@@ -44,6 +60,60 @@ pub(crate) struct SidecarVault {
     access: Access,
     /// `.delu/format.json` has been checked (or written) since this vault was opened.
     stamped: Arc<AtomicBool>,
+    gate: Arc<std::sync::Mutex<AppendGate>>,
+}
+
+/// The note id a `.delu/` sidecar path belongs to, if it is one of the three
+/// kinds (annotation log, pending reads, check-done mark).
+fn sidecar_id(path: &str) -> Option<String> {
+    for (dir, ext) in [
+        (".delu/annotations/", ".jsonl"),
+        (".delu/pending/", ".txt"),
+        (".delu/repairs/front-quotes/", ""),
+    ] {
+        if let Some(rest) = path.strip_prefix(dir)
+            && let Some(id) = rest.strip_suffix(ext)
+            && !id.is_empty()
+            && !id.contains('/')
+        {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+/// Writes one deferred sidecar text to `root` (merge for logs, line-union for
+/// pending reads, plain write otherwise), verified by re-reading logs.
+fn flush_deferred(root: &std::path::Path, rel: &str, text: &str) {
+    let disk = root.join(rel);
+    if rel.starts_with(".delu/annotations/") {
+        let prior = delu_doc::vfs::read_to_string(&disk).ok();
+        let merged = delu_annot::merge_logs(text, prior.as_deref().unwrap_or(""))
+            .unwrap_or_else(|_| text.to_string());
+        if let Some(parent) = disk.parent() {
+            let _ = delu_doc::vfs::create_dir_all(parent);
+        }
+        let _ = write_atomic(&disk, merged.as_bytes());
+    } else if rel.starts_with(".delu/pending/") {
+        let mut lines: Vec<String> = vec![];
+        if let Ok(old) = delu_doc::vfs::read_to_string(&disk) {
+            lines.extend(old.lines().map(str::to_owned));
+        }
+        for l in text.lines() {
+            if !lines.iter().any(|x| x == l) {
+                lines.push(l.to_string());
+            }
+        }
+        if let Some(parent) = disk.parent() {
+            let _ = delu_doc::vfs::create_dir_all(parent);
+        }
+        let _ = write_atomic(&disk, lines.join("\n").as_bytes());
+    } else {
+        if let Some(parent) = disk.parent() {
+            let _ = delu_doc::vfs::create_dir_all(parent);
+        }
+        let _ = write_atomic(&disk, text.as_bytes());
+    }
 }
 
 impl SidecarVault {
@@ -62,6 +132,7 @@ impl SidecarVault {
             root,
             access,
             stamped: Arc::new(AtomicBool::new(false)),
+            gate: Arc::new(std::sync::Mutex::new(AppendGate::default())),
         };
         v.load_sidecars();
         v
@@ -106,10 +177,75 @@ impl SidecarVault {
     }
 
     fn disk_path(&self, path: &VaultPath) -> Option<PathBuf> {
-        let root = self.root.as_ref()?;
+        let root = self.effective_root(path)?;
         path.as_str()
             .starts_with(&format!("{SIDECARS}/"))
             .then(|| root.join(path.as_str()))
+    }
+
+    /// Where this sidecar's disk copy lives now: its note id's redirect (a
+    /// landed move) or this vault's own root.
+    fn effective_root(&self, path: &VaultPath) -> Option<PathBuf> {
+        if let Some(id) = sidecar_id(path.as_str())
+            && let Ok(g) = self.gate.lock()
+            && let Some(root) = g.redirect.get(&id)
+        {
+            return Some(root.clone());
+        }
+        self.root.clone()
+    }
+
+    /// Whether writes to `path` are held (its note id is moving).
+    fn is_held(&self, path: &VaultPath) -> bool {
+        sidecar_id(path.as_str()).is_some_and(|id| {
+            self.gate
+                .lock()
+                .map(|g| g.held.contains(&id))
+                .unwrap_or(false)
+        })
+    }
+
+    /// Whether `id`'s appends land in another top (a landed move).
+    pub(crate) fn has_redirect(&self, id: &str) -> bool {
+        self.gate
+            .lock()
+            .map(|g| g.redirect.contains_key(id))
+            .unwrap_or(false)
+    }
+
+    /// Hold `id`'s appends in memory until `release_id`.
+    pub(crate) fn gate_id(&self, id: &str) {
+        if let Ok(mut g) = self.gate.lock() {
+            g.held.insert(id.to_string());
+        }
+    }
+
+    /// Let `id`'s appends go to disk again: merged into `dest` when the move
+    /// landed there (and remembered there for later appends through this
+    /// vault), or back to this vault's own root when it failed. Deferred
+    /// writes leave this vault's memory when they land elsewhere.
+    pub(crate) fn release_id(&self, id: &str, dest: Option<PathBuf>) {
+        let deferred: Vec<(String, String)> = {
+            let Ok(mut g) = self.gate.lock() else { return };
+            g.held.remove(id);
+            if let Some(root) = &dest {
+                g.redirect.insert(id.to_string(), root.clone());
+            }
+            g.deferred
+                .extract_if(|p, _| sidecar_id(p).as_deref() == Some(id))
+                .collect()
+        };
+        let Some(root) = dest.clone().or_else(|| self.root.clone()) else {
+            return;
+        };
+        for (path, text) in deferred {
+            flush_deferred(&root, &path, &text);
+            if dest.is_some()
+                && let Ok(vp) = VaultPath::new(&path)
+            {
+                let _ = crate::delu_reader::bridge::drive(self.mem.remove(&vp));
+            }
+        }
     }
 
     fn load_sidecars(&self) {
@@ -142,8 +278,8 @@ impl SidecarVault {
         let Some(disk) = self.disk_path(path) else {
             return Ok(());
         };
-        if let Some(root) = &self.root {
-            self.stamp(root)?;
+        if let Some(root) = self.effective_root(path) {
+            self.stamp(&root)?;
         }
         let bytes = self.mem.read(path).await?;
         if let Some(parent) = disk.parent() {
@@ -163,8 +299,8 @@ impl SidecarVault {
         let Some(disk) = self.disk_path(path) else {
             return Ok(None);
         };
-        if let Some(root) = &self.root {
-            self.stamp(root)?;
+        if let Some(root) = self.effective_root(path) {
+            self.stamp(&root)?;
         }
         let io = |e: std::io::Error| PortError::Io(e.to_string());
         if let Some(parent) = disk.parent() {
@@ -312,6 +448,24 @@ fn prune_epoch_backups(backup_root: &std::path::Path, now_ms: u64) {
     }
 }
 
+/// Quitting (or dropping the bridge) flushes held writes to this vault's own
+/// root: nothing appended in memory is lost with the process. A move still
+/// running at quit resolves from its journal at the next open instead.
+impl Drop for SidecarVault {
+    fn drop(&mut self) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Ok(mut g) = self.gate.lock() else {
+            return;
+        };
+        for (path, text) in std::mem::take(&mut g.deferred) {
+            flush_deferred(&root, &path, &text);
+        }
+        g.held.clear();
+    }
+}
+
 impl Vault for SidecarVault {
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         self.mem.list(prefix)
@@ -329,6 +483,14 @@ impl Vault for SidecarVault {
         Box::pin(async move {
             self.writable(path)?;
             self.mem.write(path, bytes).await?;
+            if self.is_held(path) {
+                if let Ok(text) = String::from_utf8(bytes.to_vec())
+                    && let Ok(mut g) = self.gate.lock()
+                {
+                    g.deferred.insert(path.as_str().to_owned(), text);
+                }
+                return Ok(());
+            }
             self.persist(path).await
         })
     }
@@ -340,6 +502,17 @@ impl Vault for SidecarVault {
     ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             self.writable(path)?;
+            if self.is_held(path) {
+                // Moving: memory only (the comment still shows), disk at release.
+                self.mem.append(path, bytes).await?;
+                let now = self.mem.read(path).await.unwrap_or_default();
+                if let Ok(text) = String::from_utf8(now)
+                    && let Ok(mut g) = self.gate.lock()
+                {
+                    g.deferred.insert(path.as_str().to_owned(), text);
+                }
+                return Ok(());
+            }
             match self.append_disk(path, bytes)? {
                 Some(now) => self.mem.write(path, &now).await,
                 None => self.mem.append(path, bytes).await,
@@ -351,6 +524,13 @@ impl Vault for SidecarVault {
         Box::pin(async move {
             self.writable(path)?;
             self.mem.remove(path).await?;
+            if self.is_held(path) {
+                // The move owns the disk files until it lands or rolls back.
+                if let Ok(mut g) = self.gate.lock() {
+                    g.deferred.remove(path.as_str());
+                }
+                return Ok(());
+            }
             if let Some(disk) = self.disk_path(path) {
                 let _ = delu_doc::vfs::remove_file(disk);
             }
