@@ -2774,3 +2774,511 @@ fn flow_keys_never_change_the_note_behind(cx: &mut TestAppContext) {
     }
     crate::design::motion::set_test_level(None);
 }
+
+/// A fake server on this computer for the local probe tests: when up, Ollama
+/// answers its tags with one model; when down, every send refuses. Gated:
+/// the reply waits until the test opens the gate (a slow server, driven
+/// deterministically with no threads: the test executor forbids them).
+/// A delay past the request's timeout answers as a timeout at once, the way
+/// the real transport gives up.
+#[derive(Clone)]
+struct FakeLocal {
+    state: std::sync::Arc<std::sync::Mutex<FakeLocalState>>,
+}
+
+struct FakeLocalState {
+    up: bool,
+    gated: bool,
+    gate_open: bool,
+    delay_ms: u64,
+    hits: usize,
+    waker: Option<std::task::Waker>,
+}
+
+struct GatedReply {
+    state: std::sync::Arc<std::sync::Mutex<FakeLocalState>>,
+    gated: bool,
+    reply: Option<Result<delu_ports::HttpResponse, delu_ports::PortError>>,
+}
+
+impl Future for GatedReply {
+    type Output = Result<delu_ports::HttpResponse, delu_ports::PortError>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        if self.gated {
+            let mut st = self.state.lock().expect("fake lock");
+            if !st.gate_open {
+                st.waker = Some(cx.waker().clone());
+                return std::task::Poll::Pending;
+            }
+        }
+        std::task::Poll::Ready(self.reply.take().expect("polled after ready"))
+    }
+}
+
+impl FakeLocal {
+    fn new(up: bool, gated: bool, delay_ms: u64) -> Self {
+        Self {
+            state: std::sync::Arc::new(std::sync::Mutex::new(FakeLocalState {
+                up,
+                gated,
+                gate_open: false,
+                delay_ms,
+                hits: 0,
+                waker: None,
+            })),
+        }
+    }
+
+    fn set_up(&self, up: bool) {
+        self.state.lock().expect("fake lock").up = up;
+    }
+
+    /// The slow answer lands: wake the waiting probe send.
+    fn open_gate(&self) {
+        let waker = {
+            let mut st = self.state.lock().expect("fake lock");
+            st.gate_open = true;
+            st.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+
+    fn hits(&self) -> usize {
+        self.state.lock().expect("fake lock").hits
+    }
+}
+
+impl delu_ports::HttpClient for FakeLocal {
+    fn send(
+        &self,
+        request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        let mut st = self.state.lock().expect("fake lock");
+        st.hits += 1;
+        let (reply, gated) = if !st.up {
+            (
+                Err(delu_ports::PortError::Io("connection refused".into())),
+                false,
+            )
+        } else if st.delay_ms > request.timeout_ms.unwrap_or(u64::MAX) {
+            (Err(delu_ports::PortError::Io("timed out".into())), false)
+        } else {
+            let body = if request.url.ends_with("/api/tags") {
+                r#"{"models":[{"name":"fake-model:latest","size":42}]}"#
+            } else {
+                r#"{"data":[{"id":"fake-model:latest"}]}"#
+            };
+            (
+                Ok(delu_ports::HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: body.as_bytes().to_vec(),
+                }),
+                st.gated,
+            )
+        };
+        drop(st);
+        Box::pin(GatedReply {
+            state: self.state.clone(),
+            gated,
+            reply: Some(reply),
+        })
+    }
+
+    fn send_with_progress(
+        &self,
+        request: delu_ports::HttpRequest,
+        _reporter: delu_ports::ProgressReporter,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        self.send(request)
+    }
+}
+
+fn set_fake_local(cx: &mut VisualTestContext, fake: &FakeLocal) {
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
+    cx.update(|_, app| {
+        crate::delu_settings::set_local_http_for_test(app, Some(http));
+    });
+}
+
+fn probe_snapshot(cx: &mut VisualTestContext) -> (crate::delu_settings::LocalProbe, usize) {
+    cx.update(|_, app| crate::delu_settings::local_probe_snapshot(app))
+}
+
+/// First run, fake Ollama up: picking On this computer on Meet Delu starts
+/// the shared search from the tour itself (before this, only the Settings
+/// page started it and the tour sat on Idle "Looking…" forever), finds the
+/// model, and Settings then shows the same state with no second search.
+#[gpui::test]
+fn first_run_local_probe_finds_fake_ollama(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, false, 0);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    assert_eq!(
+        probe_snapshot(cx).0,
+        LocalProbe::Idle,
+        "nothing searched yet"
+    );
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        probe_snapshot(cx),
+        (LocalProbe::Found, 1),
+        "the tour's own pick started the one search and it found Ollama"
+    );
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert_eq!(fake.hits(), 1, "the tour searched exactly once");
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-local-status").is_some(),
+        "Settings shows the same found state"
+    );
+    assert_eq!(
+        probe_snapshot(cx),
+        (LocalProbe::Found, 1),
+        "one shared state: Settings (which earns one fresh look per opening) still reads found"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// First run, fake Ollama down: the search ends NotFound within the parked
+/// turns, with the try-again line and button, never looking forever.
+#[gpui::test]
+fn first_run_local_probe_down_ends_not_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(false, false, 0);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        probe_snapshot(cx).0,
+        LocalProbe::NotFound,
+        "the search ended"
+    );
+    assert!(
+        cx.debug_bounds("reader-local-status").is_some(),
+        "the not-found line draws"
+    );
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_some(),
+        "Try again draws with nothing found"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Slow fake Ollama (its answer waits at the gate, inside the probe
+/// timeout): Looking while it waits, then Found on the same open screen
+/// when the answer lands.
+#[gpui::test]
+fn first_run_local_probe_slow_server_finds(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, true, 700);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        probe_snapshot(cx).0,
+        LocalProbe::Probing,
+        "a slow answer is still looking, not settled"
+    );
+    assert!(
+        cx.debug_bounds("reader-local-status").is_some(),
+        "the Looking line draws while it waits"
+    );
+    fake.open_gate();
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        probe_snapshot(cx),
+        (LocalProbe::Found, 1),
+        "the slow answer lands found"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Slower than the probe timeout: the search gives up inside its budget and
+/// ends NotFound with Try again, never looking forever.
+#[gpui::test]
+fn first_run_local_probe_too_slow_ends_not_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, false, 2_500);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        probe_snapshot(cx).0,
+        LocalProbe::NotFound,
+        "past the probe timeout the search ends, it does not hang"
+    );
+    assert!(cx.debug_bounds("reader-local-retry").is_some());
+    crate::design::motion::set_test_level(None);
+}
+
+/// The server starts while Meet Delu stays open: after the not-found settle,
+/// Try again on the same screen finds it.
+#[gpui::test]
+fn local_server_starting_while_open_is_found_on_retry(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(false, false, 0);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx).0, LocalProbe::NotFound);
+    fake.set_up(true);
+    click(cx, "reader-local-retry");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        probe_snapshot(cx),
+        (LocalProbe::Found, 1),
+        "started while open, found on retry"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.open
+            && w.getting_started.step == 4),
+        "still on Meet Delu"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// The chosen tile's detail is inside the card above the pinned footer, the
+/// tile itself still visible below the pinned title.
+fn assert_detail_in_view(cx: &mut VisualTestContext, tile: &'static str, at: (f32, f32)) {
+    let next = cx.debug_bounds("gs-next").expect("Start writing");
+    let title = cx.debug_bounds("gs-title").expect("the title");
+    let tile_b = cx.debug_bounds(tile).expect("the chosen tile");
+    let detail = cx
+        .debug_bounds("reader-gs-detail")
+        .expect("the open detail");
+    assert!(
+        f32::from(detail.bottom()) <= f32::from(next.top()) + 1.,
+        "detail inside the card above the pinned footer at {at:?}: detail {detail:?} footer {next:?}"
+    );
+    assert!(
+        f32::from(tile_b.top()) >= f32::from(title.bottom()) - 1.,
+        "tile still visible below the pinned title at {at:?}: tile {tile_b:?} title {title:?}"
+    );
+}
+
+fn reset_connect_pick(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::NotConnected,
+            cx,
+        );
+    });
+    cx.update(|_, app| crate::delu_settings::seed_local_probe(app, None));
+}
+
+/// Mouse: picking On this computer scrolls its detail into view at desktop
+/// and medium sizes, the tile stays visible, and the pinned title and close
+/// button do not move while the content scrolls.
+#[gpui::test]
+fn meet_delu_detail_scrolls_into_view_mouse(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let (w, h) = (1440., 900.);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (w, h));
+    draw(cx, &ws, (w, h));
+    let card0 = card(cx);
+    let title0 = cx.debug_bounds("gs-title").expect("the title");
+    let close0 = cx.debug_bounds("gs-close-x").expect("the close button");
+    let tile0 = cx.debug_bounds("On this computer").expect("the local tile");
+    click(cx, "On this computer");
+    draw(cx, &ws, (w, h));
+    draw(cx, &ws, (w, h));
+    // Pinned means fixed against the card (the card itself re-centres when
+    // the detail grows it), not fixed in window coordinates.
+    let card1 = card(cx);
+    let title1 = cx.debug_bounds("gs-title").expect("the title");
+    let close1 = cx.debug_bounds("gs-close-x").expect("the close button");
+    let rel = |b: Bounds<Pixels>, c: Bounds<Pixels>| f32::from(b.top()) - f32::from(c.top());
+    assert!(
+        (rel(title1, card1) - rel(title0, card0)).abs() <= 1.
+            && (rel(close1, card1) - rel(close0, card0)).abs() <= 1.,
+        "title and close stay pinned to the card while content scrolls at {w}x{h}: title rel {}->{} close rel {}->{}",
+        rel(title0, card0),
+        rel(title1, card1),
+        rel(close0, card0),
+        rel(close1, card1)
+    );
+    let tile1 = cx.debug_bounds("On this computer").expect("the local tile");
+    assert!(
+        rel(tile1, card1) < rel(tile0, card0) - 1.,
+        "the content scrolled up for the detail at {w}x{h}: tile rel {}->{}",
+        rel(tile0, card0),
+        rel(tile1, card1)
+    );
+    assert_detail_in_view(cx, "On this computer", (w, h));
+    crate::design::motion::set_test_level(None);
+}
+
+/// Arrival at 900x700 with the local tile already chosen (a reopen): its
+/// detail starts below the fold and scrolls into view, tile still visible,
+/// title pinned to the card.
+#[gpui::test]
+fn meet_delu_local_detail_open_on_arrival_scrolls_into_view(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::OnThisComputer,
+            cx,
+        );
+    });
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (900., 700.));
+    let card0 = card(cx);
+    let title0 = cx.debug_bounds("gs-title").expect("the title");
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    let card1 = card(cx);
+    let title1 = cx.debug_bounds("gs-title").expect("the title");
+    let rel = |b: Bounds<Pixels>, c: Bounds<Pixels>| f32::from(b.top()) - f32::from(c.top());
+    assert!(
+        (rel(title1, card1) - rel(title0, card0)).abs() <= 1.,
+        "title pinned to the card on arrival scroll: rel {}->{}",
+        rel(title0, card0),
+        rel(title1, card1)
+    );
+    assert_detail_in_view(cx, "On this computer", (900., 700.));
+    crate::design::motion::set_test_level(None);
+}
+
+/// Keyboard: arrowing the roving tiles to On this computer picks it and
+/// scrolls its detail into view at 900x700, tile still visible.
+#[gpui::test]
+fn meet_delu_detail_scrolls_into_view_keyboard(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    focus_primary(cx);
+    // From the primary, Tab wraps: close, the sample's Fair point and
+    // Dismiss chips, then the connect tiles' one roving stop.
+    tab_n(cx, 4);
+    // Arrows move within the roving tiles (the group does not pick on arrow,
+    // like Settings): five rights land on the last tile, Enter picks it (GPUI
+    // activates a focused control on the key release, released by hand here).
+    for _ in 0..5 {
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        draw(cx, &ws, (900., 700.));
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    key_up(cx, "enter");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        crate::delu_settings::Provider::OnThisComputer,
+        "arrows reached the local tile and Enter picked it"
+    );
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    assert_detail_in_view(cx, "On this computer", (900., 700.));
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.open
+            && w.getting_started.step == 4),
+        "arrows picked in place, the flow did not advance"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Resize desktop to phone with the local detail open: the pinned title
+/// stays clear of the scrolled content, and the scroll viewport starts at
+/// or below the title's bottom (content never paints under the header).
+#[gpui::test]
+fn meet_delu_resize_to_phone_keeps_title_clear(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::OnThisComputer,
+            cx,
+        );
+    });
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let title = cx.debug_bounds("gs-title").expect("the title");
+    let tile = cx.debug_bounds("On this computer").expect("the tile");
+    let vp = crate::design::scroll::handle("gs-scroll").bounds();
+    assert!(
+        f32::from(vp.top()) >= f32::from(title.bottom()) - 1.,
+        "scroll viewport starts at or below the pinned title after resize: vp {vp:?} title {title:?}"
+    );
+    assert!(
+        f32::from(tile.top()) >= f32::from(title.bottom()) - 1.,
+        "tile below pinned title after resize: tile {tile:?} title {title:?}"
+    );
+    assert_detail_in_view(cx, "On this computer", (390., 844.));
+    crate::design::motion::set_test_level(None);
+}
+
+/// OpenCode Zen already chosen (a reopen lands with its detail open below
+/// the fold at 900x700): the detail scrolls into view with its tile still
+/// visible, pushing the later tiles below it (fine: they follow in the
+/// scroll, and keyboard focus scrolls to them the same way).
+#[gpui::test]
+fn meet_delu_zen_detail_scrolls_into_view(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::OpenCode,
+            cx,
+        );
+    });
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    assert_detail_in_view(cx, "OpenCode Zen", (900., 700.));
+    crate::design::motion::set_test_level(None);
+}

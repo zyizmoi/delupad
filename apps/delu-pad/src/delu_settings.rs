@@ -2021,9 +2021,7 @@ pub(crate) fn local_status_line(
             };
             (line, false)
         }
-        (None, LocalProbe::Probing | LocalProbe::Idle) => {
-            ("Looking for Ollama or LM Studio\u{2026}".into(), false)
-        }
+        (None, LocalProbe::Probing) => ("Looking for Ollama or LM Studio\u{2026}".into(), false),
         (None, _) => {
             let line = if prefs.local_kind == LocalKind::LmStudio {
                 "Open LM Studio and turn on its local server, then try again."
@@ -4317,12 +4315,22 @@ impl Workspace {
                         crate::design::motion::arrive(
                             format!("gs-ai-detail-{q:?}"),
                             self.gs_connect_detail(window, cx),
-                    div()
-                        .w_full()
-                        .child(
                         )
-                        .into_any_element(),
-                );
+                        .from(0., 0.)
+                        .over(crate::design::motion::SHORT),
+                    )
+                    .into_any_element();
+                let detail = if live {
+                    let cell = detail_cell.clone();
+                    div().w_full().relative().child(detail).child(
+                        canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                } else {
+                    div().w_full().child(detail)
+                };
+                out.push(detail.into_any_element());
             }
         }
         out

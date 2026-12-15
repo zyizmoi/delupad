@@ -2347,6 +2347,7 @@ impl Workspace {
             .text_color(c(Token::Ink))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(close_el)
+            .child(div().flex_none().px(px(pad)).pt(px(pad)).child(header))
             .child(
                 div()
                     .id("gs-scroll")
@@ -2487,19 +2488,11 @@ impl Workspace {
         vec![deferred(body).with_priority(11).into_any_element()]
     }
 
-    /// One screen's body: eyebrow, title, line and preview. The footer and the close ×
-    /// are pinned by the layer as card chrome, outside the scroll area and the flying
-    /// screen, so neither is part of a screen (review L1).
-    fn gs_screen(
-        &self,
-        step: usize,
-        compact: bool,
-        medium: bool,
-        _btn_h: f32,
-        live: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The pinned card header (eyebrow + title): chrome like the close button
+    /// and the footer, so it stays in place while the body scrolls under it
+    /// and swaps at the press on a step change. The screens paint without it
+    /// (review L1).
+    fn gs_head(&self, step: usize, compact: bool, live: bool, window: &mut Window) -> AnyElement {
         let (font_big, font_line) = if compact { (24., 20.) } else { (30., 33.6) };
         // Screen 6 alone compacts its header at short phone heights (beta.2 QA F3).
         let short_head = compact
