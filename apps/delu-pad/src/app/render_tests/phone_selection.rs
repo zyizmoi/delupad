@@ -2103,6 +2103,14 @@ fn a_long_press_extend_held_at_the_edge_scrolls_with_a_still_finger(cx: &mut Tes
     cx.simulate_event(touch_ev(34, gpui::TouchPhase::Moved, target));
     draw(cx, &ws, (390., 844.));
     let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 2 has"));
+    // As in the handle test: the aim reaches paragraph 2 at once, so keep drawing until the
+    // still finger has actually scrolled the page (pace-proof under load).
+    for _ in 0..300 {
+        if scroll_top(&ws, cx) - before > px(80.) {
+            break;
+        }
+        draw(cx, &ws, (390., 844.));
+    }
     let scrolled = scroll_top(&ws, cx) - before;
     cx.simulate_event(touch_ev(34, gpui::TouchPhase::Ended, target));
     draw(cx, &ws, (390., 844.));
