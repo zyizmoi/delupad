@@ -44,6 +44,21 @@ fn main() {
             &manifest.join("../../tools"),
             &Path::new(&out_dir).join("../tools"),
         );
+        // Repo-root files and trees that `src` reaches with `../../../` (the About
+        // notices, the network doc's test, the web seed library's tests) resolve
+        // the same way: from `mirror/src` those climbs land in this directory.
+        link_or_copy(
+            &manifest.join("../../THIRD_PARTY_NOTICES.md"),
+            &Path::new(&out_dir).join("../THIRD_PARTY_NOTICES.md"),
+        );
+        link_or_copy(
+            &manifest.join("../../docs"),
+            &Path::new(&out_dir).join("../docs"),
+        );
+        link_or_copy(
+            &manifest.join("../../platforms"),
+            &Path::new(&out_dir).join("../platforms"),
+        );
         let main = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
         let body: String = main
             .lines()
