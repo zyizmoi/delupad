@@ -1756,28 +1756,11 @@ impl Workspace {
                     out.push(preview);
                 }
             }
-            // One row per shared source, in plain words (review High): the other
-            // note's Cites edge is the row's pick, so it previews and opens like
-            // every other row. A cites row never hides a near passage from the
-            // same note (see `gx_related_entry_notes`).
+            // One "Same source" card per shared source (review, 15 Dec 2026):
+            // counts as one item however many notes share it, and never hides
+            // a near passage from the same note (see `gx_related_entry_notes`).
             for c in cites.iter() {
-                let row_ref = ExpandedRow::Edge {
-                    edge: c.edge.clone(),
-                    other: c.other.as_str().to_owned(),
-                };
-                out.push(self.gx_row(
-                    window,
-                    &format!("ci-{}", c.source),
-                    "",
-                    &format!("Both cite {}", c.source),
-                    "",
-                    "",
-                    &row_ref,
-                    cx,
-                ));
-                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                    out.push(preview);
-                }
+                out.push(self.gx_cite_card(c, window, cx));
             }
             if !tags.is_empty() {
                 out.push(

@@ -3217,7 +3217,7 @@ fn links_group_lists_one_entry_per_linking_note(cx: &mut TestAppContext) {
 }
 
 /// Review High: two notes citing the same source and nothing else still show
-/// it — one "Both cite …" row under Related, counted — and the cites row never
+/// it — one "Same source" card under Related, counted — and the card never
 /// hides a near passage from the same note.
 #[gpui::test]
 fn shared_citations_stand_under_related_and_never_hide_a_near_hit(cx: &mut TestAppContext) {
@@ -3244,19 +3244,54 @@ fn shared_citations_stand_under_related_and_never_hide_a_near_hit(cx: &mut TestA
     assert_eq!(cites.len(), 1, "one shared source");
     assert_eq!(counts.related, 1, "the cite row counts: {counts:?}");
     assert_eq!(counts.all, 1, "and nowhere else: {counts:?}");
-    let row = format!("ci-{}", cites[0].source);
-    let b = bounds_of(cx, &row).expect("the Both cite row");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    let picked = ws.read_with(cx, |w, _| w.gx.expanded.as_ref().map(|p| p.row.clone()));
-    assert_eq!(
-        picked,
-        Some(crate::delu_graph::ui::ExpandedRow::Edge {
-            edge: cites[0].edge.clone(),
-            other: cites[0].other.as_str().to_owned(),
-        }),
-        "the cites row is clickable like every other row"
+    let other_rel = cites[0].others[0].other.as_str().to_owned();
+    let card = format!("gx-cite-card-{}", cites[0].source);
+    let card_b = bounds_of(cx, &card).expect("the Same source card");
+    let src_b = bounds_of(cx, &format!("gx-cite-source-{}", cites[0].source))
+        .expect("the short source line");
+    assert!(
+        f32::from(src_b.origin.x) >= f32::from(card_b.origin.x)
+            && f32::from(src_b.origin.x + src_b.size.width)
+                <= f32::from(card_b.origin.x + card_b.size.width) + 1.,
+        "the source stays inside the card: source {src_b:?} card {card_b:?}"
     );
+    let open_sel = format!("gx-cite-open-{}-{other_rel}", cites[0].source);
+    let open_b = bounds_of(cx, &open_sel).expect("the card's Open button");
+    cx.simulate_click(open_b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let (current, selected) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the opened note's editor");
+        let e = ed.read(cx);
+        let text = e
+            .core
+            .text_of(e.core.sel.head.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        (w.current.clone(), text)
+    });
+    let other_id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == other_rel)
+            .map(|e| e.id.clone())
+            .expect("the other note")
+    });
+    assert_eq!(current, Some(other_id), "Open lands on the other note");
+    assert!(
+        selected.contains("example.com/parking-paper"),
+        "at the citation itself: {selected:?}"
+    );
+    // Back on the first note for the near-hit half below.
+    ws.update_in(cx, |w, window, cx| {
+        let me_id = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the first note");
+        w.open(&me_id, window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
     // A near hit from the same note stands beside it, never hidden by it.
     let (note, other) = ws.read_with(cx, |w, _| {
         let note = w.reader.path.clone().expect("a note is open");
@@ -3298,8 +3333,8 @@ fn shared_citations_stand_under_related_and_never_hide_a_near_hit(cx: &mut TestA
         "the near card shows"
     );
     assert!(
-        bounds_of(cx, &row).is_some(),
-        "the cites row still shows beside it"
+        bounds_of(cx, &card).is_some(),
+        "the Same source card still shows beside it"
     );
     let counts = ws.read_with(cx, |w, cx| {
         let me = w.reader.path.clone().expect("the open note");
