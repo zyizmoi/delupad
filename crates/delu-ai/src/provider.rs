@@ -182,6 +182,16 @@ fn loopback_host(url: &str) -> bool {
 /// accepts are exactly the spellings the local rules cover.
 pub fn host_is_loopback(host: &str, bracketed: bool) -> bool {
     use std::net::{Ipv4Addr, Ipv6Addr};
+    // A dotted quad (`127.0.0.1.`) is refused, never re-read as the bare
+    // address: the trailing dot belongs to names, and the strict check
+    // never accepted the dotted spelling.
+    if !bracketed
+        && host
+            .strip_suffix('.')
+            .is_some_and(|s| s.parse::<Ipv4Addr>().is_ok())
+    {
+        return false;
+    }
     if bracketed {
         return host.parse::<Ipv6Addr>().is_ok_and(|a| {
             a.is_loopback()
@@ -405,6 +415,7 @@ mod tests {
         }
         for url in [
             "http://127.1:11434/v1",
+            "http://127.0.0.1.:11434/v1",
             "http://192.168.1.20:1234/v1",
             "http://127.0.0.1.example:11434/v1",
             "https://example.com/v1",
