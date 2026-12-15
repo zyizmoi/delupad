@@ -122,6 +122,18 @@ pub(crate) struct Stopped {
     pub(crate) reset_ms: Option<u64>,
 }
 
+impl Stopped {
+    /// Builds the stopped state from a failed call's plain failure.
+    pub(crate) fn from_failure(plain: &delu_reader::PlainFailure, until_ms: u64) -> Self {
+        Stopped {
+            line: plain.line.clone(),
+            action: plain.action,
+            until_ms,
+            reset_ms: plain.reset_ms,
+        }
+    }
+}
+
 /// How long "nothing new" stays on the bar after a read that found nothing
 /// (and after a gate skip): a few seconds, then the count alone.
 pub(crate) const NOTHING_MS: u64 = 6_000;

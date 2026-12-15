@@ -2280,7 +2280,7 @@ impl Workspace {
                     w.reader.stopped_open = false;
                     cx.notify();
                 };
-                let change_model = s.hint.as_deref().is_some_and(|h| h.contains("free model"));
+                let change_model = s.action == delu_reader::FailureAction::ChangeModel;
                 let mut pop = crate::design::menu::Popover::new("reader-stopped")
                     .debug_selector("reader-stopped")
                     .padded()

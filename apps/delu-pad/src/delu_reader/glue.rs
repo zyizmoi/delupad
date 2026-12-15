@@ -862,6 +862,88 @@ impl Workspace {
         self.reader_evaluate(cx);
     }
 
+    /// The fingerprint a restored pending read must still match (provider,
+    /// model, mode, consent, key): a hash, never the key itself.
+    pub(crate) fn reader_stamp_now(&self, cx: &mut Context<Self>) -> String {
+        let choice = crate::delu_settings::reader_choice(cx);
+        let prefs = crate::settings::prefs().reader;
+        let held = crate::delu_settings::consent_held(&prefs, Some(&choice));
+        pending_stamp(&choice, &prefs, held)
+    }
+
+    fn reader_stamp_bridge(&mut self, cx: &mut Context<Self>) {
+        let stamp = self.reader_stamp_now(cx);
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.set_pending_stamp(stamp);
+        }
+    }
+
+    /// Clears the stopped state here and in the device-local preferences.
+    fn reader_clear_stopped(&mut self, cx: &mut Context<Self>) {
+        self.reader.stopped = None;
+        self.reader.stopped_open = false;
+        self.set_pref(
+            |p| {
+                p.reader.stopped_line = None;
+                p.reader.stopped_action = None;
+                p.reader.stopped_until_ms = None;
+                p.reader.stopped_reset_ms = None;
+                p.reader.stopped_stamp.clear();
+            },
+            cx,
+        );
+    }
+
+    /// Remembers the stopped state on this device (never in the synced
+    /// library), under the current choice fingerprint.
+    pub(crate) fn reader_persist_stopped(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.reader.stopped.clone() else {
+            return;
+        };
+        let stamp = self.reader_stamp_now(cx);
+        self.set_pref(
+            |p| {
+                p.reader.stopped_line = Some(s.line.clone());
+                p.reader.stopped_action = Some(match s.action {
+                    delu_reader::FailureAction::ChangeModel => "change-model".to_owned(),
+                    delu_reader::FailureAction::TryAgain => "try-again".to_owned(),
+                    _ => "try-again".to_owned(),
+                });
+                p.reader.stopped_until_ms = Some(s.until_ms);
+                p.reader.stopped_reset_ms = s.reset_ms;
+                p.reader.stopped_stamp = stamp;
+            },
+            cx,
+        );
+    }
+
+    /// Restores a remembered stop that still belongs to this choice (a
+    /// model or key change clears it instead, in `reader_sync_client`).
+    pub(crate) fn reader_restore_stopped(&mut self, stamp: &str, cx: &mut Context<Self>) {
+        if self.reader.stopped.is_some() {
+            return;
+        }
+        let prefs = crate::settings::prefs().reader;
+        let Some(line) = prefs.stopped_line.clone() else {
+            return;
+        };
+        let now = super::clock::now_ms();
+        if prefs.stopped_stamp == stamp && prefs.stopped_until_ms.is_some_and(|t| t > now) {
+            self.reader.stopped = Some(super::state::Stopped {
+                line,
+                action: if prefs.stopped_action.as_deref() == Some("try-again") {
+                    delu_reader::FailureAction::TryAgain
+                } else {
+                    delu_reader::FailureAction::ChangeModel
+                },
+                until_ms: prefs.stopped_until_ms.unwrap_or(now),
+                reset_ms: prefs.stopped_reset_ms,
+            });
+        } else {
+            self.reader_clear_stopped(cx);
+        }
+    }
+
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
     pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         let choice = crate::delu_settings::reader_choice(cx);
@@ -1076,11 +1158,7 @@ impl Workspace {
         };
         // Stopped with a reset time: the wake waits for the later of the
         // pending read's due time and the reset, never a busy recheck.
-        let next = match (
-            held,
-            next,
-            self.reader.stopped.as_ref().and_then(|s| s.until_ms),
-        ) {
+        let next = match (held, next, self.reader.stopped.as_ref().map(|s| s.until_ms)) {
             ("stopped", n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
             _ => next,
         };
@@ -1106,7 +1184,9 @@ impl Workspace {
         }
         let sheet_may_open = !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id());
-        let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open) else {
+        let day_end =
+            (held == "daily limit reached").then(|| day_end_ms(now, super::env::tz_offset_ms()));
+        let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open, day_end) else {
             reader_dbg!(
                 "delu-reader evaluate: no wake (held={held:?} next={next:?} ticked={ticked})"
             );
@@ -2235,12 +2315,14 @@ impl Workspace {
         let stopped_now = result.as_ref().err().and_then(|e| {
             let now = super::clock::now_ms();
             match e {
-                delu_ai::LlmError::QuotaExceeded(_) | delu_ai::LlmError::PlanRefused(_) => {
-                    Some(super::state::Stopped {
-                        label: "plan limit reached".into(),
-                        until_ms: quota_reset_ms(e, now),
-                        hint: free_model_hint(cx),
-                    })
+                delu_ai::LlmError::QuotaExceeded(_)
+                | delu_ai::LlmError::PlanRefused(_)
+                | delu_ai::LlmError::RateLimited { .. } => {
+                    let plain = delu_reader::plain_llm_failure(e, now, super::env::tz_offset_ms());
+                    Some(super::state::Stopped::from_failure(
+                        &plain,
+                        delu_reader::stopped_until_ms(e, now),
+                    ))
                 }
                 _ => None,
             }
@@ -3759,17 +3841,26 @@ impl Workspace {
 /// this provider lists a free model the key could use instead. The picked
 /// model's own limit is the only thing that stops Delu; a gate-only limit
 /// never reaches here.
-fn free_model_hint(cx: &mut Context<Workspace>) -> Option<String> {
-    let choice = crate::delu_settings::reader_choice(cx);
-    let models = choice.provider.models();
-    // A listed free model the pick is not on, or the Go family (whose picker
-    // list omits the free model its key can use): offer the free model.
-    let has_free = models
-        .iter()
-        .any(|m| m.ends_with("-free") && *m != choice.model)
-        || (models.contains(&delu_ai::GO_LIGHT_MODEL)
-            && choice.model != delu_ai::GO_BUILTIN_KEY_MODEL);
-    has_free.then(|| "try the free model in Settings".to_owned())
+/// The waiting-conditions fingerprint for pending sidecars and the stopped
+/// record: provider, model, mode, consent and a hash of the key (never the
+/// key itself), so a changed key or model never inherits either.
+fn pending_stamp(
+    choice: &super::provider::Choice,
+    prefs: &crate::delu_settings::ReaderPrefs,
+    held: bool,
+) -> String {
+    let key_hash = choice
+        .key
+        .as_ref()
+        .map_or_else(|| "none".to_owned(), |k| stamp_hash(k.expose()));
+    format!(
+        "{:?}|{}|{:?}|{}|{}|{key_hash}",
+        choice.provider,
+        choice.model,
+        prefs.to_settings().mode,
+        u8::from(held),
+        u8::from(choice.builtin_key),
+    )
 }
 
 fn stamp_hash(s: &str) -> String {
@@ -3794,6 +3885,13 @@ fn wake_delay(
     day_end: Option<u64>,
 ) -> Option<Duration> {
     Some(match (held, next) {
+        // Battery / low power: a cheap 5-minute re-check (cached power only,
+        // nothing hashed); the web also evaluates on `chargingchange`.
+        ("on battery" | "low-power mode", _) => HELD_RECHECK,
+        // Daily cap: sleep to the day's end, when the cap resets.
+        ("daily limit reached", _) => {
+            Duration::from_millis(day_end.map_or(300_000, |t| t.saturating_sub(now)))
+        }
         // A key save or a provider pick evaluates again (reader_apply_prefs): no recheck needed.
         // Stopped with nothing owed and no reset time: only a manual try reopens it.
         (_, None) if held != "stopped" => return None,
@@ -4068,14 +4166,20 @@ mod wake_tests {
         // due now, sheet already open or Not now pressed: no timer
         assert_eq!(wake_delay(HOLD, Some(now), now, false, false, None), None);
         // due now and the sheet may open: the evaluate that found it due asked for the sheet
-        assert_eq!(wake_delay(HOLD, Some(now - 5), now, false, true), None);
+        assert_eq!(
+            wake_delay(HOLD, Some(now - 5), now, false, true, None),
+            None
+        );
         // due later: one wake when it falls due, so the sheet opens then
         assert_eq!(
             wake_delay(HOLD, Some(now + 7_000), now, false, true, None),
             Some(Duration::from_millis(7_000))
         );
         // due later but the sheet may not open by itself: nothing to wake for
-        assert_eq!(wake_delay(HOLD, Some(now + 7_000), now, false, false), None);
+        assert_eq!(
+            wake_delay(HOLD, Some(now + 7_000), now, false, false, None),
+            None
+        );
     }
 
     /// Stopped on a used-up plan: wake when the pending read falls due (the
@@ -4096,9 +4200,15 @@ mod wake_tests {
         let e = delu_ai::LlmError::QuotaExceeded(
             "{\"error\":\"limit\",\"resets_at\":1893456000}".into(),
         );
-        assert_eq!(quota_reset_ms(&e, now), Some(1_893_456_000_000));
+        assert_eq!(
+            delu_reader::quota_reset_ms(&e, now),
+            Some(1_893_456_000_000)
+        );
         let e = delu_ai::LlmError::QuotaExceeded("{\"reset_ms\":1893456000000}".into());
-        assert_eq!(quota_reset_ms(&e, now), Some(1_893_456_000_000));
+        assert_eq!(
+            delu_reader::quota_reset_ms(&e, now),
+            Some(1_893_456_000_000)
+        );
         let e = delu_ai::LlmError::QuotaExceeded(
             "OpenCode Go usage limit reached (monthly, resets in 7d 7h). To keep going".into(),
         );
@@ -4135,6 +4245,21 @@ mod wake_tests {
             );
             assert_eq!(HELD_RECHECK, Duration::from_secs(300));
         }
+        let day_end = 10 + 86_400_000;
+        assert_eq!(
+            wake_delay(
+                "daily limit reached",
+                Some(5),
+                10,
+                false,
+                true,
+                Some(day_end)
+            ),
+            Some(Duration::from_millis(86_400_000))
+        );
+        assert_eq!(day_end_ms(10, 0), 86_400_000);
+        assert_eq!(day_end_ms(86_400_000, 0), 172_800_000);
+        assert_eq!(day_end_ms(0, -8 * 3_600_000), 8 * 3_600_000);
         // Window not focused: a read due later keeps its one-shot wake (the blur's own
         // evaluate must not lose it, beta.2 QA F5); one already due gets no timer at
         // all — the focus event re-evaluates, so no polling loop runs while unfocused.

@@ -461,6 +461,18 @@ impl Provider {
         if id == delu_ai::GO_BUILTIN_KEY_MODEL || id == delu_ai::OPENCODE_FREE_FLASH_MODEL {
             return Some("Free");
         }
+        let kind = self
+            .kind()
+            .or_else(|| self.proxy_for().and_then(|p| p.kind()));
+        if let Some(kind) = kind
+            && delu_ai::bundled_catalogue(&kind).iter().any(|m| {
+                m.id == id
+                    && m.price
+                        .is_some_and(|price| price.input == 0 && price.output == 0)
+            })
+        {
+            return Some("Free");
+        }
         if !self.is_go() {
             return None;
         }
@@ -4869,6 +4881,10 @@ impl Workspace {
                 }
             } else {
                 for m in list {
+                    if menu_long && !matches_filter(&format!("{} {}", Provider::model_label(&m), m))
+                    {
+                        continue;
+                    }
                     let note = provider.model_note(&m);
                     let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
                         .label(Provider::model_label(&m).to_owned())
@@ -6275,6 +6291,26 @@ mod tests {
         assert_eq!(back.model(), "hy4-flash");
         r.model = "gone".into();
         assert_eq!(r.model(), "deepseek-v4.1-flash");
+    }
+
+    #[test]
+    fn catalogue_zero_price_models_are_marked_free() {
+        // L8: free marking follows snapshot price data, not only known ids.
+        let free = delu_ai::bundled_catalogue(&delu_ai::ProviderKind::OpenRouter)
+            .iter()
+            .find(|m| m.price.is_some_and(|p| p.input == 0 && p.output == 0))
+            .map(|m| m.id.clone());
+        if let Some(id) = free {
+            assert_eq!(
+                Provider::OpenRouter.model_note(&id),
+                Some("Free"),
+                "{id} is priced zero in the snapshot"
+            );
+        }
+        assert_eq!(
+            Provider::OpenRouter.model_note("definitely-not-a-model"),
+            None
+        );
     }
 
     #[test]
