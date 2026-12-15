@@ -296,12 +296,41 @@ def stamp(ago):
     return "@NOW-%d@" % ago
 
 
+def block_hash(text, pos):
+    """delu_annot::block_hash: FNV-1a 64 of the trimmed run of non-blank lines holding char `pos`."""
+    lines, at = [], 0
+    for line in text.split("\n"):
+        lines.append((at, at + len(line), not line.strip()))
+        at += len(line) + 1
+    idx = next((i for i, (_s, e, _b) in enumerate(lines) if pos <= e), None)
+    if idx is None or lines[idx][2]:
+        block = ""
+    else:
+        lo = idx
+        while lo > 0 and not lines[lo - 1][2]:
+            lo -= 1
+        hi = idx
+        while hi + 1 < len(lines) and not lines[hi + 1][2]:
+            hi += 1
+        block = text[lines[lo][0]:lines[hi][1]]
+    h = 0xCBF29CE484222325
+    for b in block.strip().encode("utf-8"):
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return "fnv1a:%016x" % h
+
+
 def anchor_in_block(notes, path, quote):
-    """The anchor the margin uses: offsets inside the quote's own paragraph of the body (as demo_filler.py)."""
-    body = split(notes[path])[1]
+    """The anchor the margin uses: offsets inside the quote's own paragraph of the body (as demo_filler.py).
+
+    The block hash is the one an AI-made card would carry (delu_annot::block_hash over the
+    whole note at the quote), so typing in a seeded quote goes Stale like any other card.
+    """
+    text = notes[path]
+    body = split(text)[1]
     para = next(p for p in body.split("\n\n") if quote in p)
     i = para.index(quote)
-    return {"exact": quote, "prefix": para[max(0, i - 32):i], "suffix": para[i + len(quote):i + len(quote) + 32], "start": i, "end": i + len(quote)}
+    return {"exact": quote, "prefix": para[max(0, i - 32):i], "suffix": para[i + len(quote):i + len(quote) + 32], "start": i, "end": i + len(quote),
+            "block_hash": block_hash(text, text.index(quote))}
 
 
 def annotations(notes):

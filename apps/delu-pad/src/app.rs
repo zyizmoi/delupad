@@ -4852,9 +4852,11 @@ impl Workspace {
             }
         }
         let compact = layout.phone();
-        // layers on a phone-sized page get a browser entry; Android's back stays the app's
-        #[cfg(target_family = "wasm")]
-        self.web_sync_layer();
+        // Layers get a browser entry in `web_sync_layer`, called below after the
+        // page menus are built: the auto-offered Getting started card opens inside
+        // `getting_started_layer`, so syncing here would miss it that frame and
+        // leave Back navigating the note (beta.2 recheck). Android's back stays
+        // the app's own.
         self.shell_home(window, cx);
         // An overlay above the page takes the editor's floating block UI with it. GPUI paints
         // deferred draws after the whole tree, so a deferred handle would sit over the drawer or
@@ -5224,6 +5226,11 @@ impl Workspace {
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
         page_menus.extend(self.getting_started_layer(window, cx));
+        // The layer sync runs after every layer above has settled its state this
+        // frame, so a card opened during render (the first-run auto-offer) gets
+        // its browser layer entry in the same frame as one opened from Settings.
+        #[cfg(target_family = "wasm")]
+        self.web_sync_layer();
         let theme_menu = self.render_theme_menu(window, cx);
         let pref_menu = self.render_pref_menu(window, cx);
         let font_menu = self.render_font_menu(window, cx);
