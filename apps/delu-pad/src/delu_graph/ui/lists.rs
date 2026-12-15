@@ -875,7 +875,11 @@ impl Workspace {
             .text_size(px(11.))
             .text_color(c(Token::Ink3))
             .debug_selector(|| "gx-table-foot".into())
-            .child(table_foot_line(n, top.min(n), bottom.min(n), sort_label))
+            .child(if compact {
+                table_foot_line_phone(n, top.min(n), bottom.min(n))
+            } else {
+                table_foot_line(n, top.min(n), bottom.min(n), sort_label)
+            })
             .child(div().flex_1())
             .when(keys, |d| {
                 d.child(format!(
@@ -1119,6 +1123,20 @@ fn table_foot_line(rows: usize, top: usize, bottom: usize, sort: &str) -> String
     )
 }
 
+/// The phone Table's one status line (item 3 round 3): totals and the rows on
+/// screen only, short enough to fit a 360 px phone whole; the sort stands in
+/// the header's arrow. The graph strip below the table is suppressed on a
+/// phone in Table mode, so this line is the only one.
+fn table_foot_line_phone(rows: usize, top: usize, bottom: usize) -> String {
+    format!(
+        "{} connections \u{b7} {}\u{2013}{} of {}",
+        super::fmt_n(rows),
+        super::fmt_n(top),
+        super::fmt_n(bottom),
+        super::fmt_n(rows)
+    )
+}
+
 /// Key caps are for a keyboard; touch draws the footer without them.
 fn table_key_hints(keyboard: bool) -> bool {
     keyboard
@@ -1221,7 +1239,22 @@ mod group_tensions_tests {
 
 #[cfg(test)]
 mod table_foot_tests {
-    use super::table_foot_line;
+    use super::{table_foot_line, table_foot_line_phone};
+
+    /// Item 3 (round 3): the phone line drops the sort and "in view" so it fits
+    /// a 360 px phone whole.
+    #[test]
+    fn the_phone_foot_line_is_short() {
+        assert_eq!(
+            table_foot_line_phone(7, 0, 7),
+            "7 connections \u{b7} 0\u{2013}7 of 7"
+        );
+        assert!(
+            table_foot_line_phone(1236, 23, 45).chars().count() <= 34,
+            "fits 360px at 11px mono: {}",
+            table_foot_line_phone(1236, 23, 45)
+        );
+    }
 
     #[test]
     fn the_foot_line_reads_as_the_design() {
