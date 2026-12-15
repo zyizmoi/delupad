@@ -3350,16 +3350,7 @@ impl Workspace {
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (
-            secrets,
-            editing,
-            store_failed,
-            model_open,
-            field,
-            removing,
-            signed_in,
-            advanced,
-        ) = {
+        let (secrets, editing, store_failed, model_open, field, removing, signed_in, advanced) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
