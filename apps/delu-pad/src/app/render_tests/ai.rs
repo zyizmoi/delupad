@@ -349,9 +349,10 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
     let (mock, _http) = auto_read_ready(&ws, cx, (1360., 900.));
     ws.update(cx, |w, _| {
         w.reader.stopped = Some(crate::delu_reader::state::Stopped {
-            label: "plan limit reached".into(),
-            until_ms: None,
-            hint: Some("try the free model in Settings".into()),
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            reset_ms: None,
         });
     });
     select_words(&ws, cx, "for all of us.");
@@ -360,9 +361,18 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
     pump_clock(cx, 30);
     let status = ws.read_with(cx, |w, _| w.reader.status_text());
     assert_eq!(mock.calls(), 0, "stopped: no automatic read was sent");
+    // H1: the on-save automatic path knows "stopped" too.
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.on_save_check = true, cx);
+    });
+    select_words(&ws, cx, "every time.");
+    cx.simulate_input("every single time.");
+    ws.update(cx, |w, cx| w.reader_after_save(cx));
+    pump_clock(cx, 20);
+    assert_eq!(mock.calls(), 0, "stopped: the on-save path sent nothing");
     assert!(
-        status.contains("stopped") && status.contains("free model"),
-        "the bar says stopped, why, and what to do: {status}"
+        status.contains("stopped") && status.contains("plan limit"),
+        "the bar says stopped and why: {status}"
     );
     // Check me can still be tried; a success clears the stop.
     ws.update(cx, |w, cx| w.reader_check_me(cx));
@@ -3718,8 +3728,16 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
     draw(cx, &ws, (390., 844.));
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles.iter().any(|t| t == "Nothing to add"),
-        "the manual check answers out loud: {titles:?}"
+        !titles.iter().any(|t| t == "Nothing to add"),
+        "no toast on top of the bar's nothing-new: {titles:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to ask")),
+        "the bar carries the nothing-new"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.bar_status().word),
+        "nothing new"
     );
     assert!(
         !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),

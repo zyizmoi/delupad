@@ -30,57 +30,12 @@ pub(crate) struct Decider {
     refused_until: Option<u64>,
 }
 
-/// How long to stop asking the gate when it refuses for a limit but gives
-/// no reset time the host can read: one probe a day, not one call a paragraph.
-const REFUSAL_PROBE_MS: u64 = 24 * 60 * 60 * 1000;
-
 /// When the gate may be asked again after a failure described by `why` at
-/// `now_ms`: the provider's reset when the failure carries one (an epoch in
-/// the body, or a retry-after the endpoint sent), else one probe a day for
-/// limit refusals. `None` for ordinary failures (timeout, 5xx, unreadable),
-/// which keep the per-block memory only.
+/// `now_ms`: the provider's named reset (or retry-after) for limit
+/// refusals, else one hour. The shared parser in `delu_reader` decides
+/// from the real status the endpoint stamped, never a bare "429" in text.
 pub(crate) fn gate_reset_ms(why: &str, now_ms: u64) -> Option<u64> {
-    let low = why.to_ascii_lowercase();
-    let limited = low.contains("429")
-        || low.contains("quota")
-        || low.contains("usage limit")
-        || low.contains("usagelimit")
-        || low.contains("rate limit")
-        || low.contains("too many");
-    if !limited {
-        return None;
-    }
-    // retry_after_ms=<n> / retry_after=<seconds> as the endpoint sent them.
-    for marker in ["retry_after_ms=", "retry_after="] {
-        if let Some(at) = why.find(marker) {
-            let rest = &why[at + marker.len()..];
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(n) = digits.parse::<u64>() {
-                let ms = if marker.ends_with("_ms=") {
-                    n
-                } else {
-                    n.saturating_mul(1_000)
-                };
-                return Some(now_ms.saturating_add(ms.max(60_000)));
-            }
-        }
-    }
-    // An epoch (seconds or milliseconds) in the body.
-    for d in why.split(|c: char| !c.is_ascii_digit()) {
-        if d.len() == 13
-            && let Some(v) = d.parse::<u64>().ok()
-            && (1_577_836_800_000..2_577_036_800_000).contains(&v)
-        {
-            return Some(v.max(now_ms));
-        }
-        if d.len() == 10
-            && let Some(v) = d.parse::<u64>().ok()
-            && (1_577_836_800..2_577_036_800).contains(&v)
-        {
-            return Some(v.saturating_mul(1_000).max(now_ms));
-        }
-    }
-    Some(now_ms.saturating_add(REFUSAL_PROBE_MS))
+    delu_reader::gate_refusal_until(why, now_ms)
 }
 
 /// Most failed assessments remembered.
@@ -101,6 +56,16 @@ impl Decider {
     /// True while a remembered limit refusal is still ahead: ask nothing.
     pub(crate) fn refused(&self, now_ms: u64) -> bool {
         self.refused_until.is_some_and(|t| t > now_ms)
+    }
+
+    /// The remembered refusal instant, if any (persisted by the host).
+    pub(crate) fn refused_until(&self) -> Option<u64> {
+        self.refused_until
+    }
+
+    /// Restores a remembered refusal (the host's device-local record).
+    pub(crate) fn set_refused_until(&mut self, until: Option<u64>) {
+        self.refused_until = until;
     }
 
     /// Remembers a limit refusal (see [`gate_reset_ms`]); other failures
@@ -260,10 +225,23 @@ mod tests {
             ),
             Some(now + 90_000)
         );
-        // A limit with no readable reset probes again in a day, not per paragraph.
+        // A limit with no readable reset may be tried again in an hour.
         assert_eq!(
             gate_reset_ms("decision model returned status 429 GoUsageLimitError", now),
-            Some(now + REFUSAL_PROBE_MS)
+            Some(now + 3_600_000)
+        );
+        // A 500 whose body mentions 429 is not a refusal.
+        assert_eq!(
+            gate_reset_ms("decision model returned status 500 body 429 quota", now),
+            None
+        );
+        // A past named reset falls back to the hour, never to `now`.
+        assert_eq!(
+            gate_reset_ms(
+                "decision model returned status 429 {\"resets_at\":1700000000}",
+                now
+            ),
+            Some(now + 3_600_000)
         );
         // Ordinary failures never stop the gate.
         assert_eq!(gate_reset_ms("decision model timed out", now), None);

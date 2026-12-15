@@ -8,10 +8,28 @@ pub(crate) fn has_alphanumeric(s: &str) -> bool {
     s.chars().any(char::is_alphanumeric)
 }
 
-/// True when the words changed: whitespace runs and letter case ignored
-/// (so spacing-only edits never count), every word token compared in order.
+/// True when the words changed: letters and numbers compared in order,
+/// everything else ignored. Whitespace presence therefore never counts
+/// (scripts written without spaces: inserting one is spacing only), and
+/// punctuation-only edits never count either.
 pub(crate) fn words_changed(prev: &str, cur: &str) -> bool {
-    normalise_key(prev) != normalise_key(cur)
+    word_key(prev) != word_key(cur)
+}
+
+/// Letters and numbers only, lowercased and quote-folded.
+fn word_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| fold(c).to_lowercase())
+        .collect()
+}
+
+/// True when the text carries a script written without word spaces
+/// (CJK, Hangul, Thai): a `/` inside such prose is punctuation, not a path.
+pub(crate) fn has_spaceless_script(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c, '\u{0e00}'..='\u{0e7f}' | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
+    })
 }
 
 fn fold(c: char) -> char {

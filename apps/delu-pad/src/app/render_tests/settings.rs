@@ -1430,6 +1430,80 @@ fn static_model_line_is_full_height(cx: &mut TestAppContext) {
     }
 }
 
+/// M7: a long model list (>24) scrolls inside the window and filters as you
+/// type, at desktop and phone widths.
+#[gpui::test]
+fn a_long_model_list_scrolls_and_filters_at_both_widths(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::OpenRouter,
+            cx,
+        );
+    });
+    let list = crate::delu_settings::Provider::OpenRouter.effective_models(None, "");
+    assert!(list.len() > 24, "the snapshot list is long: {}", list.len());
+    let needle = list
+        .iter()
+        .find(|id| !id.to_lowercase().contains("claude"))
+        .expect("a non-claude model")
+        .clone();
+    for (wd, ht) in [(1440., 900.), (390., 844.)] {
+        ws.update(cx, |x, cx| {
+            x.open_settings(Page::Reader, cx);
+            cx.notify();
+        });
+        // One resize, then frames without it: a resize closes the model
+        // menu (`close_model_menu`), as `second_press_closes_by` notes.
+        draw(cx, &ws, (wd, ht));
+        let frame = |cx: &mut gpui::VisualTestContext| {
+            // Frames without a resize (which would close the menu), but
+            // delivering next-frame callbacks (the filter's focus) as
+            // `draw` does.
+            ws.update(cx, |_, cx| cx.notify());
+            for _ in 0..16 {
+                let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+                if ran == 0 {
+                    break;
+                }
+            }
+        };
+        let face = cx.debug_bounds("reader-model").expect("the model field");
+        cx.simulate_click(face.center(), gpui::Modifiers::none());
+        frame(cx);
+        frame(cx);
+        let filter = cx
+            .debug_bounds("reader-model-filter")
+            .unwrap_or_else(|| panic!("the filter row at {wd}"));
+        assert!(
+            filter.origin.y >= px(0.) && filter.bottom() <= px(ht),
+            "the filter row is inside the window at {wd}: {filter:?}"
+        );
+        // Type the whole id: only the needle row remains, first under the
+        // filter row. Clicking it picks it (menu rows carry no debug
+        // selector, so the pick is the assertion).
+        for ch in needle.chars() {
+            cx.simulate_keystrokes(&ch.to_string());
+            frame(cx);
+        }
+        let tap = gpui::point(filter.center().x, filter.bottom() + px(10.));
+        assert!(
+            tap.y < px(ht),
+            "the first filtered row is inside the window at {wd}: {tap:?}"
+        );
+        cx.simulate_click(tap, gpui::Modifiers::none());
+        frame(cx);
+        assert_eq!(
+            crate::settings::prefs().reader.model,
+            needle,
+            "filtering narrowed the list to the needle at {wd}"
+        );
+        cx.simulate_click(face.center(), gpui::Modifiers::none());
+        frame(cx);
+    }
+}
+
 /// Spec §9.12: More holds what moved — daily stepper, kinds, caps, battery, full
 /// privacy block, Forget consent and Earlier-note search are absent closed and
 /// present open; tier 1 keeps cadence, daily line and privacy line.

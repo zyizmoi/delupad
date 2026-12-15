@@ -2209,9 +2209,9 @@ impl Workspace {
             if held {
                 let n = self.reader.live().count();
                 let counter = if n == 1 {
-                    "1 note".to_owned()
+                    "1 comment".to_owned()
                 } else {
-                    format!("{n} notes")
+                    format!("{n} comments")
                 };
                 let full = if long_status {
                     format!("Delu \u{b7} {status}")
@@ -2292,7 +2292,10 @@ impl Workspace {
                             .text_size(px(13.5))
                             .line_height(px(19.))
                             .text_color(ink)
-                            .child(crate::delu_reader::state::stopped_line(s)),
+                            .child(crate::delu_reader::state::stopped_line(
+                                s,
+                                crate::delu_reader::env::tz_offset_at_ms(s.until_ms),
+                            )),
                     );
                 pop = pop.child(div().flex().justify_end().child(if change_model {
                     crate::design::Button::primary("reader-stopped-change")
@@ -2509,18 +2512,18 @@ impl Workspace {
                                 .font_weight(FontWeight(600.))
                                 .text_color(ink2)
                                 .child(if n == 1 {
-                                    "1 note".to_string()
+                                    "1 comment".to_string()
                                 } else {
-                                    format!("{n} notes")
+                                    format!("{n} comments")
                                 })
                         }))
                         .child(
                             div()
                                 .flex()
-                                .gap(px(4.))
+                                .gap(px(8.))
                                 .items_center()
                                 .min_w_0()
-                                // with cards the count carries the line ("9 notes · waiting");
+                                // with cards the count carries the line ("9 comments · waiting");
                                 // the name shows only with no cards ("Delu · waiting")
                                 .children(
                                     (long_status && show_status && counter.is_none() && !held)
@@ -2537,10 +2540,9 @@ impl Workspace {
                                             .debug_selector(|| "reader-state-word".into())
                                             .flex()
                                             .items_center()
-                                            .gap(px(4.))
+                                            .gap(px(8.))
                                             .min_w_0()
                                             .overflow_hidden()
-                                            .text_ellipsis()
                                             .when(held, |d| {
                                                 d.debug_selector(|| "reader-held".into())
                                             })
@@ -2549,17 +2551,26 @@ impl Workspace {
                                                     crate::design::icon("lock", 12., ink3)
                                                 }),
                                             )
-                                            .child(if held {
-                                                if long_status {
-                                                    format!("\u{b7} {status}")
+                                            // Even gaps around the dot: gap, dot, gap, word.
+                                            .children(
+                                                (if held {
+                                                    long_status
                                                 } else {
-                                                    status.clone()
-                                                }
-                                            } else if counter.is_some() || long_status {
-                                                format!("\u{b7} {}", bare.word)
-                                            } else {
-                                                bare.word.clone()
-                                            })
+                                                    counter.is_some() || long_status
+                                                })
+                                                .then(|| div().child("\u{b7}")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .child(if held {
+                                                        status.clone()
+                                                    } else {
+                                                        bare.word.clone()
+                                                    }),
+                                            )
                                     },
                                 )),
                         )
