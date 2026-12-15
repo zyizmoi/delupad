@@ -143,7 +143,15 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .btn-outline{border-color:var(--rule-2);color:var(--ink);background:var(--raised)}
 .btn-ghost{color:var(--ink-3)}
 .btn-ghost:hover{color:var(--ink);background:var(--paper-3)}
-.btn-pear{background:var(--hl);color:var(--hl-ink);border-color:var(--hl-edge)}
+.btn-pear{background:var(--hl);color:var(--hl-ink);border-color:var(--hl-edge);font-family:var(--font-ui)}
+.wide-card .thumb .tname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#v1d-s5 .airows{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.filesample{border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper-2);padding:var(--s3) var(--s2);margin-top:var(--s5)}
+.filesample .fs-head{display:flex;align-items:center;gap:var(--s2);font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);padding:2px 8px 6px}
+.filesample li{font-family:var(--font-mono);font-size:12.5px;color:var(--ink-2);padding:6px 8px;border-radius:var(--r-sm)}
+.filesample li.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.gs-legend span[hidden]{display:none}
+.link-picker .pickrow{display:flex;align-items:center;gap:var(--s2);width:100%;padding:7px 8px;border-radius:var(--r-sm);font-size:13.5px;min-height:36px;color:var(--ink-2)}
 .btn:active{transform:translateY(1px)}
 .btn:disabled{opacity:.55;cursor:not-allowed}
 .seg{display:inline-flex;background:var(--paper-3);border-radius:var(--r-md);padding:3px;gap:2px;flex-wrap:wrap}
@@ -512,7 +520,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <p class="folder-line">Your notes will be saved in <span class="mono" id="demoFolderPath">Documents/Delupad/notes</span></p>
                 <button type="button" class="btn btn-outline folder-btn" id="demoPlaceBtn">Choose another place…</button>
                 <button type="button" class="btn btn-outline folder-btn" id="demoFolderBtn">Use a folder I already have…</button>
-                <p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p>
+                <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
                 <p class="folder-note" id="demoFolderNote" hidden>No Markdown notes in this folder yet. You can keep this folder, or pick again.</p>
                 <div class="try-row" id="demoFolderActs" hidden>
                   <button type="button" class="btn btn-primary" id="demoFolderKeep">Keep this folder</button>
@@ -591,13 +599,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="gs-eyebrow">4 of 6</p>
               <h3 class="gs-title">Your notes, connected</h3>
               <p class="gs-line">Link notes yourself. No AI needed.</p>
-              <p class="gs-line">See them all in the Graph, or <span class="chip-mono">⇧⌘G</span>.</p>
+              <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
                 <div class="link-demo">
                   <p>These rules shape who can live here, as <button type="button" class="link-at" id="heroAt" aria-expanded="false" aria-haspopup="true" aria-label="Link to a note">@</button><span id="heroAtChip" hidden> <span class="link-chip" id="heroAtChipText">Rent control</span></span> shows.</p>
                   <div class="link-picker" id="heroPicker">
                     <p class="ph2">Link to a note</p>
                     <button type="button" data-pick="Rent control"><span>Rent control</span><span class="hint2">@ or [[</span></button>
-                    <button type="button" data-pick="City budget"><span>City budget</span></button>
+                    <div class="pickrow"><span>City budget</span></div>
                   </div>
                 </div>
               <div class="gs-graph" aria-hidden="true">
@@ -616,7 +624,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </svg>
               </div>
               <div class="gs-legend">
-                <span><i class="sw"></i>linked by hand</span>
+                <span id="heroLegendLink" hidden><i class="sw"></i>linked by hand</span>
                 <span><i class="sw dot"></i>shared tag</span>
                 <span class="gs-same" hidden><i class="sw dash"></i>similar notes</span>
               </div>
@@ -890,7 +898,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
-            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -950,7 +958,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <p class="gs-eyebrow">4 of 6</p>
             <h3 class="gs-title">Your notes, connected</h3>
             <p class="gs-line">Link notes yourself. No AI needed.</p>
-            <p class="gs-line">See them all in the Graph, or <span class="chip-mono">⇧⌘G</span>.</p>
+            <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
               <div class="link-demo">
                 <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
                 <div class="link-picker show">
@@ -1016,20 +1024,20 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             </div>
             <div class="airows">
               <div class="airow">
-                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div>
               </div>
               <div class="airow on">
-                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div>
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -1094,7 +1102,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
-            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -1206,20 +1214,20 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             </div>
             <div class="airows">
               <div class="airow">
-                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div>
               </div>
               <div class="airow on">
-                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div>
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div><span class="btn" style="margin-top:8px">Paste</span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -1279,14 +1287,15 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <div class="wide-card"><div class="gs-mini" id="v1d-s1">
         <p class="gs-eyebrow">1 of 5</p>
         <h3 class="gs-title">Where your notes live</h3>
-        <div class="welcome-grid">
-          <div class="mark-wrap" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/><circle cx="60" cy="70" r="4" fill="currentColor" stroke="none"/></svg></div>
-          <div class="mini-page" aria-hidden="true"><p>Most quotas trace back to surveys that sample suburbs and call it the city.</p><div class="lines"><i></i><i></i><i></i></div></div>
+        <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+        <div class="filesample" aria-hidden="true">
+          <p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p>
+          <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
         </div>
         <div class="gs-folder">
           <p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p>
           <span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span>
-          <p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p>
+          <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
         </div>
         <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
       </div><p class="ans-note">1 · Where your notes live</p></div>
@@ -1313,7 +1322,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <p class="gs-eyebrow">3 of 5</p>
         <h3 class="gs-title">Your notes, connected</h3>
         <p class="gs-line">Link notes yourself. No AI needed.</p>
-        <p class="gs-line">See them all in the Graph, or <span class="chip-mono">⇧⌘G</span>.</p>
+        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
         <div class="link-demo">
           <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
           <div class="link-picker show">
@@ -1382,7 +1391,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <div class="wide-card"><div class="gs-mini" id="v1d-s5">
         <p class="gs-eyebrow">5 of 5</p>
         <h3 class="gs-title">Meet Delu</h3>
-        <p class="gs-line">Questions need your AI. Everything so far works without it.</p>
+        <p class="gs-line">Delu asks questions about your writing. It never writes for you.</p><p class="gs-line">This part needs your AI. Everything so far works without it.</p>
         <div class="margin-demo">
           <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div></div>
           <div class="mnote">
@@ -1393,11 +1402,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
           </div>
         </div>
         <div class="airows">
-          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
         </div>
         <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
       </div><p class="ans-note">5 · Meet Delu, the only AI screen</p></div>
@@ -1426,14 +1435,15 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <div class="wide-card"><div class="gs-mini" id="v2d-s1">
         <p class="gs-eyebrow">1 of 6</p>
         <h3 class="gs-title">Where your notes live</h3>
-        <div class="welcome-grid">
-          <div class="mark-wrap" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/><circle cx="60" cy="70" r="4" fill="currentColor" stroke="none"/></svg></div>
-          <div class="mini-page" aria-hidden="true"><p>Most quotas trace back to surveys that sample suburbs and call it the city.</p><div class="lines"><i></i><i></i><i></i></div></div>
+        <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+        <div class="filesample" aria-hidden="true">
+          <p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p>
+          <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
         </div>
         <div class="gs-folder">
           <p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p>
           <span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span>
-          <p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p>
+          <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
         </div>
         <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Begin</span></div>
       </div><p class="ans-note">1 · Where your notes live</p></div>
@@ -1460,7 +1470,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <p class="gs-eyebrow">3 of 6</p>
         <h3 class="gs-title">Your notes, connected</h3>
         <p class="gs-line">Link notes yourself. No AI needed.</p>
-        <p class="gs-line">See them all in the Graph, or <span class="chip-mono">⇧⌘G</span>.</p>
+        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
         <div class="link-demo">
           <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
           <div class="link-picker show">
@@ -1547,11 +1557,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <h3 class="gs-title">Add AI</h3>
         <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
         <div class="airows">
-          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
         </div>
         <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
       </div><p class="ans-note">6 · Add AI</p></div>
@@ -1576,8 +1586,12 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
         <div class="gs-mini" id="v1p-s1">
           <h3 class="gs-title">Where your notes live</h3>
-          <div class="mini-page"><p>Most quotas trace back to surveys that sample suburbs and call it the city.</p></div>
-          <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
+        <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+          <div class="filesample" aria-hidden="true">
+            <p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p>
+            <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
+          </div>
+          <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
           <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
         </div>
       </div><p class="ans-note">1 · Where your notes live</p></div>
@@ -1653,7 +1667,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
         <div class="gs-mini" id="v1p-s5">
           <h3 class="gs-title">Meet Delu</h3>
-          <p class="gs-line">Questions need your AI. Everything so far works without it.</p>
+          <p class="gs-line">Delu asks questions about your writing. It never writes for you.</p><p class="gs-line">This part needs your AI. Everything so far works without it.</p>
           <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div></div>
           <div class="mnote">
             <p class="kind">Unstated assumption</p>
@@ -1662,11 +1676,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
           </div>
           <div class="airows">
-            <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div></div>
-            <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-            <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-            <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div></div>
-            <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
           </div>
           <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
         </div>
@@ -1687,7 +1701,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <p class="gs-eyebrow">4 of 6</p>
         <h3 class="gs-title">Your notes, connected</h3>
         <p class="gs-line">Link notes yourself. No AI needed.</p>
-        <p class="gs-line">See them all in the Graph, or <span class="chip-mono">⇧⌘G</span>.</p>
+        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
         <div class="steps3">
           <div class="steppanel"><span class="sn">1 · Type @</span><p class="ssent">Parking rules: who can live here? <span class="link-at" aria-hidden="true">@</span><span class="caret" aria-hidden="true"></span></p></div>
           <div class="steppanel"><span class="sn">2 · Pick a note</span>
@@ -1739,11 +1753,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
           </div>
         </div>
         <div class="airows">
-          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+          <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
         </div>
         <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
       </div>
@@ -1816,11 +1830,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               </div>
             </div>
             <div class="airows">
-              <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div></div>
-              <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
-              <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div></div>
-              <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div></div>
-              <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div></div>
+              <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+              <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
+              <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+              <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+              <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
@@ -1983,6 +1997,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         b.classList.add("on");
         heroChipText.textContent=b.getAttribute("data-pick");
         heroChip.hidden=false; heroAt.hidden=true; heroPicker.classList.remove("show");
+        var ll=document.getElementById("heroLegendLink"); if(ll) ll.hidden=false;
         heroDirect.classList.add("drawn");
       });
     });
