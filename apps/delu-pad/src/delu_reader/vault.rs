@@ -115,7 +115,11 @@ impl SidecarVault {
     fn load_sidecars(&self) {
         let Some(root) = &self.root else { return };
         // the annotation logs, and the marks of the one-time repairs (any name, a note id)
-        for (dir, ext) in [("annotations", ".jsonl"), ("repairs/front-quotes", "")] {
+        for (dir, ext) in [
+            ("annotations", ".jsonl"),
+            ("repairs/front-quotes", ""),
+            ("pending", ".txt"),
+        ] {
             let Ok(entries) = delu_doc::vfs::read_dir(root.join(SIDECARS).join(dir)) else {
                 continue;
             };
