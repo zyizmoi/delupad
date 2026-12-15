@@ -3094,12 +3094,34 @@ impl Workspace {
                 == crate::delu_sync::capability::MeaningSearch::NeedsDownload;
         // Checking before an old error (review Medium): while a check runs, the
         // line says so; the failure shows again only if that check fails too.
-        let (text, working, failed) = if st.checking {
-            ("Looking for tensions\u{2026}".to_owned(), true, None)
+        // Then the reader's own stopped/paused state in the bar's shared words
+        // (`stopped_line`/`held_phrase`): the bar and the panel never say two
+        // different things at once. Then this panel's own phases.
+        let (text, working, failed, off_line) = if st.checking {
+            ("Looking for tensions\u{2026}".to_owned(), true, None, false)
         } else if let Some(e) = &st.error {
             // One plain line from the shared mapping (`delu_reader::plain_llm_failure`):
             // never the provider's raw body, which stays in the call log.
-            (e.display_line(), false, Some(e.action))
+            (e.display_line(), false, Some(e.action), false)
+        } else if let Some(s) = self.reader.stopped.as_ref().filter(|_| {
+            self.reader
+                .stopped_active(crate::delu_reader::clock::now_ms())
+        }) {
+            (
+                crate::delu_reader::state::stopped_line(
+                    s,
+                    crate::delu_reader::env::tz_offset_at_ms(s.until_ms),
+                ),
+                false,
+                None,
+                false,
+            )
+        } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held) {
+            let mut line = phrase.to_owned();
+            if let Some(f) = line.get_mut(0..1) {
+                f.make_ascii_uppercase();
+            }
+            (line, false, None, false)
         } else {
             match st.phase {
                 Phase::Building { done, total } => (
@@ -3110,15 +3132,22 @@ impl Workspace {
                     },
                     true,
                     None,
+                    false,
                 ),
-                Phase::Loading => ("Reading your notes on this device".to_owned(), true, None),
-                Phase::Off => ("No library index yet".to_owned(), false, None),
-                Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None),
+                Phase::Loading => (
+                    "Reading your notes on this device".to_owned(),
+                    true,
+                    None,
+                    false,
+                ),
+                Phase::Off => ("No library index yet".to_owned(), false, None, false),
+                Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None, true),
                 Phase::Ready if st.held == "no provider ready" => (
                     "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
                         .to_owned(),
                     false,
                     None,
+                    false,
                 ),
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
@@ -3132,12 +3161,14 @@ impl Workspace {
                     ),
                     false,
                     None,
+                    false,
                 ),
-                Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, None),
+                Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, None, false),
                 Phase::Ready if st.pending_recheck => (
                     "Checks this note after your next edit".to_owned(),
                     false,
                     None,
+                    false,
                 ),
                 Phase::Ready => {
                     if search_missing {
@@ -3147,6 +3178,7 @@ impl Workspace {
                             "Up to date \u{b7} search model not downloaded".to_owned(),
                             false,
                             None,
+                            false,
                         )
                     } else {
                         let when = if st.last_ms > 0 {
@@ -3154,7 +3186,7 @@ impl Workspace {
                         } else {
                             String::new()
                         };
-                        (format!("Up to date{when}"), false, None)
+                        (format!("Up to date{when}"), false, None, false)
                     }
                 }
             }
@@ -3218,7 +3250,8 @@ impl Workspace {
                         .into_any_element(),
                 );
             }
-            None if turn_on => {
+            Some(_) => {}
+            None if turn_on && off_line => {
                 // Leads to the existing consent, never around it: while consent is
                 // held the sheet opens; only when no consent is needed does the
                 // preference itself turn on.
@@ -3984,6 +4017,8 @@ impl Workspace {
             }
             d.into_any_element()
         };
+        // The reader's stopped/paused state stands in the panel footer with
+        // the bar's shared lines (see `gx_panel_foot`), never here twice.
         match state {
             LiveState::DesktopOnly => {
                 out.push(note(

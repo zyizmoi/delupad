@@ -128,6 +128,7 @@ fn close_button(on_close: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>) -> im
 }
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        super::focus::mark_dialog_layer(window);
         let g = geo();
         let Dialog {
             base,

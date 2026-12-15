@@ -1221,6 +1221,7 @@ impl GraphModel {
                         self.error = Some(delu_reader::plain_llm_failure(
                             &LlmError::InvalidResponse(String::new()),
                             now,
+                            crate::delu_reader::env::tz_offset_ms(),
                         ));
                         self.check_scope.clear();
                         self.library_pass = false;
@@ -1256,7 +1257,11 @@ impl GraphModel {
                 // One failed call is not retried by itself; the next change asks again.
                 // The raw error is already in the call log (finish_check logs it before
                 // this match); the status carries only the plain line.
-                self.error = Some(delu_reader::plain_llm_failure(&e, now));
+                self.error = Some(delu_reader::plain_llm_failure(
+                    &e,
+                    now,
+                    crate::delu_reader::env::tz_offset_ms(),
+                ));
                 self.check_scope.clear();
                 self.library_pass = false;
                 cx.emit(GraphEvent::Changed);
@@ -1553,7 +1558,11 @@ impl GraphModel {
     #[cfg(test)]
     pub(crate) fn set_footer_state_for_test(&mut self, error: bool, checking: bool) {
         self.error = error.then(|| {
-            delu_reader::plain_llm_failure(&LlmError::InvalidResponse(String::new()), now_ms())
+            delu_reader::plain_llm_failure(
+                &LlmError::InvalidResponse(String::new()),
+                now_ms(),
+                crate::delu_reader::env::tz_offset_ms(),
+            )
         });
         self.checking = checking;
     }
