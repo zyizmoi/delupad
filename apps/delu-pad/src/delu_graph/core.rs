@@ -983,9 +983,7 @@ impl GraphCore {
             &self.resolver,
             &req,
         ))
-        .ok_or_else(|| {
-            ActionError("Couldn't add to the frontmatter: the file did not answer.".into())
-        })?
+        .ok_or_else(|| ActionError("Couldn't save this link: the file did not answer.".into()))?
         .map_err(|e| frontmatter_failure(&e))?;
         let RelationEvent::Confirmed { wrote, .. } = &done.event else {
             return Err(ActionError("Couldn't save this link.".into()));
@@ -1461,10 +1459,7 @@ pub(crate) mod tests {
         let edge = propose(&mut core, EdgeType::Supports);
         std::fs::remove_file(dir.join("Essay.md")).unwrap();
         let err = core.confirm(&edge, None, 30).unwrap_err();
-        assert!(
-            err.0.starts_with("Couldn't add to the frontmatter"),
-            "{err}"
-        );
+        assert!(err.0.starts_with("Couldn't save this link"), "{err}");
         assert!(!dir.join("Essay.md").exists());
         assert!(
             !std::fs::read_to_string(dir.join(".delu/graph/relations.jsonl"))
