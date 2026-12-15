@@ -409,6 +409,50 @@ pub(crate) fn models_http() -> HttpArc {
     lazy_http()
 }
 
+/// Test double: every send fails as an I/O error, so a probe under test answers
+/// not-found at once and no network thread wakes (the GPUI test scheduler forbids
+/// off-thread activity). The key check makes the same trade (`key_check_http`).
+#[cfg(test)]
+struct FailingHttp;
+
+#[cfg(test)]
+impl HttpClient for FailingHttp {
+    fn send(&self, _request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        Box::pin(futures::future::ready(Err(PortError::Io(
+            "no network in tests".into(),
+        ))))
+    }
+
+    fn send_with_progress(
+        &self,
+        request: HttpRequest,
+        _reporter: delu_ports::ProgressReporter,
+    ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        self.send(request)
+    }
+}
+
+/// The HTTP client for a server on this computer: the no-proxy transport (a proxy from
+/// the environment or the system must never carry a loopback request off the machine),
+/// still through this module's one egress. It rides `FetchHttp`, whose send runs on the
+/// crate's network runtime, so a probe can be spawned from any executor.
+pub(crate) fn local_http() -> HttpArc {
+    #[cfg(test)]
+    {
+        Arc::new(FailingHttp)
+    }
+    #[cfg(all(not(test), not(target_family = "wasm")))]
+    {
+        Arc::new(Egress::http_only(Arc::new(delu_llm::FetchHttp::no_proxy())))
+    }
+    #[cfg(all(not(test), target_family = "wasm"))]
+    {
+        // On the web build there is no proxy to skip (the page's fetch), and the
+        // local row never lists there; the shared fetch transport serves if asked.
+        lazy_http()
+    }
+}
+
 /// The web debug probe (`__delu.ai`): one rig call with fixed text, through the one egress module.
 #[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) async fn probe(provider: &str, base_url: &str, key: &str) -> String {
@@ -476,6 +520,7 @@ mod tests {
                 chatgpt: false,
                 chatgpt_free: false,
                 builtin_key: false,
+                local_kind: None,
             },
             None,
             HoldFlag::new(),

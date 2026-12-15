@@ -215,6 +215,10 @@ pub struct ReaderSession<L> {
     builtin_key: bool,
     /// The gate every note's engine uses (`None`: the heuristics).
     gate: Option<Arc<dyn delu_ai::Gate>>,
+    /// The known context cap, in tokens, of a local model, when the server reports one
+    /// (or the host fixes the one it sets per request, as with Ollama). `None` means
+    /// unknown: local runs then go ahead unchecked. Only local runs consult it.
+    local_context_cap: Option<u32>,
     settings: ReaderSettings,
     feedback: Feedback,
     notes: BTreeMap<VaultPath, NoteState>,
@@ -251,6 +255,7 @@ impl<L: LlmClient> ReaderSession<L> {
             tiers: TierSettings::default(),
             builtin_key: false,
             gate: None,
+            local_context_cap: None,
             settings,
             feedback: Feedback::default(),
             notes: BTreeMap::new(),
@@ -399,6 +404,14 @@ impl<L: LlmClient> ReaderSession<L> {
             );
         }
         self.gate = gate;
+    }
+
+    /// Sets the known context cap (tokens) of the local model, or `None` when the server
+    /// does not report one. With a cap, `prepare` first shrinks an over-long local request
+    /// (no earlier passages, one paragraph under review) and only then declines to send
+    /// it; without one, local runs go ahead. Cloud runs never consult it.
+    pub fn set_local_context_cap(&mut self, cap: Option<u32>) {
+        self.local_context_cap = cap;
     }
 
     /// Settled blocks of `path` that the decision model has not been asked about yet.
@@ -1114,9 +1127,14 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         }
         let st = self.notes.get(path);
+        // A local model never asks for contradictions (see below), so earlier passages
+        // would only spend its context: none are retrieved for one. This is also the
+        // first shrink a too-long local request gets (see the cap check at the build).
+        let local_model = self.model.provider.is_local();
         // Passages of other notes are sent only to ground contradictions: none when the kind is
         // off or muted in this note (C09-01).
-        let earlier = if st.is_some_and(|st| {
+        let earlier = if !local_model
+            && st.is_some_and(|st| {
             self.wants_earlier(
                 &st.engine.settings().enabled_kinds,
                 &plan.note_id,
@@ -1127,17 +1145,8 @@ impl<L: LlmClient> ReaderSession<L> {
         } else {
             Vec::new()
         };
-        // The text each block had when it was last read, for the word diff of an edited block.
-        let previous: Vec<BlockText> = st.map_or_else(Vec::new, |st| {
-            plan.blocks
-                .iter()
-                .filter_map(|b| {
-                    st.engine
-                        .reviewed_text(&b.block_id)
-                        .map(|t| BlockText::new(b.block_id.clone(), t))
-                })
-                .collect()
-        });
+        // The text each block had when it was last read, for the word diff of an edited block
+        // is worked out per build below, so a shrunk rebuild diffs only what it reviews.
         // The gate cannot see earlier notes, so it never asks for contradictions: ask for them
         // here, whenever retrieval put an earlier block in the prompt.
         if let Some(st) = st {
@@ -1158,27 +1167,61 @@ impl<L: LlmClient> ReaderSession<L> {
             plan.local_limit = true;
             plan.kinds.retain(|k| LOCAL_TIER_KINDS.contains(k));
         }
-        let mut request = build_prompt(&PromptInput {
-            model,
-            // The run's kinds go in the volatile tail, so they never change the cached prefix.
-            enabled_kinds: plan.kinds.clone(),
-            language: None,
-            max_per_block: plan.max_per_block,
-            max_per_run: plan.max_per_run,
-            max_tokens: MAX_TOKENS + delu_ai::thinking_headroom(thinking),
-            note: snapshot.clone(),
-            earlier: earlier.iter().map(|e| e.block.clone()).collect(),
-            review: plan.blocks.clone(),
-            previous,
-            // A different model per tier has its own cache prefix, so the TTL follows the provider.
-            cache_ttl: if self.model.provider.capabilities().one_hour_cache {
-                delu_ai::CacheTtl::OneHour
-            } else {
-                delu_ai::CacheTtl::FiveMinutes
-            },
-            session_key: Some(delu_ai::SessionKey::derive(&[plan.note_id.as_str()])),
-            thinking,
-        });
+        // The build, twice at most: a local request over the model's known context is
+        // first shrunk to one paragraph under review (earlier passages are already gone
+        // for a local model), and only when even that does not fit is it not sent.
+        let kinds = plan.kinds.clone();
+        let max_per_block = plan.max_per_block;
+        let max_per_run = plan.max_per_run;
+        // A different model per tier has its own cache prefix, so the TTL follows the provider.
+        let cache_ttl = if self.model.provider.capabilities().one_hour_cache {
+            delu_ai::CacheTtl::OneHour
+        } else {
+            delu_ai::CacheTtl::FiveMinutes
+        };
+        let session_key = delu_ai::SessionKey::derive(&[plan.note_id.as_str()]);
+        let earlier_blocks: Vec<delu_ai::EarlierBlock> =
+            earlier.iter().map(|e| e.block.clone()).collect();
+        let build = |review: &[BlockText]| {
+            let previous: Vec<BlockText> = st.map_or_else(Vec::new, |st| {
+                review
+                    .iter()
+                    .filter_map(|b| {
+                        st.engine
+                            .reviewed_text(&b.block_id)
+                            .map(|t| BlockText::new(b.block_id.clone(), t))
+                    })
+                    .collect()
+            });
+            build_prompt(&PromptInput {
+                model: model.clone(),
+                // The run's kinds go in the volatile tail, so they never change the cached prefix.
+                enabled_kinds: kinds.clone(),
+                language: None,
+                max_per_block,
+                max_per_run,
+                max_tokens: MAX_TOKENS + delu_ai::thinking_headroom(thinking),
+                note: snapshot.clone(),
+                earlier: earlier_blocks.clone(),
+                review: review.to_vec(),
+                previous,
+                cache_ttl,
+                session_key: Some(session_key.clone()),
+                thinking,
+            })
+        };
+        let mut request = build(&plan.blocks);
+        let mut too_long = false;
+        if model.provider.is_local()
+            && let Some(cap) = self.local_context_cap
+        {
+            let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+            if crate::run::estimate_tokens(&request) > cap && plan.blocks.len() > 1 {
+                plan.blocks.truncate(1);
+                request = build(&plan.blocks);
+            }
+            too_long = crate::run::estimate_tokens(&request) > cap;
+        }
         // A manual Check me whose reply truncates at the tier cap retries once
         // with the cap raised toward the task ceiling (both attempts counted);
         // an automatic run never raises (Article 3 budget decision, tiers).
@@ -1192,6 +1235,7 @@ impl<L: LlmClient> ReaderSession<L> {
             snapshot,
             earlier,
             allowed: Vec::new(),
+            too_long,
         }
     }
 
@@ -1210,6 +1254,20 @@ impl<L: LlmClient> ReaderSession<L> {
         let client = self.client();
         let result = run.call(&*client).await;
         self.finish(ws, run, result, now).await
+    }
+
+    /// True when a local run's failure is a weak answer (broken JSON, a reply cut off at
+    /// the cap) rather than a call that never landed: such a run settles as nothing new
+    /// instead of failing. Network and auth failures stay failures on every provider.
+    fn weak_local_rejectable(run: &PendingRun, e: &ReaderError) -> bool {
+        run.request.model.provider.is_local()
+            && matches!(
+                e,
+                ReaderError::Response(_)
+                    | ReaderError::Llm(
+                        delu_ai::LlmError::InvalidResponse(_) | delu_ai::LlmError::Truncated
+                    )
+            )
     }
 
     /// Applies a model reply. If a reviewed block changed since the run started, the reply is
@@ -1260,6 +1318,14 @@ impl<L: LlmClient> ReaderSession<L> {
             |_| run.request.model.model.clone(),
             |r| r.served_model(&run.request.model.model).to_owned(),
         );
+        // A run prepare declined to send (over the local model's known context) settles
+        // here without a call ever happening: its blocks count as read, so the same
+        // note is not replanned at it until its text changes.
+        if run.too_long_for_model() {
+            st.engine.run_completed(run_id);
+            st.streaming = None;
+            return Ok(RunOutcome::TooLong);
+        }
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
             try_process_response(
                 &run.plan,
@@ -1276,6 +1342,16 @@ impl<L: LlmClient> ReaderSession<L> {
                 .filter(|a| run.within_scope(a))
                 .collect::<Vec<delu_ai::ValidatedAnnotation>>(),
             Err(e) => {
+                // A local model whose answer cannot be used (broken JSON, a reply cut
+                // off at the cap) settles with nothing new, never as a failure to
+                // retry: its blocks count as read until their text changes. A call
+                // that never produced a usable reply (network, auth) still fails.
+                let weak_local = Self::weak_local_rejectable(&run, &e);
+                if weak_local {
+                    st.engine.run_completed(run_id);
+                    st.streaming = None;
+                    return Ok(RunOutcome::NothingUsable);
+                }
                 st.engine.run_failed(run_id);
                 st.streaming = None;
                 return Err(e);
@@ -2044,6 +2120,7 @@ mod tests {
         let llm = Arc::new(MockLlm::new());
         let model = ModelRef {
             provider: ProviderKind::Ollama,
+            provider,
             model: "mock".into(),
         };
         let mut session = ReaderSession::new(Arc::clone(&llm), model, settings);
@@ -2052,8 +2129,21 @@ mod tests {
         session.open_note(&ws, &path_a).unwrap();
         session.open_note(&ws, &path_b).unwrap();
         (ws, session, path_a, path_b, pa.to_owned(), pb.to_owned())
+        let mut session =
+            ReaderSession::new(Arc::clone(&llm), model, delu_ai::ReaderSettings::default());
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        (ws, session, path, llm)
     }
 
+    const TWO_PARAS: &str = "# T\n\nEveryone always agrees that minimum parking mandates are \
+        essential for every growing city, and nobody has ever shown that they cause any harm \
+        to housing supply, so the debate is settled.\n\nNobody ever rides the bus by choice, \
+        and transit agencies always waste money on routes that empty buses drive around all \
+        day long without any passengers on board in any city at all.\n";
+
+    /// Over the local model's known context, a run shrinks (one paragraph) and then is
+    /// not sent at all: no call, a `TooLong` outcome, and the blocks settled.
     #[test]
     fn restored_reads_start_one_at_a_time_90s_apart_across_notes() {
         let (ws, mut session, path_a, path_b, pa, pb) =
@@ -2061,6 +2151,13 @@ mod tests {
         for (path, text) in [(&path_a, &pa), (&path_b, &pb)] {
             session
                 .restore_pending(&ws, path, &[delu_ai::content_hash(text)], &[], 0)
+    fn a_local_run_over_the_known_context_is_never_sent() {
+        let (mut ws, mut session, path, llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        session.set_local_context_cap(Some(10));
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
                 .unwrap();
         }
         assert_eq!(
@@ -2068,13 +2165,23 @@ mod tests {
             1,
             "one restored read first"
         );
+            assert!(run.too_long_for_model(), "planned but declined to send");
+            assert_eq!(run.plan().blocks.len(), 1, "shrunk to one paragraph first");
+            let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::TooLong);
+        });
+        assert_eq!(llm.calls(), 0, "the client was never called");
         assert!(
             session.tick(&ws, 89_000, ENV).is_empty(),
             "the next waits the gap"
+            session.tick(&ws, 200_000, ENV).is_empty(),
+            "the run settled its blocks instead of replanning them"
         );
         assert_eq!(session.tick(&ws, 90_000, ENV).len(), 1, "then the second");
     }
 
+    /// A weak local answer (broken JSON) settles as nothing usable: no error, no
+    /// retry. The same reply from a cloud provider still fails the run.
     #[test]
     fn the_hourly_cap_counts_the_whole_library() {
         let settings = delu_ai::ReaderSettings {
@@ -2092,15 +2199,49 @@ mod tests {
             session.tick(&ws, 0, ENV).len(),
             1,
             "cap 1 across the library"
+    fn a_broken_local_reply_settles_as_nothing_usable() {
+        let one_para = "# T\n\nEveryone always agrees that minimum parking mandates are \
+            essential for every growing city, and nobody has ever shown that they cause any harm \
+            to housing supply, so the debate is settled.\n";
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_responses(["{not json"]),
+            ProviderKind::Ollama,
+            one_para,
         );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::NothingUsable);
+        });
+        assert_eq!(llm.calls(), 1);
         assert!(
             session.tick(&ws, 1_000, ENV).is_empty(),
             "the cap holds note two"
+            session.tick(&ws, 200_000, ENV).is_empty(),
+            "a weak answer is not asked about again until the text changes"
         );
         assert_eq!(
             session.tick(&ws, 3_600_000, ENV).len(),
             1,
             "an hour later the cap reopens"
+        assert_eq!(llm.calls(), 1, "no retry happened");
+
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses(["{not json"]),
+            ProviderKind::Anthropic,
+            TWO_PARAS,
         );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+                .unwrap();
+            let err = session.run(&mut ws, run, 1_000).await;
+            assert!(
+                matches!(err, Err(ReaderError::Response(_))),
+                "a cloud broken reply still fails: {err:?}"
+            );
+        });
     }
 }

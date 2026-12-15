@@ -1132,7 +1132,11 @@ impl GraphModel {
         let name = model.to_string();
         if !test_double {
             let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
-            let cost_micro = crate::delu_reader::runtime::logged_cost(&model.model, &usage);
+            let cost_micro = crate::delu_reader::runtime::logged_cost(
+                &model.model,
+                &usage,
+                model.provider.is_local(),
+            );
             crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call {
                 at_ms: now,
                 task: "relation_check",
@@ -1216,13 +1220,21 @@ impl GraphModel {
         let pairs =
             checks::candidates(core, &self.prefs, None, &self.checked, &model, usize::MAX).len();
         let calls = pairs.div_ceil(checks::MAX_PAIRS);
-        let per = self
-            .usage
-            .records()
-            .filter(|r| !r.test_double)
-            .map(|r| r.cost_micro)
-            .max()
-            .unwrap_or(1_000);
+        // A model on this computer has no price to estimate with.
+        let local = self
+            .llm
+            .as_ref()
+            .is_some_and(|l| l.model.provider.is_local());
+        let per = if local {
+            0
+        } else {
+            self.usage
+                .records()
+                .filter(|r| !r.test_double)
+                .map(|r| r.cost_micro)
+                .max()
+                .unwrap_or(1_000)
+        };
         (calls, delu_ai::MicroUsd(per * calls as u64))
     }
 

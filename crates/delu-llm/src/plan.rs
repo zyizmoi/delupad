@@ -177,13 +177,20 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
     {
         extra.push(("x-opencode-session".into(), k.as_str().to_owned()));
     }
-    let http = Transport::new(&extra, planned.rewrite);
     let base = auth
         .base_url
         .as_deref()
         .map(str::trim)
         .filter(|b| !b.is_empty())
         .map(str::to_owned);
+    // A call whose effective endpoint is loopback rides the no-proxy transport: the
+    // proxy from the environment or the system must never take a local server's
+    // request (words and any key included) off this machine.
+    let http = Transport::new_with(
+        &extra,
+        planned.rewrite,
+        call_is_loopback(provider, base.as_deref()),
+    );
     check_endpoint(provider, base.as_deref())?;
     let model_id = req.model.model.clone();
 
@@ -275,6 +282,24 @@ fn native_root(base: &str) -> String {
     trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
 }
 
+/// True when the call `provider` with endpoint override `base` really goes to a loopback
+/// address: the override when there is one, else the provider's own default root (a local
+/// server's loopback address, or a custom endpoint's URL). Cloud defaults are https hosts,
+/// so they read false. Name-based only; name resolution is the settings page's check
+/// before it saves a typed loopback name.
+pub(crate) fn call_is_loopback(provider: &ProviderKind, base: Option<&str>) -> bool {
+    let url: &str = match base {
+        Some(b) => b,
+        None => match provider {
+            ProviderKind::Ollama => "http://localhost:11434",
+            ProviderKind::LmStudio => "http://localhost:1234/v1",
+            ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
+            _ => return false,
+        },
+    };
+    crate::endpoint::is_loopback_candidate(url)
+}
+
 /// Refuses an endpoint that is not https or a local plain-http server. The endpoint that will really
 /// be called is the override, else a custom provider's own URL; every other default is a fixed
 /// https address (or a local server's loopback address).
@@ -350,7 +375,13 @@ fn ollama_num_ctx(req: &Ours) -> u32 {
     if estimate <= 8192 {
         return 8192;
     }
-    u32::try_from(estimate.div_ceil(1024).saturating_mul(1024).min(16384)).unwrap_or(16384)
+    u32::try_from(
+        estimate
+            .div_ceil(1024)
+            .saturating_mul(1024)
+            .min(usize::try_from(crate::OLLAMA_MAX_NUM_CTX).unwrap_or(16384)),
+    )
+    .unwrap_or(crate::OLLAMA_MAX_NUM_CTX)
 }
 
 #[allow(

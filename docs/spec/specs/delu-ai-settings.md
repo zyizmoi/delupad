@@ -447,6 +447,96 @@ all survived — so the restore is listing plus row copy.
 | Connected (saved key) | The shared check's answer, as §4.2 |
 | Error or limit | Store failure line as §4.2; a refused key adds the wrong-service line above when its prefix names another service |
 
+### 4.5 On this computer (local servers, 15 Dec 2026)
+
+One row, **On this computer**, listed on desktop builds only (macOS,
+Windows, Linux): hidden on web (a browser page cannot reach a loopback
+server: mixed content and private-network rules, and both servers
+gate browser origins behind their own settings) and on Android
+(cleartext traffic is off there). The saved Ollama and LM Studio rows
+of older builds migrate to it at load, keeping the saved model
+(`migrate_local_server`).
+
+**Finding it.** Opening Settings › Delu AI with the row chosen looks
+once at the two well-known loopback ports (`127.0.0.1:11434`, then
+`127.0.0.1:1234`), one short probe each, through a no-proxy transport,
+sending nothing. Nothing probes at launch and nothing polls while the
+page is closed. Found: the row and the detail name the server and how
+many models it offers. Not found: one line on what to start (Ollama or
+LM Studio) and Try again, which probes once more. The probe shapes
+are the servers' own documented ones: Ollama `GET /api/tags`
+(name, size on disk; docs.ollama.com/api/tags), falling back to its
+OpenAI-compatible `GET /v1/models`; LM Studio `GET /v1/models`
+(lmstudio.ai/docs/developer/openai-compat/models), with its REST list
+(`GET /api/v0/models`) consulted only for the context length each
+model loads with. An answered-but-empty list is a found server with
+no models installed, said plainly. Delupad never downloads a model
+of its own suggestion.
+
+**Picking.** The picker shows only what the server listed, with the
+size when the server reports it. No built-in model names stand in
+when the server has none. Under the picker: "Local models ask
+questions. They don't look for tensions between notes yet." (the
+local tier's kinds, BRIEF §5.6 tier 1: questions, assumptions,
+evidence gaps and ambiguity only; fallacy and contradiction are
+dropped before the prompt and again after it).
+
+**Another server on this computer.** An address field for other
+servers that speak the OpenAI API (llama.cpp, Jan, vLLM). Loopback
+only: `127.0.0.0/8`, `::1` or the name `localhost`, checked by
+construction and by resolution (a `localhost` that resolves elsewhere
+is refused), so the LAN and `*.local` plain-http allowance the dev
+tools use (`delu_llm::check_endpoint`) never carries this row. A key
+is optional and lives where every key lives. There is no https
+custom address in this build. Saving the address probes it the same
+way and saves only on an answer.
+
+**Privacy and money.** The row says "Runs on this computer. Nothing
+leaves it." only for a confirmed loopback address: inference
+redirects are never followed (`delu-llm` transport), and loopback
+calls ride a client that ignores proxy settings from the environment
+and the system (cloud calls keep respecting them). No consent sheet:
+nothing leaves the device, so picking a model is the yes, as it was
+for a saved local row. Switching to a cloud provider afterwards
+still asks, consent never having been given. Local runs count in
+"runs today" and record no dollars (an unpriced local model once
+counted at a cloud fallback price; that was a bug). There is no
+daily dollar limit or stepper for a local model; the pace limits
+(90 s apart, hourly cap) and the battery rule stay, because the cost
+here is battery and heat. Pair checks in the Graph run locally too
+when their switch is on, and say so; their estimate shows no price.
+
+**Slow, long and weak.** A first answer can take minutes while the
+model loads: local calls get 300 s to finish and (streaming) 300 s
+to the first chunk, then the usual per-chunk budget; Check me stays
+stoppable and stopping ends the request, and one run at a time is
+all there ever is (the engine's one-in-flight rule). Context: Ollama
+defaults to a 4k window under 24 GiB VRAM (docs.ollama.com/context-length)
+and silently cuts what does not fit, so Delupad sets the window per
+request (`options.num_ctx`, sized from the prompt estimate, at most
+16,384, with `keep_alive` 5m; docs.ollama.com/api/chat). For every
+local server with a known cap (Ollama's ceiling, or a context length
+the server reported), a request over the cap first shrinks the way
+the engine already can (no earlier passages for a local model, then
+one paragraph under review) and is only then not sent, with the
+plain line "This note is too long for this model. Try a larger model,
+or a shorter note." Nothing is ever trimmed silently. With no known
+cap, the run goes ahead. A reply that cannot be used (broken JSON,
+quotes not in the note: the checks drop those) settles as nothing
+new, with "Nothing new. A larger model may read better." on a manual
+Check me and silence on an automatic run. It is not an error and it
+is not retried: the blocks count as read until their text changes.
+Structured output follows each server's own answer (Ollama native
+`format` JSON schema, LM Studio `response_format` json_schema; both
+warn that small models are unreliable at it, which is why the reply
+is always validated locally), and thinking models are asked at the
+tier effort the provider mapping already chooses.
+
+**Getting started.** The rebuilt flow's AI screen lists providers
+from `Provider::listed`, so this row arrives there as "On this
+computer" with the probe's found/not-found line as its detail. The
+flow branch owns its screen; this spec owns the row data.
+
 ## 5. Hidden for now: the rows that leave the list
 
 Code, key names, tests and saved preferences for every provider
@@ -461,10 +551,10 @@ sheet and the reader keep working for a saved hidden provider.
 | Google | `Provider::Google`, `ProviderKind::Google` | Same |
 | OpenRouter (reseller/aggregator class) | `Provider::OpenRouter`, upstream-vendor privacy lines | Same; re-check §8-style privacy copy for its model list first |
 | Vercel AI Gateway (reseller class) | `Provider::VercelAiGateway` | Same; web support is still Unknown, so it stays off web either way |
-| Ollama | `Provider::Ollama`, local-server rows, address copy | Same; its row needs the server-running state copy it has today |
-| LM Studio | `Provider::LmStudio` | Same |
+| Ollama | Shown as "On this computer" since 15 Dec 2026 (§4.5); `Provider::Ollama` stays for the migration | — |
+| LM Studio | Shown as "On this computer" since 15 Dec 2026 (§4.5); `Provider::LmStudio` stays for the migration | — |
 | No provider | `Provider::NotConnected` is the stored default and the no-selection state | No row to restore; no-selection is its shape |
-| OpenAI-compatible custom endpoints | No app row exists today (`ProviderKind::OpenAiCompatible` is kind-only in `delu-ai`) | A future row would be new work, like OpenCode (§4.3), not an unhide |
+| OpenAI-compatible custom endpoints | Loopback-only, inside "On this computer" since 15 Dec 2026 (§4.5); a remote https custom endpoint would be new work, not an unhide | — |
 
 Not in this table: the dev-only rows (the five "via dev proxy"
 entries). They are already gated by `dev_options` and the
