@@ -756,7 +756,7 @@ impl Workspace {
                 self.sync_embed_attach();
                 self.graph_push_annotations(cx);
             }
-            Err(e) => self.reader_trouble(e.friendly(), cx),
+            Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
         }
     }
 
@@ -814,7 +814,7 @@ impl Workspace {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
                     if let Some(key) = self.current.clone() {
-                        self.reader_trouble_at(&key, e.friendly(), cx);
+                        self.reader_trouble_at(&key, self.reader_friendly(&e), cx);
                     }
                 }
             }
@@ -824,7 +824,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge
             && let Err(e) = b.sync_note(&path, &md)
         {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_trouble(self.reader_friendly(&e), cx);
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
@@ -1456,7 +1456,7 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Err(e)) => self.reader_trouble(self.reader_friendly(&e), cx),
             _ => {}
         }
     }
@@ -1837,14 +1837,15 @@ impl Workspace {
             }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried
             Some(Err(e)) if e.is_not_now() => {
-                self.reader.set_line_at(&key, Some(e.friendly()));
+                self.reader
+                    .set_line_at(&key, Some(self.reader_friendly(&e)));
                 cx.notify();
             }
             Some(Err(e)) => {
                 if let super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(le)) = &e {
                     self.reader_note_model_refused(le, cx);
                 }
-                self.reader_trouble_at(&key, e.friendly(), cx);
+                self.reader_trouble_at(&key, self.reader_friendly(&e), cx);
                 cx.notify();
             }
             None => {}
@@ -2122,6 +2123,16 @@ impl Workspace {
     /// Something Delu tried went wrong on the open note: the status line says why with the worried
     /// mark beside it (`State::troubled`), and the sidebar's Delu worries once (design/motion.md
     /// section 5). A run on another note uses [`Self::reader_trouble_at`].
+    /// The line for a failed reader call: a model on this computer that stopped
+    /// answering (or took too long) says so by its app's name, the one shared
+    /// line the toast, the bar and the Connections panel use; every other
+    /// failure keeps its own plain line.
+    fn reader_friendly(&self, e: &super::bridge::BridgeError) -> String {
+        crate::delu_settings::bridge_failure_line(&crate::settings::prefs().reader, e)
+    }
+
+    /// Keeps a failure line on the open note (toast, worried mark); the line
+    /// itself comes from [`Self::reader_friendly`].
     fn reader_trouble(&mut self, why: String, cx: &mut Context<Self>) {
         let Some(key) = self.reader.note_key().map(str::to_owned) else {
             return;
@@ -2382,7 +2393,7 @@ impl Workspace {
                         }
                     }
                     Ok(_) => {}
-                    Err(e) => trouble = Some(e.friendly()),
+                    Err(e) => trouble = Some(self.reader_friendly(&e)),
                 }
             } else {
                 let _ = b.finish(
@@ -2534,7 +2545,7 @@ impl Workspace {
             action
         };
         if let Err(e) = b.act(&path, &ann, action) {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_trouble(self.reader_friendly(&e), cx);
             return;
         }
         crate::delu_face::play(
@@ -2694,7 +2705,7 @@ impl Workspace {
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
             Ok(p) => p,
             Err(e) => {
-                self.reader_trouble(e.friendly(), cx);
+                self.reader_trouble(self.reader_friendly(&e), cx);
                 self.reader_refresh(cx);
                 return false;
             }
@@ -2760,7 +2771,7 @@ impl Workspace {
                 }
                 None => self.reader.set_line_at(key, None),
             },
-            Some(Err(e)) => self.reader_trouble_at(key, e.friendly(), cx),
+            Some(Err(e)) => self.reader_trouble_at(key, self.reader_friendly(&e), cx),
             None => {}
         }
         if open {
@@ -3560,12 +3571,15 @@ impl Workspace {
         let mut why = None;
         let mut made = None;
         {
+            // Snapshot before the bridge borrow: failure lines are shared free
+            // functions because `self` is borrowed here.
+            let prefs = crate::settings::prefs().reader;
             let Some(b) = self.reader.bridge.as_mut() else {
                 return Some("The reader is not ready yet".into());
             };
             for id in &plan.remove {
                 if let Err(e) = b.remove(&path, &AnnotationId::new(id.as_str())) {
-                    why = Some(e.friendly());
+                    why = Some(crate::delu_settings::bridge_failure_line(&prefs, &e));
                 }
             }
             for p in &plan.add {
@@ -3579,7 +3593,7 @@ impl Workspace {
                     match b.annotate_user(&path, kind, sel, before, after, "") {
                         Ok(id) if kind == Kind::Comment => made = Some(id),
                         Ok(_) => {}
-                        Err(e) => why = Some(e.friendly()),
+                        Err(e) => why = Some(crate::delu_settings::bridge_failure_line(&prefs, &e)),
                     }
                 }
             }
@@ -3670,7 +3684,7 @@ impl Workspace {
                 b.edit(&path, &ann, &body)
             };
             if let Err(e) = r {
-                self.reader_trouble(e.friendly(), cx);
+                self.reader_trouble(self.reader_friendly(&e), cx);
             }
         }
         self.reader_refresh(cx);
@@ -3695,7 +3709,7 @@ impl Workspace {
             return;
         };
         if let Err(e) = b.remove(&path, &AnnotationId::new(id)) {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_trouble(self.reader_friendly(&e), cx);
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -3734,7 +3748,7 @@ impl Workspace {
             &text[..r.start],
             &text[r.end..],
         ) {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_trouble(self.reader_friendly(&e), cx);
         }
         self.reader_refresh(cx);
     }

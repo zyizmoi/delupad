@@ -47,22 +47,20 @@ pub enum EndpointError {
 impl fmt::Display for EndpointError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Empty => f.write_str("Enter the address of the server."),
-            Self::NotHttp => f.write_str("The address must start with https:// (or http:// for a server on this computer or your network), with no spaces."),
+            Self::Empty => f.write_str("Enter the address of the app."),
+            Self::NotHttp => f.write_str("The address must start with https:// (or http:// for an app on this computer or your network), with no spaces."),
             Self::BadHost => f.write_str("The address has no valid host name."),
-            Self::BadPort => f.write_str("The port in the address is not valid."),
+            Self::BadPort => f.write_str("The number after the colon in the address is not valid."),
             Self::Userinfo => f.write_str("Do not put a name or password in the address; add the key in its own field."),
         Self::PlainHttpPublic(host) => write!(
             f,
             "{host} is not on this computer or your network, so the address must use https:// (plain http would send your key and notes in the clear)."
         ),
-        Self::NotLoopback(host) => write!(
-            f,
-            "{host} is not on this computer. Enter a loopback address, for example http://127.0.0.1:11434/v1."
+        Self::NotLoopback(_host) => f.write_str(
+            "That address is on another computer. Delupad only connects to AI on this one.",
         ),
-        Self::ResolvesElsewhere(host) => write!(
-            f,
-            "{host} does not point at this computer. Enter a loopback address, for example http://127.0.0.1:11434/v1."
+        Self::ResolvesElsewhere(_host) => f.write_str(
+            "That address is on another computer. Delupad only connects to AI on this one.",
         ),
         }
     }

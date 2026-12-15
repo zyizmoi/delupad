@@ -1843,8 +1843,61 @@ pub(crate) fn local_server_label(kind: delu_llm::LocalServerKind) -> &'static st
     match kind {
         delu_llm::LocalServerKind::Ollama => "Ollama",
         delu_llm::LocalServerKind::LmStudio => "LM Studio",
-        delu_llm::LocalServerKind::Custom => "Another server",
+        delu_llm::LocalServerKind::Custom => "Another app",
     }
+}
+
+/// The one line for a model on this computer that stopped answering, or took too
+/// long: the toast, the bar and the Connections panel all say it, so a local
+/// failure never reads as a broken internet connection. `None` for a cloud
+/// provider, whose own line stands.
+pub(crate) fn local_failure_line(prefs: &ReaderPrefs, timed_out: bool) -> Option<String> {
+    if !prefs.provider.is_local() {
+        return None;
+    }
+    if timed_out {
+        return Some("This model took too long. Try a smaller one.".into());
+    }
+    let app = match prefs.local_kind {
+        LocalKind::Ollama => "Ollama",
+        LocalKind::LmStudio => "LM Studio",
+        LocalKind::Custom => "That app",
+    };
+    Some(format!("{app} isn't answering. Open it, then try again."))
+}
+
+/// The line for a failed reader call (typed error in hand): a local model that
+/// stopped answering (or took too long) gets the shared local line; every other
+/// failure keeps its own plain line. A free function because call sites holding
+/// the bridge borrow cannot go through `self`.
+pub(crate) fn bridge_failure_line(
+    prefs: &ReaderPrefs,
+    e: &crate::delu_reader::bridge::BridgeError,
+) -> String {
+    use crate::delu_reader::bridge::BridgeError;
+    if let BridgeError::Reader(delu_reader::ReaderError::Llm(llm)) = e
+        && let delu_ai::LlmError::Network(msg) = llm
+    {
+        let m = msg.to_ascii_lowercase();
+        let timed_out = m.contains("timed out") || m.contains("timeout") || m.contains("deadline");
+        if let Some(line) = local_failure_line(prefs, timed_out) {
+            return line;
+        }
+    }
+    e.friendly()
+}
+
+/// The Connections panel's failure line: the shared local line when the failure
+/// is an unanswered or slow local call, else the failure's own line.
+pub(crate) fn local_panel_line(prefs: &ReaderPrefs, failure: &delu_reader::PlainFailure) -> String {
+    let timed_out = failure.line == "took too long";
+    let unreachable = failure.line == "couldn't reach the model";
+    if (unreachable || timed_out)
+        && let Some(line) = local_failure_line(prefs, timed_out)
+    {
+        return line;
+    }
+    failure.display_line()
 }
 
 /// A model size as the server reported it ("4.7 GB"), for the picker menu.
@@ -2161,9 +2214,12 @@ pub(crate) struct ReaderUi {
     local_found: Option<delu_llm::DiscoveredLocalServer>,
     /// The last probe's models with sizes and contexts, per provider (session-only).
     live_local_infos: std::collections::HashMap<Provider, Vec<delu_llm::LocalModelInfo>>,
-    /// The "another server" address field and whether it has the caret.
+    /// The "another app" address field and whether it has the caret.
     local_field: Entity<TextField>,
     local_editing: bool,
+    /// The custom-address section's open state as the person left it: `None` takes
+    /// the default (open only while a custom address is in use).
+    local_custom_open: Option<bool>,
     /// Why the last custom address was refused, in plain words.
     local_error: Option<String>,
     /// The key's Remove confirmation is open.
@@ -2382,6 +2438,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         live_local_infos: std::collections::HashMap::new(),
         local_field,
         local_editing: false,
+        local_custom_open: None,
         local_error: None,
         removing: false,
         account,
@@ -2855,9 +2912,12 @@ fn provider_tile_copy(
         Provider::NotConnected => "No provider connected".into(),
         #[cfg(feature = "dev-proxy")]
         p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
-        Provider::Ollama => format!("Local \u{b7} {}", q.address()),
-        Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
+        Provider::Ollama => "Ollama".into(),
+        Provider::LmStudio => "LM Studio".into(),
         Provider::OnThisComputer => match (found, probe) {
+            (Some(f), _) if f.models.is_empty() => {
+                format!("{} \u{b7} no models", local_server_label(f.kind))
+            }
             (Some(f), _) => {
                 let n = f.models.len();
                 format!(
@@ -2867,8 +2927,7 @@ fn provider_tile_copy(
                     if n == 1 { "" } else { "s" }
                 )
             }
-            (None, LocalProbe::Probing) => "Looking for a server\u{2026}".into(),
-            (None, LocalProbe::NotFound) => "No server found".into(),
+            (None, LocalProbe::Probing) => "Looking for Ollama or LM Studio\u{2026}".into(),
             (None, _) => "Ollama or LM Studio".into(),
         },
         Provider::ChatGpt if signed_in => {
@@ -3640,17 +3699,10 @@ impl Workspace {
             div()
                 .child("Nothing leaves this device.")
                 .into_any_element()
-        } else if p == Provider::OnThisComputer {
-            div()
-                .child("Runs on this computer. Nothing leaves it.")
-                .into_any_element()
         } else {
-            div()
-                .child(format!(
-                    "This model runs on this machine ({}).",
-                    p.address()
-                ))
-                .into_any_element()
+            // Local (the only kind left): said once, in the detail ("Your writing
+            // stays on this computer"), never repeated under the row.
+            div().into_any_element()
         }
     }
 
@@ -4117,7 +4169,7 @@ impl Workspace {
             p.name().to_owned()
         } else {
             match caps.auth {
-                Auth::Local => format!("{} server", p.name()),
+                Auth::Local => p.name().to_owned(),
                 Auth::None => p.name().to_owned(),
                 Auth::SignIn => p.name().to_owned(),
                 Auth::ApiKey => format!("{} API key", p.name()),
@@ -4195,7 +4247,7 @@ impl Workspace {
                     true,
                 ),
                 None if p.is_local() => (
-                    Some("Runs on this computer. Nothing leaves it.".into()),
+                    Some("Your writing stays on this computer.".into()),
                     true,
                     false,
                 ),
@@ -5157,7 +5209,7 @@ impl Workspace {
             cx.notify();
         };
         let Some(addr) = normalize_local_address(&text) else {
-            refuse(self, cx, "Enter the address of the server.".into());
+            refuse(self, cx, "Enter the address of the app.".into());
             return;
         };
         if let Err(e) = delu_llm::check_loopback_endpoint(&addr) {
@@ -5185,7 +5237,7 @@ impl Workspace {
                     )
                     .await
                     .map_err(|_| {
-                        "No server answered there. Check the address, then try again.".to_owned()
+                        "That app isn't answering. Check the address, then try again.".to_owned()
                     }),
                 };
             let _ = this.update(cx, |w, cx| {
@@ -5252,7 +5304,7 @@ impl Workspace {
         bare: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (probe, found, error, local_field, local_editing, typed) = {
+        let (probe, found, error, local_field, local_editing, custom_open, typed) = {
             let ui = cx.global::<ReaderUi>();
             let typed = ui.local_field.read(cx).text.clone();
             (
@@ -5261,6 +5313,7 @@ impl Workspace {
                 ui.local_error.clone(),
                 ui.local_field.clone(),
                 ui.local_editing,
+                ui.local_custom_open,
                 typed,
             )
         };
@@ -5272,34 +5325,45 @@ impl Workspace {
             .gap(px(8.))
             .child(label("On this computer"));
         let (line, good): (String, bool) = match (&found, probe) {
-            (Some(f), _) => {
-                let shown = f
-                    .root
-                    .split("://")
-                    .nth(1)
-                    .unwrap_or(f.root.as_str())
-                    .trim_end_matches('/');
+            (Some(f), _) if !f.models.is_empty() => {
+                let label = local_server_label(f.kind);
                 let n = f.models.len();
-                (
-                    format!(
-                        "{} \u{b7} {} \u{b7} {} model{}",
-                        local_server_label(f.kind),
-                        shown,
-                        n,
-                        if n == 1 { "" } else { "s" }
-                    ),
-                    true,
-                )
+                let models = format!("{} model{}", n, if n == 1 { "" } else { "s" });
+                // A found app is named, never addressed; only a custom address is
+                // shown, because the person typed it and must recognise it.
+                let line = if f.kind == delu_llm::LocalServerKind::Custom {
+                    let shown = f
+                        .root
+                        .split("://")
+                        .nth(1)
+                        .unwrap_or(f.root.as_str())
+                        .trim_end_matches('/');
+                    format!("{label} \u{b7} {shown} \u{b7} {models}")
+                } else {
+                    format!("{label} \u{b7} {models}")
+                };
+                (line, true)
             }
-            (None, LocalProbe::Probing | LocalProbe::Idle) => (
-                "Looking for a server on this computer\u{2026}".into(),
-                false,
-            ),
-            (None, _) => (
-                "No server answered on the usual ports. Start Ollama or LM Studio, then try again."
-                    .into(),
-                false,
-            ),
+            (Some(f), _) => {
+                let label = local_server_label(f.kind);
+                let line = if f.kind == delu_llm::LocalServerKind::Custom {
+                    "That app has no models yet. Add one there, then try again.".into()
+                } else {
+                    format!("{label} has no models yet. Add one in {label}, then try again.")
+                };
+                (line, false)
+            }
+            (None, LocalProbe::Probing | LocalProbe::Idle) => {
+                ("Looking for Ollama or LM Studio\u{2026}".into(), false)
+            }
+            (None, _) => {
+                let line = if prefs.local_kind == LocalKind::LmStudio {
+                    "Open LM Studio and turn on its local server, then try again."
+                } else {
+                    "Open Ollama or LM Studio, then try again."
+                };
+                (line.into(), false)
+            }
         };
         col = col.child(
             div()
@@ -5327,28 +5391,13 @@ impl Workspace {
         if bare {
             return col.into_any_element();
         }
-        col = col
-            .child(
-                div()
-                    .text_size(small)
-                    .line_height(px(if t { 19. } else { 18. }))
-                    .text_color(ink(Token::Ink2))
-                    .child("Runs on this computer. Nothing leaves it."),
-            )
-            .children(
-                found
-                    .as_ref()
-                    .is_some_and(|f| f.models.is_empty())
-                    .then(|| {
-                        div()
-                            .id("reader-local-no-models")
-                            .debug_selector(|| "reader-local-no-models".into())
-                            .text_size(small)
-                            .text_color(ink(Token::Ink3))
-                            .child("No models installed on that server.")
-                            .into_any_element()
-                    }),
-            );
+        col = col.child(
+            div()
+                .text_size(small)
+                .line_height(px(if t { 19. } else { 18. }))
+                .text_color(ink(Token::Ink2))
+                .child("Your writing stays on this computer."),
+        );
         // Try again belongs to the states with nothing to show: still looking is
         // excluded above, and a server with models needs no nudge (opening the model
         // menu refetches its list). A found server with no models keeps the button.
@@ -5361,17 +5410,34 @@ impl Workspace {
                 ),
             );
         }
-        // Another server on this computer: a loopback address, an optional key.
-        let face = {
-            let base = input_face("reader-local-address");
-            if local_editing {
-                // The ring shows where the caret is (the field draws only its text);
-                // focus state is read by the caller window in the key field the same way.
-                base.child(glyph("delu-key", 16., ink(Token::Ink3)))
-                    .child(div().flex_1().min_w_0().child(local_field.clone()))
-            } else {
-                base.child(glyph("delu-key", 16., ink(Token::Ink3)))
-                    .child(if typed.is_empty() {
+        // Another app on this computer; most people never need it: behind a small
+        // control, closed by default, open while a custom address is in use (or
+        // while the person left it open). The key field lives only inside it.
+        let custom_in_use = prefs.local_kind == LocalKind::Custom;
+        let custom_shown = custom_open.unwrap_or(custom_in_use);
+        col = col.child(
+            div()
+                .id("reader-local-custom-toggle")
+                .debug_selector(|| "reader-local-custom-toggle".into())
+                .mt(px(2.))
+                .text_size(small)
+                .font_weight(FontWeight(650.))
+                .text_color(ink(Token::Ink))
+                .cursor_pointer()
+                .child("Use another address")
+                .on_click(cx.listener(move |_w, _, _, cx| {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.local_custom_open = Some(!custom_shown);
+                    cx.notify();
+                })),
+        );
+        if custom_shown {
+            let face = {
+                let base = input_face("reader-local-address");
+                if local_editing {
+                    base.child(div().flex_1().min_w_0().child(local_field.clone()))
+                } else {
+                    base.child(if typed.is_empty() {
                         div()
                             .text_color(ink(Token::Ink3))
                             .child("http://127.0.0.1:8080/v1")
@@ -5388,32 +5454,32 @@ impl Workspace {
                         window.focus(&f.focus_handle(cx), cx);
                         cx.notify();
                     }))
-            }
-        };
-        col = col
-            .child(label("Another server on this computer").mt(px(6.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(face)
-                    .child(
-                        button("reader-local-use", "Use this address", 34.)
-                            .on_click(cx.listener(|w, _, _, cx| w.reader_use_local_address(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(if t { 13. } else { 12.5 }))
-                    .line_height(px(18.))
-                    .text_color(ink(Token::Ink3))
-                    .child(
-                        "Loopback only, for example http://127.0.0.1:8080/v1. A key is optional.",
-                    ),
-            );
-        if prefs.local_kind == LocalKind::Custom {
+                }
+            };
+            col = col
+                .child(
+                    div()
+                        .text_size(px(if t { 13. } else { 12.5 }))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink3))
+                        .child(
+                            "For another app on this computer, for example http://127.0.0.1:8080/v1",
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(face)
+                        .child(
+                            button("reader-local-use", "Use this address", 34.)
+                                .on_click(
+                                    cx.listener(|w, _, _, cx| w.reader_use_local_address(cx)),
+                                ),
+                        ),
+                );
             let hint = prefs.key_hint(Provider::OnThisComputer).map(str::to_owned);
             let mut key_row = div().flex().flex_wrap().items_center().gap(px(8.));
             key_row = key_row.child(
@@ -5605,6 +5671,17 @@ impl Workspace {
         let provider = prefs.provider;
         // No provider, no model to pick: the field (and its "No models yet" face) stays hidden.
         if provider == Provider::NotConnected {
+            return div().hidden().into_any_element();
+        }
+        // Nothing found to pick from yet: the field and its notes stay hidden until
+        // a server with models answers. A saved choice stays saved meanwhile.
+        if provider == Provider::OnThisComputer
+            && !cx
+                .global::<ReaderUi>()
+                .local_found
+                .as_ref()
+                .is_some_and(|f| !f.models.is_empty())
+        {
             return div().hidden().into_any_element();
         }
         let secrets = cx.global::<ReaderUi>().secrets.clone();
@@ -5943,12 +6020,8 @@ impl Workspace {
         } else if p == Provider::NotConnected {
             div().into_any_element()
         } else if !p.is_remote() {
-            div()
-                .text_size(px(12.))
-                .line_height(px(16.8))
-                .text_color(ink(Token::Ink3))
-                .child("Runs on this machine \u{b7} nothing leaves")
-                .into_any_element()
+            // The one privacy line lives in the local detail; not said again here.
+            div().into_any_element()
         } else if !keyed {
             div()
                 .text_size(px(12.))
