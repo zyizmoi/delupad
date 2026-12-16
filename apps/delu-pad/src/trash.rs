@@ -1096,10 +1096,12 @@ impl Workspace {
                     let msg = errors
                         .iter()
                         .map(|e| {
+                            // the details stay in the log; the toast is plain
+                            log::warn!("trash purge: {e}");
                             crate::localized_format!(
                                 "删除失败：{}",
                                 "Deleting the note failed: {}",
-                                crate::settings::plain_file_error(e)
+                                crate::settings::plain_file_error_brief(e)
                             )
                         })
                         .collect::<Vec<_>>()
@@ -1159,7 +1161,7 @@ impl Workspace {
             .description(crate::localized_format!(
                 "文件都保持原样：{}",
                 "Every file stays as it was: {}",
-                crate::settings::plain_file_error(&format!("{e:#}"))
+                crate::settings::plain_file_error_brief(&format!("{e:#}"))
             )),
             cx,
         );
