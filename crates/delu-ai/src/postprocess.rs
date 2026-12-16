@@ -173,15 +173,12 @@ pub fn strip_think_spans(raw: &str) -> String {
                     break;
                 };
                 let after_open = open + gt + 1;
-                match text[after_open..].find("</think>") {
-                    Some(rel) => {
-                        let end = after_open + rel + "</think>".len();
-                        text.drain(open..end);
-                    }
-                    None => {
-                        text.truncate(open);
-                        break;
-                    }
+                if let Some(rel) = text[after_open..].find("</think>") {
+                    let end = after_open + rel + "</think>".len();
+                    text.drain(open..end);
+                } else {
+                    text.truncate(open);
+                    break;
                 }
             }
             None => match text.find("</think>") {

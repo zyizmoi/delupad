@@ -391,7 +391,7 @@ async fn lmstudio_profile_supplements_context_from_rest_list() {
     );
     assert_eq!(
         chat_model.max_context_length,
-        Some(131072),
+        Some(131_072),
         "the maximum stays display-only, apart from the window"
     );
 
@@ -1016,7 +1016,7 @@ async fn bare_root_answers_on_its_ollama_surface() {
     fake.stop();
 }
 
-/// F7: an `/engines/v1` surface (Docker Model Runner's OpenAI shapes)
+/// F7: an `/engines/v1` surface (Docker Model Runner's `OpenAI` shapes)
 /// is found from the bare address too, and the reported root is the
 /// engines root that answered, so calls go there.
 #[tokio::test]
