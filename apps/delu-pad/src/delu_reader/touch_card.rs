@@ -965,6 +965,38 @@ impl MarginView {
                         .mx_auto()
                         .mb(px(10.)),
                 )
+                // Everything off: the sentence and its way to Settings ride
+                // at the top of the sheet, so the pill's tap always shows
+                // something (never a dead tap beside the comments).
+                .when(!crate::settings::prefs().reader.any_kind_on(), |d| {
+                    let ws = self.ws.clone();
+                    d.child(
+                        div()
+                            .mb(px(12.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(ink(Token::Ink2))
+                                    .child(delu_reader::NO_KINDS_LINE),
+                            )
+                            .child(
+                                div().debug_selector(|| "sheet-off-settings".into()).child(
+                                    crate::design::Button::primary("sheet-off-settings-button")
+                                        .label("Open Settings")
+                                        .on_click(cx.listener(move |_this, _, window, cx| {
+                                            let _ = ws.update(cx, |w, cx| {
+                                                w.reader.stopped_open = false;
+                                                w.open_reader_settings(false, window, cx);
+                                            });
+                                        })),
+                                ),
+                            ),
+                    )
+                })
                 .when(!full, |d| d.child(tabs))
                 .when(full, |d| {
                     // full height (replying or writing your own note) keeps its ×: the tab row
