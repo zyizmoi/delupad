@@ -276,33 +276,32 @@ impl Spend {
         }
     }
 
-    /// "4 runs today \u{b7} $0.0021 of $1.00 \u{b7} cache hit 82%".
+    /// "4 checks today \u{b7} $0.21 of $1.00"; on this computer, "7 checks
+    /// today". Money takes two decimals: under a cent reads "less than
+    /// $0.01", and nothing spent shows no amount at all. The cache rate is
+    /// not shown: it is jargon next to the count.
     pub(crate) fn summary(&self, now_ms: u64) -> String {
-        let (runs, usage) = self.today(now_ms);
+        let (runs, _usage) = self.today(now_ms);
+        let checks = format!("{runs} check{}", if runs == 1 { "" } else { "s" });
         if self.local {
-            return format!(
-                "{} run{} today \u{b7} On this computer",
-                runs,
-                if runs == 1 { "" } else { "s" }
-            );
+            return format!("{checks} today");
+        }
+        let spent = self.spent(now_ms).0;
+        if spent == 0 {
+            return format!("{checks} today");
         }
         let cap = self.cap();
         let capped = format!(
             "{:.2}",
             f64::from(u32::try_from(cap.0 / 10_000).unwrap_or(u32::MAX)) / 100.0
         );
-        let mut s = format!(
-            "{runs} run{} today \u{b7} {} of ${capped}",
-            if runs == 1 { "" } else { "s" },
-            self.spent(now_ms)
-        );
-        if usage.cache_read + usage.cache_write + usage.input > 0 && usage.cache_read > 0 {
-            s.push_str(&format!(
-                " \u{b7} cache hit {:.0}%",
-                usage.hit_rate() * 100.0
-            ));
-        }
-        s
+        let cents = (spent + 5_000) / 10_000;
+        let spent = if cents == 0 {
+            "less than $0.01".to_owned()
+        } else {
+            format!("${}.{:02}", cents / 100, cents % 100)
+        };
+        format!("{checks} today \u{b7} {spent} of ${capped}")
     }
 }
 
@@ -401,7 +400,7 @@ mod tests {
         assert_eq!(s.spent(T0), MicroUsd(0));
         assert_eq!(
             s.summary(T0),
-            "1 run today \u{b7} On this computer",
+            "1 check today",
             "runs count, money does not show"
         );
         assert!(s.allows_auto(T0));
@@ -409,7 +408,7 @@ mod tests {
         assert_eq!(s.record_stopped(T0, true), MicroUsd(0));
         assert_eq!(s.spent(T0), MicroUsd(0));
         assert!(
-            s.summary(T0).starts_with("2 runs today"),
+            s.summary(T0).starts_with("2 checks today"),
             "a stopped local run counts: {}",
             s.summary(T0)
         );
@@ -437,7 +436,7 @@ mod tests {
         assert!(!s.is_local(), "a fresh ledger starts cloud-shaped");
         s.sync_to_prefs(&prefs);
         assert!(s.is_local());
-        assert_eq!(s.summary(T0), "0 runs today \u{b7} On this computer");
+        assert_eq!(s.summary(T0), "0 checks today");
         assert_eq!(
             s.record(T0, "llama3.1:8b", &run(1_000_000, 1_000_000), true),
             MicroUsd(0)
@@ -585,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_names_runs_cost_cap_and_cache() {
+    fn the_summary_names_checks_cost_and_cap() {
         let mut s = Spend::new(100, 0);
         s.record(
             T0,
@@ -599,8 +598,32 @@ mod tests {
             false,
         );
         let t = s.summary(T0);
-        assert!(t.starts_with("1 run today"), "{t}");
-        assert!(t.contains("of $1.00") && t.contains("cache hit 80%"), "{t}");
+        assert!(t.starts_with("1 check today"), "{t}");
+        assert!(t.contains("less than $0.01 of $1.00"), "{t}");
+        assert!(!t.contains("cache"), "{t}");
+        // Nothing spent shows no amount; a cent or more takes two decimals.
+        let fresh = Spend::new(100, 0);
+        assert_eq!(fresh.summary(T0), "0 checks today");
+        let mut pricey = Spend::new(100, 0);
+        pricey.record(
+            T0,
+            "claude-haiku-5-5",
+            &Usage {
+                input: 200_000,
+                output: 100_000,
+                ..Usage::default()
+            },
+            false,
+        );
+        let t = pricey.summary(T0);
+        assert!(
+            t.contains("of $1.00") && !t.contains("less than") && !t.contains("0.0000"),
+            "two-decimal money: {t}"
+        );
+        let mut local = Spend::new(100, 0);
+        local.local = true;
+        local.record(T0, "qwen3:4b", &Usage::default(), true);
+        assert_eq!(local.summary(T0), "1 check today");
     }
 
     #[test]

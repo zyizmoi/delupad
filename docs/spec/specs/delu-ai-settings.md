@@ -43,6 +43,75 @@ Owner decisions, 13 Dec 2026:
    behaviour stay as they are. §2 inventories today's screen element
    by element and says where each cut element goes.
 
+Update, 16 Dec 2026 (owner, beta.3): direction A is built, with the
+owner's changes: the provider list is always open (no button opens or
+closes it; a row's detail opens under the row), and the provider in
+the sentence is plain bold text — no menu, no box, no arrow; only the
+model has a menu. Copy is reduced: a line shows only what the page
+does not already show. This update replaces §3's layout paragraph and
+copy table and §4's state copy where they differ.
+Mockup: [`design/mockup-delu-ai-settings.html`](../../../design/mockup-delu-ai-settings.html)
+(beta.3 states at 1280/900/800/390, light and dark).
+
+Behaviour: looking at a row never changes what is in use; **Use**
+switches, with Undo in the toast ("Now using OpenAI"). Exactly one
+provider is in use or none is; its row says "In use" with a tick and
+its tile is dark. A key is saved for and checked with the provider on
+screen: with nothing connected in use an accepted key or sign-in
+comes into use; with something in use, "Connect and use" is the
+deliberate choice and switches once the key is accepted; a refused
+key changes nothing in use. One model is remembered per provider
+(the single saved model moves to the provider in use at load). A
+missing model is never replaced ("<name> · not found"). Removing
+the key in use leaves nothing in use; Delu never picks another by
+itself. "Nothing sent today", "What leaves this device" and the
+limit follow the provider in use. The consent sheet and OpenCode
+Go's terms step stay as they are. Pointing at the Delu mark in the
+header says "Delu uses Anthropic with Claude Sonnet 5.5"; a message
+that Delu has stopped names provider and model, on a phone too.
+Meet Delu shares these rows, words and rules in its own layout.
+
+| Where | Copy |
+|---|---|
+| Intro | Delu asks questions about your writing. It never writes for you. |
+| Sentence | Delu uses **Anthropic** with [Claude Sonnet 5.5]. Local: **Ollama**, **LM Studio**, or **your own server** for another address. Nothing in use: heading "Delu isn't connected yet" |
+| Line under the sentence, cloud fine | Only the link "What leaves this device" |
+| Line, local fine | Stays on this computer |
+| Line, key refused | Anthropic refused your key · [Replace key] |
+| Line, server not running | Ollama isn't running · [Look again] |
+| Line, model missing | No line; the model menu reads "qwen3:4b · not found", the mark is worried · [Look again] |
+| Line, offline | You're offline |
+| Row ChatGPT | Sign in with your ChatGPT plan; connected: Connected · GPT-6.1 Terra; right: Sign in / Use / In use |
+| Row OpenAI, Anthropic | Your own API key; connected: Connected · <model>; right: Add key / Use / In use |
+| Row OpenCode Zen | Your own key, pay as you go; connected as above |
+| Row OpenCode Go | Your Go plan; connected as above |
+| Row On this computer | Ollama or LM Studio; found: Ollama · qwen3:4b (nothing in use: Ollama is ready); right: Look again / Use / In use |
+| Detail, no key | Field "Paste your OpenAI key", [Connect and use], key line "Lives in the macOS Keychain. It goes only to api.openai.com." (session only: "Kept for this session only, never in the keychain or your notes. Goes only to api.openai.com."; web: "Kept in this tab's memory, never in your notes. Goes only to api.openai.com.") |
+| Detail, ChatGPT | [Sign in and use] only; while waiting the button says "Waiting for your browser…" |
+| Detail, connected | Key hint, [Replace], [Remove]; no line |
+| Detail, refused | OpenAI refused this key (at the field) |
+| Detail, remove confirm | In use: "Remove your Anthropic key? Delu stops until you choose another provider." Not in use: "Remove your Anthropic key?" |
+| Detail, local not found | Ollama or LM Studio isn't running · [Look again] · Use another address |
+| After a switch | Sentence changes; toast "Now using OpenAI" with Undo; screen reader hears the whole sentence |
+| Check section label + segments | When Delu checks · After each paragraph · Every 5 minutes · Only when I ask |
+| Also check | Also check when I save |
+| Day line | "4 checks today · $0.21 of $1.00"; local "7 checks today"; none "Nothing sent today"; limit reached: "Limit reached · Check me still works" |
+| More: battery | On battery, check only when I ask |
+| More: daily limit | Daily limit + stepper, no line under it |
+| More: comments | At most 3 comments per check, one per paragraph |
+| What leaves this device (cloud) | The note you are writing, and up to five short passages from earlier notes, go to Anthropic (api.anthropic.com). When you Argue back, your reply and Delu's note go too. Graph checks send passages from the two notes being compared. Your key goes only to Anthropic. <per-provider facts: who bills, training, log retention> Your own comments, highlights, search index and graph stay on this device. |
+| What leaves this device (local) | Nothing. Ollama runs on this computer. |
+
+Verified against the code (16 Dec 2026): a critique run sends the
+whole note, not only the paragraphs under review
+(`crates/delu-reader/src/session.rs` snapshot), plus up to five
+earlier passages of at most 800 characters, cloud only
+(`crates/delu-reader/src/retrieve.rs`); Argue back sends the note's
+title and body with the author's reply; Graph relation checks send
+passages from the two notes compared. A custom local address is
+loopback-only at use, so it is never called "on this computer"
+unless it resolves there.
+
 Design read: redesign-preserve. Existing Delupad tokens win
 (`design/design-notes.md` §3, `DESIGN.md` §7 "Settings rows", §9
 motion); this spec adds no new visual language. Mockup frames reuse
@@ -87,9 +156,9 @@ tier 1 to what connecting needs and renames the disclosure.
 | Element today | New home | Why |
 |---|---|---|
 | Section name "Delu" (sidebar row, crumb, phone list, page heading) | "Delu AI" in all four places (§7) | Owner decision 1; "Delu" alone does not say it is the AI connection |
-| Lead line "Reads your draft, writes only in the margin, never in your text." | "Delupad asks questions about your writing. It never writes for you." (67 chars; the owner stretched the `DESIGN.md` §7 64-character intro limit for this line, 13 Dec 2026) | Says the one promise a first-time user needs before any provider name |
+| Lead line "Reads your draft, writes only in the margin, never in your text." | "Delu asks questions about your writing. It never writes for you." (67 chars; the owner stretched the `DESIGN.md` §7 64-character intro limit for this line, 13 Dec 2026) | Says the one promise a first-time user needs before any provider name |
 | Provider list: 11 rows (Anthropic, OpenAI, ChatGPT subscription, Google, OpenRouter, OpenCode Go, OpenCode, Vercel AI Gateway, Ollama, LM Studio) plus five "via dev proxy" rows in dev-proxy builds | Connect list: ChatGPT, OpenAI, OpenCode (one row; in alpha builds it shows connected with the built-in key). No selection means no provider connected (Delu makes no reads). Dev rows unchanged, still dev-gated (§5) | Owner decision 2; a first-time user chooses between three things they may already pay for |
-| Row state copy (`provider_tile_copy`: "No key yet", "Saved, not tested", model name, "Sign in") | New per-state copy per provider (§4 tables); the fixed-vocabulary rules survive (facts, never moods; a sign-in never reads "No key yet") | ChatGPT rows must read as sign-in and plan states, not key states |
+| Row state copy (`provider_tile_copy`: "No key yet", "Saved key", "Key refused", "Connected · <model>", "Sign in with your ChatGPT plan") | New per-state copy per provider (§4 tables); the fixed-vocabulary rules survive (facts, never moods; a sign-in never reads "No key yet") | ChatGPT rows must read as sign-in and plan states, not key states |
 | Key field for API-key providers: masked saved key, Paste button, Test key, Remove with confirm, built-in label instead of a field | Stays for OpenAI and OpenCode, same shape (OpenCode's placeholder shows the `oc_sk_` shape). In alpha builds OpenCode keeps the built-in label and never shows a field (§4.3) | Connecting is the screen's one job; OpenAI and OpenCode differ in label, host, model list and privacy note |
 | OpenCode Go terms box ("I have read the terms" gate before pasting) | Split by form (§4.3): user-key OpenCode carries a "Decision calls only" tag on Go-plan models instead of a gate; the alpha built-in form keeps the terms box before first use | Go chat for note critique is still unclear-permitted for reads; the built-in alpha key is the owner's own |
 | ChatGPT sign-in block: button, "Waiting for the browser…", "Signed in as …", inline error, Sign out | Kept and completed to the SIWC conditions (§4.1): first-use confirmation, "Using ChatGPT plan" indicator, Manage usage link, Free identity-only state, limit state | Signing in already works (`delu-native` PKCE flow); what is missing is product behaviour, per `provider-terms.md` §11 |
@@ -98,8 +167,8 @@ tier 1 to what connecting needs and renames the disclosure.
 | One privacy line under the provider list (held / sends paragraphs and passages / nothing leaves) | Stays in tier 1, same three states | The held state must be visible before any send can happen |
 | Per-provider privacy text | Short note in tier 1 under the connection control (§4 copy); full text in the privacy block in More | `provider-terms.md` §8.4/§14 facts are needed at the moment of connecting, in two sentences; the long form stays one tap away |
 | "When it reads" cadence (After each paragraph / Every 5 minutes / Only when I ask, with consequence line and held branch) | Stays in tier 1, unchanged | It is the spend and privacy throttle, the SIWC background-reads consent surface (§4.1), and the palette mirrors it; a first-time user must see it before the first send |
-| Daily line ("4 runs today · $0.0021 of $1.00 · cache hit 82%") | Stays in tier 1, unchanged for every remote provider; ChatGPT adds the Manage usage link beside it | Spend caps stay (§6); the line is a fact, not a control |
-| Advanced disclosure: Daily limit stepper, At most notes stepper, On battery switch, "Never mid-sentence · always on", What it looks for (five kinds), full "What leaves this device" block (goes-to, key line, never-sends line, Network and privacy link, Forget consent) | Same contents, same closed-by-default behaviour, renamed **More**. Daily limit stepper joins the list; its facts were already split (line in tier 1, stepper behind the disclosure) | Owner decision 3 keeps caps and privacy facts; `DESIGN.md` §7 allows one disclosure and no second one |
+| Daily line ("4 checks today · $0.21 of $1.00") | Stays in tier 1, unchanged for every remote provider; ChatGPT adds the Manage usage link beside it | Spend caps stay (§6); the line is a fact, not a control |
+| Advanced disclosure: Daily limit stepper, At most notes stepper, On battery switch, "Never mid-sentence · always on", What it looks for (five kinds), full "What leaves this device" block (goes-to, key line, never-sends line, Network and privacy link, Take back permission) | Same contents, same closed-by-default behaviour, renamed **More**. Daily limit stepper joins the list; its facts were already split (line in tier 1, stepper behind the disclosure) | Owner decision 3 keeps caps and privacy facts; `DESIGN.md` §7 allows one disclosure and no second one |
 | Consent sheet (`delu_consent.rs`): provider, host, what is sent, key line, cadence choice, Turn on Delu / Not now | Unchanged, plus one line when ChatGPT is chosen: the plan indicator (§4.1) | Asked once ever, before anything leaves; the flow and this screen both end at its door, never through it |
 | Settings chrome: 216 section list, 44 bar with crumb, phone pushed list | Unchanged mechanics; the Reader row, crumb word and phone row read "Delu AI" via `title_en` (§7) | One rename point (`title_en`) already feeds all three |
 
@@ -148,7 +217,7 @@ ship them verbatim or come back through this spec.
 | Where | Copy |
 |---|---|
 | Heading | Delu AI |
-| Intro | Delupad asks questions about your writing. It never writes for you. |
+| Intro | Delu asks questions about your writing. It never writes for you. |
 | List label | Connect |
 | Row: ChatGPT | ChatGPT |
 | Row: OpenAI | OpenAI |
@@ -162,16 +231,16 @@ ship them verbatim or come back through this spec.
 | Detail title: OpenCode Zen | OpenCode Zen API key |
 | Detail title: OpenCode Go | OpenCode Go API key |
 | Detail title: OpenCode Go, alpha built-in form | OpenCode Go |
-| Cadence label + segments | When it reads · After each paragraph · Every 5 minutes · Only when I ask |
+| Cadence label + segments | When Delu checks · After each paragraph · Every 5 minutes · Only when I ask |
 | Disclosure | More |
-| Daily line | As today: "4 runs today · $0.0021 of $1.00 · cache hit 82%" |
+| Daily line | "4 checks today · $0.21 of $1.00" (see the 16 Dec update above) |
 
 Provider-specific copy lives in §4 with its states. Platform facts
 keep today's exact sentences where they exist: the key line
 (`Provider::key_line`: "Lives in the macOS Keychain. It goes only to
-api.openai.com." and its per-platform variants) and the held lines
-("Delu is held. Confirm where your draft goes." / "No draft leaves
-this device until you choose.") are unchanged.
+api.openai.com." and its per-platform variants) and the held line
+("Delu needs your permission before it sends anything.", with its
+Review button) are unchanged.
 
 ## 4. The ways to connect
 
@@ -213,7 +282,7 @@ the missing product behaviour.
 | "Manage usage" link to `https://chatgpt.com/settings/usage` | In the connected detail and on the daily line; a plan-limit error leads with it (state table below) |
 | Button wording and branding | "Continue with ChatGPT" as the connect button, everywhere including error copy ("Continue with ChatGPT in Settings") (OpenAI's guideline wording, owner decision 13 Dec 2026). Delupad's own name in the flow; no implied OpenAI endorsement anywhere on the page |
 | User's own requests only; connected-app only; no charge for plan use | Product rules, stated in the spec so the dev slices keep them: tokens live in this device's keychain under Delupad's service name, made only through this flow, never lent to another tool, and plan use is never gated behind a Delupad purchase |
-| Tokens local, under the user's control; never a password | Today's copy stays: "Delupad never asks for your ChatGPT password." in the full privacy text (More) |
+| Tokens local, under the user's control; never a password | Today's copy: the full privacy text (More) ends "Your sign-in token stays in your device keychain." (session only: kept for this session) |
 
 States:
 
@@ -238,16 +307,16 @@ privacy block's ChatGPT form.
 Allowed expressly as BYOK (`provider-terms.md` §13); the screen's
 job is the key's safety facts. The existing key-field machinery is
 reused verbatim: masked saved key, Paste from the clipboard, Test
-key, Remove with its confirm ("Remove this key? Delu stops until
-you add another."), store-failure line ("The keychain did not take
-the change. Nothing was saved; try again.").
+key, Remove with its confirm ("Remove your OpenAI key? Delu stops
+until you choose another provider."), store-failure line ("This key
+was not saved.").
 
 | State | Copy |
 |---|---|
-| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one to check it." |
+| Not connected | Field placeholder "Paste your OpenAI key"; no status line until there is something to say |
 | Connecting (saving) | Saving the key is local; a shared automatic check then verifies it with the provider's lightest authenticated call (the model list: no note text, no tokens, no consent sheet — the same no-user-content call the picker already makes). The field reads "Checking… Nothing from your notes is sent." while it runs; Continue is never blocked |
-| Connected (saved) | Status reads "Works · <model>" when the check answers, or "Saved in your keychain. Not checked yet." before any check ran this session; the row sub becomes the model name. The answer shows once, in the field, never also on the row. Picking a row runs no check: it shows the last stored result for that provider |
-| Error or limit | Store failure line above. A refused key reads "That key was refused. Paste a new key, or try again." at once, with Try again beside it; no internet reads "No internet. The key is saved; try again when you are back online."; a timeout or busy service names itself the same way. An answered-but-empty model list (200, no models) never reads as Works: it reads "Saved, but Delupad could not confirm this key. Try again." and keeps the wrong-service offer |
+| Connected (saved) | A Works answer shows no line in the field (the row sub reads Connected · <model>), and so does a saved key before any check this session; the answer shows once, in the field, never also on the row. Picking a row runs no check: it shows the last stored result for that provider |
+| Error or limit | Store failure line above. A refused key reads "OpenAI refused this key." at once, with Replace key (never Try again); no internet reads "No internet. The key is saved."; a timeout reads "Checking timed out."; a busy service "The service is busy right now."; the web's opaque refusal "Saved. Couldn't check it from the browser." (with Try again); any other failure "Could not check this key.". An answered-but-empty model list (200, no models) never reads as Works: it reads "Saved, but Delupad could not confirm this key." and keeps the wrong-service offer |
 
 Privacy note (tier 1): "Billed by OpenAI per token, separately from
 ChatGPT. OpenAI does not train on what you send; abuse-monitoring
@@ -391,9 +460,9 @@ States:
 
 | State | Copy |
 |---|---|
-| Not connected | Field placeholder "Paste your oc_sk_ key"; status "No key yet. Paste one to check it." |
+| Not connected | Field placeholder "Paste your OpenCode key" ("Paste your OpenCode Go key" on the Go row); no status line until there is something to say |
 | Connecting | Picker opening with a saved key: the model line reads "Reading your key's models…" — the one network wait on this screen, carrying the key only. Saving the key itself is local and draws no wait (as OpenAI) |
-| Connected (saved key) | Model line shows the picked model; picker rows carry their tags (§above). Status from the shared check: "Works · <model>", a named failure with Try again, or "Saved in your keychain. Not checked yet." |
+| Connected (saved key) | Model line shows the picked model; picker rows carry their tags (§above). Status from the shared check: no line for Works (the model line names it) or before a check, a named failure with its button (Replace key for a refusal, Try again otherwise) |
 | Connected (alpha built-in) | Built-in label instead of a field; "Muse Ember 1.1 Free · high" as the model line; "Built in." until the shared check answers |
 | Error or limit | Store failure line as OpenAI. Free model refused for this key: the Not available state (§above). Go-plan limit facts ride the daily line; usage-endpoint detail (`provider-terms.md` §8.3) stays in reader errors |
 
@@ -443,7 +512,7 @@ all survived — so the restore is listing plus row copy.
 
 | State | Copy |
 |---|---|
-| Not connected | Field placeholder "Paste your key"; status "No key yet. Paste one to check it." |
+| Not connected | Field placeholder "Paste your Anthropic key"; no status line until there is something to say |
 | Connected (saved key) | The shared check's answer, as §4.2 |
 | Error or limit | Store failure line as §4.2; a refused key adds the wrong-service line above when its prefix names another service |
 
@@ -739,7 +808,7 @@ excluded by name where it appears.
     send with `consent_once` false is held; nothing is sent; the
     sheet names the right provider, host and (ChatGPT) plan line.
 12. `more_holds_what_moved` — daily stepper, kinds, caps, battery,
-    full privacy block, Forget consent and Earlier-note search are
+    full privacy block, Take back permission and Earlier-note search are
     absent closed, present open, under the one disclosure; tier 1
     keeps cadence, daily line and privacy line.
 13. `screen_fits_1280_and_390` — page bounds inside the window at
@@ -783,6 +852,6 @@ decisions applied):
 6. Saved hidden provider (§5): an extra row after the three (was
    open question 6).
 
-7. Intro line: "Delupad asks questions about your writing. It never
+7. Intro line: "Delu asks questions about your writing. It never
    writes for you." (67 chars; the 64-char limit stretches to fit
    it, owner decision 13 Dec 2026).
