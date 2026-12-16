@@ -52,7 +52,6 @@ fn settings_pages_draw(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
-        Page::Graph,
         Page::Shortcuts,
         #[cfg(feature = "perf-hud")]
         Page::Developer,
@@ -342,7 +341,6 @@ fn settings_nav_rows_answer_where_they_paint(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     for (sel, page) in [
         ("settings-nav-Appearance", Page::Appearance),
-        ("settings-nav-Graph", Page::Graph),
         ("settings-nav-About", Page::About),
     ] {
         let b = cx

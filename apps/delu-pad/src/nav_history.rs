@@ -1330,6 +1330,7 @@ impl Workspace {
             || self.move_dlg.is_some()
             || self.shell.lib_open
             || self.gx.scope.open
+            || self.gx.more.open
             || self.nav_menu.is_some()
             || self.doc_menu
             || (on_note && self.doc_sheet.is_some())
@@ -1375,6 +1376,8 @@ impl Workspace {
             self.move_dlg = None;
         } else if self.close_shell_menus(cx) {
             // the library and Graph scope menus sit over the drawer and the page alike
+        } else if std::mem::take(&mut self.gx.more.open) {
+            // as does the Graph's own menu
         } else if self.nav_menu.is_some() {
             self.nav_menu = None;
         } else if self.search_open {
@@ -1439,7 +1442,6 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
         Page::General => "general",
         Page::Appearance => "appearance",
         Page::Reader => "delu",
-        Page::Graph => "graph",
         #[cfg(feature = "voice")]
         Page::Voice => "voice",
         Page::Shortcuts => "shortcuts",
@@ -1497,8 +1499,8 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         // (ux-simplify slice 10): their old addresses land on General.
         Some("editor" | "library") => Page::General,
         Some("appearance") => Page::Appearance,
-        Some("delu") => Page::Reader,
-        Some("graph") => Page::Graph,
+        // The Connections and graph page is part of Delu AI now: its old address lands there.
+        Some("delu" | "graph") => Page::Reader,
         #[cfg(feature = "voice")]
         Some("voice") => Page::Voice,
         Some("shortcuts") => Page::Shortcuts,
@@ -2483,6 +2485,11 @@ mod tests {
         );
         assert_eq!(
             super::settings_page_from_hash("#/settings/delu"),
+            Some(Some(Page::Reader))
+        );
+        // The old Connections and graph address opens the page that holds it now.
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/graph"),
             Some(Some(Page::Reader))
         );
         assert_eq!(super::settings_page_from_hash("#/settings"), Some(None));

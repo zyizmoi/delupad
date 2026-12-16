@@ -838,7 +838,7 @@ impl Workspace {
     }
 
     /// The similar-notes switch on the merged Graph screen: the same preference and
-    /// download path as Settings › Connections and graph (`sync_set_meaning_search`).
+    /// download path as Settings › Delu AI (`sync_set_meaning_search`).
     pub(crate) fn gs_toggle_similar(&mut self, on: bool, cx: &mut Context<Self>) {
         self.sync_set_meaning_search(on, cx);
     }

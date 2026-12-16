@@ -2856,6 +2856,7 @@ impl Workspace {
         self.doc_sheet = None;
         self.shell.lib_open = false;
         self.gx.scope.open = false;
+        self.gx.more.open = false;
         cx.notify();
         true
     }
@@ -3456,6 +3457,7 @@ impl Workspace {
         self.folder_page.view_menu = false;
         self.shell.lib_open = false;
         self.gx.scope.open = false;
+        self.gx.more.open = false;
         self.nav_here(cx);
         cx.notify();
     }
@@ -5559,6 +5561,7 @@ impl Workspace {
         let mut page_menus = self.render_page_menus(cx);
         page_menus.extend(self.shell_menus(window, cx));
         page_menus.extend(self.gx_scope_menu(cx));
+        page_menus.extend(self.gx_more_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
         page_menus.extend(self.getting_started_layer(window, cx));

@@ -251,6 +251,48 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// "Check the whole library" and what it would cost: nothing is sent before the press.
+    /// None while nothing would be compared (no AI, or comparing is off).
+    fn gx_check_library(&self, phone: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let prefs = crate::settings::prefs();
+        if prefs.reader.provider == crate::delu_settings::Provider::NotConnected
+            || !crate::delu_ai_rows::comparing_on(&prefs)
+        {
+            return None;
+        }
+        let (calls, cost) = self.graph.read(cx).library_estimate();
+        let estimate = if calls == 0 {
+            "No pairs to compare".to_owned()
+        } else if prefs.reader.provider.is_local() {
+            format!("About {calls} pairs, on this computer")
+        } else {
+            format!("About {calls} pairs, up to {cost}")
+        };
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c(Token::Ink3))
+                        .child(estimate),
+                )
+                .child(
+                    btn("gx-pass", "Check the whole library")
+                        .debug_selector(|| "gx-pass".into())
+                        .when(phone, |d| d.h(px(44.)))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            let asked_by = cx.entity_id();
+                            w.graph
+                                .update(cx, |g, cx| g.start_library_pass(asked_by, cx))
+                        })),
+                ),
+        )
+    }
+
     /// The tensions of `scope` as one column for the Graph page, which scrolls it.
     /// (The Connections panel keeps its own tensions group and in-panel compare,
     /// slice B; this body serves the Graph page only.)
@@ -278,14 +320,27 @@ impl Workspace {
             .pb(px(30.))
             .gap(px(6.));
         // The count under the intro: the chip and the top bar read the same passage-backed list.
-        if total > 0 {
+        // Beside it, the one press that compares the whole library (ai-connections §10.2),
+        // there while Delu compares at all.
+        let count = (total > 0).then(|| {
             let all = self.gx_tensions_of(None, cx).len();
+            div()
+                .font_family(mono())
+                .text_size(px(11.5))
+                .text_color(c(Token::Ink3))
+                .child(tension_line(total, groups.len(), all))
+        });
+        let check = self.gx_check_library(phone, cx);
+        if count.is_some() || check.is_some() {
             col = col.child(
                 div()
-                    .font_family(mono())
-                    .text_size(px(11.5))
-                    .text_color(c(Token::Ink3))
-                    .child(tension_line(total, groups.len(), all)),
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(div().children(count))
+                    .children(check),
             );
         }
         if total == 0 {

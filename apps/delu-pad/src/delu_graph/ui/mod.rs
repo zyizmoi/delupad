@@ -14,6 +14,7 @@ pub(crate) mod excerpts;
 pub(crate) mod graph_view;
 pub(crate) mod lists;
 pub(crate) mod loose;
+pub(crate) mod more;
 pub(crate) mod page;
 pub(crate) mod paint;
 pub(crate) mod panel;
@@ -403,6 +404,7 @@ pub(crate) struct GraphUi {
     pub(crate) only_this: bool,
     /// The scope button and its menu.
     pub(crate) scope: scope::ScopeUi,
+    pub(crate) more: more::MoreUi,
     pub(crate) sort: (usize, bool),
     pub(crate) peek: Option<u32>,
     /// The pointer is on the peek card, and the pending close of a card the pointer left the line of: the
@@ -503,6 +505,7 @@ impl Default for GraphUi {
             table_scroll: gpui::UniformListScrollHandle::new(),
             only_this: false,
             scope: scope::ScopeUi::default(),
+            more: more::MoreUi::default(),
             days: RefCell::default(),
             sort: (1, false),
             peek: None,

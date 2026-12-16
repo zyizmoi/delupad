@@ -579,7 +579,7 @@ pub struct Preferences {
     /// Delu settings that are not secret (delu_settings.rs).
     #[serde(default)]
     pub reader: crate::delu_settings::ReaderPrefs,
-    /// Connections and graph settings (delu_graph/prefs.rs).
+    /// What the idea graph saves (delu_graph/prefs.rs).
     #[serde(default)]
     pub graph: crate::delu_graph::prefs::GraphPrefs,
     /// Voice capture settings (voice/prefs.rs).
@@ -1471,7 +1471,6 @@ pub enum Page {
     General,
     Appearance,
     Reader,
-    Graph,
     #[cfg(feature = "voice")]
     Voice,
     Shortcuts,
@@ -1490,7 +1489,6 @@ impl Page {
             Page::General => "General",
             Page::Appearance => "Appearance",
             Page::Reader => "Delu AI",
-            Page::Graph => "Connections and graph",
             #[cfg(feature = "voice")]
             Page::Voice => "Voice",
             Page::Shortcuts => "Shortcuts",
@@ -1505,7 +1503,6 @@ impl Page {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
-            Page::Graph => "See how your notes connect. Delu suggests; it never writes your words.",
             #[cfg(feature = "voice")]
             Page::Voice => "Speak a note instead of typing it.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
@@ -1523,7 +1520,6 @@ pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Appearance),
     Some(Page::Reader),
-    Some(Page::Graph),
     #[cfg(feature = "voice")]
     Some(Page::Voice),
     Some(Page::Shortcuts),
@@ -4154,7 +4150,6 @@ impl Workspace {
                 #[cfg(feature = "perf-hud")]
                 Page::Developer => self.developer_page(cx),
                 Page::About => self.about_page(cx),
-                Page::Graph => self.graph_page(cx),
                 #[cfg(feature = "voice")]
                 Page::Voice => self.voice_page(cx),
                 Page::Reader => div().into_any_element(),
@@ -4455,6 +4450,24 @@ impl Workspace {
             }))
             .children(self.editing_groups(cx))
             .children(self.library_groups(cx))
+            .child(group(
+                "group-troubleshooting",
+                Some("Troubleshooting"),
+                vec![
+                    row(
+                        "Rebuild the graph",
+                        desc(
+                            "Deletes Delupad's saved working copy and rebuilds it from your notes. Your notes and decisions are kept.",
+                        ),
+                        button("graph-rebuild", "Rebuild")
+                            .debug_name("graph-rebuild")
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.graph.update(cx, |g, cx| g.rebuild(cx))
+                            })),
+                    )
+                    .into_any_element(),
+                ],
+            ))
             .into_any_element()
     }
 

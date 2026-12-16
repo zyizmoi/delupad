@@ -137,6 +137,9 @@ pub(crate) struct GraphStatus {
     pub(crate) pending_recheck: bool,
 }
 
+/// A kept library estimate and what it was counted for: the build, the billed checks, the model.
+type EstimateKept = ((u64, usize, String), (usize, delu_ai::MicroUsd));
+
 /// The graph of one window's library.
 pub(crate) struct GraphModel {
     core: Option<GraphCore>,
@@ -182,6 +185,7 @@ pub(crate) struct GraphModel {
     checking: bool,
     check_scope: HashSet<NoteKey>,
     library_pass: bool,
+    estimate: std::cell::RefCell<Option<EstimateKept>>,
     held: &'static str,
     saved: HashMap<NoteKey, Point>,
     positions: Vec<(NoteKey, Point)>,
@@ -307,6 +311,7 @@ impl GraphModel {
             checking: false,
             check_scope: HashSet::new(),
             library_pass: false,
+            estimate: std::cell::RefCell::default(),
             held: "",
             saved: HashMap::new(),
             positions: Vec::new(),
@@ -1315,7 +1320,28 @@ impl GraphModel {
     }
 
     /// "Check the whole library once": how many calls and about what it costs, before anything is sent.
+    /// Counting the pairs walks the whole library, so the answer is kept until the graph is
+    /// rebuilt, a check is billed or the model changes: the Tensions view asks on every frame.
     pub(crate) fn library_estimate(&self) -> (usize, delu_ai::MicroUsd) {
+        let key = (
+            self.build_gen,
+            self.usage.records().count(),
+            self.llm
+                .as_ref()
+                .map(|l| l.model.to_string())
+                .unwrap_or_default(),
+        );
+        if let Some((k, v)) = self.estimate.borrow().as_ref()
+            && *k == key
+        {
+            return *v;
+        }
+        let v = self.count_library();
+        *self.estimate.borrow_mut() = Some((key, v));
+        v
+    }
+
+    fn count_library(&self) -> (usize, delu_ai::MicroUsd) {
         let Some(core) = &self.core else {
             return (0, delu_ai::MicroUsd(0));
         };

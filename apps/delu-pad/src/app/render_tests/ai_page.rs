@@ -498,3 +498,115 @@ fn the_rows_fit_a_phone(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// A build with no files of its own to fetch: the row is there and pressing it writes nothing.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_desktop_only_build_holds_the_similar_row(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+
+    set_for_test(Some(MeaningSearch::DesktopOnly));
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    show(&ws, cx, WIDE);
+    press(&ws, cx, "reader-similar");
+    assert!(
+        crate::delu_sync::prefs::get().meaning_search,
+        "the saved choice stays"
+    );
+    ws.read_with(cx, |w, _| assert!(!w.sync.embed_armed, "nothing starts"));
+    set_for_test(None);
+}
+
+/// The old page's look switches are in the Graph's menu, on a wide window and a phone alike.
+#[gpui::test]
+fn the_graph_menu_holds_the_look_switches(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::Mode;
+
+    for size in [(1440., 900.), (390., 844.)] {
+        let (ws, cx) = open_with_note(cx);
+        draw(cx, &ws, size);
+        ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+        draw(cx, &ws, size);
+        let before = crate::settings::prefs().graph;
+        press_at(&ws, cx, "gx-more", size);
+        all(
+            cx,
+            &[
+                "gx-more-count",
+                "gx-more-excerpts",
+                "gx-more-ideas",
+                "gx-more-battery",
+            ],
+        );
+        press_at(&ws, cx, "gx-more-excerpts", size);
+        press_at(&ws, cx, "gx-more-battery", size);
+        let after = crate::settings::prefs().graph;
+        assert_eq!(after.excerpts, !before.excerpts, "at {size:?}");
+        assert_eq!(after.layout_on_battery, !before.layout_on_battery);
+        all(cx, &["gx-more-count"]);
+        press_at(&ws, cx, "gx-more", size);
+        draw(cx, &ws, size);
+        ws.read_with(cx, |w, _| {
+            assert!(!w.gx.more.open, "a second press closes it")
+        });
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.graph.excerpts = before.excerpts;
+                    p.graph.layout_on_battery = before.layout_on_battery;
+                },
+                cx,
+            );
+        });
+    }
+}
+
+fn press_at(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    id: &'static str,
+    size: (f32, f32),
+) {
+    let b = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} at {size:?}"));
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, ws, size);
+    draw(cx, ws, size);
+}
+
+/// "Check the whole library" sits with the Tensions count while Delu compares, and not
+/// otherwise.
+#[gpui::test]
+fn the_library_check_is_beside_the_tensions(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::Mode;
+
+    let (ws, cx) = open_with_note(cx);
+    let size = (1440., 900.);
+    draw(cx, &ws, size);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    draw(cx, &ws, size);
+    none(cx, &["gx-pass"]);
+    connect(&ws, cx);
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    all(cx, &["gx-pass"]);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.tensions_row = false, cx);
+    });
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    none(cx, &["gx-pass"]);
+}
+
+/// Rebuild the graph moved to General.
+#[gpui::test]
+fn general_has_the_rebuild(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, WIDE);
+    draw(cx, &ws, WIDE);
+    all(cx, &["graph-rebuild"]);
+    press(&ws, cx, "graph-rebuild");
+}
