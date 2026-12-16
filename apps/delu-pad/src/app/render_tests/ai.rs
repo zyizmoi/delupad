@@ -7955,19 +7955,34 @@ impl delu_ports::HttpClient for Asked {
 /// saved asks nothing.
 #[gpui::test]
 fn outside_the_setting_only_the_saved_server_is_asked(cx: &mut TestAppContext) {
-    let (ws, cx) = open_local_page(
-        cx,
-        Ports(vec![
-            (11434, "/api/tags", "", OLLAMA_TAGS),
-            (11434, "/api/show", "", CHATS),
-        ]),
-    );
+    // A server at an address of its own, so nothing here ever names an app's port.
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nEveryone always agrees about parking.\n");
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_address = "http://127.0.0.1:7001/v1".to_owned();
+                p.reader.model = "gone".to_owned();
+                p.reader
+                    .set_model_for(crate::delu_settings::Provider::OnThisComputer, "gone");
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+            },
+            cx,
+        );
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
     let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let http: crate::delu_egress::HttpArc = std::sync::Arc::new(Asked(
-        Ports(vec![
-            (11434, "/api/tags", "", r#"{"models":[{"name":"other"}]}"#),
-            (11434, "/api/show", "", CHATS),
-        ]),
+        Ports(vec![(
+            7001,
+            "/v1/models",
+            "",
+            r#"{"object":"list","data":[{"id":"other","object":"model"}]}"#,
+        )]),
         asked.clone(),
     ));
     cx.update(|_, app| crate::delu_settings::set_local_http_for_test(app, Some(http)));
@@ -7986,7 +8001,7 @@ fn outside_the_setting_only_the_saved_server_is_asked(cx: &mut TestAppContext) {
     assert!(ports_asked().len() > 1, "the look itself asks every port");
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     settle(cx);
-    assert_eq!(ports_asked(), ["11434"]);
+    assert_eq!(ports_asked(), ["7001"]);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -8002,6 +8017,72 @@ fn outside_the_setting_only_the_saved_server_is_asked(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(ports_asked(), Vec::<String>::new());
+}
+
+/// `Ports` that notes which addresses were asked with a key.
+struct Keyed(Ports, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl delu_ports::HttpClient for Keyed {
+    fn send(
+        &self,
+        request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        if request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        {
+            self.1.lock().expect("lock").push(request.url.clone());
+        }
+        self.0.send(request)
+    }
+}
+
+/// A key belongs to the one address it was typed for: choosing another server from the
+/// list sends it nowhere else.
+#[gpui::test]
+fn a_key_is_sent_only_to_the_address_it_was_typed_for(cx: &mut TestAppContext) {
+    let list = r#"{"object":"list","data":[{"id":"m","object":"model"}]}"#;
+    let ports = || {
+        Ports(vec![
+            (7001, "/v1/models", "", list),
+            (8000, "/v1/models", "", list),
+        ])
+    };
+    let (ws, cx) = open_local_page(cx, ports());
+    let keyed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(Keyed(ports(), keyed.clone()));
+    cx.update(|_, app| {
+        crate::delu_settings::set_local_http_for_test(app, Some(http));
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::OnThisComputer,
+            "local-test-key-0123456789",
+        );
+        // Pasted before any address: it takes the first one the person uses.
+        crate::delu_settings::type_local_address(app, "127.0.0.1:7001");
+    });
+    ws.update(cx, |w, cx| w.reader_use_local_address(cx));
+    settle(cx);
+    let asked = |port: u16| {
+        keyed
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|url| url.contains(&format!(":{port}/")))
+    };
+    let has_key = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| crate::delu_settings::reader_choice(app).key.is_some())
+    };
+    assert!(asked(7001), "the address it was typed for gets it");
+    assert!(has_key(cx));
+    look(cx, &ws);
+    keyed.lock().expect("lock").clear();
+    crate::app::render_tests::getting_started::click(cx, "reader-local-server-1");
+    look(cx, &ws);
+    assert_eq!(saved_server().1, "http://127.0.0.1:8000/v1");
+    assert!(!asked(8000), "{:?}", keyed.lock().expect("lock"));
+    assert!(!has_key(cx));
 }
 
 /// H1: a saved server that stops answering is never swapped for another one.
