@@ -2620,6 +2620,7 @@ impl Workspace {
         let manual = run.plan().manual;
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
+        let stopped_by_author = run_ui.as_ref().is_some_and(|r| r.stopped_by_author);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
         // Priced by the provider that started the run, captured at its start.
         let was_local = run_ui.as_ref().is_some_and(|r| r.local);

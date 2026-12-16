@@ -5738,6 +5738,9 @@ fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) 
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (390., 844.));
     ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_declined = false, cx)
+    });
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     draw(cx, &ws, (360., 640.));
     draw(cx, &ws, (360., 640.));
@@ -6843,6 +6846,29 @@ fn the_detached_buttons_are_44_tall_on_touch(cx: &mut TestAppContext) {
         );
     }
     cx.update(|_window, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// PO-FINDINGS 63: at phone width the detached buttons are 44 px targets
+/// even when the pointer is not coarse (the web build on a phone-sized
+/// window reports a mouse): the phone layout, not the pointer, decides.
+#[gpui::test]
+fn the_detached_buttons_are_44_tall_at_phone_width_without_touch(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    phone_detached_sheet_open(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    for sel in ["detached-reattach", "detached-delete"] {
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel} is drawn"));
+        assert!(
+            b.size.height >= px(44.) - px(0.5),
+            "{sel} is a 44 px target at phone width: {b:?}"
+        );
+    }
 }
 
 /// Makes the open note's comment sidecar unwritable (a full disk or a
