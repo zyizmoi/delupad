@@ -150,12 +150,24 @@ impl Workspace {
     }
 
     /// Waits for the save on its way and lands it. For what cannot go on before it has: `flush`.
+    /// The wait is bounded: a save that is merely slow still lands before
+    /// the flush save that follows it (the file's gate serializes the two,
+    /// so nothing is written out of order or lost), while a wedged write
+    /// cannot hang a quit, a switch or a save forever.
     pub(crate) fn settle_autosave(&mut self, cx: &mut Context<Self>) {
         let Some(job) = self.autosave.take() else {
             return;
         };
-        if let Ok(saved) = job.rx.recv() {
-            self.apply_saved(job, saved, cx);
+        match job.rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(saved) => {
+                self.apply_saved(job, saved, cx);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                crate::logging::write(
+                    "Autosave still writing after the bound; the flush save follows it",
+                );
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
         }
     }
 

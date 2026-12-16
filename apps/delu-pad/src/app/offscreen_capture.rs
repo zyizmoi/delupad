@@ -19,6 +19,8 @@
 //! - `NPE_FIND` a query (`window` is the top visible row's first words), `NPE_FIND_INDEX`.
 //! - `NPE_MARGIN` (`comment`/`highlight`) puts a reader card and its underline on the first long
 //!   text block.
+//! - `NPE_DETACHED` (`pick`) seeds two detached entries in the margin foot box and picks the
+//!   second (its border, fill and R/D key hints on; the first stays plain).
 //! - `NPE_GLIDE` a caret jump frozen half way (W2's overlay); `NPE_DRAG` a held text drag with
 //!   its insertion caret.
 //!
@@ -428,6 +430,40 @@ fn note_page_offscreen() {
             })
             .expect("the scenario state");
         cx.run_until_parked();
+        frame(&mut cx);
+    }
+
+    if let Ok(detached) = std::env::var("NPE_DETACHED") {
+        // Two detached entries in the margin foot box (the Detached list);
+        // `pick` selects the second, as Alt+] walking the list does.
+        handle
+            .update(&mut cx, |workspace, window, cx| {
+                workspace.reader.detached = vec![
+                    crate::delu_reader::state::Detached {
+                        id: "npe-detached-1".into(),
+                        also: vec![],
+                        kind: delu_annot::Kind::Highlight,
+                        label: "Highlight",
+                        quote: "a street is a room without a ceiling".into(),
+                        body: String::new(),
+                    },
+                    crate::delu_reader::state::Detached {
+                        id: "npe-detached-2".into(),
+                        also: vec![],
+                        kind: delu_annot::Kind::Comment,
+                        label: "Your note",
+                        quote: "a street is a room without a ceiling".into(),
+                        body: "Title? Or is it too pleased with itself.".into(),
+                    },
+                ];
+                if detached == "pick" {
+                    workspace.reader_select(Some("npe-detached-2".into()), window, cx);
+                }
+                cx.notify();
+            })
+            .expect("the detached scenario state");
+        cx.run_until_parked();
+        frame(&mut cx);
         frame(&mut cx);
     }
 

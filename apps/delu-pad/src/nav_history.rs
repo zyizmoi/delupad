@@ -1337,6 +1337,7 @@ impl Workspace {
             || self.mobile.drawer
             || (on_note && connections_sheet_is_layer(self.gx.note_connections, compact))
             || (on_note && self.reader.selected.is_some() && compact)
+            || (on_note && self.reader.detached_sheet && compact)
             || (on_note && self.outline_sheet && compact)
             || self.focus_mode.on()
             || (on_graph
@@ -1399,6 +1400,8 @@ impl Workspace {
         } else if self.close_connections_sheet(window, cx) {
             // the Connections sheet is the top layer over a phone note; Esc closes it first too
             // (QA 52 F4)
+        } else if self.view == crate::app::View::Doc && self.reader.detached_sheet {
+            self.reader_close_detached_sheet(window, cx);
         } else if self.view == crate::app::View::Doc && self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
         } else if self.focus_mode.on() {

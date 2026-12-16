@@ -8,7 +8,8 @@
 )]
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_words,
+    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_text,
+    select_words, text_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1300,6 +1301,117 @@ fn leaving_a_note_for_its_folder_page_clears_its_detached_list(cx: &mut TestAppC
     );
 }
 
+/// A detached note is reached from the keyboard the way a card is: Alt+]
+/// picks it (the margin takes the keys), R re-attaches it to the words now
+/// selected in the note, and D deletes it — the letters the margin
+/// already answers to, no new chord.
+#[gpui::test]
+fn a_detached_note_reattaches_and_deletes_from_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.quote.clone())
+            .expect("a card to detach")
+    });
+    let detach = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &str| {
+        select_words(ws, cx, words);
+        cx.simulate_input("gone");
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+        draw(cx, ws, (1360., 900.));
+    };
+    detach(&ws, cx, &quote);
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup: the note is detached"
+    );
+    // Step to the detached note with Alt+], select new words there, press R.
+    // Alt+] walks the live cards first; the detached note is last in the
+    // cycle, so step until it is picked. (Selecting after stepping: the
+    // stepping scrolls to each card's block, which would lose the words.)
+    let detached_id = ws.read_with(cx, |w, _| w.reader.detached.first().map(|d| d.id.clone()));
+    for _ in 0..12 {
+        cx.simulate_keystrokes("alt-]");
+        draw(cx, &ws, (1360., 900.));
+        if ws.read_with(cx, |w, _| w.reader.selected.clone()) == detached_id {
+            break;
+        }
+    }
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        detached_id,
+        "Alt+] picks the detached note as it picks a card"
+    );
+    select_words(&ws, cx, "parking spaces");
+    cx.simulate_keystrokes("r");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()),
+        "R re-attached it to the selection: nothing detached remains"
+    );
+    // Detach it again (its words are now the ones it was re-attached to),
+    // step to it, and D deletes it from the keyboard.
+    ws.update_in(cx, |w, window, cx| {
+        let f = w.editor.as_ref().expect("the note").read(cx).focus.clone();
+        window.focus(&f, cx);
+    });
+    detach(&ws, cx, "parking spaces");
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup again: detached"
+    );
+    let detached_id = ws.read_with(cx, |w, _| w.reader.detached.first().map(|d| d.id.clone()));
+    for _ in 0..12 {
+        cx.simulate_keystrokes("alt-]");
+        draw(cx, &ws, (1360., 900.));
+        if ws.read_with(cx, |w, _| w.reader.selected.clone()) == detached_id {
+            break;
+        }
+    }
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        detached_id,
+        "Alt+] picks the detached note again"
+    );
+    cx.simulate_keystrokes("d");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()),
+        "D deleted it: nothing detached remains"
+    );
+}
+
 /// Nothing a person typed is lost by leaving a note: a half-typed own
 /// comment (⌘⇧K, words in the field, no Enter) is kept in its own note
 /// when ⌘N switches away, and a fresh comment left empty is removed
@@ -1377,6 +1489,215 @@ fn a_half_typed_own_comment_survives_cmd_n_and_an_empty_one_is_removed(cx: &mut 
         vec!["half typed words".to_owned()],
         "the empty fresh comment left no annotation behind"
     );
+}
+
+/// A comment that cannot be saved (its sidecar file is read-only) is
+/// blocked by its own dialog at a flush, not the note's: it says the
+/// comment could not be saved and the note text is not affected, and
+/// leaving without it drops the comment and lets the flush proceed.
+#[gpui::test]
+fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: the note field is open"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("words that will not save", cx));
+    });
+    // The sidecar file goes read-only: appending the comment must fail,
+    // while the note file itself stays writable.
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    let root = ws
+        .read_with(cx, |w, _| w.store.file_path(&id).expect("the note file"))
+        .parent()
+        .expect("the library folder")
+        .to_path_buf();
+    fn jsonl_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    jsonl_files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "jsonl") {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut sidecars = Vec::new();
+    jsonl_files(&root, &mut sidecars);
+    assert!(!sidecars.is_empty(), "setup: the sidecar file exists");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in &sidecars {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o444))
+                .expect("the sidecar goes read-only");
+        }
+    }
+    // A flush that must not lose the comment (the quit/switch path): it is
+    // blocked, on the comment's own dialog.
+    ws.update(cx, |w, cx| {
+        w.save_before(cx, |_, _, _| {});
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            matches!(w.confirm, Some(crate::app::Confirm::CommentSaveFailed)),
+            "the comment's own dialog, not the note's: {:?}",
+            w.confirm
+        );
+        assert!(
+            w.reader.comment_failed.is_some(),
+            "the failure is recorded with its reason"
+        );
+        assert!(
+            w.reader.editing.is_some(),
+            "the half-written comment stays open"
+        );
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "words that will not save",
+            "its words are still in the field"
+        );
+    });
+    // Leave without it: the comment goes, the flush proceeds, no dialog.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.confirm = None;
+            w.resolve_comment_failed(false, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert!(w.confirm.is_none(), "no dialog remains");
+        assert!(w.reader.comment_failed.is_none(), "the failure is cleared");
+        assert!(w.reader.editing.is_none(), "the comment is gone");
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "",
+            "its words went with it"
+        );
+    });
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in &sidecars {
+            let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644));
+        }
+    }
+}
+
+/// After Cancel on the comment's dialog the comment still waits (its
+/// words in the field, the failure recorded), but the note itself keeps
+/// autosaving: note edits reach the file while proceed-actions stay
+/// blocked on the comment.
+#[gpui::test]
+fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("words that will not save", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    // A flush that must not lose the comment: its own dialog, then Cancel.
+    ws.update(cx, |w, cx| {
+        w.save_before(cx, |_, _, _| {});
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| matches!(
+            w.confirm,
+            Some(crate::app::Confirm::CommentSaveFailed)
+        )),
+        "setup: the comment's dialog is up"
+    );
+    ws.update(cx, |w, cx| w.dismiss_confirm(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert!(w.confirm.is_none(), "setup: Cancel closed the dialog");
+        assert!(
+            w.reader.comment_failed.is_some(),
+            "the comment still waits after Cancel"
+        );
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "words that will not save",
+            "its words stayed in the field"
+        );
+    });
+    let (block, len) = text_block(&ws, cx);
+    let note_path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.current.clone().expect("the note is open"))
+            .expect("the note file")
+    });
+    // Type in the note and let the autosave timer fire.
+    select_text(&ws, cx, block, len, len);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes(" appended");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let on_disk = std::fs::read_to_string(&note_path).expect("read the note file");
+    assert!(
+        on_disk.contains("appended"),
+        "the autosave after Cancel wrote the note: {on_disk:?}"
+    );
+    // A second edit, saved through flush before its timer could fire: the
+    // note write goes through while the comment still blocks proceed.
+    cx.simulate_keystrokes(" again");
+    draw(cx, &ws, (1440., 900.));
+    let flushed = ws.update(cx, |w, cx| w.flush(cx));
+    assert!(
+        !flushed,
+        "flush still refuses to proceed over the waiting comment"
+    );
+    let on_disk = std::fs::read_to_string(&note_path).expect("read the note file");
+    assert!(
+        on_disk.contains("again"),
+        "flush wrote the note edit anyway: {on_disk:?}"
+    );
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            w.reader.comment_failed.is_some(),
+            "only the comment is still waiting"
+        );
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "words that will not save",
+            "and its words are still in the field"
+        );
+    });
+    sidecar_thawed(&dir, &files);
 }
 
 /// A half-typed reply is never sent by itself, but it is kept: switch
@@ -4344,5 +4665,1301 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
             .first()
             .is_some_and(|c| c.thread.is_empty())),
         "nothing was stored against the unsent reply"
+    );
+}
+
+/// The first ⌘Q with a half-typed own comment open saves the comment and
+/// quits at once: the platform's close step (`simulate_close`, what a real
+/// terminate or Dock quit runs through the window's should-close handler)
+/// agrees on that first press, with no save-failed dialog held back.
+#[gpui::test]
+fn first_cmd_q_saves_a_half_typed_comment_and_quits(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    // The note itself is unsaved too (an edit just made, nothing flushed).
+    select_words(&ws, cx, "ferry town");
+    cx.simulate_input("harbour town");
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: box open"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    cx.simulate_keystrokes("cmd-q");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (bodies, confirm, unsaved) = ws.read_with(cx, |w, _| {
+        let bodies: Vec<String> = w
+            .reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        (bodies, w.confirm.is_some(), w.unsaved)
+    });
+    assert_eq!(
+        bodies,
+        vec!["half typed words".to_owned()],
+        "the half-typed comment was saved by the first ⌘Q"
+    );
+    assert!(!confirm, "no save-failed dialog holds the quit back");
+    assert!(!unsaved, "the note's own edit was saved by the first ⌘Q");
+    assert!(
+        cx.simulate_close(),
+        "the window agrees to close at the first ⌘Q, not the second"
+    );
+}
+
+/// ⌘W with the comment box open closes the window at the first press, the
+/// half-typed comment saved in its note.
+#[gpui::test]
+fn first_cmd_w_saves_a_half_typed_comment_and_closes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    let windows_before = cx.windows().len();
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: box open"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    let bodies: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        bodies,
+        vec!["half typed words".to_owned()],
+        "saved by the first ⌘W"
+    );
+    assert_eq!(
+        cx.windows().len(),
+        windows_before - 1,
+        "the window closed at the first ⌘W"
+    );
+}
+
+/// A half-typed edit of an existing own comment: ⌘Q saves the new words
+/// and quits at the first press.
+#[gpui::test]
+fn first_cmd_q_saves_a_half_typed_edit_and_quits(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("first words", cx));
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("the own card")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_edit_note(&id, window, cx));
+    });
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("edited words", cx));
+    });
+    cx.simulate_keystrokes("cmd-q");
+    cx.run_until_parked();
+    let bodies: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        bodies,
+        vec!["edited words".to_owned()],
+        "the half-typed edit was saved by the first ⌘Q"
+    );
+    assert!(
+        cx.simulate_close(),
+        "and the window agrees to close at that press"
+    );
+}
+
+/// A half-typed reply at ⌘Q stays unsent: quitting never sends a reply by
+/// itself, and the quit still lands at the first press.
+#[gpui::test]
+fn first_cmd_q_with_a_half_typed_reply_sends_nothing_and_quits(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    let id = super::a_card(&ws, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+    });
+    ws.update(cx, |w, cx| {
+        w.reader
+            .reply_field
+            .update(cx, |f, cx| f.set_text("argue words", cx));
+    });
+    cx.simulate_keystrokes("cmd-q");
+    cx.run_until_parked();
+    for _ in 0..20 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        if !ws.read_with(cx, |w, _| w.reader.reading()) {
+            break;
+        }
+    }
+    let thread = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.thread.len())
+    });
+    assert_eq!(
+        thread,
+        Some(0),
+        "the half-typed reply was not sent by quitting"
+    );
+    assert!(
+        cx.simulate_close(),
+        "the window agrees to close at the first ⌘Q"
+    );
+}
+
+/// PO-FINDINGS item 59: on the same note, ⌘⇧K must not replace a
+/// half-typed edit of a comment. Beginning another note (or the same one
+/// again) with words in the field saves those words in their own note
+/// first.
+#[gpui::test]
+fn cmd_shift_k_keeps_a_half_typed_edit(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("first words", cx));
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("the own card")
+    });
+    let bodies = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            w.reader
+                .bridge
+                .as_ref()
+                .map(|b| {
+                    b.annotations(&a_path)
+                        .iter()
+                        .filter(|a| a.kind == delu_annot::Kind::Comment)
+                        .map(|a| a.body.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    // Half-type an edit, then ⌘⇧K on another selection (a fresh note there):
+    // the edit's words survive in the first note.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_edit_note(&id, window, cx));
+    });
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed edit", cx));
+    });
+    // back in the editor, a new selection elsewhere, ⌘⇧K for a new note there
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                let f = ed.read(cx).focus.clone();
+                window.focus(&f, cx);
+            }
+        });
+    });
+    select_words(&ws, cx, "ferry town");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        bodies(&ws, cx).iter().any(|b| b == "half typed edit"),
+        "the half-typed edit was saved before ⌘⇧K replaced the field: {:?}",
+        bodies(&ws, cx)
+    );
+    // And beginning the same note's edit again while its half-typed words
+    // are in the field keeps those words in the field (the ⌘⇧K-on-its-mark
+    // route goes through the same door).
+    let kept_id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.body == "half typed edit")
+            .map(|c| c.id.clone())
+            .expect("the kept card")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_edit_note(&kept_id, window, cx));
+    });
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed again", cx));
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_edit_note(&kept_id, window, cx));
+    });
+    let field = ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.to_string());
+    assert_eq!(
+        field, "half typed again",
+        "re-editing the same note keeps the words being typed"
+    );
+}
+
+/// BRIEF §4.3 for the author's own words: a comment whose quoted words are
+/// gone is never silently dropped. It leaves the margin cards and stands
+/// in the Detached list (with its words, for Re-attach or Delete).
+fn own_comment_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, quote: &str) -> String {
+    select_words(ws, cx, quote);
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("my own words", cx));
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("the own card")
+    })
+}
+
+fn pump_sync(cx: &mut VisualTestContext) {
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn an_own_comment_on_a_deleted_word_stands_in_the_detached_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let id = own_comment_on(&ws, cx, "quota");
+    select_words(&ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (in_cards, detached) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.cards.iter().any(|c| c.id == id),
+            w.reader
+                .detached
+                .iter()
+                .map(|d| (d.id.clone(), d.body.clone()))
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert!(!in_cards, "the comment is off the words it quoted");
+    assert!(
+        detached
+            .iter()
+            .any(|(d, b)| *d == id && b == "my own words"),
+        "its words stand in the Detached list for Re-attach or Delete: {detached:?}"
+    );
+}
+
+#[gpui::test]
+fn an_own_comment_on_a_deleted_paragraph_stands_in_the_detached_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n\nA second paragraph stays.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let id = own_comment_on(&ws, cx, "parking quota");
+    select_words(
+        &ws,
+        cx,
+        "Cities copy the same parking quota from each other.",
+    );
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.iter().any(|d| d.id == id)),
+        "a comment whose paragraph is gone stands in the Detached list"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.cards.iter().any(|c| c.id == id)),
+        "and not as a margin card over nothing"
+    );
+}
+
+/// BRIEF §4.3, the middle state: the paragraph changed but the quote is
+/// still found there. The card stays, grey, saying the text changed.
+#[gpui::test]
+fn an_own_comment_with_a_word_deleted_inside_its_quote_stays_as_a_stale_card(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town where the river bends.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let id = own_comment_on(
+        &ws,
+        cx,
+        "parking quota from each other and from the ferry town",
+    );
+    select_words(&ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    let state = ws.read_with(cx, |w, _| {
+        w.reader.cards.iter().find(|c| c.id == id).map(|c| c.state)
+    });
+    assert_eq!(
+        state,
+        Some(delu_annot::State::Stale),
+        "the changed paragraph keeps its card, stale and visible (detached: {:?})",
+        ws.read_with(cx, |w, _| w
+            .reader
+            .detached
+            .iter()
+            .map(|d| d.id.clone())
+            .collect::<Vec<_>>())
+    );
+}
+
+/// A file task still running at ⌘Q gets its bounded chance to land, then
+/// the quit proceeds at that same press's retry — never a refusal toast
+/// and a second press. The platform close check after the agreement
+/// honours it even while the task has started again.
+#[gpui::test]
+fn quit_waits_bounded_for_a_file_task_then_quits(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    // A file task is running; it lands a moment later (its guard drops
+    // when the work finishes, as an import's does).
+    let guard = ws
+        .read_with(cx, |w, _| w.store.begin_file_task())
+        .expect("the task starts");
+    assert!(
+        ws.read_with(cx, |w, _| w.store.file_task_busy()),
+        "setup: busy"
+    );
+    let ex = cx.background_executor.clone();
+    let _landing = ex.clone().spawn(async move {
+        ex.timer(std::time::Duration::from_millis(300)).await;
+        drop(guard);
+    });
+    cx.simulate_keystrokes("cmd-q");
+    // The quit retries when the task lands (or at its bound); run the
+    // executor past both without another press.
+    for _ in 0..60 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        if !ws.read_with(cx, |w, _| w.store.file_task_busy()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let bodies: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .filter(|a| a.kind == delu_annot::Kind::Comment)
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        bodies,
+        vec!["half typed words".to_owned()],
+        "saved once the task landed, no second press"
+    );
+    assert!(
+        cx.simulate_close(),
+        "the window agrees to close after the bounded wait"
+    );
+    // And the agreement holds even if a new file task has since started:
+    // the platform check does not re-decide the settled press.
+    let _again = ws
+        .read_with(cx, |w, _| w.store.begin_file_task())
+        .expect("another task");
+    assert!(
+        cx.simulate_close(),
+        "the agreed close is not re-decided against a new task"
+    );
+}
+
+/// On the phone shape (the glyph gutter, no margin column) the Detached
+/// list is the comments sheet's last group: nothing floats over the
+/// writing, and the group is drawn inside the sheet (390 px).
+#[gpui::test]
+fn the_detached_list_is_the_phone_sheets_last_group(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    let lost = own_comment_on(&ws, cx, "quota");
+    own_comment_on(&ws, cx, "ferry town");
+    let live = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.quote.contains("ferry town"))
+            .map(|c| c.id.clone())
+            .expect("the living card")
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    select_words(&ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.iter().any(|d| d.id == lost)),
+        "setup: the comment is detached in state"
+    );
+    assert!(
+        cx.debug_bounds("detached-list").is_none(),
+        "no floating Detached box over the writing on the gutter shape"
+    );
+    // Open the comments sheet on the living card: the Detached group is
+    // its last group, drawn inside it.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_select(Some(live), window, cx));
+    });
+    for _ in 0..6 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let sheet = cx
+        .debug_bounds("touch-sheet")
+        .expect("the comments sheet is up");
+    let group = cx
+        .debug_bounds("detached-list")
+        .expect("the Detached group is drawn in the sheet");
+    assert!(
+        group.top() >= sheet.top() && group.bottom() <= sheet.bottom() + px(0.5),
+        "the group sits inside the sheet: {group:?} in {sheet:?}"
+    );
+}
+
+/// The picked detached entry is the same box as the unpicked one: picking
+/// it (border and fill) must not shift its content right or drop its
+/// buttons onto the bottom edge, and the R/D key hints ride only on the
+/// picked entry's buttons.
+#[gpui::test]
+fn a_picked_detached_entry_keeps_the_unpicked_box(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    let lost = own_comment_on(&ws, cx, "quota");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let before = cx
+        .debug_bounds("detached-reattach")
+        .expect("the detached entry's button is drawn");
+    let group_before = cx.debug_bounds("detached-list").expect("its list is drawn");
+    assert!(
+        group_before.bottom() - before.bottom() >= px(14.),
+        "unpicked: the buttons clear the bottom edge: {before:?} in {group_before:?}"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_select(Some(lost), window, cx));
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let after = cx
+        .debug_bounds("detached-reattach")
+        .expect("the picked entry's button is drawn");
+    let group_after = cx.debug_bounds("detached-list").expect("its list is drawn");
+    assert_eq!(
+        after.left(),
+        before.left(),
+        "picked: the content keeps the unpicked left edge (was 7 px right)"
+    );
+    assert!(
+        group_after.bottom() - after.bottom() >= px(14.),
+        "picked: the buttons clear the bottom edge: {after:?} in {group_after:?}"
+    );
+    assert!(
+        after.right() > before.right(),
+        "picked: the R/D key hints widen the buttons only on the picked entry"
+    );
+}
+
+/// With nothing living left to open the sheet on, the notes pill opens
+/// the Detached list alone as the sheet, and its × shuts it.
+#[gpui::test]
+fn the_notes_pill_opens_the_detached_sheet_alone_on_a_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    let lost = own_comment_on(&ws, cx, "quota");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    select_words(&ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| {
+            w.reader.detached.iter().any(|d| d.id == lost) && w.reader.cards.is_empty()
+        }),
+        "setup: only the detached note is left"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+    });
+    for _ in 0..6 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let sheet = cx
+        .debug_bounds("touch-sheet")
+        .expect("the detached sheet is up");
+    let group = cx.debug_bounds("detached-list").expect("its list is drawn");
+    assert!(
+        group.top() >= sheet.top() && group.bottom() <= sheet.bottom() + px(0.5),
+        "the list sits inside the sheet: {group:?} in {sheet:?}"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
+    });
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        "and its × shuts it"
+    );
+}
+
+/// Setup: a phone note whose only comment detached, the Detached-only
+/// sheet open from the pill. Returns the lost comment's id.
+fn phone_detached_sheet_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    let lost = own_comment_on(ws, cx, "quota");
+    draw(cx, ws, (390., 844.));
+    draw(cx, ws, (390., 844.));
+    select_words(ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, ws, (390., 844.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+    });
+    for _ in 0..4 {
+        draw(cx, ws, (390., 844.));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached_sheet
+            && w.reader.selected.is_none()),
+        "setup: the detached-only sheet is open"
+    );
+    lost
+}
+
+fn pill_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| ws.read(cx).reader.notes_pill_focus.is_focused(window))
+}
+
+fn margin_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| ws.read(cx).reader.focus.is_focused(window))
+}
+
+/// Round 2: the Detached-only phone sheet is a layer like the card sheet:
+/// Android Back, Esc and its own × all close it (Back must not leave the
+/// note), opening puts the keys in the margin, and closing returns them
+/// to the pill that opened it.
+#[gpui::test]
+fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    phone_detached_sheet_open(&ws, cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.nav_layer_open()),
+        "the detached sheet is a Back layer"
+    );
+    assert!(
+        margin_focused(&ws, cx),
+        "opening puts the keys in the margin"
+    );
+    // Android system Back closes it in place.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.android_back(window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet && w.view == View::Doc),
+        "Back closed the sheet and stayed on the note"
+    );
+    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    // Esc closes it too (reopen first).
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+    });
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 844.));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached_sheet),
+        "setup: reopened"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        "Esc closed the sheet"
+    );
+    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    // The × button closes it (reopen first).
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+    });
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 844.));
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached_sheet),
+        "setup: reopened again"
+    );
+    let close = cx
+        .debug_bounds("detached-sheet-close")
+        .expect("the × is drawn");
+    cx.simulate_click(close.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        "the × closed the sheet"
+    );
+    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+}
+
+/// On a phone the sheet covers the writing, so selecting words for
+/// Re-attach cannot happen under it: tapping Re-attach with nothing
+/// selected lets the sheet go ("Select the words it belongs to"), and
+/// the selection bar's Attach here finishes the attach once the words
+/// are chosen.
+#[gpui::test]
+fn reattach_on_a_phone_lets_the_sheet_go_and_attach_here_finishes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    phone_detached_sheet_open(&ws, cx);
+    let ids = ws.read_with(cx, |w, _| w.reader.detached[0].all_ids());
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_reattach_all(&ids, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        "the sheet let go of the screen with nothing selected"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.reattach_pending.clone()),
+        ids,
+        "the entry is armed for Attach here"
+    );
+    let slots = crate::delu_mobile::selection::bar_slots(false, false, true);
+    assert_eq!(
+        slots.first(),
+        Some(&crate::delu_mobile::selection::BarSlot::Item(
+            crate::delu_mobile::selection::BarItem::AttachHere
+        )),
+        "the selection bar offers Attach here first while armed"
+    );
+    select_words(&ws, cx, "ferry town");
+    let attached = ws.update(cx, |w, cx| w.reader_attach_pending(cx));
+    assert!(attached, "Attach here attached to the selection");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()
+            && w.reader.reattach_pending.is_empty()),
+        "the note is home and nothing stays armed"
+    );
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_ref()
+            .expect("the bridge")
+            .annotations(&a_path)
+            .iter()
+            .find(|a| a.id.to_string() == ids[0])
+            .map(|a| a.anchor.exact.clone())
+    });
+    assert_eq!(
+        quote.as_deref(),
+        Some("ferry town"),
+        "anchored on the chosen words"
+    );
+}
+
+/// On touch, Re-attach and Delete are full 44 px targets.
+#[gpui::test]
+fn the_detached_buttons_are_44_tall_on_touch(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    phone_detached_sheet_open(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    for sel in ["detached-reattach", "detached-delete"] {
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel} is drawn"));
+        assert!(
+            b.size.height >= px(44.) - px(0.5),
+            "{sel} is a 44 px target on touch: {b:?}"
+        );
+    }
+    cx.update(|_window, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Makes the open note's comment sidecar unwritable (a full disk or a
+/// read-only folder, transiently), as the navigation tests freeze a note
+/// folder. Returns what to thaw.
+fn sidecar_frozen(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    use std::os::unix::fs::PermissionsExt;
+    let ann_dir = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("a note is open");
+        let note = w.store.file_path(&id).expect("the note's path");
+        note.parent()
+            .expect("the note's folder")
+            .join(".delu")
+            .join("annotations")
+    });
+    let mut files = Vec::new();
+    if ann_dir.is_dir() {
+        for e in std::fs::read_dir(&ann_dir).expect("the sidecar dir lists") {
+            let p = e.expect("a sidecar entry").path();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444))
+                .expect("the sidecar file freezes");
+            files.push(p);
+        }
+        std::fs::set_permissions(&ann_dir, std::fs::Permissions::from_mode(0o555))
+            .expect("the sidecar dir freezes");
+    }
+    (ann_dir, files)
+}
+
+fn sidecar_thawed(dir: &std::path::Path, files: &[std::path::PathBuf]) {
+    use std::os::unix::fs::PermissionsExt;
+    for p in files {
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o644));
+    }
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
+}
+
+/// A half-typed own comment whose sidecar write fails (disk full, folder
+/// gone, no permission) is kept whole: the words stay in the box, the app
+/// stays open behind the comment's own save-failed dialog (a comment is
+/// what could not be saved, not the note), and Try again really writes
+/// them. The first ⌘Q must not quit over lost words.
+#[gpui::test]
+fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: box open"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    cx.simulate_keystrokes("cmd-q");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (editing, field, dialog, body) = ws.read_with(cx, |w, cx| {
+        let body = w
+            .reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .map(|a| a.body.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        (
+            w.reader.editing.is_some(),
+            w.reader.note_field.read(cx).text.to_string(),
+            matches!(w.confirm, Some(crate::app::Confirm::CommentSaveFailed)),
+            body,
+        )
+    });
+    assert!(editing, "the box is still open with its note");
+    assert_eq!(
+        field, "half typed words",
+        "the words are still in the field"
+    );
+    assert!(
+        dialog,
+        "the comment's own dialog answers the failed write, not the note's"
+    );
+    assert!(
+        !body.iter().any(|b| b == "half typed words"),
+        "nothing was written: {body:?}"
+    );
+    // (No simulate_close here: asking the platform check would re-decide
+    // the press and replace the retry action stored for the dialog.)
+    // The disk frees up; Try again really tries again.
+    sidecar_thawed(&dir, &files);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.resolve_comment_failed(true, window, cx));
+    });
+    cx.run_until_parked();
+    let body: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_ref()
+            .map(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .map(|a| a.body.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    assert!(
+        body.iter().any(|b| b == "half typed words"),
+        "Try again wrote the words: {body:?}"
+    );
+    assert!(cx.simulate_close(), "and now the quit lands");
+}
+
+/// Giving up from that dialog is the author's by-choice discard: the quit
+/// proceeds and the words are gone because the author said so ("Leave
+/// without this comment").
+#[gpui::test]
+fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    cx.simulate_keystrokes("cmd-q");
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| matches!(
+            w.confirm,
+            Some(crate::app::Confirm::CommentSaveFailed)
+        )),
+        "setup: the comment's dialog is up"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.resolve_comment_failed(false, window, cx));
+    });
+    cx.run_until_parked();
+    sidecar_thawed(&dir, &files);
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_none()),
+        "the given-up words left with the author's say-so"
+    );
+    assert!(cx.simulate_close(), "Quit anyway from the dialog quits");
+}
+
+/// ⌘W with an unwritable sidecar: the window stays, the words stay, the
+/// dialog answers; nothing is dropped on a failed write.
+#[gpui::test]
+fn a_failed_comment_save_at_cmd_w_keeps_the_window_and_the_words(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let windows_before = cx.windows().len();
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    sidecar_thawed(&dir, &files);
+    assert_eq!(cx.windows().len(), windows_before, "the window stayed open");
+    let field = ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.to_string());
+    assert_eq!(field, "half typed words", "the words are still there");
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "and the box is still the note being written"
+    );
+}
+
+/// ⌘N (a switch to a new note) with an unwritable sidecar: the note does
+/// not change under the half-typed words.
+#[gpui::test]
+fn a_failed_comment_save_at_cmd_n_stays_on_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let here = ws.read_with(cx, |w, _| w.current.clone());
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed words", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    sidecar_thawed(&dir, &files);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        here,
+        "still on the same note"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "its half-typed note is still open"
+    );
+}
+
+/// ⌘⇧K on another note's words (its edit door, `reader_edit_note`):
+/// when keeping the previous note's words fails, the field is not
+/// replaced — the edit being written stays in the box.
+#[gpui::test]
+fn cmd_shift_k_with_a_failed_save_keeps_the_edit_being_written(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    let id = own_comment_on(&ws, cx, "parking quota");
+    own_comment_on(&ws, cx, "ferry town");
+    let other = ws.read_with(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_ref()
+            .expect("the bridge")
+            .annotations(&a_path)
+            .iter()
+            .find(|a| a.anchor.exact.contains("ferry town"))
+            .map(|a| a.id.to_string())
+            .expect("the ferry town note")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_edit_note(&id, window, cx));
+    });
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("half typed edit", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_edit_note(&other, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    sidecar_thawed(&dir, &files);
+    let (editing, field, body) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.editing.clone(),
+            w.reader.note_field.read(cx).text.to_string(),
+            w.reader.bridge.as_ref().and_then(|b| {
+                b.annotations(&a_path)
+                    .iter()
+                    .find(|a| a.id.to_string() == id)
+                    .map(|a| a.body.clone())
+            }),
+        )
+    });
+    assert_eq!(
+        editing.as_deref(),
+        Some(id.as_str()),
+        "still editing the same note"
+    );
+    assert_eq!(field, "half typed edit", "its words were not replaced");
+    assert_eq!(
+        body.as_deref(),
+        Some("my own words"),
+        "and nothing overwrote the stored note"
+    );
+}
+
+/// A reply whose send cannot write (the sidecar is frozen) keeps its
+/// words in the reply field and stays unsent.
+#[gpui::test]
+fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    let id = super::a_card(&ws, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+    });
+    ws.update(cx, |w, cx| {
+        w.reader
+            .reply_field
+            .update(cx, |f, cx| f.set_text("argue words", cx));
+    });
+    let (dir, files) = sidecar_frozen(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_submit_reply(cx));
+    cx.run_until_parked();
+    sidecar_thawed(&dir, &files);
+    let (replying, field, thread) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.replying.clone(),
+            w.reader.reply_field.read(cx).text.to_string(),
+            w.reader
+                .cards
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.thread.len()),
+        )
+    });
+    assert_eq!(
+        replying.as_deref(),
+        Some(id.as_str()),
+        "the reply box is still open"
+    );
+    assert_eq!(field, "argue words", "its words are still in the field");
+    assert_eq!(thread, Some(0), "and nothing was stored against it");
+}
+
+/// The author's highlight with their comment on the same words, both
+/// lost: one Detached entry, the comment under the quote, acting on both.
+#[gpui::test]
+fn a_highlight_and_its_comment_detach_as_one_entry(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-y");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("my own words", cx));
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (hl, cm) = ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.reader.highlights.len(),
+            1,
+            "setup: the highlight is there"
+        );
+        assert_eq!(w.reader.cards.len(), 1, "setup: the comment card is there");
+        (
+            w.reader.highlights[0].id.clone(),
+            w.reader.cards[0].id.clone(),
+        )
+    });
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    let detached = ws.read_with(cx, |w, _| w.reader.detached.clone());
+    assert_eq!(detached.len(), 1, "one entry for the pair: {detached:?}");
+    let item = &detached[0];
+    assert_eq!(item.quote, "parking quota");
+    assert_eq!(
+        item.body, "my own words",
+        "the comment stands under the quote"
+    );
+    assert!(
+        item.all_ids().contains(&hl) && item.all_ids().contains(&cm),
+        "the entry carries both notes: {:?}",
+        item.all_ids()
+    );
+    // Re-attach acts on both: select living words and re-attach the entry.
+    select_words(&ws, cx, "ferry town");
+    let ids = item.all_ids().to_vec();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_reattach_all(&ids, window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()),
+        "both notes left the Detached list together"
+    );
+}
+
+/// The author's highlight is their own too: delete its words and it
+/// stands in the Detached list, never gone without a way back.
+#[gpui::test]
+fn an_own_highlight_on_deleted_words_stands_in_the_detached_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "ferry town");
+    cx.simulate_keystrokes("cmd-shift-y");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.highlights.is_empty()),
+        "setup: the highlight is on the words"
+    );
+    select_words(&ws, cx, "ferry town");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "the deleted highlight stands in the Detached list"
     );
 }
