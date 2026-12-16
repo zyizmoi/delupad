@@ -82,7 +82,7 @@ All values are OKLCH tokens in `src/styles/tokens.css`, copied from `design/desi
 
 ## Motion
 
-GSAP (core and ScrollTrigger, the only plugins imported) through `gsap.matchMedia()`. GSAP 3.13 made every plugin free, DrawSVG and SplitText included (https://gsap.com/blog/3-13), but the page imports only what it uses: drawn lines use `pathLength="1"` with stroke-dashoffset, and the underlines are word spans rendered by the server.
+GSAP core (no plugin imported) through `gsap.matchMedia()`; "once it comes into view" is IntersectionObserver (`scripts/seen.ts`), so a still page asks for no frame, and with reduced motion none at all. GSAP 3.13 made every plugin free, DrawSVG and SplitText included (https://gsap.com/blog/3-13), but the page imports only what it uses: drawn lines use `pathLength="1"` with stroke-dashoffset, and the underlines are word spans rendered by the server.
 
 | Moment | Trigger | What moves | Reduced / no JS |
 | --- | --- | --- | --- |
@@ -101,16 +101,20 @@ Rules kept everywhere:
 
 - Only `transform`, `opacity` (stroke opacity included), a clip and stroke offsets move; the thought bubbles move by transforms like everything else. Nothing changes layout; measured CLS 0 on load and through a full scroll at 1440 and 390.
 - Nothing loops at rest, and every scene stops when its section leaves the screen or the tab hides. A visitor's own action interrupts any running response and always wins (the Graph switch and bench actions are instant).
-- Small things may overshoot (notes dropping in, a tick, the pad's corner, the thought bubbles popping in); panels and page text never do. Three named easings (--ease-out, --ease-in, --ease-in-out), plus the small spring curves the app itself uses for ticks and drops.
+- Small things may overshoot (notes dropping in, a tick, the pad's corner, the thought bubbles popping in); panels and page text never do. Two named easings (--ease-out, --ease-in), plus the small spring curves the app itself uses for ticks and drops.
 - Text is never hidden longer than its entrance. Starting states exist only under a `.motion` class the gate script adds, and a timer removes it if the motion script never sets its scenes up.
 - After a jump (an anchor link, the End key) everything already passed appears at once: the Graph's arrival plays out unseen above, so the drawing above is finished, never blank.
-- No pinned or scroll-scrubbed scene: every section has its natural height and nothing holds the visitor. The two motion branches (60 rem and up, and below) partition every window size exactly, and the 4 second guard in Base.astro stays armed until the scenes are set up, so nothing can stay hidden if motion setup fails. Checked by real wheel scrolling, slow, fast, up again and stopping half-way, at 1352 x 1370, 1440 x 900, 1920 x 1080, 1024 x 1366 and 390 x 844, and by a width sweep asserting every text ends at full opacity.
+- No pinned or scroll-scrubbed scene: every section has its natural height and nothing holds the visitor. The two motion branches (60 rem and up, and below) partition every window size exactly, and the 4 second guard in Base.astro stays armed until the scenes are set up, so nothing can stay hidden if motion setup fails. The Graph and the thought scene are built when within a screen and a half, not at load.
+- Arriving without scrolling there (a reload, back or forward, a link): a thought drawing partly in view plays at once, one already passed shows finished. Never an empty space.
+- Sizes are all read before any is written, once per load (the player's card and its place). Checked by real wheel scrolling, slow, fast, up again and stopping half-way, at 1352 x 1370, 1440 x 900, 1920 x 1080, 1024 x 1366 and 390 x 844, and by a width sweep asserting every text ends at full opacity.
 - Reduced motion: no scenes at all. Every section is laid out complete and still, the player opens every kind finished, and the Graph switch still works. No smooth-scroll hijack either way.
 - No JS: the same still page, with the static bench, pair, tree and file view rendered from `bench-data.ts`.
 
 **The reduced-motion card fault, fixed.** With reduced motion the question card used to lose its white background for about 0.3 s at each switch: the reduced 1 ms transitions left the thread parts hidden while the player measured the card, so its surface was sized without them until the 300 ms re-measure. Now, under reduced motion, the thread is always visible and neither the card nor anything in it transitions (`transition-property: none`), so the player's first measure is final. Verified in Chromium: at each switch the surface height matches the content height within 2 px at once.
 
-**Weight (16 Dec 2026, this build).** JavaScript 58 KB gzip in total (motion bundle 51 KB including GSAP core, ScrollTrigger and the thought scene, bench 5 KB, player 3 KB), against a 90 KB aim. First-load transfer on localhost: 287 KB of resources plus 45 KB of document, uncompressed (fonts, the share picture's siblings and the bundles); the whole `dist/` is 260 KB gzip. Before this build the same measures were 48 KB JS gzip and 4.24 MB total gzip, almost all of it app captures the page no longer uses. No long task over 100 ms on load or scroll in Chromium at 1440 or 390; no request to any other host.
+**Weight (16 Dec 2026, this build).** JavaScript 45 KB gzip in total (motion bundle 37 KB including GSAP core and the thought scene, bench 5 KB, player 3 KB), against a 90 KB aim. A first load of HTML, CSS, JavaScript and fonts is 335 KB raw, 181 KB gzip. Under a four times slower processor the longest task at load was 67 ms at 390 (five runs). No request to any other host.
+
+**Safety headers.** The build writes `dist/_headers` (`src/headers.ts`): a Content-Security-Policy that names no other host and hashes the inline scripts, Referrer-Policy, X-Content-Type-Options and Permissions-Policy.
 
 ## Departures from Hallmark, and why
 

@@ -152,7 +152,6 @@ html:not(.motion) .zed { opacity: 1; }
 .note { scroll-margin-top: 6rem; }
 .note.is-pulse { animation: note-pulse 1.1s var(--ease-out); background: color-mix(in oklch, var(--pulse) 45%, var(--color-raised)); transition: background-color 1.2s var(--ease-out); }
 .note--assume { --pulse: var(--color-assume-tint); }
-.note--counter { --pulse: var(--color-counter-tint); }
 .note--contra { --pulse: var(--color-contra-tint); }
 .note--steel { --pulse: var(--color-steel-tint); }
 .note--fallacy { --pulse: var(--color-fallacy-tint); }
@@ -160,8 +159,6 @@ html:not(.motion) .zed { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .note.is-pulse { animation: none; background: var(--color-raised); } }
 .w { position: relative; display: inline-block; white-space: pre; background-color: color-mix(in oklch, var(--tint) calc(var(--t) * 100%), transparent); }
 .w::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0.08em; height: 2px; clip-path: inset(0 calc((1 - var(--d)) * 100%) 0 0); }
-.u--counter { --tint: var(--color-counter-tint); }
-.u--counter .w::after { background: var(--color-counter); }
 .u--steel { --tint: var(--color-steel-tint); }
 .u--steel .w::after { height: 3px; background: radial-gradient(circle at 1.5px 1.5px, var(--color-steel) 1.3px, transparent 1.6px) 0 0 / 6px 3px repeat-x; }
 .u--fallacy { --tint: var(--color-fallacy-tint); }
@@ -238,15 +235,12 @@ a.u.is-on { --t: 1; }
 .note__label { grid-column: 2; grid-row: 1; text-wrap: pretty; }
 .note__sub { grid-column: 2; grid-row: 2; }
 .note__sub { font-weight: 400; color: var(--color-ink-3); }
-.note__count { grid-column: 3; grid-row: 1; white-space: nowrap; font: 400 var(--step--1)/1 var(--font-file); color: var(--color-ink-3); }
 .note__q { font-size: var(--step-0); line-height: 1.45; color: var(--color-ink); padding-left: var(--indent, calc(var(--g) + 8px)); text-wrap: pretty; }
 .note__quote { margin-left: var(--indent, calc(var(--g) + 8px)); }
 .note__quote p { font-family: var(--font-draft); font-size: var(--step-0); line-height: 1.4; }
 .note__quote cite { display: block; font: 400 var(--step--1)/1.4 var(--font-file); color: var(--color-ink-3); }
 .glyph { display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: var(--radius-s); flex: none; }
 .glyph svg { width: 1em; height: 1em; }
-.note--counter .note__label { color: var(--color-counter-ink); }
-.glyph--counter { background: var(--color-counter-tint); color: var(--color-counter-ink); }
 .note--steel .note__label { color: var(--color-steel-ink); }
 .glyph--steel { background: var(--color-steel-tint); color: var(--color-steel-ink); }
 .note--fallacy .note__label { color: var(--color-fallacy-ink); }
@@ -522,7 +516,6 @@ html:not(.js) .modes { display: none; }
 .cite { position: relative; padding: 0.55em 0; margin: -0.55em 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .cite > span { padding: 0.06em 0.4em; border-radius: var(--radius-s); background: var(--color-paper-3); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .cite:hover > span { background: var(--color-rule-2); }
-.todos { display: grid; }
 .todo { display: inline-grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.7em; align-items: center; min-height: 44px; font: 400 var(--step-1)/1.35 var(--font-draft); cursor: pointer; }
 .todo input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .todo__box { display: grid; place-items: center; width: 1.35rem; height: 1.35rem; border: 1.75px solid var(--color-ink-3); border-radius: 6px; transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out); }

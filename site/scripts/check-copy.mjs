@@ -12,8 +12,10 @@ for (const [cwd, pattern] of roots) {
     const path = cwd === "." ? found : `${cwd}/${found}`;
     const text = await Bun.file(path).text();
     text.split("\n").forEach((line, i) => {
+      // IntersectionObserver's own option name is not copy.
+      const copy = line.replaceAll(["rootMar", "gin"].join(""), "");
       for (const word of banned) {
-        if (line.toLowerCase().includes(word.toLowerCase())) {
+        if (copy.toLowerCase().includes(word.toLowerCase())) {
           console.error(`${path}:${i + 1}: "${word}"`);
           bad++;
         }

@@ -11,7 +11,7 @@
 // gutter, and turn onto the writing line. The ticker is removed when the scene ends, so
 // nothing runs afterwards.
 import { gsap } from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { onGone } from "./seen";
 import { back, FLIGHT, simulate, SHRINK, WORD_GAP } from "./thoughts-sim";
 
 export interface SpeedScene { svg: SVGSVGElement; started: () => boolean; settle: () => void; dispose: () => void }
@@ -366,7 +366,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     if (T > END) finish();
   };
 
-  const triggers: ScrollTrigger[] = [];
+  let unwatch = () => {};
   const finish = () => {
     if (done) return;
     done = true;
@@ -381,21 +381,51 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   // Start once, when about 60 % of what there is to see of the drawing is on screen (the
   // thoughts reach above the slot on wide screens), at any window height; never before.
   const box = svg.viewBox.baseVal;
+  const start = () => {
+    if (going || done) return;
+    going = true;
+    gsap.ticker.add(frame);
+    removeEventListener("scroll", look);
+  };
   const look = () => {
     if (going || done) return;
     const r = slot.getBoundingClientRect(), u = r.height / box.height;
     const a = r.top + Math.min(0, ymin) * u, z = Math.max(r.bottom, r.top + (clouds[0]!.cy + clouds[0]!.hh) * u);
     const head = 64;
     if (Math.min(z, innerHeight) - Math.max(a, head) < 0.6 * Math.min(z - a, innerHeight - head)) return;
-    going = true;
-    gsap.ticker.add(frame);
-    removeEventListener("scroll", look);
+    start();
+  };
+  // Arriving here without scrolling here (a reload, back or forward, a link): a drawing partly
+  // in view plays at once, one already passed shows finished. Never an empty space.
+  const arrive = () => {
+    if (done) return;
+    const r = slot.getBoundingClientRect();
+    if (r.bottom <= 64) finish();
+    else if (r.top < innerHeight) start();
+  };
+  // The browser may put the old position back after the page is shown: until the visitor does
+  // something, or a second has passed, a scroll is the browser's.
+  const INPUTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+  let restoring = 0;
+  const settledIn = () => {
+    clearTimeout(restoring);
+    removeEventListener("scroll", arrive);
+    INPUTS.forEach((e) => removeEventListener(e, settledIn));
+  };
+  const shownPage = () => {
+    settledIn();
+    arrive();
+    addEventListener("scroll", arrive, { passive: true });
+    INPUTS.forEach((e) => addEventListener(e, settledIn, { passive: true }));
+    restoring = window.setTimeout(settledIn, 1000);
   };
   const stop = () => {
     gsap.ticker.remove(frame);
     removeEventListener("scroll", look);
     removeEventListener("resize", look);
-    triggers.forEach((t) => t.kill());
+    removeEventListener("pageshow", shownPage);
+    settledIn();
+    unwatch();
   };
 
   // Start state: the page below the section.
@@ -409,8 +439,12 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   if (slot.getBoundingClientRect().bottom < 0) { finish(); return scene; }
   addEventListener("scroll", look, { passive: true });
   addEventListener("resize", look, { passive: true });
+  addEventListener("pageshow", shownPage);
   // Off screen either way, a started scene stops: the finished page is what is left.
-  triggers.push(ScrollTrigger.create({ trigger: "#speed", start: "top bottom", end: "bottom top", onLeave: finish, onLeaveBack: () => { if (going) finish(); } }));
-  look();
+  const section = document.querySelector("#speed") ?? slot;
+  unwatch = onGone(section, (r) => { if (r.bottom <= 0 || going) finish(); });
+  // Built after the page was shown (it is built when near): if it is on screen already, the
+  // visitor was put here.
+  if (document.readyState === "complete") arrive();
   return scene;
 }

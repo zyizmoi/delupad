@@ -23,9 +23,9 @@ bun run check       # every change, about 10 s
 bun run check:all   # before a merge, about 30 s
 ```
 
-Both build into `../target/site-check` (never `dist/`), then run `tsc`, the copy rules, the thought scene's physics as plain `bun test` (`tests/unit/`) and the browser checks (`tests/browser/`): the scene frame by frame (black words, words on words), every control changes something in view, pressed buttons stay put, nothing sticks out sideways, reduced motion, the keyboard. `check` uses 390 and 1352x1370; `check:all` adds 320, 768, 900, 1440, WebKit for the scene, and the long-task check, which runs alone and is not judged when the machine's load is over 12.
+Both build into `../target/site-check` (never `dist/`), then run `tsc`, the copy rules, the thought scene's physics as plain `bun test` (`tests/unit/`) and the browser checks (`tests/browser/`): the scene frame by frame (black words, words on words), every control changes something in view, pressed buttons stay put, nothing sticks out sideways, reduced motion, the keyboard, an idle page that asks for no frame, reload and back in the middle of the page, a resize mid-scene, no JavaScript. The pages are served with `dist/_headers`, so a script the policy blocks fails the run. `check` uses 390 and 1352x1370; `check:all` adds 320, 768, 900, 1440, WebKit for the scene, and the long-task check, which runs alone and is not judged when the machine's load is over 12.
 
-The browser checks never sleep: time is Playwright's fake clock and every wait is for a state. One browser per engine, at most four pages at once. `ONLY="controls 390" bun tests/browser.mjs` runs one check against the last build.
+The browser checks run on Playwright's fake clock and wait for states (one exception, in the WebKit reload check, says why). The reload check starts its own server on a free loopback port. One browser per engine, at most four pages at once. `ONLY="controls 390" bun tests/browser.mjs` runs one check against the last build.
 
 ## Opening the beta
 
@@ -42,16 +42,15 @@ betaUrl: "",
 
 ## The local AI switch
 
-One value in `src/config.ts` controls every local-AI line on the page:
+One value in `src/config.ts` switches one line of the page:
 
 ```ts
-localAi: true,
+localAi: false,
 ```
 
-- **True (today, for the preview):** "or a local model on your computer" in *Does it write for me?*, and the "No LLM required. Runs on your device after one small download." lines by the question chips in the small app.
-- **False:** those lines are removed cleanly (the provider line shortens, the chip block goes). Nothing else changes.
+In *Does it write for me?*, the provider line is "Use your own AI provider." while it is false (today) and "Use your own AI provider, or a local model on your computer." while it is true. Nothing else changes. Turn it on in the same commit as pointing the site at a build that offers the local model.
 
-It must match what the app ships. Set it to match the build the site points at, and change it in the same commit as a build that adds or drops the local model.
+"No LLM required." and "Runs on your device after one small download." by the question chips always show: they are about finding similar notes, which Delupad does on your device with a small embeddings model, not an LLM.
 
 ## Where things are
 
@@ -67,7 +66,9 @@ It must match what the app ships. Set it to match the build the site points at, 
 | `src/bench-data.ts` | The small app's eight notes, links, tags, map positions and questions; the page and `bench.ts` both render from it |
 | `src/scripts/asks.ts` | The Meet Delu question player (one question at a time, argue-back threads) |
 | `src/scripts/bench.ts` | The small app: find, open, tick, write, link, tag, drag on its map, ask a found question |
-| `src/scripts/motion.ts` | GSAP and ScrollTrigger scenes. The page is complete without it |
+| `src/scripts/motion.ts` | GSAP scenes, started by `seen.ts`. The page is complete without it |
+| `src/scripts/seen.ts` | "Once it comes into view", with IntersectionObserver |
+| `src/headers.ts` | Writes `dist/_headers`, the safety headers for the host, at build |
 | `src/scripts/clicks.ts` | Anonymous click counts (under 1 KB) |
 | `src/config.ts` | Site values: url, betaUrl, localAi, clicks hosts, platform rows |
 | `src/styles/tokens.css` | Every colour, face, size, space and easing. Nothing else defines one |
@@ -82,7 +83,7 @@ The page uses no app captures. The draft and questions, the Graph and the small 
 
 - **Copy.** Short, concrete, plain English. The product is "Delupad". Delu is introduced before it is used as a name. Three words are banned from the copy; `bun run check:copy` knows them.
 - **Platforms.** The platform rows and sentence are constants in `src/config.ts`. Change them there only. The sentence is the table's caption for screen readers.
-- **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. The one pinned scene (the Graph) runs only in a window at least 77.5 rem wide and 52 rem tall; in those windows heading and drawing sit side by side in every state. Without JavaScript the question player bar is hidden and every card shows stacked. Font licences ship in `public/licenses/` (in `dist/licenses/`).
+- **Motion is an extra.** With no JavaScript, or with reduced motion, the page is laid out complete and still. No scene is pinned. Without JavaScript the question player bar is hidden and every card shows stacked. Font licences ship in `public/licenses/` (in `dist/licenses/`).
 - **Tokens.** Colours are OKLCH custom properties. Type and space use a fluid (Utopia) scale from a 360 px phone to a 1440 px desktop.
 - **"Will it keep up?"** Its picture (`src/components/SpeedSlot.astro`, the thought cloud) sits on the right on wide screens and below the text on phones; swap it by replacing that one component and its timeline in `motion.ts`.
 

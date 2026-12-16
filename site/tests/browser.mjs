@@ -3,6 +3,7 @@ import { closeAll } from "./browser/lib.mjs";
 import { controls } from "./browser/controls.mjs";
 import { keyboard, layout, reduced, stays } from "./browser/page.mjs";
 import { scene } from "./browser/scene.mjs";
+import { idle, idleReduced, noScript, pair, reload, resize } from "./browser/arrive.mjs";
 
 const all = process.argv.includes("--all");
 const only = process.env.ONLY;
@@ -17,6 +18,13 @@ for (const size of all ? ["390", "1352", "320", "768", "900", "1440"] : ["390", 
 for (const size of all ? ["390", "1352", "320", "768"] : ["390"]) add("reduced", reduced, size);
 for (const size of all ? ["390", "320", "768"] : ["390"]) add("stays", stays, size);
 for (const size of ["1352"]) add("keyboard", keyboard, size);
+for (const size of all ? ["390", "1352"] : ["390"]) add("idle", idle, size);
+add("idle reduced", idleReduced, "390");
+for (const size of all ? ["390", "1352"] : ["1352"]) add("reload", reload, size);
+if (all) for (const size of ["390", "1352"]) add("reload", reload, size, "webkit");
+add("resize mid scene", resize, "390");
+for (const size of all ? ["390", "1352"] : ["390"]) add("no script", noScript, size);
+add("pair", pair, "1352");
 
 const queue = checks.filter((c) => !only || c.name.includes(only));
 let failed = 0;

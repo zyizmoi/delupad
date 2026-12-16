@@ -350,14 +350,20 @@ if (bench) {
   bench.addEventListener("pointerup", endDrag);
   bench.addEventListener("pointercancel", endDrag);
 
-  // Show the found pair. The opening question is already in its note, and the page already
-  // renders the pair (so it is there with no script, at its final height: re-rendering the
-  // same pair when the section arrives cannot shift the page). When the section first comes
-  // into view untouched, it re-renders and the two questions slide together.
+  // The page already renders the found pair (so it is there with no script, at its final
+  // height). When the section first comes into view untouched, the two questions slide
+  // together. The same words are not written again: the pair is a live region, and a screen
+  // reader would read it out a second time. Another open note does change the words.
   const pairBox = el("pair");
-  const showPair = () => { pairBox.innerHTML = pairHtml(ASK_AT_START, open); };
+  const showPair = () => {
+    const two = pairBox.querySelector<HTMLElement>(".twoq");
+    if (open !== OPEN_AT_START || !two) { pairBox.innerHTML = pairHtml(ASK_AT_START, open); return; }
+    two.classList.remove("is-new");
+    void two.offsetWidth;
+    two.classList.add("is-new");
+  };
   if (still) {
-    showPair();
+    // Nothing moves: the pair is as the page rendered it.
   } else if ("IntersectionObserver" in window) {
     const io = new IntersectionObserver((entries) => {
       for (const entry of entries) {
@@ -368,8 +374,6 @@ if (bench) {
     }, { threshold: 0.4 });
     const askedEl = bench.querySelector<HTMLElement>(".bench__asked");
     if (askedEl) io.observe(askedEl);
-  } else {
-    showPair();
   }
 
   draw();

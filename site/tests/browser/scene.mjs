@@ -2,14 +2,18 @@
 // screen, and the same contact list as the solver gives in plain bun.
 import { simulate } from "../../src/scripts/thoughts-sim.ts";
 import { scenes } from "../scene-setup.ts";
-import { DIST, open, run, until } from "./lib.mjs";
+import { DIST, frame, open, run, until } from "./lib.mjs";
 import { blackWords, thoughts } from "./probes.js";
 
 export async function scene(size, engine = "chromium") {
-  const { page, ctx, errors, width } = await open(size, { engine, path: "?speedqa" });
+  const { page, ctx, errors, width, height } = await open(size, { engine, path: "?speedqa" });
   const top = width >= 960 ? 236 : 160;
+  const place = async (at) => { await page.evaluate((at) => scrollBy({ top: document.querySelector("[data-speed-slot]").getBoundingClientRect().top - at, behavior: "instant" }), at); await frame(page); };
+  // Built while still a screen below the fold, so nothing is built as it arrives.
+  await place(height * 2);
   await until(page, () => Boolean(window.__sp), null);
-  await page.evaluate((top) => scrollBy({ top: document.querySelector("[data-speed-slot]").getBoundingClientRect().top - top, behavior: "instant" }), top);
+  const early = await page.evaluate(() => window.__sp().T);
+  await place(top);
   const sum = { frames: 0, dark: 0, light: 0, seen: 0, touch: 0, outside: 0, textCross: 0, flyCross: 0, ownCross: 0, flyFly: 0, below: 0, cut: 0, dots: 0, deepAfter: 0, pageThru: 0, minPx: 99 };
   const who = new Set();
   const probe = `(() => ({ b: (${blackWords})(), t: (${thoughts})() }))()`;
@@ -29,6 +33,7 @@ export async function scene(size, engine = "chromium") {
   }
   const bad = ["dark", "light", "touch", "outside", "textCross", "flyCross", "ownCross", "flyFly", "below", "cut", "dots"].filter((k) => sum[k]).map((k) => `${k} in ${sum[k]} frame(s)`);
   if (!done || sum.frames < 60 || sum.seen < 30) bad.push(`the scene did not play through (${sum.frames} frames, done=${done})`);
+  if (early !== null) bad.push("the scene started before it was on screen");
   if (sum.deepAfter > 20) bad.push("thoughts " + Math.round(sum.deepAfter) + " units inside each other");
   if (sum.pageThru > 8) bad.push("the page goes through a thought");
   if (sum.minPx < 13) bad.push("thought text " + sum.minPx.toFixed(1) + " px");

@@ -3,7 +3,8 @@
 // which only adds the .motion class the starting states below hang off).
 //
 // GSAP 3.13 made every plugin free (https://gsap.com/blog/3-13), DrawSVG and SplitText
-// included, but this page imports only what it uses: gsap core and ScrollTrigger. The drawn
+// included, but this page imports only what it uses: gsap core: "once it comes into view" is IntersectionObserver
+// (seen.ts), so nothing runs on a still page. The drawn
 // lines use pathLength="1" plus stroke-dashoffset, and the underlines are word spans from the
 // server, so the heavier plugins would buy nothing here (DESIGN.md records the sizes).
 //
@@ -13,10 +14,8 @@
 // (notes dropping in, a tick, the pad, the thoughts popping in); panels and page text never do. Reduced motion: this file
 // adds no scenes at all, only the Graph buttons' plain switching.
 import { gsap } from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { onGone, onNear, onSeen } from "./seen";
 import { buildSpeed, type SpeedScene } from "./speed";
-
-gsap.registerPlugin(ScrollTrigger);
 
 declare global {
   interface Window { __motionGuard?: number }
@@ -32,7 +31,11 @@ let speedFinish: () => void = () => {};
 // The nav gains its rule once the page has moved.
 const nav = document.querySelector<HTMLElement>("[data-nav]");
 if (nav) {
-  ScrollTrigger.create({ start: 12, end: "max", onToggle: (self) => nav.classList.toggle("is-stuck", self.isActive) });
+  // A 12 px strip at the very top: the rule shows once it has scrolled away.
+  const top = document.body.appendChild(document.createElement("div"));
+  top.setAttribute("aria-hidden", "true");
+  top.style.cssText = "position:absolute;top:0;left:0;width:1px;height:12px;pointer-events:none;visibility:hidden";
+  new IntersectionObserver(([e]) => nav.classList.toggle("is-stuck", !e!.isIntersecting)).observe(top);
 }
 
 // --- The pad's face, shared by the hero and its two later reactions (peek, then sleep). ---
@@ -78,9 +81,10 @@ const setGraphMode = (mode: "all" | "ten") => {
 // width (a hair over 15 px inside a 1200- or 360-unit viewBox), never under D's own 18/15.
 const sizeGraphLabels = (): void => {
   if (!graphFig) return;
-  all<SVGSVGElement>(".gx__svg", graphFig).forEach((svg) => {
+  // Every width first, then every write: one layout.
+  const sized = all<SVGSVGElement>(".gx__svg", graphFig).map((svg) => ({ svg, w: svg.clientWidth }));
+  sized.forEach(({ svg, w }) => {
     const wide = svg.classList.contains("gx__svg--wide");
-    const w = svg.clientWidth;
     if (!w) return;
     const fs = Math.max(wide ? 18 : 12, (15.2 * (wide ? 1200 : 360)) / w);
     const val = `${fs.toFixed(1)}px`;
@@ -88,13 +92,15 @@ const sizeGraphLabels = (): void => {
   });
 };
 if (graphFig) {
-  sizeGraphLabels();
+  // The observer reports once at the start, after layout, and again at every change.
   new ResizeObserver(sizeGraphLabels).observe(graphFig);
-  addEventListener("resize", sizeGraphLabels, { passive: true });
   all<HTMLButtonElement>("[data-gx-btn]", graphButtons).forEach((b) => {
     b.addEventListener("click", () => setGraphMode(b.dataset.gxBtn === "ten" ? "ten" : "all"));
   });
 }
+
+// Importing GSAP starts its ticker; with nothing ever to move, stop it at once.
+if (!motionOn) gsap.ticker.sleep();
 
 if (motionOn) {
   const mm = gsap.matchMedia();
@@ -124,6 +130,9 @@ if (motionOn) {
     },
     (context) => {
       const wide = Boolean(context.conditions?.wide);
+      const stops: (() => void)[] = [];
+      /** Plays a paused tween once its element is seen. */
+      const playSeen = (el: Element, at: number, tween: gsap.core.Animation) => stops.push(onSeen([el], at, () => tween.play()));
 
       // 1. Hero: text rises (it was never hidden), the mark draws, the sleeping pad tips in,
       // its corner folds down, and the z's arrive one by one. Once, on load.
@@ -147,7 +156,7 @@ if (motionOn) {
         const card = enter.filter((el) => el.matches("[data-asks]"));
         const rest = enter.filter((el) => !el.matches("[data-asks]"));
         if (rest.length) {
-          gsap.to(rest, { opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08, scrollTrigger: { trigger: scene, start: "top 80%", once: true } });
+          playSeen(scene, 0.8, gsap.to(rest, { paused: true, opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08 }));
         }
         let readySent = false;
         const ready = () => {
@@ -157,30 +166,22 @@ if (motionOn) {
           document.dispatchEvent(new Event("delu:asks-ready"));
         };
         if (card.length) {
-          gsap.to(card, {
-            opacity: 1, y: 0, duration: 0.8, ease: EASE, delay: 0.08,
-            scrollTrigger: { trigger: card[0], start: "top 85%", once: true },
-            onComplete: ready,
-          });
+          const arrive = gsap.to(card, { paused: true, opacity: 1, y: 0, duration: 0.8, ease: EASE, delay: 0.08, onComplete: ready });
+          // With its delay: play() would skip it.
+          stops.push(onSeen([card[0]!], 0.85, () => arrive.restart(true)));
         } else ready();
       }
       const draft = document.querySelector<HTMLElement>("[data-scene] .draft");
       if (draft) {
-        gsap.to(all(".u .w", draft), {
-          "--d": 1, duration: 0.2, stagger: 0.035, ease: "none",
-          scrollTrigger: { trigger: draft, start: "top 78%", once: true },
-        });
+        playSeen(draft, 0.78, gsap.to(all(".u .w", draft), { paused: true, "--d": 1, duration: 0.2, stagger: 0.035, ease: "none" }));
       }
 
       // 3. Does it write for me? The buttons Delupad does not have are struck out one by one.
-      gsap.to("[data-strike]", {
-        "--d": 1, duration: 0.4, stagger: 0.16, ease: EASE,
-        scrollTrigger: { trigger: ".chips--gone", start: "top 72%", once: true },
-      });
+      const gone = document.querySelector(".chips--gone");
+      if (gone) playSeen(gone, 0.72, gsap.to("[data-strike]", { paused: true, "--d": 1, duration: 0.4, stagger: 0.16, ease: EASE }));
 
       // 4. The Graph, drawn. Notes drop in and settle with a small uneven bounce, links draw
-      // themselves, the tension lines pull taut with their chips and end notes, then (wide
-      // screens, inside the one pinned scene) only the tensions are left.
+      // themselves, then the tension lines pull taut with their chips and end notes.
       if (graphFig) {
         graphFig.classList.add("in");
         // GSAP owns the stroke offsets from here; the stylesheet's own dash transition (the
@@ -217,36 +218,32 @@ if (motionOn) {
         // with their marks. No pin and nothing tied to the scroll; it rests on Every link and
         // the switch is the reader's alone.
         const svg = graphFig.querySelector(wide ? ".gx__svg--wide" : ".gx__svg--tall") ?? graphFig;
-        const tl = gsap.timeline({ paused: true }).timeScale(1.35);
-        const afterDrop = dropNotes(tl, svg, 0);
-        const afterLinks = drawLinks(tl, svg, afterDrop);
-        pullTensions(tl, svg, afterLinks);
-        let played = false;
-        ScrollTrigger.create({
-          trigger: svg, start: "top 80%", once: true,
-          onEnter: () => { played = true; tl.play(0); },
-        });
-        // Off screen either way, a started arrival stops: the finished drawing is what is left.
-        const settle = () => { if (played) tl.progress(1); };
-        ScrollTrigger.create({ trigger: graphFig.closest("section"), start: "top bottom", end: "bottom top", onLeave: settle, onLeaveBack: settle });
-        // Jumped past it (an anchor): the finished drawing, at once.
-        if (graphFig.getBoundingClientRect().bottom < 0) tl.progress(1);
+        // Built when it comes near, so loading the page neither measures nor writes it.
+        stops.push(onNear(graphFig, () => context.add(() => {
+          const tl = gsap.timeline({ paused: true }).timeScale(1.35);
+          const afterDrop = dropNotes(tl, svg, 0);
+          const afterLinks = drawLinks(tl, svg, afterDrop);
+          pullTensions(tl, svg, afterLinks);
+          let played = false;
+          stops.push(onSeen([svg], 0.8, () => {
+            played = true;
+            // Jumped past it (an anchor): the finished drawing, at once.
+            if (svg.getBoundingClientRect().bottom < 0) tl.progress(1);
+            else tl.play(0);
+          }));
+          // Off screen either way, a started arrival stops: the finished drawing is what is left.
+          stops.push(onGone(graphFig.closest("section") ?? graphFig, () => { if (played) tl.progress(1); }));
+        })));
       }
 
       // 5. The small app: the bench arrives as one piece; its map notes drop in. The responses
       // to choosing, ticking, linking and asking are the bench's own (bench.ts + CSS transitions).
       const benchEl = document.querySelector<HTMLElement>("[data-bench]");
       if (benchEl) {
-        gsap.from(benchEl, {
-          opacity: 0, y: 24, duration: 0.7, ease: EASE, clearProps: "transform,opacity",
-          scrollTrigger: { trigger: benchEl, start: "top 85%", once: true },
-        });
+        playSeen(benchEl, 0.85, gsap.from(benchEl, { paused: true, opacity: 0, y: 24, duration: 0.7, ease: EASE, clearProps: "transform,opacity" }));
         const mapEl = benchEl.querySelector<HTMLElement>(".bench__map");
         if (mapEl) {
-          gsap.from(all(".node", mapEl), {
-            opacity: 0, y: -12, duration: 0.5, ease: "back.out(1.7)", stagger: 0.05, clearProps: "transform,opacity",
-            scrollTrigger: { trigger: mapEl, start: "top 82%", once: true },
-          });
+          playSeen(mapEl, 0.82, gsap.from(all(".node", mapEl), { paused: true, opacity: 0, y: -12, duration: 0.5, ease: "back.out(1.7)", stagger: 0.05, clearProps: "transform,opacity" }));
         }
       }
 
@@ -254,15 +251,10 @@ if (motionOn) {
       // goes back to sleep, its z's arriving once.
       const tree = document.querySelector<HTMLElement>("[data-b-tree]");
       if (tree) {
-        gsap.from(all("li", tree), {
-          opacity: 0, y: 8, duration: 0.45, ease: EASE, stagger: 0.06, clearProps: "transform,opacity",
-          scrollTrigger: { trigger: tree, start: "top 85%", once: true },
-        });
+        playSeen(tree, 0.85, gsap.from(all("li", tree), { paused: true, opacity: 0, y: 8, duration: 0.45, ease: EASE, stagger: 0.06, clearProps: "transform,opacity" }));
       }
-      gsap.to("[data-pad-sleep] .zed", {
-        opacity: 1, y: -4, duration: 0.5, stagger: 0.2, ease: EASE,
-        scrollTrigger: { trigger: "[data-pad-sleep]", start: "top 92%", once: true },
-      });
+      const sleeper = document.querySelector("[data-pad-sleep]");
+      if (sleeper) playSeen(sleeper, 0.92, gsap.to(all(".zed", sleeper), { paused: true, opacity: 1, y: -4, duration: 0.5, stagger: 0.2, ease: EASE }));
 
       // 6b. Will it keep up? Four thoughts, one page (SpeedSlot.astro, scene in speed.ts). The
       // drawing is final geometry; speed.ts builds the scene after the fonts are in, so the
@@ -279,8 +271,10 @@ if (motionOn) {
           document.fonts.ready.then(() => undefined),
           new Promise<void>((resolve) => { setTimeout(resolve, 3200); }),
         ]);
-        void ready.then(() => {
-          if (!root.classList.contains("motion") || slot.classList.contains("is-done")) return;
+        let branch = true;
+        // Built when it comes near: well before it is seen, and nothing at load.
+        const build = () => {
+          if (!branch || !root.classList.contains("motion") || slot.classList.contains("is-done")) return;
           const visible = svgs.find((svg) => svg.clientWidth > 0);
           speedScene = visible ? buildSpeed(slot, visible) : null;
           if (!speedScene) {
@@ -294,34 +288,29 @@ if (motionOn) {
             if (svgs.find((svg) => svg.clientWidth > 0) === speedScene.svg) return;
             speedScene.settle();
           };
-        });
+        };
+        stops.push(() => { branch = false; }, onNear(slot, () => { void ready.then(build); }));
       }
 
       // 7. Everything else rises once, and each highlighter mark is drawn once. After a jump
       // (an anchor link, the End key) whatever is already behind the reader appears at once,
       // so nothing above is ever blank.
-      ScrollTrigger.batch(all<HTMLElement>("[data-rise]"), {
-        start: "top 88%",
-        once: true,
-        onEnter: (batch) => {
+      stops.push(onSeen(all<HTMLElement>("[data-rise]"), 0.88, (batch) => {
           const passed = batch.filter((el) => el.getBoundingClientRect().bottom < 0);
           const seenEls = batch.filter((el) => !passed.includes(el));
           gsap.set(passed, { opacity: 1, y: 0, overwrite: true });
           gsap.to(seenEls, { opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.06, overwrite: true });
-        },
-      });
+      }));
       all<HTMLElement>(".mark").filter((m) => !m.closest(".hero")).forEach((mark) => {
-        gsap.to(mark, { "--d": 1, duration: 0.7, ease: EASE, scrollTrigger: { trigger: mark, start: "top 84%", once: true } });
+        playSeen(mark, 0.84, gsap.to(mark, { paused: true, "--d": 1, duration: 0.7, ease: EASE }));
       });
 
       // 8. Footer: one last small surprise. The pad in the footer logo peeks once as the
       // closing line arrives (its hover hop is CSS).
       const footHome = document.querySelector<HTMLElement>(".foot__home");
       if (footHome) {
-        ScrollTrigger.create({
-          trigger: ".foot", start: "top 75%", once: true,
-          onEnter: () => peekPad(footHome),
-        });
+        const foot = document.querySelector(".foot");
+        if (foot) stops.push(onSeen([foot], 0.75, () => peekPad(footHome)));
       }
 
       // Scenes are set up: the 4 second guard in Base.astro can stand down. If setup
@@ -333,6 +322,7 @@ if (motionOn) {
       // new branch. The SpeedSlot scene is built after fonts load, so it is not owned by
       // this context and must be killed here.
       return () => {
+        stops.forEach((stop) => stop());
         if (speedScene && speedScene.started()) speedScene.settle();
         speedScene?.dispose();
         speedScene = null;
@@ -340,6 +330,4 @@ if (motionOn) {
       };
     },
   );
-
-  document.fonts?.ready.then(() => ScrollTrigger.refresh());
 }
