@@ -186,6 +186,26 @@ pub(crate) struct Bridge {
     /// Recorded home path per delu-id (from the logs' Home events):
     /// the one record of who had the id first.
     home_by_id: HashMap<NoteId, String>,
+    /// Notes whose mirror text the session has not finished taking in: the
+    /// text's hash, the anchors at the text before it (for the undo
+    /// history) and the mapped moves a failed sync was carrying. A sync
+    /// writes the mirror before the session and anchor work that can fail,
+    /// so a retry finds the text already there; this keeps the missed work
+    /// pending until it lands (Try again, the next save, or closing the
+    /// note), and it never writes the note itself.
+    pending_changes: HashMap<String, PendingChange>,
+}
+
+/// The reader work a sync that already wrote the mirror still owes (see
+/// [`Bridge::pending_changes`]).
+struct PendingChange {
+    /// The mirror text's hash when the sync wrote it.
+    text: u64,
+    /// The anchors at the text before it, remembered once the session takes
+    /// the text in.
+    before: Option<Seen>,
+    /// Mapped moves `(annotation, quote, before, after)` the sync carried.
+    moves: Vec<(String, String, String, String)>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -294,6 +314,7 @@ impl fmt::Debug for Bridge {
 /// stale-home repair problem records the carrier at the next open.
 impl Drop for Bridge {
     fn drop(&mut self) {
+        self.flush_pending_changes();
         for (_, path) in self.pending_home.drain() {
             if let Ok(vp) = Self::path(&path) {
                 let _ = drive(self.ws.append_home(&vp));
@@ -355,6 +376,7 @@ impl Bridge {
             pending_home: HashMap::new(),
             reservations: vec![],
             home_by_id: HashMap::new(),
+            pending_changes: HashMap::new(),
         };
         // Repairs are planned over the whole library off the window
         // thread (glue) and applied through `apply_repair_plan`; opening
@@ -911,6 +933,10 @@ impl Bridge {
             // the file lacks rides in the mirror until the person's own
             // annotation action in this note splices it.
             self.flush_pending_home(path);
+            // The mirror held this text already, but a sync that failed
+            // after writing it still owes the session and the anchors
+            // their update: land that now, and say so if it cannot.
+            self.land_pending(path, &vp)?;
             return Ok(false);
         }
         let known = self.ws.text(&vp).is_some();
@@ -930,11 +956,15 @@ impl Bridge {
         // as id-less in the mirror until the plan settles ownership.
         self.strip_duplicate_carriers();
         if known {
-            self.session.note_changed(&self.ws, &vp, now_ms())?;
-            if let Some(seen) = before {
-                self.remember(path, seen);
-            }
-            self.restore_anchors(path, &vp, &wanted);
+            self.pending_changes.insert(
+                path.to_owned(),
+                PendingChange {
+                    text: text_hash(&wanted),
+                    before,
+                    moves: Vec::new(),
+                },
+            );
+            self.land_pending(path, &vp)?;
         } else {
             self.session.open_note(&self.ws, &vp)?;
         }
@@ -1059,11 +1089,111 @@ impl Bridge {
         md: &str,
         updates: &[(String, String, String, String)],
     ) -> Result<bool, BridgeError> {
-        let changed = self.sync_note(path, md)?;
+        let changed = match self.sync_note(path, md) {
+            Ok(changed) => changed,
+            Err(e) => {
+                // The sync left its reader work pending: the moves ride with
+                // it, so the retry lands them too.
+                if let Some(p) = self.pending_changes.get_mut(path) {
+                    for u in updates {
+                        if !p.moves.contains(u) {
+                            p.moves.push(u.clone());
+                        }
+                    }
+                }
+                return Err(e);
+            }
+        };
+        let mut failed = None;
         for (id, quote, before, after) in updates {
-            let _ = self.reattach(path, &AnnotationId::new(id.as_str()), quote, before, after);
+            if let Err(e) =
+                self.reattach(path, &AnnotationId::new(id.as_str()), quote, before, after)
+            {
+                // A place that could not be written stays pending, and the
+                // line says changes are not saved until it lands.
+                let text = Self::path(path)
+                    .ok()
+                    .and_then(|vp| self.ws.text(&vp))
+                    .map(text_hash)
+                    .unwrap_or_default();
+                let p = self
+                    .pending_changes
+                    .entry(path.to_owned())
+                    .or_insert(PendingChange {
+                        text,
+                        before: None,
+                        moves: Vec::new(),
+                    });
+                let u = (id.clone(), quote.clone(), before.clone(), after.clone());
+                if !p.moves.contains(&u) {
+                    p.moves.push(u);
+                }
+                failed.get_or_insert(e);
+            }
         }
-        Ok(changed)
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(changed),
+        }
+    }
+
+    /// Lands what a sync that already wrote the mirror owes (see
+    /// [`Bridge::pending_changes`]): the session's view of the text, then the
+    /// anchors it restores, then the moves it carried. The entry stays, and
+    /// the error returns, until every write lands; nothing here writes the
+    /// note.
+    fn land_pending(&mut self, path: &str, vp: &VaultPath) -> Result<(), BridgeError> {
+        let Some(p) = self.pending_changes.get(path) else {
+            return Ok(());
+        };
+        let Some(text) = self.ws.text(vp).map(str::to_owned) else {
+            // No note to land on any more: nothing can be written.
+            self.pending_changes.remove(path);
+            return Ok(());
+        };
+        if p.text != text_hash(&text) {
+            // The mirror moved on: the next changed sync takes the new text in.
+            self.pending_changes.remove(path);
+            return Ok(());
+        }
+        self.session.note_changed(&self.ws, vp, now_ms())?;
+        if let Some(seen) = self
+            .pending_changes
+            .get_mut(path)
+            .and_then(|p| p.before.take())
+        {
+            self.remember(path, seen);
+        }
+        if let Some(e) = self.restore_anchors(path, vp, &text) {
+            return Err(e);
+        }
+        while let Some(m) = self
+            .pending_changes
+            .get_mut(path)
+            .and_then(|p| (!p.moves.is_empty()).then(|| p.moves.remove(0)))
+        {
+            if let Err(e) =
+                self.reattach_text(path, &AnnotationId::new(m.0.as_str()), &m.1, &m.2, &m.3)
+            {
+                if let Some(p) = self.pending_changes.get_mut(path) {
+                    p.moves.insert(0, m);
+                }
+                return Err(e);
+            }
+        }
+        self.pending_changes.remove(path);
+        Ok(())
+    }
+
+    /// Tries every pending change once more (a note is closing, or the
+    /// bridge is going): what lands leaves, what cannot stays for later.
+    pub(crate) fn flush_pending_changes(&mut self) {
+        let paths: Vec<String> = self.pending_changes.keys().cloned().collect();
+        for path in paths {
+            if let Ok(vp) = Self::path(&path) {
+                let _ = self.land_pending(&path, &vp);
+            }
+        }
     }
 
     /// One-time repair of quotes stored with the front matter in them (see `past_front`): the
@@ -1220,21 +1350,32 @@ impl Bridge {
 
     /// The text just became one this note had before (an undo or a redo): every note that was
     /// open there and has since gone stale, detached or elsewhere goes back to where it sat.
-    fn restore_anchors(&self, path: &str, vp: &VaultPath, text: &str) {
+    /// Also re-attaches detached notes whose quote came back. The first write
+    /// that cannot land is returned: the reader keeps the work pending and
+    /// tries again later, never silently dropping a comment's new place.
+    fn restore_anchors(&self, path: &str, vp: &VaultPath, text: &str) -> Option<BridgeError> {
+        let mut failed = None;
         if let Some(then) = self
             .history
             .get(path)
             .and_then(|h| h.ring.iter().rev().find(|s| s.text == text_hash(text)))
         {
-            self.restore_from(path, vp, text, then);
+            self.restore_from(path, vp, text, then, &mut failed);
         }
-        self.reattach_by_quote(path, vp, text);
+        self.reattach_by_quote(path, vp, text, &mut failed);
+        failed
     }
 
     /// Detached notes whose quoted words are back, exactly once, in the text (an undo whose
     /// earlier state was never recorded, such as a paragraph merged into the title and split
     /// out again) go back onto them.
-    fn reattach_by_quote(&self, path: &str, vp: &VaultPath, text: &str) {
+    fn reattach_by_quote(
+        &self,
+        path: &str,
+        vp: &VaultPath,
+        text: &str,
+        failed: &mut Option<BridgeError>,
+    ) {
         let lost: Vec<_> = self
             .annotations(path)
             .into_iter()
@@ -1249,11 +1390,18 @@ impl Bridge {
             };
             let start = text[..byte].chars().count();
             let end = start + a.anchor.exact.chars().count();
-            let _ = drive(self.ws.reattach_annotation(vp, &a.id, start, end));
+            self.write_anchor(vp, &a.id, (start, end), failed);
         }
     }
 
-    fn restore_from(&self, path: &str, vp: &VaultPath, text: &str, then: &Seen) {
+    fn restore_from(
+        &self,
+        path: &str,
+        vp: &VaultPath,
+        text: &str,
+        then: &Seen,
+        failed: &mut Option<BridgeError>,
+    ) {
         let now = self.annotations(path);
         let moved: Vec<_> = then
             .anchors
@@ -1271,7 +1419,25 @@ impl Bridge {
             .map(|(id, s, e, _, _)| (id.clone(), *s, *e))
             .collect();
         for (id, s, e) in moved {
-            let _ = drive(self.ws.reattach_annotation(vp, &id, s, e));
+            self.write_anchor(vp, &id, (s, e), failed);
+        }
+    }
+
+    /// One re-anchor write; keeps the first failure for the caller.
+    fn write_anchor(
+        &self,
+        vp: &VaultPath,
+        id: &AnnotationId,
+        (start, end): (usize, usize),
+        failed: &mut Option<BridgeError>,
+    ) {
+        let wrote = drive(self.ws.reattach_annotation(vp, id, start, end))
+            .ok_or(BridgeError::NotReady)
+            .and_then(|r| r.map_err(BridgeError::Core));
+        if let Err(e) = wrote
+            && failed.is_none()
+        {
+            *failed = Some(e);
         }
     }
 
@@ -1706,11 +1872,26 @@ impl Bridge {
         before: &str,
         after: &str,
     ) -> Result<(), BridgeError> {
+        self.reattach_text(path, id, selected, before, after)?;
+        self.ensure_home(path);
+        self.queue_id_write(path);
+        Ok(())
+    }
+
+    /// [`reattach`]'s sidecar half: moves the annotation to the mapped range and
+    /// nothing else. A retried sync lands its pending moves with this, so it
+    /// never writes the note's id line (Article 7).
+    fn reattach_text(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        selected: &str,
+        before: &str,
+        after: &str,
+    ) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
         let (start, end) = self.mirror_range(&vp, selected, before, after)?;
         drive(self.ws.reattach_annotation(&vp, id, start, end)).ok_or(BridgeError::NotReady)??;
-        self.ensure_home(path);
-        self.queue_id_write(path);
         Ok(())
     }
 
@@ -4706,6 +4887,59 @@ mod tests {
             Some(expected_anchor),
             "one restore re-anchored the same words"
         );
+    }
+
+    /// A sync that wrote the mirror but could not take the text in leaves it
+    /// pending: the retry finds the text already there (the unchanged branch)
+    /// and lands the missed anchor work instead of skipping it; closing the
+    /// note tries it once more.
+    #[test]
+    fn a_pending_text_change_lands_on_the_next_sync_or_close() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        let vp = VaultPath::new("Cars.md").unwrap();
+        let text = b.ws.text(&vp).unwrap().to_owned();
+        let id = b.annotations("Cars.md")[0].id.clone();
+        let pending = |b: &mut Bridge| {
+            b.pending_changes.insert(
+                "Cars.md".to_owned(),
+                PendingChange {
+                    text: text_hash(&text),
+                    before: None,
+                    moves: Vec::new(),
+                },
+            );
+        };
+        // The log says detached while its words are still there, as an undone
+        // edit leaves it: the restore by quote has real work to do.
+        drive(b.ws.set_state(&vp, &id, State::Detached))
+            .unwrap()
+            .unwrap();
+        pending(&mut b);
+        assert!(
+            !b.sync_note("Cars.md", &text).unwrap(),
+            "the mirror already held the text"
+        );
+        assert!(
+            b.pending_changes.is_empty(),
+            "the retry landed the pending work"
+        );
+        assert_eq!(
+            b.annotations("Cars.md")[0].state,
+            State::Open,
+            "the comment is back on its words"
+        );
+        // Closing the note is the last try: no sync, the pending entry lands.
+        drive(b.ws.set_state(&vp, &id, State::Detached))
+            .unwrap()
+            .unwrap();
+        pending(&mut b);
+        b.flush_pending_changes();
+        assert!(b.pending_changes.is_empty(), "the close landed it");
+        assert_eq!(b.annotations("Cars.md")[0].state, State::Open);
     }
 
     #[test]

@@ -208,6 +208,11 @@ impl Workspace {
         self.reader.path = None;
         self.reader.doc = None;
         self.reader.margin = None;
+        // Leaving the note for a folder page: one more try at what its last
+        // sync could not write (never the note itself).
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.flush_pending_changes();
+        }
         self.reader_reset_note(cx);
         // Left as when another page opens: what was written last stays a version (#488).
         if let Some(previous) = self.current.take()

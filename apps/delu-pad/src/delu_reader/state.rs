@@ -26,6 +26,42 @@ pub(crate) const DELU_GAP: f32 = 28.;
 /// How long a dismissed note stays as an undo strip.
 pub(crate) const UNDO_SECS: u64 = 8;
 
+/// What the comments' failure line says, if anything. The two failures are
+/// not one: nothing could be loaded, or the comments are on screen and a
+/// change to them could not be saved. Each site records the one that is true.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CommentsTrouble {
+    /// No line: the last open or save landed.
+    #[default]
+    None,
+    /// Nothing was loaded (the bridge would not open): "Comments for this
+    /// note could not be opened."
+    NotOpened,
+    /// The comments are on screen and an update could not be saved:
+    /// "Changes to comments are not saved."
+    NotSaved,
+}
+
+impl CommentsTrouble {
+    /// The line's sentence, or None when there is nothing to say.
+    pub(crate) fn sentence(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::NotOpened => Some("Comments for this note could not be opened."),
+            Self::NotSaved => Some("Changes to comments are not saved."),
+        }
+    }
+
+    /// The line's stable name, for the scripted UI's selectors.
+    pub(crate) fn name(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::NotOpened => Some("comments-open-failed"),
+            Self::NotSaved => Some("comments-save-failed"),
+        }
+    }
+}
+
 /// Where the margin is for a pane of width `w`: beside the text, or (narrow) a panel the toggle
 /// opens, or hidden behind the toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -526,11 +562,11 @@ pub(crate) struct DeluReader {
     /// Try again can resubmit and Cancel leaves the half-written note
     /// open; only leaving without it clears them.
     pub(crate) comment_failed: Option<(String, String, bool)>,
-    /// Opening or syncing this note's comments failed (the bridge would
-    /// not open, a sync would not land): the margin shows one plain line
-    /// where the comments would be, with Try again — never the
+    /// What the comments' line says, if anything: opening them failed, or
+    /// the ones on screen could not take a change. The margin shows one
+    /// plain line where the comments are, with Try again — never the
     /// failed-read face, never a toast per event.
-    pub(crate) comments_open_failed: bool,
+    pub(crate) comments_trouble: CommentsTrouble,
     /// The last card action on an annotation could not be saved (a reply,
     /// Fair point, Dismiss, delete, re-attach): its annotation id, and
     /// whether a field is open on it (then the card's line carries the
@@ -691,7 +727,7 @@ impl DeluReader {
             editing: None,
             fresh: false,
             comment_failed: None,
-            comments_open_failed: false,
+            comments_trouble: CommentsTrouble::None,
             card_failed: None,
             settling: false,
             settle_failed: std::collections::HashSet::new(),

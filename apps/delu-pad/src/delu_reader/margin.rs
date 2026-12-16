@@ -11,7 +11,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::layout::{Want, stack_around};
-use super::state::{COLUMN_GAP, Card, ago};
+use super::state::{COLUMN_GAP, Card, CommentsTrouble, ago};
 
 /// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
 fn margin_w() -> f32 {
@@ -85,6 +85,9 @@ pub(crate) struct MarginView {
     pub(super) editor: Entity<Editor>,
     /// The note the phone sheet showed last, kept so the sheet can be drawn while it slides out.
     last_sheet: std::cell::RefCell<Option<Card>>,
+    /// The comments line's height as last painted: the cards make room for
+    /// it (it stands where the first card would start).
+    line_h: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 /// What the margin places its cards from besides the editor's follow key: the painted top of
@@ -106,6 +109,7 @@ impl MarginView {
             ws,
             editor,
             last_sheet: std::cell::RefCell::new(None),
+            line_h: std::rc::Rc::new(std::cell::Cell::new(0.)),
         }
     }
 }
@@ -137,7 +141,7 @@ impl Render for MarginView {
         );
         // The note whose save failed: its card carries the retry line.
         let failed_note = r.comment_failed.as_ref().map(|(id, _, _)| id.clone());
-        let comments_open_failed = r.comments_open_failed;
+        let comments_trouble = r.comments_trouble;
         let card_failed = r.card_failed.clone();
         let composed = r.beside.get();
         let hls = r.highlights.clone();
@@ -268,6 +272,27 @@ impl Render for MarginView {
         // the open card keeps its paragraph's level; the others make room (DESIGN.md)
         let open_at = placed.iter().position(|(_, _, open)| *open);
         let tops = stack_around(&wants, GAP, open_at);
+        // The comments line stands where the first card would start (a card
+        // at the top of the margin, or the first text block when there is
+        // none yet), never against the header; the cards below make room for
+        // it. Its height is known after the first paint, which asks for the
+        // next frame.
+        let line_top = tops.first().copied().unwrap_or_else(|| {
+            if bounds.is_empty() {
+                0.
+            } else {
+                bounds
+                    .values()
+                    .map(|b| f32::from(b.top()) - f32::from(oy))
+                    .fold(f32::INFINITY, f32::min)
+                    .max(0.)
+            }
+        });
+        let line_offset = if comments_trouble == CommentsTrouble::None {
+            0.
+        } else {
+            self.line_h.get() + GAP
+        };
         // A new reader note drifts from its sentence into its card (D3), only beside the text
         // column: never over prose. Three per read at most; Off has no drift at all.
         let level = crate::design::motion::level();
@@ -608,7 +633,7 @@ impl Render for MarginView {
                         move || format!("mn-card-{id}")
                     })
                     .absolute()
-                    .top(px(top))
+                    .top(px(top + line_offset))
                     .left(px(if open && !c.is_own() {
                         base - OVER_L
                     } else {
@@ -723,14 +748,35 @@ impl Render for MarginView {
                 cx,
             )
         });
-        // Opening or syncing the comments failed: one plain line where the
-        // comments would be, with Try again — never a toast per event.
-        let open_failed_el = comments_open_failed.then(|| {
+        // Opening the comments failed, or a change to them could not be
+        // saved: one plain line where the comments are, with Try again —
+        // never a toast per event. The sentence is the one that is true.
+        let open_failed_el = comments_trouble.sentence().map(|sentence| {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
+            let line_h = self.line_h.clone();
+            let entity = cx.entity();
+            let measure = canvas(
+                move |b, window, _| {
+                    let h = f32::from(b.size.height);
+                    if (line_h.get() - h).abs() > 0.5 {
+                        line_h.set(h);
+                        let entity = entity.clone();
+                        window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full();
             div()
-                .id("comments-open-failed")
-                .debug_selector(|| "comments-open-failed".into())
+                .id(name)
+                .debug_selector(move || name.into())
+                .mt(px(line_top))
                 .ml(px(base))
                 .w(px(margin_w()))
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -739,12 +785,13 @@ impl Render for MarginView {
                         .text_size(px(12.5))
                         .line_height(px(18.))
                         .text_color(ink(Token::Ink2))
-                        .child("Comments for this note could not be opened."),
+                        .child(sentence),
                 )
                 .child(
-                    Button::outline("comments-open-failed-retry")
+                    Button::outline(format!("{name}-retry"))
                         .when(cfg!(test), |b| {
-                            b.debug_selector(|| "comments-open-failed-retry".into())
+                            let name = name.to_owned();
+                            b.debug_selector(move || format!("{name}-retry"))
                         })
                         .label("Try again")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -753,6 +800,7 @@ impl Render for MarginView {
                                 .update(cx, |w, cx| w.reader_retry_comments_open(window, cx));
                         })),
                 )
+                .child(measure)
         });
         col.child(watch)
             .children(prompt)
@@ -872,10 +920,11 @@ impl MarginView {
         // drawn at all, not even its exit ghost — the drawer slides in over a sheet that
         // opening it already closed, so the two never paint together.
         let drawer_up = compact && self.ws.upgrade().is_some_and(|w| w.read(cx).mobile.drawer);
-        let comments_open_failed = self
+        let comments_trouble = self
             .ws
             .upgrade()
-            .is_some_and(|w| w.read(cx).reader.comments_open_failed);
+            .map(|w| w.read(cx).reader.comments_trouble)
+            .unwrap_or(CommentsTrouble::None);
         let layer = if (consent_up || drawer_up) && compact {
             None
         } else {
@@ -903,7 +952,9 @@ impl MarginView {
                 .or_else(|| {
                     // No living card to open the sheet on: the pill asked for the
                     // Detached list alone, as the sheet's own (only) group.
-                    (detached_sheet && (!detached.is_empty() || comments_open_failed) && !calm)
+                    (detached_sheet
+                        && (!detached.is_empty() || comments_trouble != CommentsTrouble::None)
+                        && !calm)
                         .then(|| self.detached_sheet(&detached, detached_open, window, cx))
                 })
         };
