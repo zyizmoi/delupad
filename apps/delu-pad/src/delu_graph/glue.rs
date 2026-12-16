@@ -40,6 +40,8 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         self.web_embed_kick(cx);
         #[cfg(target_family = "wasm")]
+        self.web_embed_kick_cached(cx);
+        #[cfg(target_family = "wasm")]
         self.web_dsync_kick(cx);
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();

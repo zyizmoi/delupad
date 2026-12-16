@@ -811,6 +811,8 @@ impl Workspace {
         self.reader.wake_at = None;
         self.reader.gate_nothing = false;
         self.reader.nothing_until = 0;
+        self.reader.status_open = false;
+        self.reader.stopped_open = false;
     }
 
     /// True when the panel still holds another note's state (the open note
@@ -2047,13 +2049,75 @@ impl Workspace {
     /// Esc while this note's Check me run is out: stops it, as the button does. False when the open
     /// note has no run (another note's check is not Esc's to stop).
     pub(crate) fn reader_stop_run(&mut self) -> bool {
-        match self.reader.run_mut().and_then(|r| r.cancel.take()) {
+        let Some(run) = self.reader.run_mut() else {
+            return false;
+        };
+        match run.cancel.take() {
             Some(stop) => {
+                run.stopped_by_author = true;
                 let _ = stop.send(());
                 true
             }
             None => false,
         }
+    }
+
+    /// The status window's Stop: stops whatever answer is on its way for the open
+    /// note -- the read, the reply to Argue back, or the press still waiting on its
+    /// fresh look at the local server (the moment before a read starts). False when
+    /// there is nothing that a press could stop.
+    pub(crate) fn reader_stop_anything(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.reader_stop_run() {
+            return true;
+        }
+        if self.reader_cancel_pending_press(cx) {
+            return true;
+        }
+        self.reader_cancel_reply(cx)
+    }
+
+    /// Drops the Check me press waiting on the local server's fresh look: the look
+    /// may still land, but it resumes nothing. False when no press of this
+    /// window's is waiting.
+    fn reader_cancel_pending_press(&mut self, cx: &mut Context<Self>) -> bool {
+        if !cx.has_global::<crate::delu_settings::ReaderUi>() {
+            return false;
+        }
+        let mine = cx
+            .global::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .as_ref()
+            .is_some_and(|p| {
+                p.window.upgrade().map(|w| w.entity_id()) == Some(cx.entity_id())
+                    && self.reader.note_key() == Some(p.note_key.as_str())
+            });
+        if !mine {
+            return false;
+        }
+        let dropped = cx
+            .global_mut::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .take();
+        if dropped.is_some() {
+            cx.notify();
+        }
+        dropped.is_some()
+    }
+
+    /// Stops every Argue back answer on the open note: Stop names them as one,
+    /// so it takes them all. Their model calls are dropped and the reply count
+    /// ends now; the author's own words are already in the thread and stay, and
+    /// an answer that lands later is neither stored nor shown. False when none
+    /// is out.
+    fn reader_cancel_reply(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return false;
+        };
+        if !self.reader.stop_replies(&key) {
+            return false;
+        }
+        self.reader_refresh(cx);
+        true
     }
 
     /// ⌘↵ and the Check me button: the whole note, always (BRIEF §5.2 lists it apart
@@ -2672,6 +2736,7 @@ impl Workspace {
                 progress: Some(super::state::Progress::new(super::clock::now_ms())),
                 started_at: Some(started),
                 cancel: Some(cancel),
+                stopped_by_author: false,
                 top: self.reader.top.clone(),
                 local: run.request().model.provider.is_local(),
                 reserved: delu_ai::MicroUsd(0),
@@ -2986,6 +3051,7 @@ impl Workspace {
         let manual = run.plan().manual;
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
+        let stopped_by_author = run_ui.as_ref().is_some_and(|r| r.stopped_by_author);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
         // Priced by the provider that started the run, captured at its start.
         let was_local = run_ui.as_ref().is_some_and(|r| r.local);
@@ -3001,6 +3067,13 @@ impl Workspace {
         });
         if let Some(reserved) = run_ui.map(|r| r.reserved) {
             self.reader.spend.borrow_mut().release_auto(reserved);
+        }
+        // Stopped by hand, but the stream raced the cancel and landed as
+        // an error: it is a stop, said once on the note's line — never a
+        // failure line plus a toast on top of the bar's "stopped".
+        if stopped_by_author && result.is_err() {
+            self.reader_stopped(key, run, cx);
+            return;
         }
         let notes_before = self.reader.cards.len();
         // A fallback reply names the model that answered; the log and the spend ledger
@@ -3324,7 +3397,7 @@ impl Workspace {
             added,
             empty_validated.is_some(),
             self.reader.busy(),
-            self.reader.live().count(),
+            self.reader.comment_count(),
             streamed_cards,
         ) {
             self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
@@ -3566,35 +3639,69 @@ impl Workspace {
         self.reader.reply_drafts.remove(id);
         let client = b.client();
         let test_double = self.reader.test_double;
-        self.reader.begin_reply(&key, self.reader.top.clone());
+        let (stop, stopped) = futures::channel::oneshot::channel();
+        let call_id = self.reader.begin_reply(&key, self.reader.top.clone(), stop);
         self.reader.set_line_at(&key, None);
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
-            #[cfg(not(target_family = "wasm"))]
-            let result = {
-                let p = pending.clone();
-                cx.background_executor()
-                    .spawn(async move { p.call(&*client).await })
-                    .await
+            let call = async {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let p = pending.clone();
+                    cx.background_executor()
+                        .spawn(async move { p.call(&*client).await })
+                        .await
+                }
+                #[cfg(target_family = "wasm")]
+                {
+                    pending.call(&*client).await
+                }
             };
-            #[cfg(target_family = "wasm")]
-            let result = pending.call(&*client).await;
+            // The status window's Stop drops the call like a run's; the author's
+            // reply is already in the thread and stays.
+            let result = match futures::future::select(
+                std::pin::pin!(call),
+                std::pin::pin!(stopped),
+            )
+            .await
+            {
+                futures::future::Either::Left((result, _)) => Some(result),
+                futures::future::Either::Right(_) => None,
+            };
+            let Some(result) = result else {
+                // the stop already ended the reply in the UI
+                let _ = this.update(cx, |w, cx| w.reader_reply_stopped(&key, call_id, cx));
+                return;
+            };
             if test_double {
                 cx.background_executor().timer(TEST_LATENCY).await;
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
             let _ = this.update(cx, |w, cx| {
-                w.reader_reply_done(&key, pending, ms, result, cx)
+                w.reader_reply_done(&key, call_id, pending, ms, result, cx)
             });
         })
         .detach();
         true
     }
 
+    /// An answer's call ended because Stop took it: its place ends, and the line follows
+    /// the note it belonged to. Nothing is stored or shown.
+    fn reader_reply_stopped(&mut self, key: &str, call_id: u64, cx: &mut Context<Self>) {
+        self.reader.settle_reply(key, call_id);
+        if self.note_is_open(key) {
+            self.reader_refresh(cx);
+        }
+        self.reader.prune_parked();
+    }
+
+    /// One answer landed. After Stop it is late: the call is counted (it was made) but
+    /// neither stored nor shown; otherwise it joins its note's thread as before.
     fn reader_reply_done(
         &mut self,
         key: &str,
+        call_id: u64,
         pending: delu_reader::PendingReply,
         ms: u64,
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
@@ -3602,7 +3709,7 @@ impl Workspace {
     ) {
         let open = self.note_is_open(key);
         let reply_top = self.reader.reply_top(key);
-        self.reader.end_reply(key);
+        let late = self.reader.settle_reply(key, call_id);
         let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = result
             .as_ref()
@@ -3625,20 +3732,24 @@ impl Workspace {
                 cx,
             );
         }
-        let reply = self
-            .reader
-            .bridge_for(top.as_deref())
-            .map(|b| b.finish_reply(pending, result));
-        match reply {
-            Some(Ok(o)) => match o.ai_error {
-                Some(e) => {
-                    self.reader_note_model_refused(&e, cx);
-                    self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
-                }
-                None => self.reader.set_line_at(key, None),
-            },
-            Some(Err(e)) => self.reader_trouble_at(key, self.reader_friendly(&e), cx),
-            None => {}
+        // A late answer is counted above but never stored or shown: the person
+        // stopped it, and its own words are the last thing in the thread.
+        if !late {
+            let reply = self
+                .reader
+                .bridge_for(top.as_deref())
+                .map(|b| b.finish_reply(pending, result));
+            match reply {
+                Some(Ok(o)) => match o.ai_error {
+                    Some(e) => {
+                        self.reader_note_model_refused(&e, cx);
+                        self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
+                    }
+                    None => self.reader.set_line_at(key, None),
+                },
+                Some(Err(e)) => self.reader_trouble_at(key, self.reader_friendly(&e), cx),
+                None => {}
+            }
         }
         if open {
             self.reader_refresh(cx);
@@ -3922,17 +4033,60 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if comments_tucked && self.reader.live().next().is_some() {
+        if comments_tucked && self.reader.comment_count() > 0 {
             self.reader_toggle_margin(window, cx);
         } else {
             crate::delu_consent::review(cx);
         }
     }
 
-    /// The margin column toggle for narrow windows.
+    /// The Delu button in the header (the status cluster). It always does
+    /// something visible (PO-FINDINGS 77):
+    /// - no comments on this note: open what helps next — Delu AI settings
+    ///   when no provider is connected, else a popover with the last state
+    ///   and Check me;
+    /// - comments in a narrow window (no beside column): open the first
+    ///   one, as the phone pill does; pressing again closes it;
+    /// - comments beside the text: open the first one too (the column is
+    ///   already standing there, so toggling it showed nothing).
     pub(crate) fn reader_toggle_margin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_soft_keyboard(window, cx);
-        self.reader.margin_open = !self.reader.margin_open;
+        let first = self
+            .reader
+            .cards
+            .iter()
+            .find(|c| c.state != delu_annot::State::Dismissed)
+            .map(|c| c.id.clone())
+            .or_else(|| self.reader.detached.first().map(|d| d.id.clone()));
+        let Some(first) = first else {
+            if crate::settings::prefs().reader.provider
+                == crate::delu_settings::Provider::NotConnected
+            {
+                self.reader.status_open = false;
+                self.open_reader_settings(false, window, cx);
+            } else {
+                self.reader.stopped_open = false;
+                self.reader.status_open = !self.reader.status_open;
+                cx.notify();
+            }
+            return;
+        };
+        self.reader.status_open = false;
+        let narrow = crate::delu_mobile::metrics::current_shape()
+            != crate::delu_mobile::metrics::MarginShape::Column;
+        if narrow {
+            if self.reader.margin_open && self.reader.selected.as_deref() == Some(first.as_str()) {
+                self.reader.margin_open = false;
+                self.reader_select(None, window, cx);
+            } else {
+                self.reader.margin_open = true;
+                self.reader_select(Some(first), window, cx);
+            }
+        } else if self.reader.selected.as_deref() == Some(first.as_str()) {
+            self.reader_select(None, window, cx);
+        } else {
+            self.reader_select(Some(first), window, cx);
+        }
         cx.notify();
     }
 
@@ -4968,11 +5122,28 @@ impl Workspace {
         if self.reader_switched(cx) {
             return;
         }
-        let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
+        let Some(path) = self.reader.path.clone() else {
             return;
         };
-        if let Err(e) = b.remove(&path, &AnnotationId::new(id)) {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+        let was_detached = self
+            .reader
+            .detached
+            .iter()
+            .any(|d| d.all_ids().iter().any(|x| x == id));
+        let removed = match self.reader.bridge.as_mut() {
+            Some(b) => b.remove(&path, &AnnotationId::new(id)),
+            None => return,
+        };
+        match removed {
+            Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
+            Ok(()) if was_detached => {
+                // The entry the failure was about is gone: its line goes
+                // with it instead of staying "failed" in the header.
+                if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                    self.reader.clear_trouble_at(&key);
+                }
+            }
+            Ok(()) => {}
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -5061,16 +5232,21 @@ impl Workspace {
             .any(|(_, r, _)| !r.is_empty())
     }
 
-    /// Flashes the detached panel's select-words sentence (ink colour for
-    /// one motion beat; reduced motion gets the colour only, which is all
-    /// this ever does) and redraws the margin when the beat ends.
-    fn flash_detached_hint(&mut self, cx: &mut Context<Self>) {
+    /// Flashes the select-words sentence inside the detached entry it
+    /// belongs to (PO-FINDINGS 80: said where the eye is, in the entry —
+    /// never as a bare "failed" in the header, and nothing is written to
+    /// the note's line here) and redraws the margin when the beat ends.
+    fn flash_detached_hint(&mut self, id: &str, cx: &mut Context<Self>) {
         let beat = crate::design::motion::BEAT;
+        self.reader.detached_hint_id = Some(id.to_owned());
         self.reader.detached_hint_until = super::clock::now_ms() + beat.as_millis() as u64;
         self.reader_notify_margin(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(beat).await;
-            let _ = this.update(cx, |w, cx| w.reader_notify_margin(cx));
+            let _ = this.update(cx, |w, cx| {
+                w.reader.detached_hint_id = None;
+                w.reader_notify_margin(cx);
+            });
         })
         .detach();
         cx.notify();
@@ -5091,9 +5267,10 @@ impl Workspace {
             .into_iter()
             .find(|(_, r, _)| !r.is_empty())
         else {
-            // Nothing selected: draw the eye to the panel's own sentence
-            // for one motion beat (its ink, announced), then let it be.
-            self.flash_detached_hint(cx);
+            // Nothing selected: say it in the entry itself for one motion
+            // beat, then let it be. The note's line is never touched, so
+            // the header never says "failed" for a missing selection.
+            self.flash_detached_hint(id, cx);
             return;
         };
         let Some(b) = self.reader.bridge.as_mut() else {

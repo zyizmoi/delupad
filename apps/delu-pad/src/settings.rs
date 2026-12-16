@@ -467,6 +467,16 @@ pub struct Preferences {
     /// and local only.
     #[serde(default)]
     pub getting_started_seen: bool,
+    /// Where the first-run tour was left (its screen index), so quitting
+    /// half-way resumes there instead of at the first screen (PO-FINDINGS
+    /// 89). A new key: no schema bump.
+    #[serde(default)]
+    pub getting_started_step: u8,
+    /// Bitmask of tour screens passed or skipped (bit i = screen i), so
+    /// once every screen was passed or skipped the tour never offers
+    /// itself again even if it was never finished. A new key: no bump.
+    #[serde(default)]
+    pub getting_started_passed: u32,
     /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
     /// older "high" are Playful. The OS reduced-motion setting overrides all three with Off.
     pub motion: String,
@@ -527,10 +537,6 @@ pub struct Preferences {
     /// 退格键回到标题: Backspace at the start of the body merges the first
     /// paragraph into the title (the default); off keeps the caret in the body.
     pub backspace_to_title: bool,
-    /// 中英文之间自动加空格 (#293): typing puts a space between 汉字 and Latin
-    /// letters or digits. Off by default.
-    #[serde(default)]
-    pub cjk_spacing: bool,
     /// 外观's font lists: 收藏 (both lists share it) and the last families
     /// picked for each, newest first.
     #[serde(default)]
@@ -623,6 +629,8 @@ impl Default for Preferences {
             appearance: String::new(),
             seen_version: String::new(),
             getting_started_seen: false,
+            getting_started_step: 0,
+            getting_started_passed: 0,
             motion: String::new(),
             paper: String::new(),
             dark_style: String::new(),
@@ -642,7 +650,6 @@ impl Default for Preferences {
             find_regex: false,
             // Off: joining the first paragraph into the title renames the file, too much for one key.
             backspace_to_title: false,
-            cjk_spacing: false,
             font_favorites: vec![],
             recent_doc_fonts: vec![],
             recent_ui_fonts: vec![],
@@ -4324,11 +4331,7 @@ impl Workspace {
                 row(tr("自动切换输入法", "Switch input method automatically"), None,
                     switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
             }))
-            // Needs the Edit menu's Add Spaces command, which the browser build lacks.
-            .chain((!cfg!(target_family = "wasm")).then(|| {
-                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("代码、链接和公式里不加。已有文字可用「编辑 › 整理本文空格」。", "No space in code, links or formulas. Existing text: Edit › Add Spaces Between Chinese and English.")),
-                    switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element()
-            })).collect()).into_any_element()]
+            .collect()).into_any_element()]
     }
 
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4583,14 +4586,8 @@ impl Workspace {
                 .or_else(|| list.first())
                 .map(|t| sample_page(t, PAGE_S))
         };
-        let size_label = if pr.doc_size.is_empty() || pr.doc_size == "default" {
-            "default".to_owned()
-        } else {
-            format!(
-                "{} pt",
-                themes::doc_size_pt(&pr.doc_size, themes::active().num("page.size"))
-            )
-        };
+        // No caption under the preview (PO-FINDINGS 5): it named the theme
+        // and size the controls beside it already say.
         let sample = div()
             .debug_selector(|| "settings-preview-page".into())
             .w_full()
@@ -4604,17 +4601,6 @@ impl Workspace {
                     .h(px(620.))
                     .overflow_y_scroll()
                     .children(shown),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "settings-preview-caption".into())
-                    .pt(px(8.))
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(11.))
-                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
-                    .child(format!(
-                        "document theme {sel_name} · text size {size_label}"
-                    )),
             );
         // Row previews (connections-settings spec §7): a static miniature
         // that follows its switch, so an effect you cannot see on this
@@ -6242,6 +6228,86 @@ pub fn diagnostic(message: &str) -> String {
     localize(message).to_string()
 }
 
+/// A file failure in plain words (PO-FINDINGS 101): what happened and
+/// what to do, never an OS error number. The core's own sentences come
+/// through [`diagnostic`] first; the common OS failures (permission,
+/// missing, exists, a folder where a file was expected) become one
+/// plain sentence each, and anything else loses its "(os error N)".
+pub(crate) fn plain_file_error(message: &str) -> String {
+    let msg = diagnostic(message);
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("permission denied")
+        || lower.contains("read-only")
+        || lower.contains("readonly")
+    {
+        return "Delupad could not write there. Check that nothing else is using the folder and that you have permission to write in it, then try again.".to_owned();
+    }
+    if lower.contains("no such file") || lower.contains("no longer here") {
+        return "That note or folder is no longer there. It may have been moved or deleted. Open the list again, then try again.".to_owned();
+    }
+    if lower.contains("file exists") || lower.contains("already exists") {
+        return "A file with this name is already there. Pick another name, then try again."
+            .to_owned();
+    }
+    if lower.contains("is a directory") || lower.contains("not a directory") {
+        return "That is a folder, not a note file. Pick a note name, then try again.".to_owned();
+    }
+    strip_os_error(&msg)
+}
+
+/// [`plain_file_error`] for a background job whose details go to the log
+/// where they happen: a message no template knows becomes one plain sentence
+/// with no path and no OS number. The sweep and the trash's emptying show it
+/// in a toast, where a raw path is noise (PO-FINDINGS 101).
+pub(crate) fn plain_file_error_brief(message: &str) -> String {
+    let plain = plain_file_error(message);
+    if plain != strip_os_error(&diagnostic(message)) {
+        // a template answered: its sentence is already plain
+        return plain;
+    }
+    "Something went wrong with that file; nothing was changed, so try again.".to_owned()
+}
+
+/// [`plain_file_error_brief`] for a purge, which may already have deleted some entries
+/// before it failed: it never says nothing changed, only what is true either way.
+pub(crate) fn plain_purge_error_brief(message: &str) -> String {
+    let plain = plain_file_error(message);
+    if plain != strip_os_error(&diagnostic(message)) {
+        return plain;
+    }
+    "Something went wrong while deleting. Open the trash to see what is left.".to_owned()
+}
+
+/// A purge failure for the log: the trash entries by id and the reason's kind. Never
+/// the message itself, which can carry a path, and no cutting of a path is safe once
+/// folder names have spaces.
+pub(crate) fn purge_log_line(ids: &[String], error: &anyhow::Error) -> String {
+    let reason = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .map_or_else(|| "failed".to_owned(), |io| io.kind().to_string());
+    format!("{}: {reason}", ids.join(", "))
+}
+
+/// Removes every " (os error N)" from a message, leaving the words.
+fn strip_os_error(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find(" (os error ") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + " (os error ".len()..];
+        match rest.find(')') {
+            Some(end) => rest = &rest[end + 1..],
+            None => break,
+        }
+        if let Some(stripped) = rest.strip_prefix(' ') {
+            rest = stripped;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod localization_tests {
     use super::{diagnostic, display_title, localize};
@@ -6386,6 +6452,83 @@ mod localization_tests {
         }
         scan(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
         assert_eq!(crate::settings::text("回收站"), "Trash");
+    }
+
+    #[test]
+    fn file_errors_read_plain_without_os_numbers() {
+        use super::plain_file_error;
+        // PO-FINDINGS 101, verbatim from the VM report.
+        let moved = plain_file_error("Permission denied (os error 13)");
+        assert!(!moved.contains("os error"), "no error number: {moved}");
+        assert!(
+            moved.contains("could not write") && moved.contains("try again"),
+            "what happened and what to do: {moved}"
+        );
+        let missing = plain_file_error("No such file or directory (os error 2)");
+        assert!(!missing.contains("os error"), "{missing}");
+        assert!(missing.contains("no longer there"), "{missing}");
+        let busy = plain_file_error("Device or resource busy (os error 16)");
+        assert!(!busy.contains("os error"), "numbers stripped: {busy}");
+        assert_eq!(busy, "Device or resource busy");
+        // The core's own sentences still come through the templates.
+        let exists = plain_file_error("已存在同名文件：Parking.md");
+        assert_eq!(exists, "A file with this name is already there: Parking.md");
+    }
+
+    #[test]
+    fn unknown_file_errors_lose_their_path() {
+        use super::plain_file_error_brief;
+        let path = "/Users/someone/Notes/Essays/Parking.md";
+        let line = plain_file_error_brief(&format!("a folder under {path} could not be read"));
+        assert!(!line.contains(path), "no path: {line}");
+        assert!(!line.contains("os error"), "no code: {line}");
+        assert!(line.contains("try again"), "what to do: {line}");
+        // A known template still answers with its own plain sentence.
+        let denied = plain_file_error_brief("Permission denied (os error 13)");
+        assert!(denied.contains("could not write"), "{denied}");
+    }
+
+    #[test]
+    fn a_purge_never_says_nothing_changed_and_its_log_keeps_no_path() {
+        use super::plain_purge_error_brief;
+        let path = "/Users/someone/Notes/.delu/trash/Parking.md";
+        let brief = plain_purge_error_brief(&format!("replacing {path}: Permission denied"));
+        assert!(!brief.contains(path), "no path: {brief}");
+        assert!(!brief.contains("nothing was changed"), "{brief}");
+        // The unknown case says only what is true either way, never that all is well.
+        let unknown = plain_purge_error_brief(&format!("replacing {path} failed"));
+        assert!(!unknown.contains(path), "no path: {unknown}");
+        assert!(!unknown.contains("nothing was changed"), "{unknown}");
+        assert!(unknown.contains("trash"), "where to look: {unknown}");
+    }
+
+    #[test]
+    fn a_purge_log_line_keeps_no_folder_words_whatever_the_path() {
+        use super::purge_log_line;
+        let path = "/Users/a b/Library/Mobile Documents/Acme Layoffs Plan/.delu/trash/index.json";
+        let ids = ["00000000000009515GDCKH559V".to_owned()];
+        let denied =
+            anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                .context(format!("replacing {path}"));
+        let odd = anyhow::anyhow!("a folder under {path} could not be read");
+        for error in [denied, odd] {
+            let line = purge_log_line(&ids, &error);
+            for word in [
+                "Users",
+                "Mobile",
+                "Documents",
+                "Acme",
+                "Layoffs",
+                "Plan",
+                "/",
+            ] {
+                assert!(!line.contains(word), "{word} in {line}");
+            }
+            assert!(line.contains(&ids[0]), "the entry is named: {line}");
+        }
+        let denied =
+            anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(purge_log_line(&ids, &denied).ends_with(": permission denied"));
     }
 
     #[test]

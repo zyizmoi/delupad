@@ -3158,16 +3158,24 @@ impl Workspace {
                     false,
                 ),
                 Phase::Ready if st.held == "no provider ready" => (
-                    "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
-                        .to_owned(),
+                    crate::delu_reader::state::say::CONNECT_IN_SETTINGS.to_owned(),
                     false,
                     None,
                     false,
                 ),
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
-                        "Paused \u{b7} {}{}",
-                        st.held,
+                        "{}{}",
+                        crate::delu_reader::state::Hold::from_reason(st.held)
+                            .and_then(crate::delu_reader::state::held_phrase)
+                            .map(|p| {
+                                let mut c = p.chars();
+                                match c.next() {
+                                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                                    None => p.to_owned(),
+                                }
+                            })
+                            .unwrap_or_else(|| format!("Paused \u{b7} {}", st.held)),
                         if meaning_on {
                             " \u{b7} similar passages on this device"
                         } else {

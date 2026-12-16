@@ -251,13 +251,16 @@ impl MarginView {
                 );
             }
         }
+        // The same text code as the desktop margin (item 62): Delu's words
+        // go through `italics`, so `*emphasis*` never shows raw asterisks
+        // on a phone while the desktop renders it.
         let text = |s: &str, t: Token| {
             div()
                 .ml(px(pad_l))
                 .text_size(px(body_size))
                 .line_height(px(body_size * 1.45))
                 .text_color(ink(t))
-                .child(s.to_owned())
+                .child(super::margin::italics(s))
         };
         if mine {
             if editing {
@@ -367,7 +370,7 @@ impl MarginView {
                                 .text_size(px(15.))
                                 .line_height(px(21.75))
                                 .text_color(ink(Token::Ink))
-                                .child(line.body.clone())
+                                .child(super::margin::italics(&line.body))
                         }),
                 );
             }
@@ -669,6 +672,7 @@ impl MarginView {
             use crate::delu_reader::state::SentenceAction as A;
             let (id, label) = match a {
                 A::OpenSettings => ("sheet-sentence-settings", "Open Settings"),
+                A::SetUp => ("sheet-sentence-setup", "Set up"),
                 A::ChangeModel => ("sheet-sentence-change", "Change model"),
                 A::TryAgain => ("sheet-sentence-retry", "Try again"),
                 A::Review => ("sheet-sentence-review", "Review"),
@@ -845,7 +849,11 @@ impl MarginView {
             .pt(px(8.))
             .pb(px(safe_b + 6.))
             .text_size(px(15.))
-            .max_h(px(vh * 0.85))
+            // Item 63: at 85% the sheet covered the writing, so there was
+            // no way to select the new words while it was open. At 62%
+            // the top of the note stays reachable for the selection;
+            // the list scrolls inside the sheet.
+            .max_h(px(vh * 0.62))
             .child(
                 div()
                     .w(px(36.))
@@ -874,7 +882,7 @@ impl MarginView {
                         .min_h_0()
                         .overflow_y_scroll()
                         .child(super::margin::detached_group(
-                            items, open, selected, true, false, true, cx,
+                            items, open, selected, true, false, None, true, cx,
                         )),
                 )
             });
@@ -932,6 +940,15 @@ impl MarginView {
             .upgrade()
             .map(|ws| ws.read(cx).reader.selected.clone())
             .unwrap_or_default();
+        // The detached entry hint flashes here too on touch widths where
+        // R is a button press, not the phone sheet's arm-and-attach flow.
+        let (hint_id, hint_flashing) = self.ws.upgrade().map_or((None, false), |ws| {
+            let r = &ws.read(cx).reader;
+            (
+                r.detached_hint_id.clone(),
+                r.detached_hint_until > super::clock::now_ms(),
+            )
+        });
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let measure = {
             let (heights, id, editor, entity) = (
@@ -1127,7 +1144,8 @@ impl MarginView {
                                 detached_open,
                                 selected,
                                 true,
-                                false,
+                                hint_flashing,
+                                hint_id.clone(),
                                 true,
                                 cx,
                             )))

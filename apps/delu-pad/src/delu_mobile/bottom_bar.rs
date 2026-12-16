@@ -23,18 +23,16 @@ pub(crate) const CONTROL: f32 = 48.;
 pub(crate) const DOCK_MIC: bool = cfg!(feature = "voice");
 
 /// The pill's text: the comment count first, then the short state word when
-/// the reader has one: "9 comments · waiting", "9 comments · reading",
-/// "9 comments · stopped", "4 comments" at rest. With no comments a
-/// nothing-new read is just "nothing new" (never "0 comments"). The hold
-/// is the banner's news, never the dock's. Detached notes (their text
-/// gone) add their segment after the count — "4 comments · 1 detached" —
-/// so the pill says when the sheet's last group is waiting; the state
-/// word follows it.
+/// the reader has one: "9 comments · will read", "9 comments · reading",
+/// "9 comments · stopped", "4 comments" at rest. With no comments the
+/// pill names Delu instead of counting zero: "Delu · nothing new",
+/// "Delu · will read" (PO-FINDINGS 47). The hold is the banner's news,
+/// never the dock's. Detached notes (their text gone) add their segment
+/// after the count — "4 comments · 1 detached" — so the pill says when
+/// the sheet's last group is waiting; the state word follows it.
 pub(crate) fn pill_text(count: usize, word: &str, detached: usize) -> String {
-    if count == 0 && word == "nothing new" && detached == 0 {
-        return "nothing new".to_owned();
-    }
     let mut text = match count {
+        0 => "Delu".to_owned(),
         1 => "1 comment".to_owned(),
         n => format!("{n} comments"),
     };
@@ -62,8 +60,8 @@ const TIGHT_BELOW: f32 = 360.;
 const SEARCH_LABEL_MIN: f32 = 400.;
 
 /// The notes pill's label at this width. Below 360 the state word gives
-/// way, then the word "comments" too: the number alone stands. At 390
-/// and 360: "9 comments · waiting" whole. A detached count outranks the
+/// way, then the word "comments" too: the number alone stands (with no
+/// comments, "Delu"). At 390 and 360: "9 comments · will read" whole. A detached count outranks the
 /// state word where the pill is narrow: "4 · 1 detached" whole at 390,
 /// where the full text would ellipsize the very segment that says the
 /// sheet's last group is waiting. The everything-off word is long
@@ -82,12 +80,20 @@ pub(crate) fn dock_label(count: usize, word: &str, detached: usize, width: f32) 
         if word == "nothing switched on" && width < 430. {
             all_off()
         } else if detached > 0 && width < 430. {
-            format!("{count} \u{b7} {detached} detached")
+            // No number at zero: the pill names Delu instead.
+            if count == 0 {
+                pill_text(0, "", detached)
+            } else {
+                format!("{count} \u{b7} {detached} detached")
+            }
         } else {
             pill_text(count, word, detached)
         }
     } else if word == "nothing switched on" {
         all_off()
+    } else if count == 0 {
+        // No number at zero, at any width.
+        "Delu".to_owned()
     } else {
         count.to_string()
     }
@@ -396,26 +402,27 @@ mod tests {
     fn pill_text_counts_and_reads() {
         assert_eq!(pill_text(4, "", 0), "4 comments");
         assert_eq!(pill_text(1, "", 0), "1 comment");
-        assert_eq!(pill_text(9, "waiting", 0), "9 comments \u{b7} waiting");
+        assert_eq!(pill_text(9, "will read", 0), "9 comments \u{b7} will read");
         assert_eq!(pill_text(9, "reading", 0), "9 comments \u{b7} reading");
         assert_eq!(pill_text(9, "stopped", 0), "9 comments \u{b7} stopped");
         assert_eq!(
             pill_text(9, "nothing new", 0),
             "9 comments \u{b7} nothing new"
         );
-        assert_eq!(pill_text(0, "", 0), "0 comments");
-        assert_eq!(pill_text(0, "nothing new", 0), "nothing new");
+        assert_eq!(pill_text(0, "", 0), "Delu");
+        assert_eq!(pill_text(0, "nothing new", 0), "Delu \u{b7} nothing new");
+        assert_eq!(pill_text(0, "will read", 0), "Delu \u{b7} will read");
         assert_eq!(pill_text(2, "", 0), "2 comments");
         assert_eq!(pill_text(5, "", 0), "5 comments");
         assert_eq!(pill_text(4, "", 1), "4 comments \u{b7} 1 detached");
         assert_eq!(pill_text(4, "", 3), "4 comments \u{b7} 3 detached");
         assert_eq!(
-            pill_text(4, "waiting", 2),
-            "4 comments \u{b7} 2 detached \u{b7} waiting"
+            pill_text(4, "will read", 2),
+            "4 comments \u{b7} 2 detached \u{b7} will read"
         );
         assert_eq!(
             pill_text(0, "nothing new", 1),
-            "0 comments \u{b7} 1 detached \u{b7} nothing new"
+            "Delu \u{b7} 1 detached \u{b7} nothing new"
         );
     }
 
@@ -424,7 +431,7 @@ mod tests {
         // Wide: the whole plain phrase stands.
         assert_eq!(
             dock_label(0, "nothing switched on", 0, 1440.),
-            "0 comments \u{b7} nothing switched on"
+            "Delu \u{b7} nothing switched on"
         );
         assert_eq!(
             dock_label(3, "nothing switched on", 0, 430.),
@@ -442,7 +449,9 @@ mod tests {
             "3 \u{b7} all off"
         );
         // Other words keep today's narrowing (count alone below 360).
-        assert_eq!(dock_label(3, "waiting", 0, 320.), "3");
+        assert_eq!(dock_label(3, "will read", 0, 320.), "3");
+        assert_eq!(dock_label(0, "will read", 0, 320.), "Delu");
+        assert_eq!(dock_label(0, "", 1, 390.), "Delu \u{b7} 1 detached");
         assert_eq!(
             dock_label(3, "couldn't place it", 0, 430.),
             "3 comments \u{b7} couldn't place it"
@@ -453,6 +462,6 @@ mod tests {
     #[test]
     fn the_dock_shows_the_count_while_held() {
         assert_eq!(pill_text(5, "", 0), "5 comments");
-        assert_eq!(pill_text(0, "", 0), "0 comments");
+        assert_eq!(pill_text(0, "", 0), "Delu");
     }
 }

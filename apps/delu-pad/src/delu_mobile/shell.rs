@@ -26,20 +26,27 @@ pub(crate) fn when_at(m: u64) -> String {
     crate::ui::when(m)
 }
 
-/// A phone library row's second line: the active note's reader notes, every other note's edited
+/// A phone library row's second line: the active note's comment count, every other note's edited
 /// time (owner Q7). No sidecar read per row; the count is the open note's in-memory one.
 fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) -> String {
     let when = when_at(r.modified);
     if active && now_notes > 0 {
-        // Item 9: pluralise "note", not the whole phrase ("5 notes from Delu",
-        // never "5 note from Delus").
+        // The one count word and number everywhere (PO-FINDINGS 49). Who made
+        // each comment shows in the note; the line has no room to say it.
         format!(
-            "{when} \u{b7} {} from Delu",
-            crate::plural::counted(now_notes, "note")
+            "{when} \u{b7} {}",
+            crate::plural::counted(now_notes, "comment")
         )
     } else {
         when
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The second lines laid out on this test thread, to read back what they draw.
+    pub(crate) static SUB_LINES: std::cell::RefCell<Vec<gpui::TextLayout>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Row metrics: the phone's library rows and the tablet sidebar's, both at touch density.
@@ -697,7 +704,14 @@ impl Workspace {
                             }),
                     )
                     .children(sub.map(|s| {
+                        let text = gpui::StyledText::new(s);
+                        #[cfg(test)]
+                        SUB_LINES.with_borrow_mut(|lines| lines.push(text.layout().clone()));
                         div()
+                            // one line: what does not fit ends with an ellipsis,
+                            // never half a letter
+                            .overflow_hidden()
+                            .text_ellipsis()
                             .font_family(crate::theme::MONO_FONT)
                             .text_size(px(11.5))
                             .font_weight(if is_refused {
@@ -715,7 +729,7 @@ impl Workspace {
                             .when(cfg!(test) && is_refused, |d| {
                                 d.debug_selector(|| "refused-sentence".into())
                             })
-                            .child(s)
+                            .child(text)
                     })),
             )
             .children(match refused {
@@ -852,7 +866,11 @@ impl Workspace {
         phone: bool,
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
-        let now_notes = if phone { self.reader.live().count() } else { 0 };
+        let now_notes = if phone {
+            self.reader.comment_count()
+        } else {
+            0
+        };
         let current = if self.view == View::Doc {
             self.current.clone()
         } else {
@@ -1183,7 +1201,7 @@ impl Workspace {
         let current = (self.view == View::Doc)
             .then(|| self.current.clone())
             .flatten();
-        let now_notes = self.reader.live().count();
+        let now_notes = self.reader.comment_count();
         self.mobile.library_built.set(0);
         list(
             state,
@@ -1272,7 +1290,7 @@ impl Workspace {
             });
         }
         let now_notes = if compact {
-            self.reader.live().count()
+            self.reader.comment_count()
         } else {
             0
         };
@@ -2271,7 +2289,7 @@ impl Workspace {
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
         let chip = self.gx_chip(cx);
-        let count = self.reader.live().count();
+        let count = self.reader.comment_count();
         // The count is the phone's status: "nothing to add" is a normal result and shows nothing.
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
         let record_more = self.more_btn_bounds.clone();
@@ -2331,6 +2349,9 @@ impl Workspace {
                         // shows for every open note. Inert (--ink-4, no fill, no press)
                         // only when no panel could render at all: no open note's path.
                         let links_live = chip.is_some() || self.gx.note_connections;
+                        // One look with the count pill beside it (owner, 2026-12-16): the
+                        // 48 px box is the hit area, and the paint is a 36 px paper pill,
+                        // never a filled circle touching the bar's edges.
                         div()
                             .id("phone-conn")
                             .debug_selector(|| "phone-conn".into())
@@ -2343,41 +2364,54 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
-                            .when(links_live, |d| {
-                                d.bg(if self.gx.note_connections {
-                                    c(Token::Rule2)
-                                } else {
-                                    c(Token::Paper3)
-                                })
-                            })
                             .text_color(ink)
                             .when(links_live, |d| d.cursor_pointer())
                             .tip("Connections", None)
-                            .child(icon(
-                                "dl-graph",
-                                18.,
-                                if links_live { ink } else { c(Token::Ink4) },
-                            ))
-                            .when(self.gx_live_dot(), |d| {
-                                // Slice D: the silent signal — a 6 px ink dot, no badge.
-                                // Item 14: inset 10 px puts the dot (centre 13 px from
-                                // the circle's centre, radius 3) fully inside the
-                                // 24 px-radius button; 7 px put it outside the edge.
-                                d.child(
-                                    div()
-                                        .when(cfg!(test), |d| {
-                                            d.debug_selector(|| "phone-conn-live-dot".into())
+                            .child(
+                                div()
+                                    .relative()
+                                    .when(cfg!(test), |d| {
+                                        d.debug_selector(|| "phone-conn-paint".into())
+                                    })
+                                    .h(px(36.))
+                                    .flex_none()
+                                    .px(px(12.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .when(links_live, |d| {
+                                        d.bg(if self.gx.note_connections {
+                                            c(Token::Rule2)
+                                        } else {
+                                            c(Token::Paper3)
                                         })
-                                        .absolute()
-                                        .top(px(10.))
-                                        .right(px(10.))
-                                        .w(px(6.))
-                                        .h(px(6.))
-                                        .rounded_full()
-                                        .bg(ink),
-                                )
-                            })
+                                    })
+                                    .child(icon(
+                                        "dl-graph",
+                                        18.,
+                                        if links_live { ink } else { c(Token::Ink4) },
+                                    ))
+                                    .when(self.gx_live_dot(), |d| {
+                                        // Slice D: the silent signal — a 6 px ink dot, no
+                                        // badge, fully inside the pill's rounded corner.
+                                        d.child(
+                                            div()
+                                                .when(cfg!(test), |d| {
+                                                    d.debug_selector(|| {
+                                                        "phone-conn-live-dot".into()
+                                                    })
+                                                })
+                                                .absolute()
+                                                .top(px(6.))
+                                                .right(px(6.))
+                                                .w(px(6.))
+                                                .h(px(6.))
+                                                .rounded_full()
+                                                .bg(ink),
+                                        )
+                                    }),
+                            )
                             .when(links_live, |d| {
                                 d.on_click(
                                     cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)),
@@ -2404,6 +2438,9 @@ impl Workspace {
                                 .cursor_pointer()
                                 .child(
                                     div()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "phone-count-paint".into())
+                                        })
                                         .h(px(36.))
                                         .flex_none()
                                         .px(px(12.))
@@ -2420,13 +2457,18 @@ impl Workspace {
                                             18.,
                                             ink,
                                         ))
-                                        .child(
-                                            div()
-                                                .when(cfg!(test), |d| {
-                                                    d.debug_selector(|| "phone-count-label".into())
-                                                })
-                                                .child(count.to_string()),
-                                        ),
+                                        // No number at zero (PO follow-up 3): the face alone stands.
+                                        .when(count > 0, |d| {
+                                            d.child(
+                                                div()
+                                                    .when(cfg!(test), |d| {
+                                                        d.debug_selector(|| {
+                                                            "phone-count-label".into()
+                                                        })
+                                                    })
+                                                    .child(count.to_string()),
+                                            )
+                                        }),
                                 )
                                 .on_click(
                                     cx.listener(|w, _, window, cx| {
@@ -2482,7 +2524,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
-        let count = self.reader.live().count();
+        let count = self.reader.comment_count();
         let bare = self.reader.bar_status(cx, cx.entity_id());
         let reading = self
             .reader
@@ -2560,7 +2602,7 @@ impl Workspace {
 mod touch_layout_tests {
     /// Item 9: the active row's reader count pluralises the noun, in plain words.
     #[test]
-    fn note_meta_says_notes_from_delu() {
+    fn note_meta_says_the_comment_count_and_no_more() {
         let row = crate::sidebar_model::TreeRow {
             id: "n".into(),
             title: "N".into(),
@@ -2572,9 +2614,12 @@ mod touch_layout_tests {
             modified: 0,
         };
         let meta = super::note_meta(&row, true, 5);
-        assert!(meta.contains("5 notes from Delu"), "{meta}");
-        assert!(!meta.contains("Delus"), "{meta}");
-        assert!(super::note_meta(&row, true, 1).contains("1 note from Delu"));
+        let when = super::when_at(row.modified);
+        assert_eq!(meta, format!("{when} \u{b7} 5 comments"));
+        assert_eq!(
+            super::note_meta(&row, true, 1),
+            format!("{when} \u{b7} 1 comment")
+        );
     }
     use super::{TouchItem, TouchListLayout};
 
