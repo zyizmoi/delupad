@@ -162,10 +162,11 @@ fn records_path(top: &Path) -> PathBuf {
 /// identity that lives in `.delu` when a note file carries no
 /// `delu-id:` line (the line is written only by the person's own
 /// action in the note — Constitution, Article 7).
-pub fn scan_log_homes(top: &Path) -> HashMap<String, String> {
+pub fn scan_log_homes(top: &Path) -> (HashMap<String, String>, HashMap<String, Vec<String>>) {
     let mut out = HashMap::new();
+    let mut quotes: HashMap<String, Vec<String>> = HashMap::new();
     let Ok(entries) = crate::vfs::read_dir(top.join(".delu/annotations")) else {
-        return out;
+        return (out, quotes);
     };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -180,17 +181,37 @@ pub fn scan_log_homes(top: &Path) -> HashMap<String, String> {
         };
         let mut homes: Vec<delu_annot::Event> = vec![];
         for line in text.lines() {
-            if line.contains("\"home\"")
-                && let Ok(ev) = serde_json::from_str::<delu_annot::Event>(line)
-            {
-                homes.push(ev);
+            if !line.contains("\"home\"") && !line.contains("\"created\"") {
+                continue;
+            }
+            let Ok(ev) = serde_json::from_str::<delu_annot::Event>(line) else {
+                continue;
+            };
+            match &ev {
+                delu_annot::Event::Home { .. } => homes.push(ev),
+                delu_annot::Event::Created { annotation, .. } => {
+                    let exact = &annotation.anchor.exact;
+                    let qs = quotes.entry(did.to_owned()).or_default();
+                    if qs.len() < 3 && delu_annot::telling_quote(exact) {
+                        qs.push(exact.clone());
+                    }
+                }
+                _ => {}
             }
         }
         if let Some(home) = delu_annot::home_path(&homes) {
             out.insert(did.to_owned(), home.to_owned());
         }
     }
-    out
+    (out, quotes)
+}
+
+/// The evidence index a top's bridge recorded at rest
+/// (`.delu/identity.jsonl`), empty when absent or unreadable.
+pub fn read_evidence_index(top: &Path) -> HashMap<String, delu_annot::EvidenceRecord> {
+    crate::vfs::read_to_string(top.join(".delu/identity.jsonl"))
+        .map(|t| delu_annot::parse_evidence_index(&t))
+        .unwrap_or_default()
 }
 
 /// A top's move records, oldest first; unreadable lines are skipped.
@@ -1192,7 +1213,7 @@ impl Store {
             Some(v) => v.or(reserved),
             None => crate::vfs::read_to_string(self.path(id))
                 .ok()
-                .and_then(|t| delu_md::own_note_id(&t))
+                .and_then(|t| delu_md::identity_note_id(&t))
                 .or(reserved),
         }
     }
@@ -1380,6 +1401,30 @@ impl Store {
     /// carrier set only — no log contents. An unchanged (end, stamp) with
     /// a carrier here needs no job; with no carrier it still needs the
     /// clearing job. Set-aside logs from interrupted clearings lead.
+    /// Whether the file at a log's recorded home is still that log's
+    /// note, by evidence: a telling quote of the log's cards survives
+    /// in its text, or the recorded file identity or text fingerprint
+    /// still matches. With no evidence record at all (a library from
+    /// before records existed) the home counts — conservative, toward
+    /// never clearing under a living note; a record that fails counts
+    /// not at all.
+    fn home_evidence_ok(&self, did: &str, p: &crate::store::Parsed, file: &Path) -> bool {
+        if let Some(qs) = self.log_quotes.get(did)
+            && qs.iter().any(|q| p.body.contains(q.as_str()))
+        {
+            return true;
+        }
+        let Some(rec) = self.evidence.get(did) else {
+            return true;
+        };
+        if let Some(fid) = rec.file_identity()
+            && crate::vfs::file_identity(file) == Some(fid)
+        {
+            return true;
+        }
+        !rec.fingerprint.is_empty() && rec.fingerprint == p.fingerprint
+    }
+
     pub fn plan_settle(
         &self,
         priority: Option<&str>,
@@ -1392,12 +1437,12 @@ impl Store {
         // possible carrier, so clearing waits for a later pass).
         let mut carriers: HashSet<String> = HashSet::new();
         let mut unknown = false;
-        let mut rels: HashSet<&str> = HashSet::new();
+        let mut rels: HashMap<&str, &String> = HashMap::new();
         for k in self.index.keys() {
             if self.index[k].folder.is_some() {
                 continue;
             }
-            rels.insert(self.index[k].rel.as_str());
+            rels.insert(self.index[k].rel.as_str(), k);
             match self.parsed.get(k) {
                 Some(p) => {
                     if let Some(d) = &p.2.delu_id {
@@ -1409,10 +1454,19 @@ impl Store {
         }
         // A note whose file carries no `delu-id:` line (written only by
         // the person's own action) still carries its log here through
-        // the log's recorded home (Article 7): clearing must not run
-        // while its note lives in this top.
+        // the log's recorded home (Article 7) — but only with evidence
+        // the file there is still that note (same file, same text, or a
+        // telling quote surviving). A path alone never proves it, so a
+        // reused path does not block clearing the old log.
         for (did, home) in &self.log_homes {
-            if rels.contains(home.as_str()) || rels.contains(home.replace('\\', "/").as_str()) {
+            let norm = home.replace('\\', "/");
+            let Some(k) = rels.get(home.as_str()).or_else(|| rels.get(norm.as_str())) else {
+                continue;
+            };
+            let Some(p) = self.parsed.get(*k) else {
+                continue;
+            };
+            if self.home_evidence_ok(did, &p.2, &self.top_dir.join(home)) {
                 carriers.insert(did.clone());
             }
         }
@@ -1567,6 +1621,8 @@ impl Store {
     fn settle_inner(&mut self, limit: usize) {
         let jobs = self.plan_settle(None, limit, &HashSet::new());
         for job in &jobs {
+            #[cfg(test)]
+            settle_work::job();
             let ok = settle_job_file(job).is_ok();
             self.apply_settled(job, ok);
         }
@@ -1601,6 +1657,47 @@ pub struct SettleJob {
     pub tokens: Vec<String>,
 }
 
+/// Counts one settle write for tests; empty and inlined away in a release build.
+#[inline]
+fn counted_write() {
+    #[cfg(test)]
+    settle_work::write();
+}
+
+/// Counts settle work for tests. Elapsed milliseconds multiply with
+/// machine load; these counts do not, so "the second settle is cheap" is
+/// asserted as "no job, no source read, no write" whatever the machine.
+#[cfg(test)]
+mod settle_work {
+    use std::cell::Cell;
+    thread_local! {
+        static JOBS: Cell<u64> = const { Cell::new(0) };
+        static SOURCE_READS: Cell<u64> = const { Cell::new(0) };
+        static WRITES: Cell<u64> = const { Cell::new(0) };
+    }
+    pub(super) fn reset() {
+        JOBS.with(|c| c.set(0));
+        SOURCE_READS.with(|c| c.set(0));
+        WRITES.with(|c| c.set(0));
+    }
+    pub(super) fn snapshot() -> (u64, u64, u64) {
+        (
+            JOBS.with(Cell::get),
+            SOURCE_READS.with(Cell::get),
+            WRITES.with(Cell::get),
+        )
+    }
+    pub(super) fn job() {
+        JOBS.with(|c| c.set(c.get() + 1));
+    }
+    pub(super) fn source_read() {
+        SOURCE_READS.with(|c| c.set(c.get() + 1));
+    }
+    pub(super) fn write() {
+        WRITES.with(|c| c.set(c.get() + 1));
+    }
+}
+
 /// Executes one settle job: file reads, unions and verifies only — no
 /// store is touched, so it runs on the background executor while the
 /// window thread goes about its business. The source log is never
@@ -1609,8 +1706,12 @@ pub struct SettleJob {
 pub fn settle_job_file(job: &SettleJob) -> Result<()> {
     if job.aside_source {
         // The source is itself a set-aside file from an interrupted clearing.
+        #[cfg(test)]
+        settle_work::source_read();
         let text = crate::vfs::read_to_string(&job.src)?;
-        settle_union(&job.dst, &text)?;
+        if settle_union(&job.dst, &text)? {
+            counted_write();
+        }
         let landed = crate::vfs::read_to_string(&job.dst)?;
         anyhow::ensure!(
             raw_event_ids(&text).is_subset(&raw_event_ids(&landed)),
@@ -1630,15 +1731,23 @@ pub fn settle_job_file(job: &SettleJob) -> Result<()> {
         return Ok(());
     }
     if job.union_first {
+        #[cfg(test)]
+        settle_work::source_read();
         let text = crate::vfs::read_to_string(&job.src)?;
-        settle_union(&job.dst, &text)?;
+        if settle_union(&job.dst, &text)? {
+            counted_write();
+        }
     }
     if job.clear
         && let Some(aside) = &job.aside
     {
         crate::vfs::rename(&job.src, aside)?;
+        #[cfg(test)]
+        settle_work::source_read();
         let aside_text = crate::vfs::read_to_string(aside)?;
-        settle_union(&job.dst, &aside_text)?;
+        if settle_union(&job.dst, &aside_text)? {
+            counted_write();
+        }
         let landed = crate::vfs::read_to_string(&job.dst)?;
         anyhow::ensure!(
             raw_event_ids(&aside_text).is_subset(&raw_event_ids(&landed)),
@@ -1666,10 +1775,10 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
     let mut per_top: Vec<std::collections::HashSet<String>> = vec![];
     for (ti, top) in tops.iter().enumerate() {
         let mut mine = std::collections::HashSet::new();
-        let mut rels: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut rels: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         for k in top.index.keys() {
             if top.index[k].folder.is_none() {
-                rels.insert(top.index[k].rel.clone());
+                rels.insert(top.index[k].rel.clone(), k.clone());
             }
             match top.cached_note_id(k) {
                 Some(Some(d)) => {
@@ -1682,11 +1791,20 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
             }
         }
         // A carrier through its log's recorded home (the note file may
-        // carry no `delu-id:` line — Article 7): counted once per top.
+        // carry no `delu-id:` line — Article 7), only with evidence the
+        // file there is still that note: counted once per top.
         for (did, home) in &top.log_homes {
-            if !mine.contains(did)
-                && (rels.contains(home) || rels.contains(&home.replace('\\', "/")))
-            {
+            if mine.contains(did) {
+                continue;
+            }
+            let norm = home.replace('\\', "/");
+            let Some(k) = rels.get(home).or_else(|| rels.get(&norm)) else {
+                continue;
+            };
+            let Some(p) = top.parsed.get(k) else {
+                continue;
+            };
+            if top.home_evidence_ok(did, &p.2, &top.top_dir.join(home)) {
                 mine.insert(did.clone());
                 let e = carriers.entry(did.clone()).or_insert((0, ti));
                 e.0 += 1;
@@ -2938,6 +3056,46 @@ mod tests {
         );
     }
 
+    /// Start cost with 2,000 logs: identity scanning at open (homes,
+    /// evidence index, telling quotes) must stay in the same order as
+    /// a plain open. Printed, with a generous sanity bound.
+    #[test]
+    fn open_with_two_thousand_logs_cost() {
+        let la = Lib::new("many-logs");
+        for i in 0..2000u64 {
+            let did = format!("01M9XPQR080009Q59WX2PSCK{i:04}");
+            put_file(
+                &la,
+                &format!("N{i}.md"),
+                &format!("---\ndelu-id: {did}\n---\n# N{i}\n\nbody {i}\n"),
+            );
+            let mut log = carry_line_for(&did, &format!("EV{i:04}E0"), "body");
+            log.push('\n');
+            log.push_str(
+                &serde_json::to_string(&delu_annot::Event::Home {
+                    event_id: format!("HM{i:04}E0").into(),
+                    at: 1,
+                    path: format!("N{i}.md"),
+                })
+                .unwrap(),
+            );
+            put_file(
+                &la,
+                &format!(".delu/annotations/{did}.jsonl"),
+                &format!("{log}\n"),
+            );
+        }
+        let t0 = std::time::Instant::now();
+        let mut store = la.open();
+        let elapsed = t0.elapsed();
+        eprintln!("NUMBERS open_2000_logs={elapsed:?}");
+        assert_eq!(store.list().len(), 2000);
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "open with 2000 logs stays sane: {elapsed:?}"
+        );
+    }
+
     /// Property: random appends (through record-following writers at
     /// random tops), moves, undos, crashes and reopens over three tops.
     /// At the end, after settling, every event id ever written is in the
@@ -3405,15 +3563,20 @@ mod tests {
         let t1 = std::time::Instant::now();
         a.settle_move_records();
         let first_settle = t1.elapsed();
+        // Count work, not milliseconds: machine load multiplies elapsed
+        // time without changing what runs. The length memory means the
+        // second settle plans no job at all: no source read, no write.
+        settle_work::reset();
         let t2 = std::time::Instant::now();
         a.settle_move_records();
         let second_settle = t2.elapsed();
         eprintln!(
             "NUMBERS first_open={first_open:?} first_settle={first_settle:?} second_settle={second_settle:?}"
         );
-        assert!(
-            second_settle < std::time::Duration::from_millis(50),
-            "second settle (length memory) under 50 ms: {second_settle:?}"
+        assert_eq!(
+            settle_work::snapshot(),
+            (0, 0, 0),
+            "second settle is a length-cache hit: no job, no source read, no write"
         );
     }
 

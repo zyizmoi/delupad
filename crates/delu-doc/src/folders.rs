@@ -54,6 +54,8 @@ impl Store {
             reserved_ids: self.reserved_ids.clone(),
             settled_lens: self.settled_lens.clone(),
             log_homes: self.log_homes.clone(),
+            log_quotes: self.log_quotes.clone(),
+            evidence: self.evidence.clone(),
             parsed: hash(&self.parsed, only),
             checked: if only.is_some() {
                 Default::default()
