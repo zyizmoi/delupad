@@ -1886,6 +1886,73 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether `why` is the missing-saved-model refusal for the choice in
+    /// use right now (its text names the saved pick the live list lacks).
+    fn reader_missing_model(&self, cx: &mut Context<Self>, why: &str) -> bool {
+        let prefs = crate::settings::prefs().reader;
+        let active = crate::delu_settings::effective_provider(&prefs);
+        active.is_local()
+            && crate::delu_settings::missing_saved_model(
+                &prefs.model,
+                crate::delu_settings::live_models_for(cx, active).as_deref(),
+            )
+            .as_deref()
+                == Some(why)
+    }
+
+    /// At a press refused for a saved model missing from the last answered
+    /// list: ask the server once (the shared short probe) before refusing.
+    /// The look's completion resumes this press (`reader_after_models_looked`);
+    /// found in the same press runs the check, still missing refuses. One
+    /// look per press, never polling. True when the press now waits.
+    fn reader_missing_recheck(
+        &mut self,
+        why: &str,
+        kind: CheckKind,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.reader_missing_model(cx, why) || !cx.has_global::<crate::delu_settings::ReaderUi>()
+        {
+            return false;
+        }
+        let prefs = crate::settings::prefs().reader;
+        if crate::delu_settings::Provider::OnThisComputer.saved_custom_refused(&prefs) {
+            return false;
+        }
+        let ui = cx.global_mut::<crate::delu_settings::ReaderUi>();
+        if ui.press_recheck.is_some() {
+            return true;
+        }
+        ui.press_recheck = Some(kind);
+        self.reader_probe_local_now(cx);
+        true
+    }
+
+    /// A fresh look at the local server landed (probe or fetch completion):
+    /// a press waiting on it resumes here, once. Its choice is rebuilt from
+    /// the new list, then the press itself runs (found) or refuses (missing).
+    pub(crate) fn reader_after_models_looked(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_global::<crate::delu_settings::ReaderUi>() {
+            return;
+        }
+        else {
+            return;
+        };
+        self.reader_sync_client(cx);
+        // The choice can stand while its refusal goes stale (the list moved
+        // under it): when the saved pick is listed again, the refusal is
+        // recomputed away here instead of waiting for a rebuild.
+        let prefs = crate::settings::prefs().reader;
+        let active = crate::delu_settings::effective_provider(&prefs);
+        let found_again = active.is_local()
+            && !prefs.model.is_empty()
+            && crate::delu_settings::live_models_for(cx, active)
+                .is_some_and(|live| live.iter().any(|m| m == &prefs.model));
+            self.reader.refusal = None;
+        }
+        self.reader_check_from_inner(0, kind, true, cx);
+    }
+
     /// The same, with how many times this intent has already been resumed: a person's own press
     /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
     fn reader_check_from(&mut self, resumes: u8, kind: CheckKind, cx: &mut Context<Self>) {
@@ -2571,7 +2638,20 @@ impl Workspace {
                                 &drops,
                             );
                         }
-                        if manual && validated == 0 && raw_dropped > 0 {
+                        // Local only: the answer was read, but nothing in it
+                        // could be pointed at (every drop is placement: the
+                        // quote is in no reviewed paragraph, or several).
+                        // Nothing failed: a plain line, no failure header.
+                        let unplaceable = was_local
+                            && ((validated == 0 && raw_dropped > 0 && drops_all_placement(&drops))
+                                || (validated > 0
+                                    && unlocated >= validated
+                                    && (drops.is_empty() || drops_all_placement(&drops))));
+                        if manual && unplaceable {
+                            settled_calm = true;
+                            hint = Some("Delu found nothing it could point to".into());
+                            calm_retry = hint.clone();
+                        } else if manual && validated == 0 && raw_dropped > 0 {
                             // The model did flag things and every card was
                             // dropped: that is unreadable, not read-and-empty.
                             trouble = Some(
