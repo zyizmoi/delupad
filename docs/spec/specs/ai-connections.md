@@ -1124,11 +1124,11 @@ pictures checked against §4/§5 frames.
 | Find notes about the same thing master + Download (Graph page) | **Find similar notes** row; download by the one yes (§6.1) or its row | unchanged (§7 rule) |
 | Similar switch (Graph page) | More single feature | unchanged (`similar`) |
 | Same question switch (Graph page) | More single feature | unchanged (`same_question`) |
-| How many similar per note (Graph page) | removed, fixed 5 | dropped |
+| How many similar per note (Graph page) | removed; 5 in a new library | a chosen number keeps working (`per_note`, up to 10) |
 | Folders left out chips (Graph page) | **Folders Delu skips** | unchanged value (`ignore_folders`); wider semantics §4.2 |
 | Legend preview (Graph page) | deleted (row pictures + Graph legend say it) | n/a |
 | Suggest how notes relate (Graph page) | More compare switch, on by default | `ai_relations` → `compare` unset/on/off (§7) |
-| Pairs compared per hour (Graph page) | removed; internal throttle 6/hour | dropped |
+| Pairs compared per hour (Graph page) | removed; internal throttle, 6/hour in a new library | a chosen number keeps working (`checks_per_hour`, up to 12) |
 | Check the whole library (Graph page) | Graph, beside the Tensions count | action unchanged |
 | Confirm fact paragraph (Graph page) | deleted; nothing to confirm (§5.1) | n/a |
 | Proposed view, count and palette entry (Graph) | deleted; finds count under Tensions and Related (§5.4) | unchanged events in `.delu/` |
