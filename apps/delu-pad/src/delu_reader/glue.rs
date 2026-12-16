@@ -928,7 +928,7 @@ impl Workspace {
         // Interrupted moves resolve first (their journals), then the
         // journal-less cases below.
         self.store.recover_move_journals();
-        self.store.settle_move_records();
+        self.reader_spawn_settle(cx);
         // A note moved between top-level folders while the app was closed left
         // its log behind in the old top: bring each orphaned log to the one
         // note here carrying its id (exactly one in all tops, or nothing).
@@ -3508,6 +3508,59 @@ impl Workspace {
         {
             let _ = db.sync_note(&path, &text);
         }
+    }
+
+    /// Kicks the settle backlog onto the background executor: this thread
+    /// only decides (plans jobs — records, carriers, stamps, the shown
+    /// note first) and books results; reading, unioning and verifying
+    /// log files happens out there with no store borrowed. On completion
+    /// it re-plans and continues by itself until nothing is left, then
+    /// stops — no timer at rest. The repair sweep (watcher batches,
+    /// syncs, opens) is what kicks it.
+    pub(crate) fn reader_spawn_settle(&mut self, cx: &mut Context<Self>) {
+        if self.reader.settling {
+            return;
+        }
+        let priority = self
+            .reader
+            .bridge
+            .as_ref()
+            .zip(self.reader.path.as_deref())
+            .and_then(|(b, p)| b.note_id_at(p));
+        let jobs = self.store.plan_settle(priority.as_deref());
+        if jobs.is_empty() {
+            return;
+        }
+        self.reader.settling = true;
+        cx.spawn(async move |this, cx| {
+            let results: Vec<(delu_doc::store::SettleJob, bool)> = cx
+                .background_executor()
+                .spawn(async move {
+                    jobs.into_iter()
+                        .map(|job| {
+                            let ok = delu_doc::store::settle_job_file(&job).is_ok();
+                            (job, ok)
+                        })
+                        .collect()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.reader.settling = false;
+                this.store.apply_settled(&results);
+                // The shown note's cards may have settled into this top.
+                if let Some(path) = this.reader.path.clone()
+                    && let Some(b) = this.reader.bridge.as_mut()
+                    && let Some(did) = b.note_id_at(&path)
+                {
+                    b.refresh_log(&did);
+                    if let Some(text) = b.text_of(&path).map(str::to_owned) {
+                        let _ = b.sync_note(&path, &text);
+                    }
+                }
+                this.reader_spawn_settle(cx);
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn reader_drain_id_writes(&mut self) {

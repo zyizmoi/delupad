@@ -215,6 +215,17 @@ fn remove_records_for(top: &Path, did: &str) {
 /// A -> B -> A resolves to A from either end); loops and missing tops
 /// stop the walk where it is.
 pub fn resolve_move_chain(start: &Path, did: &str) -> PathBuf {
+    let mut cache: HashMap<PathBuf, Vec<MoveRecord>> = HashMap::new();
+    resolve_with_cache(start, did, &mut cache)
+}
+
+/// `resolve_move_chain` over a records cache (one read per top): planning
+/// hundreds of jobs resolves every id against a single parse per top.
+fn resolve_with_cache(
+    start: &Path,
+    did: &str,
+    cache: &mut HashMap<PathBuf, Vec<MoveRecord>>,
+) -> PathBuf {
     let mut cur = start.to_path_buf();
     let mut visited: HashSet<PathBuf> = HashSet::new();
     let mut last_at: i64 = i64::MIN;
@@ -223,7 +234,9 @@ pub fn resolve_move_chain(start: &Path, did: &str) -> PathBuf {
         if !visited.insert(cur.clone()) {
             break;
         }
-        let records = read_move_records(&cur);
+        let records = cache
+            .entry(cur.clone())
+            .or_insert_with(|| read_move_records(&cur));
         let rec = records.iter().rev().find(|r| {
             r.did == did
                 && (r.at > last_at
@@ -277,18 +290,15 @@ struct JournalFile {
     meta: Meta,
 }
 
-/// (length, mtime nanos) of a file, `(0, 0)` when unreadable: the stamp a
+/// (length, mtime) of a file, empty stamp when unreadable: the stamp a
 /// settled source log is remembered by.
-fn file_stamp(p: &Path) -> (u64, u64) {
+fn file_stamp(p: &Path) -> (u64, String) {
     match crate::vfs::metadata(p) {
         Ok(m) => (
             m.len(),
-            m.modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos() as u64),
+            m.modified().map(|t| format!("{t:?}")).unwrap_or_default(),
         ),
-        Err(_) => (0, 0),
+        Err(_) => (0, String::new()),
     }
 }
 
@@ -1311,18 +1321,149 @@ impl Store {
         }
     }
 
+    /// Decides this top's settle jobs (at most `limit`), the shown note's
+    /// id first when `priority` names one. Reads records, stamps and the
+    /// carrier set only — no log contents. An unchanged (end, stamp) with
+    /// a carrier here needs no job; with no carrier it still needs the
+    /// clearing job. Set-aside logs from interrupted clearings lead.
+    pub fn plan_settle(&self, priority: Option<&str>, limit: usize) -> Vec<SettleJob> {
+        let mut jobs: Vec<SettleJob> = vec![];
+        // Carriers of every id (one pass over the parsed cache only — no
+        // file reads on the window thread; an unparsed page counts as a
+        // possible carrier, so clearing waits for a later pass).
+        let mut carriers: HashSet<String> = HashSet::new();
+        let mut unknown = false;
+        for k in self.index.keys() {
+            if self.index[k].folder.is_some() {
+                continue;
+            }
+            match self.parsed.get(k) {
+                Some(p) => {
+                    if let Some(d) = &p.2.delu_id {
+                        carriers.insert(d.clone());
+                    }
+                }
+                None => unknown = true,
+            }
+        }
+        let clearable = |did: &str| !unknown && !carriers.contains(did) && self.trash.is_empty();
+        let mut rec_cache: HashMap<PathBuf, Vec<MoveRecord>> = HashMap::new();
+        // Set-aside logs first (interrupted clearings).
+        let ann_dir = self.top_dir.join(".delu/annotations");
+        if let Ok(entries) = crate::vfs::read_dir(&ann_dir) {
+            for e in entries.flatten() {
+                if jobs.len() >= limit {
+                    return jobs;
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                let Some(did) = name.split(".jsonl.move-aside-").next() else {
+                    continue;
+                };
+                if did.is_empty() || did.contains('/') {
+                    continue;
+                }
+                let end = resolve_with_cache(&self.top_dir, did, &mut rec_cache);
+                if end == self.top_dir || !end.fs_is_dir() {
+                    continue;
+                }
+                let clear = clearable(did);
+                jobs.push(SettleJob {
+                    did: did.to_string(),
+                    src: ann_dir.join(&name),
+                    dst: sidecar_path(&end, "annotations", did, ".jsonl"),
+                    aside: None,
+                    main: (!clear)
+                        .then(|| sidecar_path(&self.top_dir, "annotations", did, ".jsonl")),
+                    aside_source: true,
+                    clear,
+                    union_first: true,
+                    stamp: (end, 0, String::new()),
+                });
+            }
+        }
+        let records = read_move_records(&self.top_dir);
+        rec_cache.insert(self.top_dir.clone(), records.clone());
+        let mut dids: Vec<String> = vec![];
+        for r in &records {
+            if !dids.contains(&r.did) {
+                dids.push(r.did.clone());
+            }
+        }
+        if let Some(p) = priority
+            && let Some(pos) = dids.iter().position(|d| d == p)
+        {
+            dids.swap(0, pos);
+        }
+        for did in dids {
+            if jobs.len() >= limit {
+                break;
+            }
+            let end = resolve_with_cache(&self.top_dir, &did, &mut rec_cache);
+            if end == self.top_dir || !end.fs_is_dir() {
+                continue;
+            }
+            let src_log = sidecar_path(&self.top_dir, "annotations", &did, ".jsonl");
+            let stamp = file_stamp(&src_log);
+            let settled =
+                self.settled_lens.get(&did) == Some(&(end.clone(), stamp.0, stamp.1.clone()));
+            let clear = clearable(&did) && src_log.fs_exists();
+            if settled && !clear {
+                continue;
+            }
+            let aside = clear.then(|| {
+                let token = records
+                    .iter()
+                    .rev()
+                    .find(|r| r.did == did)
+                    .map(|r| r.token.clone())
+                    .unwrap_or_default();
+                sidecar_path(
+                    &self.top_dir,
+                    "annotations",
+                    &did,
+                    &format!(".jsonl.move-aside-{token}"),
+                )
+            });
+            jobs.push(SettleJob {
+                did: did.clone(),
+                src: src_log,
+                dst: sidecar_path(&end, "annotations", &did, ".jsonl"),
+                aside,
+                main: None,
+                aside_source: false,
+                clear,
+                union_first: !settled,
+                stamp: (end, stamp.0, stamp.1),
+            });
+        }
+        jobs
+    }
+
+    /// Books one executed job: remembers its stamp, or (when the source
+    /// log was cleared) drops the stamp and the id's records.
+    pub fn apply_settled(&mut self, job: &SettleJob, ok: bool) {
+        if !ok {
+            self.warnings.push(format!(
+                "Comments of a moved note ({}) could not settle yet; they are retried at the next open",
+                job.did
+            ));
+            return;
+        }
+        if job.clear {
+            self.settled_lens.remove(&job.did);
+            remove_records_for(&self.top_dir, &job.did);
+        } else if job.aside.is_none() && job.main.is_none() {
+            self.settled_lens.insert(job.did.clone(), job.stamp.clone());
+        }
+    }
+
     /// Unions this top's old logs into where their notes live now (the end
     /// of their move-record chains), then — only when no carrier of the id
     /// remains here — clears the old log: renamed aside, read again,
     /// unioned, verified event-for-event in the target, and only then
     /// removed (with its records). Any failure leaves the log where it
-    /// was. A set-aside log from an interrupted clearing is picked up
-    /// like a source log. Settle reads first and writes only what the
-    /// target lacks, and remembers per id the (end top, source length,
-    /// source mtime) last settled, so an unchanged source log costs no
-    /// read of the target. NOT run at open: the repair sweep calls the
-    /// limited form in small slices, so a backlog of hundreds of moves
-    /// never waits on the window.
+    /// was. Executed here in one go for tests and the unlimited sweep;
+    /// the app plans, executes on the background executor and applies.
     pub fn settle_move_records(&mut self) {
         self.settle_inner(usize::MAX);
     }
@@ -1335,150 +1476,85 @@ impl Store {
     }
 
     fn settle_inner(&mut self, limit: usize) {
-        let mut budget = limit;
-        self.settle_asides(&mut budget);
-        if budget == 0 {
-            return;
-        }
-        let records = read_move_records(&self.top_dir);
-        let mut dids: Vec<String> = vec![];
-        for r in &records {
-            if !dids.contains(&r.did) {
-                dids.push(r.did.clone());
-            }
-        }
-        for did in dids {
-            let end = resolve_move_chain(&self.top_dir, &did);
-            if end == self.top_dir || !end.fs_is_dir() {
-                continue;
-            }
-            let src_log = sidecar_path(&self.top_dir, "annotations", &did, ".jsonl");
-            let dst_log = sidecar_path(&end, "annotations", &did, ".jsonl");
-            let stamp = file_stamp(&src_log);
-            if self.settled_lens.get(&did) != Some(&(end.clone(), stamp.0, stamp.1)) {
-                if budget == 0 {
-                    return;
-                }
-                budget -= 1;
-                let Ok(old) = crate::vfs::read_to_string(&src_log) else {
-                    continue;
-                };
-                if settle_union(&dst_log, &old).is_err() {
-                    self.warnings.push(format!(
-                        "Comments of a moved note ({did}) could not settle yet; they are retried at the next open"
-                    ));
-                    continue;
-                }
-                self.settled_lens
-                    .insert(did.clone(), (end.clone(), stamp.0, stamp.1));
-            }
-            // Clearing: no carrier left here (unknown identity counts as
-            // one), the trash empty (a trashed carrier may come back).
-            if self.has_carrier(&did, &[]) || !self.trash.is_empty() {
-                continue;
-            }
-            let token = records
-                .iter()
-                .rev()
-                .find(|r| r.did == did)
-                .map(|r| r.token.clone())
-                .unwrap_or_default();
-            let aside = sidecar_path(
-                &self.top_dir,
-                "annotations",
-                &did,
-                &format!(".jsonl.move-aside-{token}"),
-            );
-            if crate::vfs::rename(&src_log, &aside).is_err() {
-                continue;
-            }
-            let cleared = (|| -> Result<()> {
-                let aside_text = crate::vfs::read_to_string(&aside)?;
-                settle_union(&dst_log, &aside_text)?;
-                let landed = crate::vfs::read_to_string(&dst_log)?;
-                anyhow::ensure!(
-                    raw_event_ids(&aside_text).is_subset(&raw_event_ids(&landed)),
-                    "not every comment is in the target yet"
-                );
-                crate::vfs::remove_file(&aside)?;
-                Ok(())
-            })();
-            if cleared.is_err() {
-                let _ = crate::vfs::rename(&aside, &src_log);
-                self.warnings.push(format!(
-                    "Comments of a moved note ({did}) could not settle yet; they are retried at the next open"
-                ));
-            } else {
-                self.settled_lens.remove(&did);
-                remove_records_for(&self.top_dir, &did);
-            }
+        let jobs = self.plan_settle(None, limit);
+        for job in &jobs {
+            let ok = settle_job_file(job).is_ok();
+            self.apply_settled(job, ok);
         }
     }
+}
 
-    /// Set-aside logs from an interrupted clearing, treated like source
-    /// logs: unioned into the record chain's end and, when verified there
-    /// (and no carrier remains here), removed with the id's records; a
-    /// carrier here keeps its log, so the aside unions back into it too.
-    fn settle_asides(&mut self, budget: &mut usize) {
-        let dir = self.top_dir.join(".delu/annotations");
-        let Ok(entries) = crate::vfs::read_dir(&dir) else {
-            return;
-        };
-        for e in entries.flatten() {
-            if *budget == 0 {
-                return;
-            }
-            let name = e.file_name().to_string_lossy().into_owned();
-            let Some(did) = name.split(".jsonl.move-aside-").next() else {
-                continue;
-            };
-            if did.is_empty() || did.contains('/') {
-                continue;
-            }
-            let aside = dir.join(&name);
-            let end = resolve_move_chain(&self.top_dir, did);
-            if end == self.top_dir || !end.fs_is_dir() {
-                continue;
-            }
-            let Ok(aside_text) = crate::vfs::read_to_string(&aside) else {
-                continue;
-            };
-            *budget -= 1;
-            let dst_log = sidecar_path(&end, "annotations", did, ".jsonl");
-            let no_carrier = !self.has_carrier(did, &[]) && self.trash.is_empty();
-            let done = settle_union(&dst_log, &aside_text).is_ok()
-                && (|| -> Result<()> {
-                    if no_carrier {
-                        let landed = crate::vfs::read_to_string(&dst_log)?;
-                        anyhow::ensure!(
-                            raw_event_ids(&aside_text).is_subset(&raw_event_ids(&landed)),
-                            "not every comment is in the target yet"
-                        );
-                    } else {
-                        let main_log = sidecar_path(&self.top_dir, "annotations", did, ".jsonl");
-                        settle_union(&main_log, &aside_text)?;
-                        let landed = crate::vfs::read_to_string(&main_log)?;
-                        anyhow::ensure!(
-                            raw_event_ids(&aside_text).is_subset(&raw_event_ids(&landed)),
-                            "not every comment is back in the source log yet"
-                        );
-                    }
-                    crate::vfs::remove_file(&aside)?;
-                    Ok(())
-                })()
-                .is_ok();
-            if done {
-                if no_carrier {
-                    self.settled_lens.remove(did);
-                    remove_records_for(&self.top_dir, did);
-                }
-            } else {
-                self.warnings.push(format!(
-                    "Comments of a moved note ({did}) could not settle yet; they are retried at the next open"
-                ));
-            }
+/// One settle unit of file work, decided by `Store::plan_settle` (records,
+/// carriers, stamps — the window thread's only share) and executed by
+/// `settle_job_file` (file reads/unions/verifies only, no store), then
+/// booked by `Store::apply_settled`.
+#[derive(Debug, Clone)]
+pub struct SettleJob {
+    pub did: String,
+    /// The source log (or the set-aside file, for an aside job).
+    pub src: PathBuf,
+    /// The chain end's log.
+    pub dst: PathBuf,
+    /// Main-kind clearing: rename `src` here first, then union.
+    pub aside: Option<PathBuf>,
+    /// Aside-kind with a carrier here: also union back into this log.
+    pub main: Option<PathBuf>,
+    /// `src` already is a set-aside file (an interrupted clearing).
+    pub aside_source: bool,
+    /// The id's records end with this job (source log cleared).
+    pub clear: bool,
+    /// Union `src` into `dst` before any clearing (stamp mismatch).
+    pub union_first: bool,
+    /// `(end top, source length, source mtime)` to remember on apply.
+    pub stamp: (PathBuf, u64, String),
+}
+
+/// Executes one settle job: file reads, unions and verifies only — no
+/// store is touched, so it runs on the background executor while the
+/// window thread goes about its business. The source log is never
+/// shortened: clearing renames it aside, unions, verifies every event
+/// id in the target, and only then removes the aside.
+pub fn settle_job_file(job: &SettleJob) -> Result<()> {
+    if job.aside_source {
+        // The source is itself a set-aside file from an interrupted clearing.
+        let text = crate::vfs::read_to_string(&job.src)?;
+        settle_union(&job.dst, &text)?;
+        let landed = crate::vfs::read_to_string(&job.dst)?;
+        anyhow::ensure!(
+            raw_event_ids(&text).is_subset(&raw_event_ids(&landed)),
+            "not every comment is in the target yet"
+        );
+        if !job.clear
+            && let Some(main) = &job.main
+        {
+            settle_union(main, &text)?;
+            let landed = crate::vfs::read_to_string(main)?;
+            anyhow::ensure!(
+                raw_event_ids(&text).is_subset(&raw_event_ids(&landed)),
+                "not every comment is back in the source log yet"
+            );
         }
+        crate::vfs::remove_file(&job.src)?;
+        return Ok(());
     }
+    if job.union_first {
+        let text = crate::vfs::read_to_string(&job.src)?;
+        settle_union(&job.dst, &text)?;
+    }
+    if job.clear
+        && let Some(aside) = &job.aside
+    {
+        crate::vfs::rename(&job.src, aside)?;
+        let aside_text = crate::vfs::read_to_string(aside)?;
+        settle_union(&job.dst, &aside_text)?;
+        let landed = crate::vfs::read_to_string(&job.dst)?;
+        anyhow::ensure!(
+            raw_event_ids(&aside_text).is_subset(&raw_event_ids(&landed)),
+            "not every comment is in the target yet"
+        );
+        crate::vfs::remove_file(aside)?;
+    }
+    Ok(())
 }
 
 /// Bring an orphaned log to the one note that carries its id: a note moved
@@ -3035,6 +3111,17 @@ mod tests {
                 .fs_exists(),
             "open does not settle: the log is still here"
         );
+        let t_plan = std::time::Instant::now();
+        let planned = a.plan_settle(None, 512);
+        let plan_hold = t_plan.elapsed();
+        eprintln!("NUMBERS plan_hold={plan_hold:?} jobs={}", planned.len());
+        assert_eq!(planned.len(), 500, "every moved note planned");
+        if std::env::var_os("CARGO_PROFILE_TEST_OPT_LEVEL").is_some() {
+            assert!(
+                plan_hold < std::time::Duration::from_millis(4),
+                "planning (the window thread's share) under 4 ms: {plan_hold:?}"
+            );
+        }
         let t1 = std::time::Instant::now();
         a.settle_move_records();
         let first_settle = t1.elapsed();

@@ -45,8 +45,8 @@ pub(crate) fn support() -> Support {
 #[derive(Debug, Default)]
 pub(crate) struct RecordFollow {
     dirty: std::collections::HashSet<String>,
-    settled: std::collections::HashMap<String, (PathBuf, u64, u64)>,
-    records: Option<(u64, u64, Vec<delu_doc::store::MoveRecord>)>,
+    settled: std::collections::HashMap<String, (PathBuf, u64, String)>,
+    records: Option<(u64, String, Vec<delu_doc::store::MoveRecord>)>,
 }
 
 /// A [`MemoryVault`] whose `.delu/` files are also kept in `root/.delu/` when `root` is set.
@@ -81,17 +81,14 @@ fn sidecar_id(path: &str) -> Option<String> {
     None
 }
 
-/// (length, mtime nanos) of a file, `(0, 0)` when unreadable.
-fn file_stamp(p: &std::path::Path) -> (u64, u64) {
+/// (length, mtime) of a file, empty stamp when unreadable.
+fn file_stamp(p: &std::path::Path) -> (u64, String) {
     match delu_doc::vfs::metadata(p) {
         Ok(m) => (
             m.len(),
-            m.modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos() as u64),
+            m.modified().map(|t| format!("{t:?}")).unwrap_or_default(),
         ),
-        Err(_) => (0, 0),
+        Err(_) => (0, String::new()),
     }
 }
 
@@ -310,7 +307,7 @@ impl SidecarVault {
         if self
             .follow
             .lock()
-            .map(|g| g.settled.get(&did) == Some(&(end.clone(), stamp.0, stamp.1)))
+            .map(|g| g.settled.get(&did) == Some(&(end.clone(), stamp.0, stamp.1.clone())))
             .unwrap_or(false)
         {
             return;
@@ -404,21 +401,37 @@ impl SidecarVault {
             delu_doc::vfs::create_dir_all(parent).map_err(io)?;
         }
         {
-            use std::io::Write as _;
-            let pre_len = file_stamp(&disk).0;
+            use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
             let mut f = delu_doc::vfs::OpenOptions::new()
                 .create(true)
                 .append(true)
+                .read(true)
                 .open(&disk)
                 .map_err(io)?;
+            // If the file does not end with a line break (a torn piece of
+            // an earlier failed append, or another writer mid-line), this
+            // append starts with one — in the same single write, so
+            // nothing is ever shortened and another writer's bytes between
+            // this check and the write stay intact. The reader skips the
+            // torn line.
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            let needs_nl = if len > 0 {
+                f.seek(SeekFrom::Start(len - 1)).map_err(io)?;
+                let mut last = [0u8; 1];
+                f.read_exact(&mut last).map_err(io)?;
+                last[0] != b'\n'
+            } else {
+                false
+            };
+            f.seek(SeekFrom::End(0)).map_err(io)?;
+            let mut buf = Vec::with_capacity(bytes.len() + 1);
+            if needs_nl {
+                buf.push(b'\n');
+            }
+            buf.extend_from_slice(bytes);
             // one write call for the whole batch of lines, so another
             // window's append cannot land between two of them
-            if let Err(e) = f.write_all(bytes) {
-                // A torn last line must not survive: put the file back
-                // where it was (the event stays in memory for a retry).
-                let _ = f.set_len(pre_len);
-                return Err(io(e));
-            }
+            f.write_all(&buf).map_err(io)?;
         }
         delu_doc::vfs::read(&disk).map(Some).map_err(io)
     }
@@ -675,6 +688,69 @@ mod tests {
         assert!(!dir.join("a.md").exists());
         let again = SidecarVault::new(Some(dir.clone()));
         assert_eq!(drive(again.read(&p)).unwrap().unwrap(), b"{}\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A torn piece (a failed append's partial line, no line break) is
+    /// never shortened or removed: the next append from any writer starts
+    /// with a line break in the same single write, so writer B's event
+    /// appended after A's torn piece is intact and readable, and A's
+    /// retry after it is readable too.
+    #[test]
+    fn a_torn_append_is_left_and_the_next_append_starts_a_new_line() {
+        let dir = temp();
+        let a = SidecarVault::new(Some(dir.clone()));
+        let b = SidecarVault::new(Some(dir.clone()));
+        let p = VaultPath::new(".delu/annotations/n1.jsonl").unwrap();
+        let line = |ev: &str| {
+            format!(
+                "{{\"type\":\"created\",\"event_id\":\"{ev}\",\"at\":1,\"annotation\":{{\"id\":\"{ev}Q\",\"note_id\":\"n1\",\"kind\":\"comment\",\"by\":\"user\",\"anchor\":{{\"exact\":\"x\",\"prefix\":\"\",\"suffix\":\"\",\"start\":0,\"end\":1}},\"title\":\"t\",\"body\":\"b\",\"confidence\":\"high\",\"severity\":\"low\",\"at\":1}}}}\n"
+            )
+        };
+        drive(a.append(&p, line("EVA").as_bytes()))
+            .unwrap()
+            .unwrap();
+        // A's next append fails torn (partial bytes, no line break) —
+        // simulated directly, as a full disk would leave it.
+        {
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(dir.join(".delu/annotations/n1.jsonl"))
+                .unwrap();
+            f.write_all(b"{\"type\":\"created\",\"event_id\":\"EVTORN\"")
+                .unwrap();
+        }
+        // Writer B appends after the torn piece.
+        drive(b.append(&p, line("EVB").as_bytes()))
+            .unwrap()
+            .unwrap();
+        let text = std::fs::read_to_string(dir.join(".delu/annotations/n1.jsonl")).unwrap();
+        assert!(
+            text.contains("EVTORN{\"type\"") || text.contains("\"EVTORN\"\n"),
+            "the torn piece is still there, on its own line: {text}"
+        );
+        let evs: Vec<String> = delu_annot::parse_jsonl(&text)
+            .events
+            .iter()
+            .map(|e| e.event_id().to_string())
+            .collect();
+        assert_eq!(evs, vec!["EVA", "EVB"], "B's event readable after the tear");
+        // A's retry (its event again, whole) lands readable too.
+        drive(a.append(&p, line("EVA2").as_bytes()))
+            .unwrap()
+            .unwrap();
+        let text = std::fs::read_to_string(dir.join(".delu/annotations/n1.jsonl")).unwrap();
+        let evs: Vec<String> = delu_annot::parse_jsonl(&text)
+            .events
+            .iter()
+            .map(|e| e.event_id().to_string())
+            .collect();
+        assert_eq!(
+            evs,
+            vec!["EVA", "EVB", "EVA2"],
+            "the retry is readable: {text}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
