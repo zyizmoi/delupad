@@ -683,13 +683,16 @@ fn models_url(base: &str) -> String {
 
 /// Percent-encode a query value (model ids carry `/` and `:`).
 fn url_encode(s: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
+                out.push(b as char);
             }
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
         }
     }
     out
@@ -757,6 +760,10 @@ async fn enrich_llama_props(
 ///
 /// # Errors
 /// As [`list_models`], from the last shape tried.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one probe story per server kind, read top to bottom"
+)]
 pub async fn probe_local_server(
     http: &dyn HttpClient,
     root: &str,

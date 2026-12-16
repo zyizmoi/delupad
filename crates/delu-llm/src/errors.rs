@@ -191,7 +191,9 @@ pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &
 /// the model was still loading — never to advise a smaller model.
 pub(crate) const STILL_LOADING: &str = "the model was still loading";
 
-/// Whether an error is the [`STILL_LOADING`] sentence.
+/// Whether an error is the [`STILL_LOADING`] sentence. Native only:
+/// the loading wait that reads it runs where timers exist.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn is_still_loading(e: &LlmError) -> bool {
     matches!(e, LlmError::Network(m) if m == STILL_LOADING)
 }

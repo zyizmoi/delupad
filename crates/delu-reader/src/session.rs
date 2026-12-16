@@ -2730,7 +2730,8 @@ mod tests {
             .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
             .unwrap();
         assert_eq!(whole.shrunk_from(), None);
-        let two = crate::run::estimate_tokens(whole.request()) as u32;
+        let two =
+            u32::try_from(crate::run::estimate_tokens(whole.request())).expect("estimate fits u32");
         // A fresh session: the first prepare left a run in flight.
         let (ws, mut session, path, _llm) =
             setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
