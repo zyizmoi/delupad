@@ -222,68 +222,38 @@ fn marked_sentence(marked: bool) -> Div {
         .child(div().flex().child(under("landlords can")).child("."))
 }
 
-/// Two notes joined by a dotted line, a link under it and one question tile.
+/// Two note titles joined by a dotted line, the Graph's mark for similar notes. One above
+/// the other: side by side they don't fit the tile.
 fn two_notes() -> Div {
-    let dot = |x: f32, y: f32, r: f32| {
-        div()
-            .absolute()
-            .left(px(x - r))
-            .top(px(y - r))
-            .size(px(2. * r))
-            .rounded_full()
-    };
-    let lines = canvas(
+    let dots = canvas(
         |_, _, _| {},
         |b, (), window, _| {
-            let mut rect = |x: f32, y: f32, w: f32, h: f32, c: gpui::Hsla| {
-                window.paint_quad(
-                    fill(
-                        gpui::Bounds::new(b.origin + point(px(x), px(y)), size(px(w), px(h))),
-                        c,
-                    )
-                    .corner_radii(px(h / 2.)),
-                );
-            };
-            let mut x = 16.;
-            while x + 2.5 <= 76. {
-                rect(x, 18.75, 2.5, 2.5, color(Token::Rule3));
-                x += 5.;
+            let mut y = b.top() + px(1.5);
+            while y + px(2.5) <= b.bottom() {
+                let at = point(b.left(), y);
+                let dot = gpui::Bounds::new(at, size(px(2.5), px(2.5)));
+                window.paint_quad(fill(dot, color(Token::Rule3)).corner_radii(px(1.25)));
+                y += px(5.);
             }
-            rect(16., 28., 60., 1., color(Token::Ink3));
         },
     )
-    .absolute()
-    .size_full();
+    .w(px(2.5))
+    .h(px(15.))
+    .ml(px(12.));
+    let title = |id: &'static str, words: &'static str| {
+        div()
+            .debug_selector(move || id.to_owned())
+            .whitespace_nowrap()
+            .font_weight(FontWeight(600.))
+            .child(words)
+    };
     div()
-        .relative()
-        .flex_none()
-        .w(px(122.))
-        .h(px(40.))
-        .child(lines)
-        .child(
-            dot(9., 20., 6.)
-                .bg(color(Token::Hl))
-                .border_1()
-                .border_color(color(Token::HlEdge)),
-        )
-        .child(dot(80., 20., 5.).bg(color(Token::Ink3)))
-        .child(
-            div()
-                .absolute()
-                .left(px(98.))
-                .top(px(9.))
-                .size(px(22.))
-                .rounded(px(5.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .border_1()
-                .border_color(color(Token::Rule2))
-                .bg(color(Token::Paper3))
-                .text_size(px(13.))
-                .text_color(color(Token::Ink2))
-                .child("?"),
-        )
+        .flex()
+        .flex_col()
+        .items_start()
+        .child(title("reader-pic-note-a", "Parking reform"))
+        .child(dots)
+        .child(title("reader-pic-note-b", "Flat hunt"))
 }
 
 /// A pill-shaped track filled to `part` of its width.
@@ -519,11 +489,7 @@ impl Workspace {
                     .child(retry("reader-similar-retry", "Try again", cx))
             }
             SimilarRow::Off { .. } | SimilarRow::Desktop => base.child(mono_line("links only")),
-            SimilarRow::On { .. } => base.child(two_notes()).when(!shape.narrow, |d| {
-                d.child(mono_line(
-                    "Parking reform \u{b7}\u{b7}\u{b7}\u{b7} Flat hunt \u{b7} ? twice",
-                ))
-            }),
+            SimilarRow::On { .. } => base.child(two_notes()),
         };
         let agreeing = matches!(agree, AgreeRow::Set { on: true });
         let tail = if agreeing {

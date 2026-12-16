@@ -546,6 +546,33 @@ fn the_rows_fit_a_phone(cx: &mut TestAppContext) {
     }
 }
 
+/// PO: the similar-notes picture is two note titles joined by the dotted line, inside its
+/// tile, at both widths.
+#[gpui::test]
+fn the_similar_picture_is_two_joined_titles(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    for width in [1440., 390., 320.] {
+        show(&ws, cx, (width, 2600.));
+        let mut bounds = |id: &'static str| {
+            cx.debug_bounds(id)
+                .unwrap_or_else(|| panic!("{id} at {width}"))
+        };
+        let tile = bounds("reader-pic-similar");
+        let (a, b) = (bounds("reader-pic-note-a"), bounds("reader-pic-note-b"));
+        assert_eq!(a.left(), b.left(), "one under the other at {width}");
+        assert!(
+            a.bottom() < b.top(),
+            "the line between at {width}: {a:?} {b:?}"
+        );
+        assert!(
+            a.left() >= tile.left() && a.right().max(b.right()) <= tile.right(),
+            "inside the tile at {width}: {a:?} {b:?} {tile:?}"
+        );
+    }
+}
+
 /// A build with no files of its own to fetch: the row is there and pressing it writes nothing.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
