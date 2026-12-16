@@ -132,10 +132,10 @@ impl Render for MarginView {
             r.reply_field.clone(),
             r.heights.clone(),
         );
-        let (detached, detached_open, detached_sheet, editing, note_field) = (
+        let (detached, detached_open, sheet_alone, editing, note_field) = (
             r.detached.clone(),
             r.detached_open,
-            r.detached_sheet,
+            r.sheet_alone,
             r.editing.clone(),
             r.note_field.clone(),
         );
@@ -150,6 +150,7 @@ impl Render for MarginView {
         let now = super::clock::now_ms() as i64;
         let has_selection = ws.read(cx).reader_has_selection(cx);
         let flashing = r.detached_hint_until > now.max(0) as u64;
+        let hint_id = r.detached_hint_id.clone();
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
@@ -256,7 +257,7 @@ impl Render for MarginView {
                 (calm, replying.is_some()),
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
-                (detached.clone(), detached_open, detached_sheet),
+                (detached.clone(), detached_open, sheet_alone),
                 focus.clone(),
                 window,
                 cx,
@@ -346,10 +347,10 @@ impl Render for MarginView {
         } else {
             PANEL_LEFT
         };
-        let live = cards
-            .iter()
-            .filter(|c| c.state != State::Dismissed && !c.is_own())
-            .count();
+        // The position total is the one comment count (yours and Delu's
+        // together, PO-FINDINGS 58): the bar, the pill and the card
+        // position all count the same set, in document order.
+        let live = cards.iter().filter(|c| c.state != State::Dismissed).count();
         let col = div()
             .id("reader-margin")
             .relative()
@@ -372,7 +373,7 @@ impl Render for MarginView {
                 let Some(id) = id else {
                     // No card open: the Detached-only sheet (the pill put the
                     // keys here) still hears its Esc.
-                    if key == "escape" && ws.read(cx).reader.detached_sheet {
+                    if key == "escape" && ws.read(cx).reader.sheet_alone {
                         ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
                         cx.stop_propagation();
                     }
@@ -437,7 +438,7 @@ impl Render for MarginView {
                 let open = *open;
                 let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
                 let dismissed = strip_end.is_some() && c.state == State::Dismissed;
-                if c.state != State::Dismissed && !c.is_own() {
+                if c.state != State::Dismissed {
                     seen_live += 1;
                 }
                 let measure = {
@@ -742,6 +743,7 @@ impl Render for MarginView {
                 selected.clone(),
                 has_selection,
                 flashing,
+                hint_id.clone(),
                 compact,
                 card_failed.as_ref().map(|(id, _)| id.clone()),
                 (base, foot),
@@ -829,7 +831,7 @@ impl MarginView {
             std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>,
             i64,
         ),
-        (detached, detached_open, detached_sheet): (Vec<super::state::Detached>, bool, bool),
+        (detached, detached_open, sheet_alone): (Vec<super::state::Detached>, bool, bool),
         focus: gpui::FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -893,12 +895,13 @@ impl MarginView {
         let open = selected
             .and_then(|id| cards.iter().position(|c| c.id == id))
             .map(|i| &cards[i]);
-        // the sheet's tabs and "n of m" count the reader's notes; your own highlights have no tab (unless one is open)
+        // The sheet's tabs and "n of m" count every comment, yours included,
+        // in document order: the same set the bar and the pill count
+        // (PO-FINDINGS 58). Your own comment is a tab like any other, so
+        // opening yours never changes the total under the other tabs.
         let live: Vec<&Card> = cards
             .iter()
-            .filter(|c| {
-                c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)
-            })
+            .filter(|c| c.state != State::Dismissed)
             .collect();
         // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
         let sheet_now = compact && !calm;
@@ -953,11 +956,10 @@ impl MarginView {
                 })
                 .or_else(|| {
                     // No living card to open the sheet on: the pill asked for the
-                    // Detached list alone, as the sheet's own (only) group.
-                    (detached_sheet
-                        && (!detached.is_empty() || comments_trouble != CommentsTrouble::None)
-                        && !calm)
-                        .then(|| self.detached_sheet(&detached, detached_open, window, cx))
+                    // sheet alone, its top the bar's sentence and under it the
+                    // Detached list, if any.
+                    (sheet_alone && !calm)
+                        .then(|| self.sheet_alone(&detached, detached_open, window, cx))
                 })
         };
         let inflow = layer.as_ref().and_then(|l| l.inflow);
@@ -1058,7 +1060,7 @@ impl MarginView {
 /// This is the only styling the margin adds to model text. [`emphasis`] is where that is decided:
 /// never an underline, a colour or a link, and the schemes of any URL are already dropped when the
 /// reply is stored (`delu_ai::strip_url_schemes`), so nothing model-written can become a link.
-fn italics(s: &str) -> StyledText {
+pub(super) fn italics(s: &str) -> StyledText {
     let (plain, marks) = emphasis(s);
     StyledText::new(plain).with_highlights(marks)
 }
@@ -1501,7 +1503,7 @@ fn card(
                 .line_height(px(20.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(ink(Token::Ink))
-                .child(q.clone()),
+                .child(italics(q)),
         );
     }
     for line in &c.thread {
@@ -1518,7 +1520,7 @@ fn card(
                 .text_size(px(13.5))
                 .line_height(px(20.))
                 .text_color(ink(Token::Ink2))
-                .child(line.body.clone())
+                .child(italics(&line.body))
         });
     }
     let meta = c.meta(now);
@@ -1868,6 +1870,7 @@ fn detached_section(
     selected: Option<String>,
     has_selection: bool,
     flashing: bool,
+    hint_id: Option<String>,
     compact: bool,
     card_failed: Option<String>,
     (base, top): (f32, f32),
@@ -1886,6 +1889,7 @@ fn detached_section(
             selected,
             has_selection,
             flashing,
+            hint_id,
             compact,
             card_failed,
             cx,
@@ -1901,6 +1905,7 @@ pub(super) fn detached_group(
     selected: Option<String>,
     has_selection: bool,
     flashing: bool,
+    hint_id: Option<String>,
     compact: bool,
     card_failed: Option<String>,
     cx: &mut Context<MarginView>,
@@ -2039,6 +2044,18 @@ pub(super) fn detached_group(
             // No selection (off phones, where the tap arms instead): the
             // button is dim, and its tooltip says the panel's sentence.
             let dim = !compact && !has_selection;
+            // Item 80: after R with nothing selected, the sentence stands
+            // in this entry itself, where the eye already is.
+            let item = item.when(flashing && hint_id.as_deref() == Some(d.id.as_str()), |i| {
+                i.child(
+                    div()
+                        .debug_selector(|| "detached-entry-hint".into())
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(ink(Token::Ink2))
+                        .child("Select new words in the note first"),
+                )
+            });
             sec = sec.child(
                 item.child(
                     div()
@@ -2054,7 +2071,7 @@ pub(super) fn detached_group(
                                         "reattach-{}",
                                         d.id
                                     )))
-                                    .sized(if crate::delu_mobile::touch_density() {
+                                    .sized(if crate::delu_mobile::touch_targets() {
                                         ButtonSize::Touch
                                     } else {
                                         ButtonSize::Xs
@@ -2076,7 +2093,7 @@ pub(super) fn detached_group(
                         )
                         .child(
                             Button::outline(SharedString::from(format!("drop-{}", d.id)))
-                                .sized(if crate::delu_mobile::touch_density() {
+                                .sized(if crate::delu_mobile::touch_targets() {
                                     ButtonSize::Touch
                                 } else {
                                     ButtonSize::Xs

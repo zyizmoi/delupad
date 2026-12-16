@@ -3946,28 +3946,6 @@ impl Editor {
         }
     }
 
-    /// 整理本文空格 (#293): the spaces typing would add, over the whole
-    /// document at once; one 撤销 takes them all back.
-    fn on_space_cjk(&mut self, _: &k::SpaceCjk, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.read_only {
-            return;
-        }
-        let n = self.core.space_document();
-        if n == 0 {
-            return self.toast_kind(
-                crate::editor_ui::ToastKind::Info,
-                crate::settings::tr("空格都已加好", "Spacing is already right"),
-                cx,
-            );
-        }
-        self.toast_kind(
-            crate::editor_ui::ToastKind::Success,
-            &crate::localized_count!(n, "已加 {} 个空格", "Added {} space", "Added {} spaces", n),
-            cx,
-        );
-        self.changed_preserving_viewport(window, cx);
-    }
-
     fn on_copy(&mut self, _: &k::Copy, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard(window, cx) {
             return;
@@ -4821,7 +4799,6 @@ impl Editor {
             .on_action(guard(cx, Self::on_select_all))
             .on_action(guard(cx, Self::on_copy))
             .on_action(guard(cx, Self::on_copy_markdown))
-            .on_action(guard(cx, Self::on_space_cjk))
             .on_action(guard(cx, Self::on_cut))
             .on_action(guard(cx, Self::on_paste))
             .on_action(guard(cx, Self::on_paste_plain))
@@ -5861,7 +5838,7 @@ impl Editor {
 
     // ---- typing
 
-    /// Smart punctuation, CJK spacing and inline Markdown at every caret of
+    /// Smart punctuation and inline Markdown at every caret of
     /// a multi-caret typing, when each caret sits in its own text block (the
     /// edits then cannot shift one another). Block-level Markdown triggers
     /// (`# `, `- `, `> `) stay with the primary: they replace the block.
@@ -5874,7 +5851,6 @@ impl Editor {
         if !distinct || selections.iter().any(|sel| sel.head.block == TITLE) {
             return self.changed(window, cx);
         }
-        let cjk = crate::settings::prefs().cjk_spacing;
         let typed = s.to_string();
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(selections.len());
         let mut kinds = vec![];
@@ -5882,9 +5858,6 @@ impl Editor {
             let mut changed = false;
             for sel in &selections {
                 core.sel = Selection::caret(sel.head);
-                if cjk {
-                    changed |= core.space_typed(typed.len());
-                }
                 changed |= core.markdown_inline_shortcut();
                 if let Some(kind) = core.typographic_shortcut() {
                     kinds.push(kind);
@@ -5937,9 +5910,6 @@ impl Editor {
         // others; the block-level Markdown triggers stay with the primary.
         if !self.core.extras().is_empty() {
             return self.multi_type_shortcuts(&s, window, cx);
-        }
-        if crate::settings::prefs().cjk_spacing {
-            self.core.space_typed(s.len());
         }
         if s == " " {
             let _ = self.core.markdown_block_shortcut()

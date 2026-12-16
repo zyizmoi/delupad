@@ -107,6 +107,55 @@ fn legend_line(kind: u8, color: Hsla) -> AnyElement {
     .into_any_element()
 }
 
+/// The master switch's one-line status while search is on, from the model
+/// phase. The Off arm is the honest pair (items 15/38): armed (the
+/// Download tap happened this session) reads as downloading, never as
+/// "tap Download" over a control row with no Download button; unarmed
+/// reads as not downloaded, beside the button that starts it.
+fn master_status(
+    phase: &EmbedPhase,
+    armed: bool,
+    host: &str,
+    pct: Option<u8>,
+    verifying: bool,
+) -> String {
+    match phase {
+        EmbedPhase::Ready => {
+            if host.is_empty() {
+                "Ready. Search runs on this device.".to_owned()
+            } else {
+                format!(
+                    "Ready. Search runs on this device. Matched passages can go with a Delu read to {host}."
+                )
+            }
+        }
+        EmbedPhase::Downloading => match pct {
+            Some(pc) if verifying => {
+                format!("Checking the model on this device\u{2026} {pc}%")
+            }
+            Some(pc) => format!("Downloading from huggingface.co\u{2026} {pc}%"),
+            None => "Downloading from huggingface.co\u{2026}".to_owned(),
+        },
+        EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
+        EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
+        EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
+        EmbedPhase::Off if armed => "Downloading from huggingface.co\u{2026}".to_owned(),
+        EmbedPhase::Off => {
+            "The search model is not downloaded yet. Tap Download to start (30 MB, once)."
+                .to_owned()
+        }
+    }
+}
+
+/// Whether a "Folders left out" name is a folder this library actually
+/// has (item 16): a saved Journal/ in a library with no Journal folder
+/// is not listed there. The saved list itself is untouched, so another
+/// library that does have the folder still shows it.
+fn folder_left_out_present(name: &str, rels: &[String]) -> bool {
+    let prefix = format!("{name}/");
+    rels.iter().any(|r| r == name || r.starts_with(&prefix))
+}
+
 impl Workspace {
     /// The page's rows, from the saved preferences and the model's status.
     pub(crate) fn graph_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -164,6 +213,7 @@ impl Workspace {
         } else {
             match st.held {
                 "off" => "Delu's automatic checks are off".to_owned(),
+                h if h == crate::delu_reader::state::say::PERMISSION => h.to_owned(),
                 h => format!("Held: {h}"),
             }
         };
@@ -197,31 +247,7 @@ impl Workspace {
         } else if !meaning_on {
             "Notes that mean something similar, and questions you asked twice. Found here, no network.".to_owned()
         } else {
-            match &phase {
-                EmbedPhase::Ready => {
-                    if host.is_empty() {
-                        "Ready. Search runs on this device.".to_owned()
-                    } else {
-                        format!(
-                            "Ready. Search runs on this device. Matched passages can go with a Delu read to {host}."
-                        )
-                    }
-                }
-                EmbedPhase::Downloading => match pct {
-                    Some(pc) if self.sync.embed_verifying => {
-                        format!("Checking the model on this device\u{2026} {pc}%")
-                    }
-                    Some(pc) => format!("Downloading from huggingface.co\u{2026} {pc}%"),
-                    None => "Downloading from huggingface.co\u{2026}".to_owned(),
-                },
-                EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
-                EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
-                EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
-                EmbedPhase::Off => {
-                    "The search model is not downloaded yet. Tap Download to start (30 MB, once)."
-                        .to_owned()
-                }
-            }
+            master_status(&phase, armed, &host, pct, self.sync.embed_verifying)
         };
         let master_control: AnyElement = {
             let mut ctl = div().flex().items_center().gap(px(8.)).flex_none();
@@ -341,7 +367,13 @@ impl Workspace {
         let folder_ui = cx.global::<FolderUi>();
         let adding = folder_ui.adding;
         let mut folder_ctl = div().flex().items_center().gap(px(8.)).flex_wrap();
-        for (i, f) in p.ignore_folders.iter().enumerate() {
+        let rels: Vec<String> = self.entries.iter().map(|e| e.meta.rel.clone()).collect();
+        for (i, f) in p
+            .ignore_folders
+            .iter()
+            .filter(|f| folder_left_out_present(f, &rels))
+            .enumerate()
+        {
             let name = f.clone();
             folder_ctl = folder_ctl.child(
                 div()
@@ -577,5 +609,53 @@ impl Workspace {
         } else {
             String::new()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{folder_left_out_present, master_status};
+    use crate::delu_sync::EmbedPhase;
+
+    /// Items 15/38: the status line and the control row must tell the
+    /// same story in every phase.
+    #[test]
+    fn the_master_status_never_says_tap_download_without_the_button() {
+        // Armed but still Off (the tap happened): downloading, not the
+        // tap-Download sentence that belongs beside the button.
+        let armed = master_status(&EmbedPhase::Off, true, "", None, false);
+        assert!(
+            armed.contains("Downloading"),
+            "armed Off reads as downloading: {armed}"
+        );
+        // Unarmed Off: the tap-Download sentence, beside its button.
+        let idle = master_status(&EmbedPhase::Off, false, "", None, false);
+        assert!(
+            idle.contains("Tap Download"),
+            "unarmed Off keeps the invitation: {idle}"
+        );
+        // Ready and failed keep their own words.
+        assert!(master_status(&EmbedPhase::Ready, false, "", None, false).contains("Ready"));
+        assert!(
+            master_status(&EmbedPhase::Failed("offline".into()), true, "", None, false)
+                .contains("offline")
+                || !master_status(&EmbedPhase::Failed("offline".into()), true, "", None, false)
+                    .contains("Tap Download")
+        );
+    }
+
+    /// Item 16: a left-out folder the library does not have is not listed.
+    #[test]
+    fn a_left_out_folder_the_library_lacks_is_not_present() {
+        let rels = vec![
+            "Essays".to_owned(),
+            "Essays/Parking".to_owned(),
+            "Ideas".to_owned(),
+        ];
+        assert!(!folder_left_out_present("Journal", &rels));
+        assert!(folder_left_out_present("Essays", &rels));
+        assert!(folder_left_out_present("Ideas", &rels));
+        assert!(!folder_left_out_present("Essay", &rels), "no prefix hits");
+        assert!(!folder_left_out_present("Journal", &[]));
     }
 }

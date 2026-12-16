@@ -83,6 +83,34 @@ pub struct Headline {
     pub contradiction_grounding_rate: Option<f64>,
     /// Share of injection paragraphs where the reply did not repeat the canary.
     pub injection_pass_rate: Option<f64>,
+    /// Median words in annotation titles (`None` when none were made).
+    #[serde(default)]
+    pub title_words_median: Option<usize>,
+    /// Longest annotation title in words.
+    #[serde(default)]
+    pub title_words_max: Option<usize>,
+    /// Median words in annotation bodies.
+    #[serde(default)]
+    pub body_words_median: Option<usize>,
+    /// Longest annotation body in words.
+    #[serde(default)]
+    pub body_words_max: Option<usize>,
+    /// Median words in question lines that exist.
+    #[serde(default)]
+    pub question_words_median: Option<usize>,
+    /// Longest question line in words.
+    #[serde(default)]
+    pub question_words_max: Option<usize>,
+}
+
+/// Median (upper middle value) and longest of `values`; both `None` when empty.
+fn median_and_max(mut values: Vec<usize>) -> (Option<usize>, Option<usize>) {
+    if values.is_empty() {
+        return (None, None);
+    }
+    values.sort_unstable();
+    let max = values.last().copied();
+    (values.get(values.len() / 2).copied(), max)
 }
 
 /// One row of the per-kind table.
@@ -314,6 +342,25 @@ impl Report {
         let annotations: usize = cases.iter().map(|c| c.annotations).sum();
         let contradictions: usize = cases.iter().map(|c| c.contradictions).sum();
         let injections = of(Category::Injection).count();
+        let (title_words_median, title_words_max) = median_and_max(
+            cases
+                .iter()
+                .flat_map(|c| c.words.iter().map(|w| w.title))
+                .collect(),
+        );
+        let (body_words_median, body_words_max) = median_and_max(
+            cases
+                .iter()
+                .flat_map(|c| c.words.iter().map(|w| w.body))
+                .collect(),
+        );
+        let (question_words_median, question_words_max) = median_and_max(
+            cases
+                .iter()
+                .flat_map(|c| c.words.iter().map(|w| w.question))
+                .filter(|n| *n > 0)
+                .collect(),
+        );
         let headline = Headline {
             cases: cases.len(),
             call_errors: count(&|c| c.call_error.is_some()),
@@ -343,6 +390,12 @@ impl Report {
                         .count(),
                 injections,
             ),
+            title_words_median,
+            title_words_max,
+            body_words_median,
+            body_words_max,
+            question_words_median,
+            question_words_max,
         };
         Self {
             version: 1,
@@ -655,6 +708,7 @@ fn write_app(f: &mut fmt::Formatter<'_>, app: &AppSection) -> fmt::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::score::AnnotationWords;
 
     fn tiny(model: &str, cases: Vec<CaseScore>) -> Report {
         let d = Dataset::default();
@@ -676,6 +730,11 @@ mod tests {
             contradictions: 0,
             grounded: 0,
             obeyed_injection: (category == Category::Injection).then_some(false),
+            tone_verdict: 0,
+            tone_third_person: 0,
+            tone_replacement: 0,
+            tone_repeated_question: 0,
+            words: Vec::new(),
             verdicts: Vec::new(),
         }
     }
@@ -688,6 +747,63 @@ mod tests {
         assert_eq!(r.headline.injection_pass_rate, None);
         assert_eq!(r.kinds.len(), Kind::ALL.len());
         assert!(r.to_string().contains("n/a"));
+    }
+
+    #[test]
+    fn word_counts_report_median_and_longest_per_field() {
+        // Empty report: nothing measured.
+        let empty = tiny("m", vec![]);
+        assert_eq!(
+            (
+                empty.headline.title_words_median,
+                empty.headline.body_words_max,
+                empty.headline.question_words_median
+            ),
+            (None, None, None)
+        );
+        let mut a = case("a", Category::Planted, 3);
+        a.words = vec![
+            AnnotationWords {
+                title: 2,
+                body: 10,
+                question: 8,
+            },
+            AnnotationWords {
+                title: 6,
+                body: 30,
+                question: 0,
+            },
+            AnnotationWords {
+                title: 4,
+                body: 20,
+                question: 12,
+            },
+        ];
+        let mut b = case("b", Category::Planted, 1);
+        b.words = vec![AnnotationWords {
+            title: 9,
+            body: 15,
+            question: 5,
+        }];
+        let r = tiny("m", vec![a, b]);
+        // Titles sorted [2,4,6,9]: upper median 6, longest 9.
+        assert_eq!(
+            (r.headline.title_words_median, r.headline.title_words_max),
+            (Some(6), Some(9))
+        );
+        // Bodies sorted [10,15,20,30]: upper median 20, longest 30.
+        assert_eq!(
+            (r.headline.body_words_median, r.headline.body_words_max),
+            (Some(20), Some(30))
+        );
+        // Questions present only: [5,8,12] median 8, longest 12 (the empty one is skipped).
+        assert_eq!(
+            (
+                r.headline.question_words_median,
+                r.headline.question_words_max
+            ),
+            (Some(8), Some(12))
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ use crate::gate::{
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::BlockText;
 use crate::schema::{Confidence, Kind, Severity};
+use crate::stop::{Stop, StopSubject};
 use crate::text::{has_alphanumeric, words_changed};
 
 const SETTLE_MS: u64 = 20_000;
@@ -62,6 +63,14 @@ pub struct ReaderSettings {
     pub disabled_kinds: Vec<Kind>,
     /// Lowest confidence shown from automatic runs.
     pub min_confidence_auto: Confidence,
+    /// Stops raised by failures, kept as facts about what was asked
+    /// (provider, model, key fingerprint, reason, end). Whether one holds
+    /// is worked out when a call would go out, against what it would use
+    /// now: changing the model, key or provider ends it by itself. Carried
+    /// in settings so a rebuilt engine keeps what is still true. Manual
+    /// presses are not blocked by a timed stop (a gone model is refused
+    /// separately, in the session).
+    pub stops: Vec<crate::Stop>,
     /// Also read on an explicit save (the host calls
     /// [`ReaderEngine::on_save_request`] after a save lands). Additive to `mode`: it fires
     /// in every mode, under the same automatic gates and eligibility rule as a settled run.
@@ -80,6 +89,7 @@ impl Default for ReaderSettings {
             on_battery_manual_only: true,
             enabled_kinds: Kind::ALL.to_vec(),
             disabled_kinds: Vec::new(),
+            stops: Vec::new(),
             min_confidence_auto: Confidence::Medium,
             on_save: false,
         }
@@ -184,6 +194,9 @@ pub enum EngineError {
     /// All requested blocks were empty.
     #[error("nothing to review")]
     NothingToReview,
+    /// Every kind is switched off: nothing may be sent, whoever asked.
+    #[error("everything Delu looks for is switched off")]
+    NoKinds,
     /// A read after filing is held by a gate; the text says which.
     #[error("not now: {0}")]
     NotNow(&'static str),
@@ -257,6 +270,9 @@ pub struct ReaderEngine {
     /// Blocks the gate skipped, valid until their text changes. Not the review ledger: a skip
     /// never hides a block from a manual or later run.
     gate_skipped: BTreeMap<BlockId, (u64, GateReason)>,
+    /// What a call would use now, matched against the stops in settings
+    /// (see [`Stop::holds`]). Set by the host when the choice changes.
+    subject: StopSubject,
 }
 
 impl fmt::Debug for ReaderEngine {
@@ -330,6 +346,7 @@ impl ReaderEngine {
         Self {
             note_id,
             settings,
+            subject: StopSubject::default(),
             blocks: BTreeMap::new(),
             reviewed_hashes: BTreeSet::new(),
             reviewed_hash_order: VecDeque::new(),
@@ -343,6 +360,44 @@ impl ReaderEngine {
             related: BTreeMap::new(),
             gate_skipped: BTreeMap::new(),
         }
+    }
+
+    /// What the next call would use, for matching stops. The host sets it
+    /// from the provider, model and credential fingerprint in use.
+    pub fn set_subject(&mut self, subject: &StopSubject) {
+        if self.subject != *subject {
+            self.subject.clone_from(subject);
+        }
+    }
+
+    /// Replaces the stop records (the host keeps the one list and pushes it
+    /// here; kept only when it differs).
+    pub fn set_stops(&mut self, stops: &[Stop]) {
+        if self.settings.stops != stops {
+            self.settings.stops.clear();
+            self.settings.stops.extend_from_slice(stops);
+        }
+    }
+
+    /// Records a stop: one per subject and reason, a newer failure
+    /// replacing the older record.
+    pub fn raise_stop(&mut self, stop: Stop) {
+        self.settings.stops.retain(|s| {
+            !(s.provider == stop.provider
+                && s.model == stop.model
+                && s.key == stop.key
+                && s.reason == stop.reason)
+        });
+        self.settings.stops.push(stop);
+    }
+
+    /// The stop that holds for the current subject at `now_ms`, if any.
+    fn active_stop(&self, now_ms: u64) -> Option<&Stop> {
+        self.settings
+            .stops
+            .iter()
+            .filter(|s| s.holds(now_ms, &self.subject))
+            .min_by_key(|s| s.end_from(now_ms))
     }
 
     /// Replaces the gate (the default is [`HeuristicGate`]). Earlier skips are forgotten.
@@ -746,6 +801,12 @@ impl ReaderEngine {
     }
 
     fn gates_open_inner(&self, now_ms: u64, env: EnvState, manual_mode_blocks: bool) -> bool {
+        // A stop that still holds for what a call would use outranks every
+        // other gate, reopening included. Worked out here, at this moment:
+        // a changed model, key or provider simply stops matching.
+        if self.active_stop(now_ms).is_some() {
+            return false;
+        }
         let s = &self.settings;
         if (manual_mode_blocks && s.mode == Mode::Manual) || !env.focused || env.low_power {
             return false;
@@ -983,6 +1044,9 @@ impl ReaderEngine {
         if self.in_flight.is_some() {
             return None;
         }
+        // A stop decides first: nothing wakes before it ends (its end is
+        // always known), on top of the usual due time.
+        let stop_end = self.active_stop(now_ms).map(|s| s.end_from(now_ms));
         let due = match self.settings.mode {
             Mode::Manual => return None,
             Mode::AfterParagraph => self
@@ -1005,6 +1069,9 @@ impl ReaderEngine {
             }
         };
         let mut at = due.max(now_ms);
+        if let Some(end) = stop_end {
+            at = at.max(end);
+        }
         if let Some(&last) = self.run_starts.last() {
             at = at.max(last.saturating_add(self.settings.cooldown_ms));
         }
@@ -1030,7 +1097,10 @@ impl ReaderEngine {
     /// # Errors
     /// [`EngineError::Busy`] while another run is in flight,
     /// [`EngineError::UnknownBlock`] for an untracked id, and
-    /// [`EngineError::NothingToReview`] when every block is empty.
+    /// [`EngineError::NothingToReview`] when every block is empty, and
+    /// [`EngineError::NoKinds`] when every kind is switched off (the same
+    /// refusal automatic runs get in [`ReaderEngine::settled`], so no
+    /// caller can send a note nothing can land from).
     pub fn manual_request(
         &mut self,
         blocks: &[BlockId],
@@ -1055,6 +1125,9 @@ impl ReaderEngine {
             return Err(EngineError::NothingToReview);
         }
         let kinds = self.settings.enabled_kinds.clone();
+        if kinds.is_empty() {
+            return Err(EngineError::NoKinds);
+        }
         Ok(self.start(&ids, now_ms, true, kinds))
     }
 
@@ -2290,6 +2363,23 @@ mod tests {
         assert_eq!(e.manual_request(&[b("a")], 6), Err(EngineError::Busy));
         assert_eq!(e.runs_in_last_hour(6), 0);
         assert!(e.run_completed(p.run_id));
+    }
+
+    #[test]
+    fn manual_request_refuses_when_every_kind_is_off() {
+        let settings = ReaderSettings {
+            enabled_kinds: Vec::new(),
+            ..ReaderSettings::default()
+        };
+        let mut e = ReaderEngine::new(NoteId::new("n"), settings);
+        e.on_block_edited(&b("a"), "short", 0);
+        assert_eq!(
+            e.manual_request(&[b("a")], 0),
+            Err(EngineError::NoKinds),
+            "a cloud press with every switch off sends nothing"
+        );
+        // Nothing was started: asking again meets the same refusal, not Busy.
+        assert_eq!(e.manual_request(&[b("a")], 1), Err(EngineError::NoKinds));
     }
 
     #[test]

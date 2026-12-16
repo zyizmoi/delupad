@@ -71,12 +71,20 @@ def trim_provider(models, key):
         cost = model.get("cost") or {}
         price_in = micro(cost.get("input"))
         price_out = micro(cost.get("output"))
-        if key not in FREE_OK and (not price_in or not price_out):
+        # An OpenCode Go id ending in `-free` costs 0 by name: the free
+        # tier's ids are kept at $0 even when models.dev carries no price
+        # for them (which otherwise dropped every free Go model from the
+        # picker, subq-savant-1.4-free included).
+        go_free = key == "opencode-go" and model["id"].endswith("-free")
+        if go_free:
+            price_in = price_in or 0
+            price_out = price_out or 0
+        if key not in FREE_OK and not go_free and (not price_in or not price_out):
             continue
         entry = {"id": model["id"], "name": model.get("name") or model["id"]}
-        if price_in:
+        if price_in is not None:
             entry["input"] = price_in
-        if price_out:
+        if price_out is not None:
             entry["output"] = price_out
         for src, dst in (
             ("cache_read", "cache_read"),
