@@ -187,18 +187,60 @@ fn too_long(body_lower: &str) -> bool {
 
 /// [`map`] for one provider: a local server's too-long refusal becomes the
 /// shared [`delu_ai::PROMPT_TOO_LONG`] invalid response, so the reader can
-/// settle the run as too long with its plain line instead of failing it.
-/// Every other reply maps exactly as [`map`] does (cloud kinds included).
+/// settle the run as too long with its plain line instead of failing it;
+/// a local schema or reasoning refusal (400/422, field-naming bodies)
+/// becomes the typed refusal the client retries without that field.
+/// Every other reply maps exactly as [`map`] does (cloud kinds included,
+/// byte for byte: nothing here fires off a loopback row).
 pub(crate) fn map_for(e: &ProviderError, provider: &ProviderKind) -> LlmError {
     if provider.is_local()
         && let ProviderError::ProviderResponse(r) = e
     {
         let status = r.status.map_or(0, |s| s.as_u16());
-        if (status == 400 || status == 422) && too_long(&r.body.to_lowercase()) {
-            return LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into());
+        if status == 400 || status == 422 {
+            let body = r.body.to_lowercase();
+            // Too long first: a context refusal must never read as a
+            // schema refusal (the retry would resend the same prompt).
+            if too_long(&body) {
+                return LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into());
+            }
+            if schema_refused_body(&body) {
+                return LlmError::SchemaRefused;
+            }
+            if reasoning_refused_body(&body) {
+                return LlmError::ReasoningRefused;
+            }
         }
     }
     map(e)
+}
+
+/// Whether a refusal body names the structured-output machinery itself.
+/// Field names are server vocabulary, not invented sentences: the
+/// OpenAI `response_format`/`json_schema` pair, vLLM's
+/// `structured_outputs` extras, and a bare `format`/`grammar` only when
+/// the body also says it is not supported.
+fn schema_refused_body(body_lower: &str) -> bool {
+    body_lower.contains("response_format")
+        || body_lower.contains("json_schema")
+        || body_lower.contains("structured_outputs")
+        || body_lower.contains("guided_json")
+        || body_lower.contains("guided_grammar")
+        || ((body_lower.contains("format") || body_lower.contains("grammar"))
+            && (body_lower.contains("not supported")
+                || body_lower.contains("unsupported")
+                || body_lower.contains("not be supported")
+                || body_lower.contains("invalid")))
+}
+
+/// Whether a refusal body names the local reasoning-off field itself.
+fn reasoning_refused_body(body_lower: &str) -> bool {
+    body_lower.contains("reasoning_effort")
+        || (body_lower.contains("reasoning")
+            && (body_lower.contains("not supported")
+                || body_lower.contains("unsupported")
+                || body_lower.contains("unknown")
+                || body_lower.contains("rejected")))
 }
 
 /// [`map`] with the refused-model signal kept typed: an OpenCode refusal becomes
@@ -503,5 +545,59 @@ mod tests {
             map(&ProviderError::Response("junk".into())),
             LlmError::InvalidResponse(_)
         ));
+    }
+
+    #[test]
+    fn local_refusal_wordings_map_typed_and_cloud_stays_put() {
+        let local = ProviderKind::OpenAiCompatible {
+            base_url: "http://127.0.0.1:8080/v1".into(),
+        };
+        let cloud = ProviderKind::Anthropic;
+        // Schema refused in other words (422, bare "format"): typed local,
+        // untampered cloud.
+        let body = r#"{"error":{"message":"format is not supported by this server"}}"#;
+        assert_eq!(
+            map_for(&resp(422, body, None), &local),
+            LlmError::SchemaRefused
+        );
+        assert_eq!(
+            map_for(&resp(422, body, None), &cloud),
+            LlmError::ProviderRefused { status: 422 }
+        );
+        // field-naming bodies type the same at 400.
+        assert_eq!(
+            map_for(
+                &resp(
+                    400,
+                    r#"{"error":{"message":"structured_outputsgrammar unsupported"}}"#,
+                    None
+                ),
+                &local
+            ),
+            LlmError::SchemaRefused
+        );
+        // Too long is never a schema refusal, even beside schema words.
+        let long = r#"{"error":{"message":"request (9999 tokens) exceeds the available context size (8192 tokens)"}}"#;
+        assert_eq!(
+            map_for(&resp(400, long, None), &local),
+            LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into())
+        );
+        // Reasoning refusal in llama.cpp's rejected wording.
+        assert_eq!(
+            map_for(
+                &resp(
+                    400,
+                    r#"{"error":{"message":"reasoning_effort rejected by this template"}}"#,
+                    None
+                ),
+                &local
+            ),
+            LlmError::ReasoningRefused
+        );
+        // A generic local 400 stays a plain refusal (no retry bait).
+        assert_eq!(
+            map_for(&resp(400, "bad request", None), &local),
+            LlmError::ProviderRefused { status: 400 }
+        );
     }
 }

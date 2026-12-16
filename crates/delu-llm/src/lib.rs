@@ -186,11 +186,14 @@ impl RigClient {
         self
     }
 
+    /// Refusal memory is per server and model: one model refusing the
+    /// schema must not strip it from a sibling model that accepts it.
     fn schema_key(&self, req: &CompletionRequest) -> String {
         format!(
-            "{:?}|{}",
+            "{:?}|{}|{}",
             req.model.provider,
-            self.auth.base_url.as_deref().unwrap_or("")
+            self.auth.base_url.as_deref().unwrap_or(""),
+            req.model.model
         )
     }
 
