@@ -129,10 +129,11 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
 }
 
 /// True when the provider refused the named model itself (withdrawn, renamed, or not offered on
-/// this endpoint): a 404 whose body names the requested `model`, or a 400/403 whose body names a
-/// model as not found or unavailable. A bare 404 (a proxy or path miss) never qualifies, so it
-/// surfaces as the error it is instead of silently retrying elsewhere. Callers retry such a call
-/// once on a fallback model; ordinary auth/quota errors never qualify.
+/// this endpoint): a 404 whose body names the requested `model`, or a 400/403 whose body carries
+/// the provider's own not-found words (a model the body merely names is not gone: a 400 about a
+/// parameter the model does not support names it too). A bare 404 (a proxy or path miss) never
+/// qualifies, so it surfaces as the error it is instead of silently retrying elsewhere. Callers
+/// retry such a call once on a fallback model; ordinary auth/quota errors never qualify.
 pub(crate) fn model_unavailable(e: &ProviderError, model: &str) -> bool {
     let ProviderError::ProviderResponse(r) = e else {
         return false;
@@ -146,8 +147,7 @@ pub(crate) fn model_unavailable(e: &ProviderError, model: &str) -> bool {
     if status != 400 && status != 403 {
         return false;
     }
-    named
-        || [
+    [
             "model_not_found",
             "model not found",
             "model-not-found",
@@ -194,13 +194,17 @@ pub(crate) fn model_gone(e: &ProviderError, provider: &ProviderKind, model: &str
     let status = r.status.map_or(0, |s| s.as_u16());
     let body = r.body.to_lowercase();
     if status == 410 {
+        // OpenCode's retired-model status decides on its own. Elsewhere a 410
+        // must name the model and say it is gone: a proxy page that only says
+        // "Gone" (the status's own name) is a path miss, not a withdrawn model.
+        if matches!(provider, ProviderKind::OpenCode | ProviderKind::OpenCodeGo) {
+            return true;
+        }
         let named = !model.is_empty() && body.contains(&model.to_lowercase());
         let words = ["deprecat", "gone", "retired", "unavailable", "no longer"]
             .iter()
             .any(|w| body.contains(w));
-        return named
-            || words
-            || matches!(provider, ProviderKind::OpenCode | ProviderKind::OpenCodeGo);
+        return named && words;
     }
     // OpenRouter names no model in this phrase's own words beyond the id it
     // follows; the named check in `model_unavailable` covers its 404.
@@ -426,6 +430,41 @@ mod tests {
             LlmError::QuotaExceeded(_)
         ));
         assert_eq!(map(&resp(401, "billing page", None)), LlmError::Auth);
+    }
+
+    /// A 400 or 403 that merely names the model is not a withdrawn model: a
+    /// parameter the model does not support names it too. Only the provider's
+    /// own not-found words decide, and a 410 outside OpenCode needs the name.
+    #[test]
+    fn a_named_model_in_an_ordinary_400_is_not_gone() {
+        let m = "muse-ember-1.1-free";
+        let param = resp(
+            400,
+            r#"{"error":{"message":"model muse-ember-1.1-free does not support tool_choice"}}"#,
+            None,
+        );
+        assert!(!model_unavailable(&param, m), "the name alone is no sign");
+        assert!(!model_gone(&param, &ProviderKind::OpenAi, m));
+        assert!(!matches!(
+            map_model(&param, &ProviderKind::OpenAi, m),
+            LlmError::ModelGone { .. }
+        ));
+        // The provider's own gone words still count on 400.
+        assert!(model_gone(
+            &resp(
+                400,
+                r#"{"error":{"code":"model_not_found","message":"muse-ember-1.1-free"}}"#,
+                None
+            ),
+            &ProviderKind::OpenAi,
+            m
+        ));
+        // A 410 saying only "Gone" names no model: a path miss, kept generic.
+        assert!(!model_gone(
+            &resp(410, "Gone", None),
+            &ProviderKind::OpenAi,
+            m
+        ));
     }
 
     #[test]
