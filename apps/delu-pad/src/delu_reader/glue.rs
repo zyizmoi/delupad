@@ -2784,6 +2784,7 @@ impl Workspace {
                                 )
                                 .into(),
                             );
+                        } else if unlocated > 0 && (drops.is_empty() || drops_all_placement(&drops))
                         }
                     }
                     Ok(delu_reader::RunOutcome::Created { cards, drops }) => {
