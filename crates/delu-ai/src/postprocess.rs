@@ -532,6 +532,16 @@ fn card_title_and_question(
     Ok((title, question))
 }
 
+/// The question line's shape for the pair rule: one question, or one
+/// sentence with no closing mark (a line the model left bare).
+fn is_question_line(s: &str) -> bool {
+    is_single_question(s)
+        || (!s.trim().is_empty()
+            && !s
+                .chars()
+                .any(|c| matches!(c, '.' | '?' | '!' | '\u{3002}' | '\u{ff01}' | '\u{ff1f}')))
+}
+
 /// Whether the text is exactly one question: ends with a question mark and
 /// has no sentence end before it.
 fn is_single_question(s: &str) -> bool {
