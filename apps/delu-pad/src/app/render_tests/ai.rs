@@ -5639,19 +5639,19 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
 
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     ready_remote(&ws, cx);
     // a second remote with a key: picking it must hold too, not drop the sheet
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
     });
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     let (mock, http) = fake_bridge_http(&ws, cx);
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
     for _ in 0..2 {
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
     }
 
     let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
@@ -5672,7 +5672,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             .debug_bounds(name)
             .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
         cx.simulate_click(b.center(), gpui::Modifiers::none());
-        // Tall: the always-open provider list pushes More below a 900 fold.
+        // Tall: the provider list and the rows push When and More below a 900 fold.
         draw(cx, &ws, (1360., 1500.));
     };
 
@@ -5699,13 +5699,13 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         );
         assert_still_held(cx, at);
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
         assert_still_held(cx, at);
     }
 
     // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     for (name, at) in [
         ("consent-cadence-0", "sheet Paragraph"),
         ("consent-cadence-1", "sheet Every 5 minutes"),
@@ -5716,7 +5716,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         assert_still_held(cx, at);
     }
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
     // The caps and battery rows live behind More now.
@@ -5741,7 +5741,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     assert!(consent_open(&ws, cx), "Review opens the sheet");
     assert_still_held(cx, "status Review");
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     assert_still_held(cx, "status Review, dismissed");
 
     // Every listed provider row: a keyed remote keeps the hold; a local or keyless one has
@@ -5788,11 +5788,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         .debug_bounds(Provider::OpenAi.name())
         .expect("OpenAI row");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     assert!(held(cx), "the keyed remote holds again");
     if consent_open(&ws, cx) {
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
     }
     let _ = fake_bridge_http(&ws, cx);
 
@@ -5812,7 +5812,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             continue;
         }
         ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
         let ran = cx.update(|window, cx| {
             ws.update(cx, |w, cx| {
                 w.open_search(window, cx);
@@ -5826,12 +5826,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
                 true
             })
         });
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
         assert!(ran, "{at}: the command is in the palette");
         if consent_open(&ws, cx) {
             assert_still_held(cx, &at);
             ws.update(cx, |w, cx| w.consent_dismiss(cx));
-            draw(cx, &ws, (1360., 900.));
+            draw(cx, &ws, (1360., 1500.));
         } else {
             assert_still_held(cx, &at);
         }
