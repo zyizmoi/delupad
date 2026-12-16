@@ -355,6 +355,18 @@ struct Piece {
     para: bool,
     /// A list item.
     list: bool,
+    /// List-kind group for match soundness: bullets and to-dos group
+    /// together, ordered items apart (a bullet line and an ordered item
+    /// can write the same text in different lists).
+    list_group: u8,
+}
+
+fn list_group(kind: &BlockKind) -> u8 {
+    match kind {
+        BlockKind::Bullet | BlockKind::Todo { .. } => 1,
+        BlockKind::Ordered { .. } => 2,
+        _ => 0,
+    }
 }
 
 struct Writer<'a> {
@@ -447,6 +459,7 @@ impl Writer<'_> {
                 text: s,
                 para: b.kind == BlockKind::Text && b.children.is_empty(),
                 list,
+                list_group: list_group(&b.kind),
             });
             prev_list = list;
         }
@@ -2315,19 +2328,29 @@ pub(crate) fn write_file_with_layout(
     let (body, refusal) = match opts.original {
         Some(_) => {
             let mut refusal: Option<String> = None;
-            let body = [(true, true), (true, false), (false, true), (false, false)]
-                .into_iter()
-                .map(|(strict, least)| preserve(layout, &pieces, &opts, strict, least))
-                .find(|body| reads_as(body, &canonical, &opts))
-                .unwrap_or_else(|| {
-                    if reads_as(&canonical, &canonical, &opts) {
-                        refusal = Some(
-                            "Delupad could not save this note without rewriting parts you did not touch, so the file was left as it was. Your words are kept in the editor; copy them or save a copy elsewhere."
-                                .to_string(),
-                        );
-                    }
-                    preserve(layout, &pieces, &opts, false, true)
-                });
+            // The fifth form loosens the gaps around edited blocks (a block
+            // whose kind changed cannot always keep the file's spacing and
+            // still read back as itself); untouched blocks' lines stay
+            // verbatim in every form.
+            let body = [
+                (true, true, false),
+                (true, false, false),
+                (false, true, false),
+                (false, false, false),
+                (false, false, true),
+            ]
+            .into_iter()
+            .map(|(strict, least, loose)| preserve(layout, &pieces, &opts, strict, least, loose))
+            .find(|body| reads_as(body, &canonical, &opts))
+            .unwrap_or_else(|| {
+                if reads_as(&canonical, &canonical, &opts) {
+                    refusal = Some(
+                        "Delupad could not save this note without rewriting parts you did not touch, so the file was left as it was. Your words are kept in the editor; copy them or save a copy elsewhere."
+                            .to_string(),
+                    );
+                }
+                preserve(layout, &pieces, &opts, false, true, false)
+            });
             (body, refusal)
         }
         None => (canonical, None),
@@ -2374,6 +2397,7 @@ fn preserve(
     opts: &Options,
     strict: bool,
     least: bool,
+    loose: bool,
 ) -> String {
     // The BOM is not body data: the caller reattaches it (store) or carries it in `front`
     // (merge_file), so the preserve walk starts at the first body byte. The parser's
@@ -2460,7 +2484,7 @@ fn preserve(
         wiki_images(&mut blocks, dir, vault);
     }
     // The file's blocks as written now, each with the lines it came from.
-    let mut old: Vec<(String, (usize, usize), bool)> = vec![];
+    let mut old: Vec<(String, (usize, usize), bool, u8)> = vec![];
     {
         let mut w = Writer {
             opts,
@@ -2497,7 +2521,12 @@ fn preserve(
             } else {
                 s
             };
-            old.push((s, *span, b.kind == BlockKind::Text && b.children.is_empty()));
+            old.push((
+                s,
+                *span,
+                b.kind == BlockKind::Text && b.children.is_empty(),
+                list_group(&b.kind),
+            ));
             prev_list = list;
         }
     }
@@ -2528,10 +2557,22 @@ fn preserve(
     let tight_at = |k: usize| {
         k > 0 && k < old.len() && old[k - 1].2 && old[k].2 && old[k].1.0 == old[k - 1].1.1
     };
-    let matched = match_pieces(
+    let mut matched = match_pieces(
         &old.iter().map(|o| o.0.as_str()).collect::<Vec<_>>(),
         &pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
     );
+    // A match on written text alone is unsound across list kinds: the
+    // file's `* star` bullet and the document's ordered item can both
+    // write "2. star" in context, but keeping the file's lines would read
+    // back as the wrong kind. Unmatch those; the piece is written fresh
+    // (and the whole-body read-back check still guards every attempt).
+    for (j, m) in matched.iter_mut().enumerate() {
+        if let Some(k) = *m
+            && old[k].3 != pieces[j].list_group
+        {
+            *m = None;
+        }
+    }
     // Where each piece sits in the file: its block, or for an edited one the
     // block it replaced (the next unmatched one), so the spacing around an
     // edit stays the file's too.
@@ -2550,8 +2591,10 @@ fn preserve(
         // A changed paragraph after a paragraph, where the file's are tight:
         // the gap it took over, the one after its neighbour, or at the end
         // the one before that neighbour.
-        let sep = if !strict
-            && j > 0
+        // The tight-sep conversion is spacing preservation too (an inserted
+        // or edited paragraph between tight lines keeps to one break), in
+        // strict forms as much as loose ones (audit F1 regression case).
+        let sep = if j > 0
             && p.para
             && pieces[j - 1].para
             && p.sep == "\n\n"
@@ -2584,8 +2627,20 @@ fn preserve(
                 let edited = m.is_none() || matched[j - 1].is_none();
                 // Two lists the file set apart (`* a`, blank, `+ b`; `1)` then `1.`) stay apart: Obsidian reads them as two.
                 let lists = pieces[j - 1].list && p.list;
-                let keep = if strict {
-                    (break_count == 1) == tight
+                // A paragraph that replaced a list item (its kind changed)
+                // must not sit tight under the list: the previous item
+                // would absorb it as a lazy continuation in other readers,
+                // and our own reader cannot see that (`- a\nb` and
+                // `- a\n\nb` parse alike here). Loosen that one gap.
+                let lazy_para = m.is_none()
+                    && tight
+                    && pieces[j - 1].list
+                    && p.para
+                    && at[j].is_some_and(|k| old[k].3 != 0);
+                let keep = if loose && edited {
+                    false
+                } else if strict {
+                    !lazy_para
                 } else {
                     !edited || ((!tight || lists) && break_count >= 2)
                 };
@@ -2632,7 +2687,7 @@ fn preserve(
     }
     // The file's own ending when its last block is still last.
     match (at.last().copied().flatten(), old.last()) {
-        (Some(k), Some((_, (_, end), _))) if k + 1 == old.len() => {
+        (Some(k), Some((_, (_, end), _, _))) if k + 1 == old.len() => {
             if *end > 0 {
                 out.push_str(eol_before(*end));
             }
