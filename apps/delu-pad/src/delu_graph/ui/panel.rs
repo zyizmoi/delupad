@@ -3095,7 +3095,7 @@ impl Workspace {
     fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::delu_graph::model::Phase;
         let st = self.graph.read(cx).status();
-        let ai_on = crate::settings::prefs().graph.ai_relations;
+        let ai_on = crate::settings::prefs().graph.ai_relations_on();
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
         let turn_on =
             !ai_on && st.error.is_none() && !st.checking && matches!(st.phase, Phase::Ready);
@@ -3162,6 +3162,14 @@ impl Workspace {
                 Phase::Ready if st.held == "no provider ready" => (
                     "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
                         .to_owned(),
+                    false,
+                    None,
+                    false,
+                ),
+                Phase::Ready if st.held == "needs your permission" => (
+                    // Plain words where the person stands, with its button
+                    // beside (review L4): no hold words, the sheet is one press away.
+                    "Delu needs your yes to compare notes".to_owned(),
                     false,
                     None,
                     false,
@@ -3268,6 +3276,20 @@ impl Workspace {
                 );
             }
             Some(_) => {}
+            None if st.held == "needs your permission" => {
+                out.push(
+                    btn("gx-foot-choose", "Choose")
+                        .h(px(22.))
+                        .px(px(8.))
+                        .text_size(px(11.))
+                        .flex_none()
+                        .debug_selector(|| "gx-foot-choose".into())
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            crate::delu_consent::request_relations(cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
             None if turn_on && off_line => {
                 // Leads to the existing consent, never around it: while consent is
                 // held the sheet opens; only when no consent is needed does the
@@ -3283,7 +3305,7 @@ impl Workspace {
                             if crate::delu_consent::live_held(cx) {
                                 crate::delu_consent::review(cx);
                             } else {
-                                w.set_pref(|p| p.graph.ai_relations = true, cx);
+                                w.set_pref(|p| p.graph.set_ai_relations(true), cx);
                             }
                         }))
                         .into_any_element(),
