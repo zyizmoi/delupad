@@ -145,7 +145,6 @@ How it works:
 | `bench_ask` | A question chip in the small app (puts it in the open note) | `work`, `torch` or `rent` |
 | `zed_link` | "Zed" in the Will it keep up? lines (zed.dev) | |
 | `beta_download` | "Download the beta" (shown once `site.betaUrl` is set) | |
-| `foot_where_it_runs` | Footer "Where it runs", under the closing line | |
 | `foot_home` | Footer logo | |
 | `foot_top` | Footer "Back to top" | |
 | `credit_link` | Footer "Delupad contributors" (example.com) | |

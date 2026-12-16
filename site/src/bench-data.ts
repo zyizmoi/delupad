@@ -187,12 +187,12 @@ export function nodesHtml(notes: Record<string, BenchNote>, asked: Asked[], open
   return tiles + nodes;
 }
 
-/** The two questions that mean the same thing, with a way into the older note. */
+/** The two questions that mean the same thing, each with the note it is in. */
 export function pairHtml(q: AskKey, open: string): string {
   const p = PAIRS[q];
-  const slip = (text: string, from: string, btn = "") =>
-    `<blockquote class="slip"><p class="slip__q">${esc(text)}</p><cite class="slip__from">${esc(from)}</cite>${btn}</blockquote>`;
-  return `<div class="twoq is-new">${slip(p[0], `${open} · today`)}<div class="rope" aria-hidden="true"><span class="tile">?</span></div>${slip(p[1], `${p[2]} · ${p[3]}`, `<button type="button" data-go="${esc(p[2])}">Open this note</button>`)}</div>`;
+  const slip = (text: string, from: string) =>
+    `<blockquote class="slip"><p class="slip__q">${esc(text)}</p><cite class="slip__from">${esc(from)}</cite></blockquote>`;
+  return `<div class="twoq is-new">${slip(p[0], `${open} · today`)}<div class="rope" aria-hidden="true"><span class="tile">?</span></div>${slip(p[1], `${p[2]} · ${p[3]}`)}</div>`;
 }
 
 export const linksOf = (notes: Record<string, BenchNote>, n: string): string[] =>

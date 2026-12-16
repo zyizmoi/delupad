@@ -34,7 +34,7 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Where do my notes live? | **In a folder you choose, as plain Markdown files any editor can open.** · Notes/ (Essays/ with the two opinion pieces, then the eight everyday notes) · the open note as Markdown | The tree shows the files; the heading names the format. The file view follows the small app above it, with the visitor's own additions highlighted. |
 | Where do my notes live?, closing line | **There's no account, and your writing stays on your device unless you turn on AI or sync.** | The one plain sentence about where words go. |
 | Where does it run? | **Where does it run?** · macOS, Linux, Android: **Closed beta, by invitation** · Windows, iOS, Web: **Coming soon** | Says who can get it. Windows has no build yet, so Coming soon like iOS. There is no way to ask yet, so no email or form. |
-| Footer | **Go on. Write something worth arguing with.** · **Where it runs** · MIT licence · Made by **Delupad contributors** · Back to top | The sign-off is paired with the one real next step: the platform table. |
+| Footer | **Go on. Write something worth arguing with.** · MIT licence · Made by **Delupad contributors** · Back to top | No link under the sign-off: the platform table is right above it, so a link to it did nothing on a tall window. |
 | Footer note | **This site counts anonymous clicks.** | What the site does. README lists exactly what is counted. |
 | Share picture | You write. It asks. · A writing app with a reader that pushes back · the draft's claim and its Unstated assumption card | The link preview carries the same promise and one real question. |
 

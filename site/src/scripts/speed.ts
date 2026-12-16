@@ -70,8 +70,6 @@ interface Pose { x: number; y: number; r: number; size: number; q: number; axis:
 
 export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | null {
   const st = num(svg.dataset.pageTop), low = num(svg.dataset.pageLow), speed = num(svg.dataset.speed), launch = num(svg.dataset.launch), over = num(svg.dataset.over);
-  // Two strengths to compare (temporary: the parameter goes before the merge).
-  const hit = new URLSearchParams(location.search).get("hit") === "2" ? 2 : 1;
   const hid = num(svg.dataset.hidden), step = num(svg.dataset.step), homeX = num(svg.dataset.homeX);
   const fs = num(svg.dataset.pageFs), sr = num(svg.dataset.sheetRight);
   const rise = num(svg.dataset.lift), base = st + num(svg.dataset.homeOff);
@@ -154,8 +152,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   // The flight: worked out here, played back by time.
   const sim = simulate({
     bodies: clouds.map((cl, k) => ({ cx: cl.cx, cy: cl.cy, a: cl.hw, b: cl.hh, words: pageWords[k]!.length })),
-    hidden: hid, low, lift: rise, speed, launch, over, hit,
-    minX: wide ? 20 : 24 - side, maxX: wide ? 615 : vbw - 20 + side, minY: ymin - (wide ? 0 : 2) + (hit === 2 ? 6 : 0),
+    hidden: hid, low, lift: rise, speed, launch, over,
+    minX: wide ? 20 : 24 - side, maxX: wide ? 615 : vbw - 20 + side, minY: ymin - (wide ? 0 : 2),
   });
 
   const ease = (x: number) => (x < 0.5 ? 0.5 * Math.pow(2 * x, 1.35) : 1 - 0.5 * Math.pow(2 * (1 - x), 1.8));
@@ -200,7 +198,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   const along = (p: number[], u: number) => (u < p[16]! ? bez(p, 0, u / p[16]!) : bez(p, 8, (u - p[16]!) / (1 - p[16]!)));
 
   // --- Per-frame state. ---
-  let t0: number | null = null, going = false, done = false, running = false, shown = false;
+  let t0: number | null = null, going = false, done = false, shown = false;
   let revealed = 0, marked = 0, jolted = false;
   const sample = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   /** Where thought `cl` is: the solver's place, plus its bobbing until the page arrives. */

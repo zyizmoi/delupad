@@ -25,8 +25,6 @@ export interface SimSetup {
   speed: number;
   /** The speed the page throws a thought at, and how far it shoots over its place. */
   launch: number; over: number;
-  /** How hard the hit is (see HITS). */
-  hit: 1 | 2;
 }
 /** A first touch of two things: `a` is a thought, `b` a thought, the page (-1) or an edge (-2). */
 export interface Contact { t: number; a: number; b: number; speed: number }
@@ -75,8 +73,8 @@ const BOUNCE = 0.75, FRICTION = 0.12, PASSES = 3;
 const DRAG = 7, DRIFT = 170;
 /** The hit stop: two frames. */
 export const HOLD = 0.035;
-/** The two strengths: speed (a factor), the deepest squeeze, the drawing's jolt (px), the turn. */
-const HITS = { 1: { fast: 1, squeeze: 0.42, jolt: 6, spin: 27 }, 2: { fast: 1.5, squeeze: 0.5, jolt: 10, spin: 30 } } as const;
+/** The deepest squeeze (a part), the drawing's jolt (px) and the furthest turn (deg). */
+const SQUEEZE = 0.42, JOLT = 6, SPIN = 27;
 const DRAW = 3200; // how hard the page draws an empty thought down, units a second squared
 const FIELDS = 10;
 const DIRS = Array.from({ length: 36 }, (_, i) => { const a = (i / 36) * Math.PI * 2; return [Math.cos(a), Math.sin(a)] as const; });
@@ -95,8 +93,7 @@ interface State {
 
 export function simulate(set: SimSetup): Sim {
   const { bodies, hidden, low, lift, minX, maxX, minY, over } = set;
-  const hard = HITS[set.hit];
-  const rise = set.speed * hard.fast, launch = set.launch * hard.fast;
+  const rise = set.speed, launch = set.launch;
   const n = bodies.length;
   const b0 = Math.max(...bodies.map((b) => b.cy + b.b));
   const start = -(hidden - b0) / rise;
@@ -128,7 +125,7 @@ export function simulate(set: SimSetup): Sim {
     if (u < 0.03) return 1.07 - 0.12 * sm(u / 0.03);
     return 0.95 + 0.05 * sm((u - 0.03) / 0.07);
   };
-  const jolt = (T: number) => (T < 0 || T >= 0.16 ? 0 : -hard.jolt * (1 - T / 0.16) ** 2 * Math.cos((T * Math.PI * 2) / 0.11));
+  const jolt = (T: number) => (T < 0 || T >= 0.16 ? 0 : -JOLT * (1 - T / 0.16) ** 2 * Math.cos((T * Math.PI * 2) / 0.11));
   const travel: Travel[] = bodies.map(() => ({ up: 0, left: 0, right: 0, spin: 0, squash: 0, ceiling: false, speeds: [], slowest: Infinity, hits: 0, swings: 0, gone: 0 }));
   const s: State[] = bodies.map((b) => (
     { x: b.cx, y: b.cy, vx: 0, vy: 0, r: 0, vr: 0, q: 0, vq: 0, axis: 90, s: 0, way: 90, tx: b.cx, ty: b.cy, tvx: 0, tvy: 0, m: (b.a * b.b) / 1000, size: 1, hit: Infinity, dead: Infinity }
@@ -144,12 +141,12 @@ export function simulate(set: SimSetup): Sim {
     if (c.hit !== Infinity) return;
     c.hit = T;
     const dir = k % 2 ? -1 : 1;
-    c.vx += dir * bodies[k]!.a * 7 * hard.fast;
-    c.vr += dir * hard.spin * 17;
+    c.vx += dir * bodies[k]!.a * 7;
+    c.vr += dir * SPIN * 17;
   };
   /** A hard blow squeezes the outline flat along it at once; it then wobbles until it dies out. */
   const dent = (c: State, speed: number, nx: number, ny: number) => {
-    const q = hard.squeeze * c01((speed - 150) / 900);
+    const q = SQUEEZE * c01((speed - 150) / 900);
     if (q < 0.06 || q < Math.abs(c.q)) return;
     c.q = q; c.vq = 0; c.s = 0;
     c.axis = (Math.atan2(ny, nx) * 180) / Math.PI;
@@ -212,7 +209,7 @@ export function simulate(set: SimSetup): Sim {
     if (T < HOLD) {
       // The hit stop: nothing moves.
       const c = s[low0]!;
-      c.q = hard.squeeze; c.axis = 90; c.y = bodies[low0]!.cy + bodies[low0]!.b * hard.squeeze * 0.8;
+      c.q = SQUEEZE; c.axis = 90; c.y = bodies[low0]!.cy + bodies[low0]!.b * SQUEEZE * 0.8;
       note(step);
       continue;
     }
@@ -249,7 +246,7 @@ export function simulate(set: SimSetup): Sim {
       c.x += c.vx * H; c.y += c.vy * H;
       // It turns when hit and swings back, so its words read again before they leave.
       c.vr += (-110 * c.r - 9 * c.vr) * H; c.r += c.vr * H;
-      if (Math.abs(c.r) > hard.spin) { c.r = clamp(c.r, hard.spin); c.vr *= -0.4; }
+      if (Math.abs(c.r) > SPIN) { c.r = clamp(c.r, SPIN); c.vr *= -0.4; }
       const was = c.vq;
       c.vq += (-1500 * c.q - 13 * c.vq) * H; c.q += c.vq * H;
       if (c.hit !== Infinity && was * c.vq < 0 && Math.abs(c.q) > 0.03) travel[k]!.swings++;
