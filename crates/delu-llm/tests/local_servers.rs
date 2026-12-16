@@ -8,9 +8,8 @@
 //! Faults the suite would like fixed are written as the desired
 //! behaviour and marked `#[ignore]` with their finding number from
 //! `docs/research/local-model-servers.md` / the local-servers audit:
-//! F4 schema/reasoning refusal wordings missed, F5 `<think>` text
-//! holding braces, F6 Ollama reached as a custom `/v1` address without
-//! a sized context. Removing an
+//! F5 `<think>` text holding braces, F6 Ollama reached as a custom
+//! `/v1` address without a sized context. Removing an
 //! `ignore` is the fix landing. Every wire shape
 //! here is quoted in the research doc's Quotes table (part 0).
 
@@ -1015,10 +1014,11 @@ async fn lmstudio_profile_offers_only_chat_models() {
 }
 
 /// F4: a schema refusal worded without `response_format`/`json_schema`
-/// (here Ollama-style `format`) must still take the schema-less retry,
-/// or the whole read fails on a server that would have answered.
+/// (here a bare `format` refusal, the Ollama-native field name) takes
+/// the schema-less retry for local servers, and the refusal is
+/// remembered for this server and model only: a sibling model on the
+/// same server is still offered the schema.
 #[tokio::test]
-#[ignore = "F4: refusal detection is wording-bound; 'format' refusals are missed"]
 async fn schema_refusal_in_other_words_still_retries() {
     let fake = start(|req: &Seen| {
         if req.first_line.starts_with("POST /v1/chat/completions")
@@ -1041,10 +1041,54 @@ async fn schema_refusal_in_other_words_still_retries() {
     };
     let c = client(kind.clone(), None, "m");
     let reply = c
-        .complete(shaped(kind, "m"))
+        .complete(shaped(kind.clone(), "m"))
         .await
         .expect("schema-less retry answers");
     assert_eq!(reply.text, "{}");
+    // Remembered for this model: the next call goes straight without it.
+    let again = c
+        .complete(shaped(kind.clone(), "m"))
+        .await
+        .expect("remembered call answers");
+    assert_eq!(again.text, "{}");
+    // A sibling model on the same server is still offered the schema
+    // (and refused, and retried) on its own first call.
+    let sibling = c
+        .complete(shaped(kind.clone(), "sibling"))
+        .await
+        .expect("sibling retry answers");
+    assert_eq!(sibling.text, "{}");
+
+    let chats: Vec<String> = fake
+        .seen()
+        .into_iter()
+        .map(|s| s.body)
+        .filter(|b| b.contains("\"messages\""))
+        .collect();
+    assert_eq!(
+        chats.len(),
+        5,
+        "refused, retry, remembered, sibling refused, sibling retry"
+    );
+    assert!(
+        chats[0].contains("response_format"),
+        "first offered it: {}",
+        chats[0]
+    );
+    assert!(!chats[1].contains("response_format"), "retry without it");
+    assert!(
+        !chats[2].contains("response_format"),
+        "remembered for model m"
+    );
+    assert!(
+        chats[3].contains("response_format"),
+        "sibling model offered it again: {}",
+        chats[3]
+    );
+    assert!(
+        !chats[4].contains("response_format"),
+        "sibling retry without it"
+    );
     fake.stop();
 }
 
