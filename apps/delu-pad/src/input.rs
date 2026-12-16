@@ -643,8 +643,8 @@ impl TextField {
     fn tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {
         match (self.tab_events, self.multiline) {
             (true, _) => {
-                // the next or previous field: held, it goes on
-                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                // the next or previous field: held, it stops there
+                crate::app::press_took(cx, window, crate::app::PressTook::Walk);
                 cx.emit(TextFieldEvent::Tab)
             }
             (false, false) => cx.propagate(),
@@ -655,8 +655,8 @@ impl TextField {
     fn shift_tab(&mut self, _: &ShiftTab, window: &mut Window, cx: &mut Context<Self>) {
         match (self.tab_events, self.multiline) {
             (true, _) => {
-                // the next or previous field: held, it goes on
-                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                // the next or previous field: held, it stops there
+                crate::app::press_took(cx, window, crate::app::PressTook::Walk);
                 cx.emit(TextFieldEvent::ShiftTab)
             }
             (false, false) => cx.propagate(),

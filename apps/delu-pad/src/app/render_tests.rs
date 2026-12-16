@@ -30,6 +30,7 @@ mod getting_started;
 mod graph;
 
 mod held_keys;
+mod held_outside;
 
 mod history_scrub;
 

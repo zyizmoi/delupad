@@ -9,6 +9,9 @@ pub(crate) enum Held {
     /// next and previous, indent and outdent, zoom. Its handler claims the press
     /// (`app::press_took`), or the field it acts in keeps the keys.
     Repeats,
+    /// Repeats, and goes on into a note it was not pressed in (back and forward through the
+    /// history, which writes nothing). Every other press stops at the note that opened.
+    Travels,
     /// The handler decides: the note's text claims the press and repeats, a menu pick or a
     /// one-line field's send does not.
     ByPlace,
@@ -26,7 +29,7 @@ pub(crate) fn held(action: &str) -> Option<Held> {
         .map(|(_, held)| *held)
 }
 
-use Held::{ByPlace, Once, Repeats};
+use Held::{ByPlace, Once, Repeats, Travels};
 
 /// Every action bound to a key.
 pub(crate) const TABLE: &[(&str, Held)] = &[
@@ -194,8 +197,8 @@ pub(crate) const TABLE: &[(&str, Held)] = &[
     ("workspace::ZoomOutText", Repeats),
     ("workspace::FocusNextPart", Repeats),
     ("workspace::FocusPrevPart", Repeats),
-    ("nav_history::GoBack", Repeats),
-    ("nav_history::GoForward", Repeats),
+    ("nav_history::GoBack", Travels),
+    ("nav_history::GoForward", Travels),
     ("delu::CheckMe", Once),
     ("delu::Highlight", Once),
     ("delu::MarginNote", Once),
