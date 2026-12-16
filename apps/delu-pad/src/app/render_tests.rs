@@ -3801,10 +3801,10 @@ impl gpui::Render for GraphNoticeAndRow {
 }
 
 #[cfg(not(target_family = "wasm"))]
-struct GraphTopReason(gpui::Entity<Workspace>);
+struct GraphTopBar(gpui::Entity<Workspace>);
 
 #[cfg(not(target_family = "wasm"))]
-impl gpui::Render for GraphTopReason {
+impl gpui::Render for GraphTopBar {
     fn render(
         &mut self,
         _: &mut gpui::Window,
