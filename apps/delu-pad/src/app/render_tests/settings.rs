@@ -1412,6 +1412,11 @@ fn static_model_line_is_full_height(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     // A one-model provider: its model line is the static face this test measures (the default
     // no-provider state has no model line at all).
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::Google,
+            "g-test-1",
+        );
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| p.reader.provider = crate::delu_settings::Provider::Google,
@@ -1592,6 +1597,11 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     // A one-model provider, so the static model line the bounds check names exists (the default
     // no-provider state has no model line at all).
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::Google,
+            "g-test-1",
+        );
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| p.reader.provider = crate::delu_settings::Provider::Google,
