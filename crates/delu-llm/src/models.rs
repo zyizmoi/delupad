@@ -441,6 +441,10 @@ pub enum LocalServerKind {
     Ollama,
     /// LM Studio (OpenAI-compatible `/v1/models`).
     LmStudio,
+    /// llama.cpp (`llama-server` / `llama serve`), identified by its
+    /// `owned_by: "llamacpp"` model cards or its `/props` shape alone —
+    /// anything else on the port is left alone.
+    LlamaCpp,
     /// Another server the person named, speaking the OpenAI API.
     Custom,
 }
@@ -461,6 +465,10 @@ pub struct DiscoveredLocalServer {
 pub const OLLAMA_ROOT: &str = "http://127.0.0.1:11434";
 /// LM Studio's well-known loopback root.
 pub const LMSTUDIO_ROOT: &str = "http://127.0.0.1:1234";
+/// llama.cpp's server-port default (`llama-server --port`).
+pub const LLAMACPP_ROOT: &str = "http://127.0.0.1:9931";
+/// The port `llama serve` examples and Docker runs commonly use.
+pub const LLAMACPP_8080_ROOT: &str = "http://127.0.0.1:8080";
 
 /// GETs `url` as JSON through `http`, mapping failures as [`list_models`] does. No note
 /// text is ever sent; `api_key` is the optional key of a server the person named.
@@ -812,6 +820,44 @@ pub async fn probe_local_server(
             }
             Ok(found(LocalServerKind::LmStudio, models))
         }
+        LocalServerKind::LlamaCpp => {
+            // Identified as llama.cpp only: its model cards carry
+            // `owned_by: "llamacpp"` (quoted in the research doc), or its
+            // `/props` answers with `default_generation_settings`. A
+            // different server on this port (8080 is busy land) is left
+            // alone: the probe simply fails.
+            let v = get_json(http, &format!("{bare}/v1/models"), None, timeout_ms).await?;
+            let identified = v
+                .get("data")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|m| m.get("owned_by").and_then(Value::as_str) == Some("llamacpp"))
+                });
+            let mut models = data_infos(&v);
+            if identified {
+                enrich_llama_props(http, &bare, &mut models, None, timeout_ms).await;
+                return Ok(found(LocalServerKind::LlamaCpp, models));
+            }
+            if let Ok(props) = get_json(
+                http,
+                &format!("{bare}/props?autoload=false"),
+                None,
+                timeout_ms,
+            )
+            .await
+                && props.get("default_generation_settings").is_some()
+            {
+                if let Some(n) = props_n_ctx(&props)
+                    && models.len() == 1
+                {
+                    models[0].context_length = Some(n);
+                }
+                return Ok(found(LocalServerKind::LlamaCpp, models));
+            }
+            Err(LlmError::Unsupported("not a llama.cpp server".into()))
+        }
         LocalServerKind::Custom => {
             if let Ok(v) = get_json(http, &format!("{bare}/api/tags"), api_key, timeout_ms).await
                 && v.get("models").is_some()
@@ -845,6 +891,27 @@ pub async fn list_local_models(
     Ok(probe_local_server(http, root, kind, api_key, timeout_ms)
         .await?
         .models)
+}
+
+/// Probes every `(root, kind)` at once with one short limit each and
+/// returns every server that answered, in the roots' order: no key, no
+/// note text, no model loaded (llama.cpp identification never autoloads).
+/// The roots are the caller's to choose — production passes the
+/// well-known ports ([`OLLAMA_ROOT`], [`LMSTUDIO_ROOT`], [`LLAMACPP_ROOT`],
+/// [`LLAMACPP_8080_ROOT`]); tests inject fake roots on free ports.
+pub async fn discover_local_servers(
+    http: &dyn HttpClient,
+    roots: &[(String, LocalServerKind)],
+    timeout_ms: u64,
+) -> Vec<DiscoveredLocalServer> {
+    let probes = roots
+        .iter()
+        .map(|(root, kind)| probe_local_server(http, root, *kind, None, timeout_ms));
+    futures::future::join_all(probes)
+        .await
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect()
 }
 
 /// Looks for a server on this computer at the two well-known loopback roots, Ollama

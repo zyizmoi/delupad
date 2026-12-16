@@ -8,9 +8,9 @@
 //! Faults the suite would like fixed are written as the desired
 //! behaviour and marked `#[ignore]` with their finding number from
 //! `docs/research/local-model-servers.md` / the local-servers audit:
-//! F3 no choice when two servers run, F4 schema/reasoning refusal
-//! wordings missed, F5 `<think>` text holding braces, F6 Ollama reached
-//! as a custom `/v1` address without a sized context. Removing an
+//! F4 schema/reasoning refusal wordings missed, F5 `<think>` text
+//! holding braces, F6 Ollama reached as a custom `/v1` address without
+//! a sized context. Removing an
 //! `ignore` is the fix landing. Every wire shape
 //! here is quoted in the research doc's Quotes table (part 0).
 
@@ -1085,12 +1085,107 @@ async fn custom_address_to_ollama_still_sizes_the_context() {
     fake.stop();
 }
 
-/// F3: with Ollama and LM Studio both running, discovery returns the
-/// first answer only (Ollama, fixed ports) and the person cannot
-/// choose the other. Needs a `discover_with_roots` seam to test at all:
-/// the well-known ports may be the owner's own servers, untouchable here.
-#[test]
-#[ignore = "F3: discover_local_server probes fixed ports and returns only the first"]
-fn discovery_can_report_both_servers_at_once() {
-    panic!("needs a roots seam: discover over two fake roots, both reported, person chooses");
+/// F3: discovery returns every server that answers, at injected roots
+/// (the well-known ports may be the owner's own servers, untouchable
+/// here): Ollama and LM Studio side by side, llama.cpp identified by
+/// its own shape, and a stranger on a llama port left alone.
+#[tokio::test]
+async fn discovery_reports_every_server_that_answers() {
+    let ollama = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"models":[{"name":"llama3.1:8b","size":4661222400}]}"#.to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /api/show") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"capabilities":["completion"]}"#.to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+    let lm = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"qwen2.5-7b"}]}"#.to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+    let llama = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"object":"list","data":[{"id":"m.gguf","object":"model","owned_by":"llamacpp","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"meta":{"n_ctx_train":131072}}]}"#
+                    .to_owned(),
+            )
+        } else if req.first_line.starts_with("GET /props") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"default_generation_settings":{"n_ctx":8192},"total_slots":4}"#.to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+    // A stranger on a llama port: OpenAI-shaped list, no llama.cpp
+    // ownership, no /props shape. Discovery must leave it alone.
+    let stranger = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"not-llama"}]}"#.to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let roots = vec![
+        (ollama.root.clone(), LocalServerKind::Ollama),
+        (lm.root.clone(), LocalServerKind::LmStudio),
+        (llama.root.clone(), LocalServerKind::LlamaCpp),
+        (stranger.root.clone(), LocalServerKind::LlamaCpp),
+    ];
+    let http = FetchHttp::no_proxy();
+    let found = delu_llm::discover_local_servers(&http, &roots, 2_000).await;
+    let kinds: Vec<LocalServerKind> = found.iter().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            LocalServerKind::Ollama,
+            LocalServerKind::LmStudio,
+            LocalServerKind::LlamaCpp
+        ],
+        "every answering server, in root order; the stranger is excluded"
+    );
+    let llama_found = &found[2];
+    assert_eq!(llama_found.models[0].id, "m.gguf");
+    assert_eq!(llama_found.models[0].context_length, Some(8192));
+    assert!(
+        llama
+            .seen()
+            .iter()
+            .all(|s| !s.first_line.contains("autoload=true")),
+        "identification never autoloads a model"
+    );
+
+    ollama.stop();
+    lm.stop();
+    llama.stop();
+    stranger.stop();
 }
