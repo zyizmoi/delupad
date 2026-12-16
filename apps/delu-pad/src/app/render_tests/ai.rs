@@ -8182,3 +8182,56 @@ fn only_models_that_can_chat_are_offered_or_picked(cx: &mut TestAppContext) {
             .is_some_and(|line| line.contains("nomic-embed-text isn't on this computer"))
     );
 }
+
+/// No test reaches a real port: a saved local server with no mock installed gets a client
+/// that answers nothing, and the look at servers is faked. The server here is this test's
+/// own, on a free port.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_saved_local_server_without_a_mock_is_never_connected_to(cx: &mut TestAppContext) {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    server.set_nonblocking(true).expect("nonblocking");
+    let address = format!("http://{}/v1", server.local_addr().expect("its address"));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Custom;
+                p.reader.local_address = address.clone();
+                p.reader.model = "m".to_owned();
+                p.reader
+                    .set_model_for(crate::delu_settings::Provider::OnThisComputer, "m");
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle(cx);
+    let (local, refusal) = ws.read_with(cx, |w, _| {
+        let local = w.reader.llm.as_ref().map(|(_, m)| m.provider.is_local());
+        (local, w.reader.refusal.clone())
+    });
+    assert_eq!(
+        (local, refusal),
+        (Some(true), None),
+        "read on the saved server"
+    );
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1360., 900.));
+    look(cx, &ws);
+    // A real client sends from a network thread of its own: give it real time to arrive.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        server.accept().is_err(),
+        "a test connected to a server on this computer"
+    );
+}
