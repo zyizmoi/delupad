@@ -1383,7 +1383,10 @@ impl<L: LlmClient> ReaderSession<L> {
         if plan.manual {
             request.truncated_retry_ceiling = Some(delu_ai::CHECK_ME_TRUNCATED_CEILING);
         }
-        let no_kinds = plan.local_limit && plan.kinds.is_empty();
+        // Empty kinds refuse before anything is sent, for cloud and local
+        // alike (the engine refuses manual requests the same way; this
+        // covers any plan that reached prepare by another path).
+        let no_kinds = plan.kinds.is_empty();
         PendingRun {
             path: path.clone(),
             plan,

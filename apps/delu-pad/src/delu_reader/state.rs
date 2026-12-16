@@ -177,9 +177,35 @@ enum CoreKind {
     Stopped,
     Reading(String),
     Failure(String),
+    /// A plain line the last read left on this note (couldn't read / couldn't
+    /// place / everything switched off): drawn beside the note until the
+    /// next read, calmly, on desktop and phone alike.
+    Line(String),
     Waiting,
     Nothing,
     Idle,
+}
+
+/// The sticky plain lines: a read's own verdict, kept on the note until the
+/// next read (edits and bridge rebuilds do not clear them).
+fn is_sticky_line(text: &str) -> bool {
+    text == delu_reader::NO_KINDS_LINE
+        || text == "Delu found nothing it could point to"
+        || text == crate::delu_settings::unreadable_line(true)
+        || text == crate::delu_settings::unreadable_line(false)
+}
+
+/// The bar's one short word for a plain line.
+fn line_word(text: &str) -> &'static str {
+    if text == delu_reader::NO_KINDS_LINE {
+        "off"
+    } else if text.starts_with("Delu found nothing") {
+        "couldn't place"
+    } else if text.starts_with("Delu couldn't read") {
+        "couldn't read"
+    } else {
+        "read"
+    }
 }
 
 /// The bar's short state beside the count: one word ("waiting", "reading",
@@ -828,13 +854,16 @@ impl DeluReader {
 
     /// Clears the note's line only when it is not saying a failure: a failed
     /// read stays visible through later edits until a new attempt starts or
-    /// lands. Hints ("stopped", "read · nothing to ask") do clear.
+    /// lands. Hints ("stopped", "read · nothing to ask") do clear; the
+    /// sticky read-result lines (see [`is_sticky_line`]) stay until the next
+    /// read settles the note's line anew.
     pub(crate) fn clear_hint_at(&mut self, key: &str) {
         let is_failure = self
             .errors
             .get(key)
             .is_some_and(|e| self.failures.get(key).is_some_and(|f| f == e));
-        if !is_failure {
+        let sticky = self.errors.get(key).is_some_and(|e| is_sticky_line(e));
+        if !is_failure && !sticky {
             self.errors.remove(key);
         }
     }
@@ -972,6 +1001,16 @@ impl DeluReader {
         if self.wake_at.is_some() {
             return CoreKind::Waiting;
         }
+        // A plain line the last read left here (never a failure: those
+        // returned above). The timed nothing-to-ask line and the bare
+        // stopped word are not plain lines: the first shows only while
+        // its seconds run (Nothing below), the second only while stopped.
+        if let Some(line) = self.error()
+            && line != "read \u{b7} nothing to ask"
+            && line != "stopped"
+        {
+            return CoreKind::Line(line.to_owned());
+        }
         if now < self.nothing_until {
             return CoreKind::Nothing;
         }
@@ -1098,6 +1137,11 @@ impl DeluReader {
                 word: "failed".into(),
                 tip: e,
                 worried: true,
+            },
+            CoreKind::Line(line) => BarStatus {
+                word: line_word(&line).into(),
+                tip: line,
+                worried: false,
             },
             CoreKind::Waiting => {
                 let t = self.wake_at.unwrap_or(now);

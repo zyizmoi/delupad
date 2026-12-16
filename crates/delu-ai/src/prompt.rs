@@ -366,7 +366,7 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
     // schema option rides along where the server accepts it).
     if input.model.provider.is_local() {
         work.push_str(
-            "\nAnswer shape: {\"annotations\":[{\"block_id\":\"<review id>\",\"quote\":\"<verbatim, at most 200 chars>\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"<8 words>\",\"body\":\"<at most two sentences>\",\"question_for_author\":\"<40 words>\",\"sources\":[]}]} \
+            "\nAnswer shape: {\"annotations\":[{\"block_id\":\"<review id>\",\"quote\":\"<verbatim, at most 200 chars>\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"<6 words>\",\"body\":\"<one short sentence, about 20 words>\",\"question_for_author\":\"<about 20 words>\",\"sources\":[]}]} \
              Example: {\"annotations\":[{\"block_id\":\"b1\",\"quote\":\"Everyone always agrees\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"Who disagrees?\",\"body\":\"Who would change this?\",\"question_for_author\":\"Who disagrees?\",\"sources\":[]}]}",
         );
     }

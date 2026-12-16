@@ -2956,12 +2956,12 @@ impl Workspace {
                                 )),
                         )
                         .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
-                        .when(!wide && bare.word != "stopped", |d| {
+                        .when(!wide && bare.word != "stopped" && bare.word != "off", |d| {
                             d.cursor_pointer().on_click(
                                 cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
                             )
                         })
-                        .when(bare.word == "stopped", |d| {
+                        .when(bare.word == "stopped" || bare.word == "off", |d| {
                             d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
                                 w.reader.stopped_open = !w.reader.stopped_open;
                                 cx.notify();

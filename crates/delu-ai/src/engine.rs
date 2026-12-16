@@ -184,6 +184,9 @@ pub enum EngineError {
     /// All requested blocks were empty.
     #[error("nothing to review")]
     NothingToReview,
+    /// Every kind is switched off: nothing may be sent, whoever asked.
+    #[error("everything Delu looks for is switched off")]
+    NoKinds,
     /// A read after filing is held by a gate; the text says which.
     #[error("not now: {0}")]
     NotNow(&'static str),
@@ -1021,7 +1024,10 @@ impl ReaderEngine {
     /// # Errors
     /// [`EngineError::Busy`] while another run is in flight,
     /// [`EngineError::UnknownBlock`] for an untracked id, and
-    /// [`EngineError::NothingToReview`] when every block is empty.
+    /// [`EngineError::NothingToReview`] when every block is empty, and
+    /// [`EngineError::NoKinds`] when every kind is switched off (the same
+    /// refusal automatic runs get in [`ReaderEngine::settled`], so no
+    /// caller can send a note nothing can land from).
     pub fn manual_request(
         &mut self,
         blocks: &[BlockId],
@@ -1046,6 +1052,9 @@ impl ReaderEngine {
             return Err(EngineError::NothingToReview);
         }
         let kinds = self.settings.enabled_kinds.clone();
+        if kinds.is_empty() {
+            return Err(EngineError::NoKinds);
+        }
         Ok(self.start(&ids, now_ms, true, kinds))
     }
 
@@ -2281,6 +2290,23 @@ mod tests {
         assert_eq!(e.manual_request(&[b("a")], 6), Err(EngineError::Busy));
         assert_eq!(e.runs_in_last_hour(6), 0);
         assert!(e.run_completed(p.run_id));
+    }
+
+    #[test]
+    fn manual_request_refuses_when_every_kind_is_off() {
+        let settings = ReaderSettings {
+            enabled_kinds: Vec::new(),
+            ..ReaderSettings::default()
+        };
+        let mut e = ReaderEngine::new(NoteId::new("n"), settings);
+        e.on_block_edited(&b("a"), "short", 0);
+        assert_eq!(
+            e.manual_request(&[b("a")], 0),
+            Err(EngineError::NoKinds),
+            "a cloud press with every switch off sends nothing"
+        );
+        // Nothing was started: asking again meets the same refusal, not Busy.
+        assert_eq!(e.manual_request(&[b("a")], 1), Err(EngineError::NoKinds));
     }
 
     #[test]
