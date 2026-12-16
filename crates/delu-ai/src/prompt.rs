@@ -309,11 +309,20 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
     // title back as their one annotation, and it can never be placed.
     let is_local = input.model.provider.is_local();
     for b in &input.note {
-        note.push(Part::text(format!(
-            "<p id=\"{}\">\n{}\n</p>\n",
-            b.block_id.attr_safe(),
-            escape_untrusted(&b.text)
-        )));
+        let context_only =
+            is_local && b.heading && !input.review.iter().any(|r| r.block_id == b.block_id);
+        if context_only {
+            note.push(Part::text(format!(
+                "<context>\n{}\n</context>\n",
+                escape_untrusted(&b.text)
+            )));
+        } else {
+            note.push(Part::text(format!(
+                "<p id=\"{}\">\n{}\n</p>\n",
+                b.block_id.attr_safe(),
+                escape_untrusted(&b.text)
+            )));
+        }
     }
     if let Some(last) = note.last_mut() {
         last.cache = Some(ttl);

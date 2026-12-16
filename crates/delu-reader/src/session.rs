@@ -1256,7 +1256,8 @@ impl<L: LlmClient> ReaderSession<L> {
                     title_block = st.tracker.id_at(i).cloned();
                 }
                 if let Some(id) = st.tracker.id_at(i) {
-                    snapshot.push(BlockText::new(id.clone(), b.text.clone()));
+                    let heading = matches!(b.kind, delu_md::BlockKind::Heading { .. });
+                    snapshot.push(BlockText::new(id.clone(), b.text.clone()).with_heading(heading));
                 }
             }
         }

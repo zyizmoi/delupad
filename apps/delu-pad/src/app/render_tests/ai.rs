@@ -482,6 +482,229 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
     );
 }
 
+/// A local answer that was read but cannot be pointed at (gemma quoting
+/// the title): the line says Delu found nothing it could point to and the
+/// header never says failed. "Couldn't read" is for unparseable answers.
+#[gpui::test]
+fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Zebra crossings\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    let reply = r#"{"annotations":[{"block_id":"t-title","quote":"Zebra crossings","kind":"question","severity":"minor","confidence":"high","title":"Who crosses?","body":"Who would use zebra crossings on this street?","question_for_author":"Who crosses here?","sources":[]}]}"#;
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([reply]));
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, cx| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+            w.reader.test_double = true;
+            w.reader.refusal = None;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert!(calls >= 1, "the press sent its request (calls {calls})");
+    let (cards, word, line) = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader.cards.len(),
+            w.reader.bar_status().word.clone(),
+            w.reader.errors.get(&key).cloned(),
+        )
+    });
+    assert_eq!(cards, 0, "the title quote placed nothing");
+    assert_ne!(word, "failed", "header word: {word} (line {line:?})");
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("found nothing it could point to")),
+        "the found-nothing line stands: {line:?}"
+    );
+}
+
+/// The saved model missing from the last answered list: the press asks the
+/// server once before refusing (header neutral, nothing sent), and when the
+/// model is back on the server the next press's own look finds it and the
+/// check runs in that same press, with no Settings visit and no new choice.
+#[gpui::test]
+fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext) {
+    use crate::app::render_tests::getting_started::{FakeLocal, set_fake_local};
+
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "fake-model-1:latest".to_owned();
+            },
+            cx,
+        );
+    });
+    // Opening Delu AI creates the reader UI; the fake server (listing
+    // fake-model-0 only) is installed after it exists, then one probe
+    // against it leaves the answered list lacking the saved pick.
+    let fake = FakeLocal::new(true, true, 0);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    set_fake_local(cx, &fake);
+    fake.open_gate();
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let hits_before = fake.hits();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..40 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let (word, line, refused) = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader.bar_status().word.clone(),
+            w.reader.errors.get(&key).cloned(),
+            w.reader.refusal.clone(),
+        )
+    });
+    assert!(
+        fake.hits() > hits_before,
+        "the press asked the server itself (hits {} -> {})",
+        hits_before,
+        fake.hits()
+    );
+    assert!(refused.is_some(), "still missing: refused after the look");
+    assert_ne!(word, "failed", "header word: {word} (line {line:?})");
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("fake-model-1:latest isn't on this computer")),
+        "the missing-model line stands: {line:?}"
+    );
+
+    // The model is pulled again: the next press looks, finds it, and runs
+    // in that same press. The look is gated so the press's own sync lands
+    // first; a counting mock stands behind the choice the look proclaims,
+    // so the resumed check runs on the mock, deterministically.
+    let _ = fake.clone().with_models(2);
+    fake.close_gate();
+    let hits_before = fake.hits();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..5 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([
+        r#"{"annotations":[]}"#.to_owned()
+    ]));
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Ollama,
+                model: "fake-model-1:latest".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, _| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            let mut choice = w.reader.choice.clone().expect("a choice stands");
+            choice.model = "fake-model-1:latest".to_owned();
+            w.reader.choice = Some(choice);
+            w.reader.test_double = true;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    fake.open_gate();
+    let mut calls = 0;
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        calls = mock.calls();
+        if calls >= 1 && ws.read_with(cx, |w, _| w.reader.refusal.is_none()) {
+            break;
+        }
+    }
+    assert!(
+        fake.hits() > hits_before,
+        "the second press asked the server too (hits {} -> {})",
+        hits_before,
+        fake.hits()
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.refusal.clone()),
+        None,
+        "after the re-pull the press's own look clears the refusal"
+    );
+    assert!(
+        calls >= 1,
+        "the check ran in that same press (mock calls {calls})"
+    );
+}
+
 /// R on a detached comment with no selection: the line says to select the
 /// new words; the header does not say failed.
 #[gpui::test]
