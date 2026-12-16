@@ -547,6 +547,10 @@ mod tests {
     }
 
     #[test]
+        assert_eq!(
+            (s.tone_verdict, s.tone_third_person, s.tone_replacement),
+            (0, 0, 0)
+        );
     fn right_kind_wrong_name_is_a_hit_but_not_a_name_match() {
         let r = reply(&[ann("fallacy", "post_hoc", "Everyone loves it")]);
         let s = score_case(&case("f"), Some(&r), None);
