@@ -537,10 +537,16 @@ impl PressOrigin {
     }
 }
 
-/// Presses still down, per window (window id as u64): one per key.
+/// Presses still down, per window (window id as u64): one per key, and the
+/// key of the keystroke being dispatched there now.
 #[derive(Default)]
 pub(crate) struct PressGuard {
     presses: HashMap<u64, Vec<PressOrigin>>,
+    /// The key of the keystroke being dispatched in each window. A claim
+    /// takes the press being handled now, whatever key or modifiers the
+    /// handler applied it for (Ctrl+B moves like Left, and both are one
+    /// claim), so no handler names a key and no list of names can go stale.
+    handling: HashMap<u64, String>,
 }
 
 impl gpui::Global for PressGuard {}
@@ -557,18 +563,38 @@ fn press_in_title(w: &Workspace, window: &Window, cx: &App) -> bool {
     })
 }
 
-/// Record who took the fresh press of `key` (the editor and the repeatable
-/// surfaces call this where they apply the key). Before the key-up it is
-/// the only claim a held repeat needs.
-pub(crate) fn press_took(cx: &mut App, window: &Window, key: &str, took: PressTook) {
+/// Notes the keystroke being dispatched: the press a handler's claim takes.
+fn press_handling(cx: &mut App, window: &Window, key: &str) {
+    if cx.try_global::<PressGuard>().is_none() {
+        cx.set_global(PressGuard::default());
+    }
+    let id = press_window_id(window);
+    let handling = &mut cx.global_mut::<PressGuard>().handling;
+    match handling.get_mut(&id) {
+        Some(held) => {
+            held.clear();
+            held.push_str(key);
+        }
+        None => {
+            handling.insert(id, key.to_owned());
+        }
+    }
+}
+
+/// Record who took the press being handled (the editor and the repeatable
+/// surfaces call this where they apply a key). Before the key-up it is the
+/// only claim a held repeat needs.
+pub(crate) fn press_took(cx: &mut App, window: &Window, took: PressTook) {
     if cx.try_global::<PressGuard>().is_none() {
         return;
     }
-    if let Some(ps) = cx
-        .global_mut::<PressGuard>()
-        .presses
-        .get_mut(&press_window_id(window))
-        && let Some(p) = ps.iter_mut().find(|p| p.key == key)
+    let id = press_window_id(window);
+    let g = cx.global_mut::<PressGuard>();
+    let Some(key) = g.handling.get(&id) else {
+        return;
+    };
+    if let Some(ps) = g.presses.get_mut(&id)
+        && let Some(p) = ps.iter_mut().find(|p| p.key == *key)
     {
         p.took = took;
     }
@@ -632,9 +658,10 @@ fn press_clear_window(cx: &mut App, window: &Window) {
     if cx.try_global::<PressGuard>().is_none() {
         return;
     }
-    cx.global_mut::<PressGuard>()
-        .presses
-        .remove(&press_window_id(window));
+    let id = press_window_id(window);
+    let g = cx.global_mut::<PressGuard>();
+    g.presses.remove(&id);
+    g.handling.remove(&id);
 }
 
 fn press_begin(cx: &mut App, window: &Window, origin: PressOrigin) {
@@ -1419,6 +1446,8 @@ impl Workspace {
         let esc_weak = cx.entity().downgrade();
         let esc_intercept = cx.intercept_keystrokes(move |event, window, cx| {
             let ks = &event.keystroke;
+            // The press being handled, which a handler's claim takes.
+            press_handling(cx, window, &ks.key);
             if ks.key == "escape"
                 && let Some(w) = esc_weak.upgrade()
             {

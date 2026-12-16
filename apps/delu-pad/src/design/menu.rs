@@ -651,24 +651,24 @@ fn menu_key(
         // Arrows stepping the menu are a repeatable command: holding one
         // keeps stepping (the press record in app.rs).
         "down" => {
-            crate::app::press_took(cx, window, "down", crate::app::PressTook::Repeatable);
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             go(next_row(&on, at, 1), window, cx)
         }
         "up" => {
-            crate::app::press_took(cx, window, "up", crate::app::PressTook::Repeatable);
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             go(next_row(&on, at, -1), window, cx)
         }
         "home" | "pageup" => {
-            crate::app::press_took(cx, window, key, crate::app::PressTook::Repeatable);
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             go(next_row(&on, at, i32::MIN), window, cx)
         }
         "end" | "pagedown" => {
-            crate::app::press_took(cx, window, key, crate::app::PressTook::Repeatable);
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             go(next_row(&on, at, i32::MAX), window, cx)
         }
         "right" => match opens {
             Some(f) => {
-                crate::app::press_took(cx, window, "right", crate::app::PressTook::Repeatable);
+                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
                 if let Some(i) = at {
                     go(Some(i), window, cx);
                 }
@@ -679,7 +679,7 @@ fn menu_key(
             None => return,
         },
         "left" if sub => {
-            crate::app::press_took(cx, window, "left", crate::app::PressTook::Repeatable);
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             back(window, cx);
             close(window, cx);
         }
