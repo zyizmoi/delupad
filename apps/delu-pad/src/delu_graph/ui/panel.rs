@@ -3085,7 +3085,7 @@ impl Workspace {
     fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::delu_graph::model::Phase;
         let st = self.graph.read(cx).status();
-        let ai_on = crate::settings::prefs().graph.ai_relations;
+        let ai_on = crate::settings::prefs().graph.ai_relations_on();
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
         let turn_on =
             !ai_on && st.error.is_none() && !st.checking && matches!(st.phase, Phase::Ready);
@@ -3273,7 +3273,7 @@ impl Workspace {
                             if crate::delu_consent::live_held(cx) {
                                 crate::delu_consent::review(cx);
                             } else {
-                                w.set_pref(|p| p.graph.ai_relations = true, cx);
+                                w.set_pref(|p| p.graph.set_ai_relations(true), cx);
                             }
                         }))
                         .into_any_element(),
