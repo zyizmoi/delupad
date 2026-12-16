@@ -13,7 +13,6 @@ use crate::app::Workspace;
 use crate::delu_ai_rows::{AgreeRow, SimilarRow, agree_row, set_agree};
 use crate::delu_sync::EmbedPhase;
 use crate::delu_theme::{Token, color};
-use crate::design::{Button, ButtonSize};
 use crate::input::{TextField, TextFieldEvent};
 use crate::settings::{Preferences, switch_labeled};
 
@@ -33,6 +32,8 @@ const NEEDS_AI: &str = "Needs an AI.";
 struct FolderUi {
     field: Entity<TextField>,
     adding: bool,
+    /// The keys go to "Add folder" on the next draw: what had them is gone.
+    refocus: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -54,7 +55,9 @@ fn ensure_folder_ui(cx: &mut Context<Workspace>) {
                 w.add_skipped_folder(&name, cx);
             }
             TextFieldEvent::Cancel => {
-                cx.global_mut::<FolderUi>().adding = false;
+                let ui = cx.global_mut::<FolderUi>();
+                ui.adding = false;
+                ui.refocus = true;
                 cx.notify();
             }
             _ => {}
@@ -63,6 +66,7 @@ fn ensure_folder_ui(cx: &mut Context<Workspace>) {
     cx.set_global(FolderUi {
         field,
         adding: false,
+        refocus: false,
         _subs: subs,
     });
 }
@@ -84,12 +88,14 @@ fn touch() -> bool {
     crate::delu_mobile::touch_targets()
 }
 
-fn button_size() -> ButtonSize {
-    if touch() {
-        ButtonSize::SmTouch
-    } else {
-        ButtonSize::Sm
-    }
+fn radius() -> f32 {
+    if touch() { 10. } else { 6. }
+}
+
+/// A button on this page: "Add key"'s face, in the tab order.
+fn action(id: &'static str, label: &'static str) -> crate::design::focus::Focusable {
+    let face = crate::delu_settings::page_button(id, label).debug_selector(move || id.to_owned());
+    crate::design::focus::focusable(face, radius()).report_bounds()
 }
 
 /// Whether a left-out folder name is a folder this library has: a saved Journal in a
@@ -383,11 +389,7 @@ fn row_switch(
 /// "Set up": up to the providers on this page, the keys on the first one.
 fn set_up(id: &'static str, shape: &PageShape, cx: &mut Context<Workspace>) -> AnyElement {
     let top = shape.providers.clone();
-    Button::outline(id)
-        .label("Set up")
-        .sized(button_size())
-        .debug_selector(move || id.to_owned())
-        .report_bounds()
+    action(id, "Set up")
         .on_click(cx.listener(move |_, _, window, cx| {
             window.focus(&top, cx);
             window.focus_next(cx);
@@ -414,6 +416,7 @@ impl Workspace {
         if cx.has_global::<FolderUi>() {
             let ui = cx.global_mut::<FolderUi>();
             ui.adding = false;
+            ui.refocus = true;
             let field = ui.field.clone();
             field.update(cx, |f, cx| f.set_text("", cx));
         }
@@ -492,11 +495,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let retry = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            Button::outline(id)
-                .label(label)
-                .sized(button_size())
-                .debug_selector(move || id.to_owned())
-                .report_bounds()
+            action(id, label)
                 .on_click(cx.listener(|w, _, _, cx| w.set_similar_row(true, cx)))
                 .into_any_element()
         };
@@ -722,11 +721,12 @@ impl Workspace {
             .pt(px(12.))
             .pb(px(4.));
         let rels: Vec<String> = self.entries.iter().map(|e| e.meta.rel.clone()).collect();
-        for (i, folder) in folders
+        let shown: Vec<String> = folders
             .into_iter()
             .filter(|f| folder_left_out_present(f, &rels))
-            .enumerate()
-        {
+            .collect();
+        let last = shown.len().saturating_sub(1);
+        for (i, folder) in shown.into_iter().enumerate() {
             let name = folder.clone();
             let remove = crate::design::focus::control(
                 div()
@@ -751,6 +751,10 @@ impl Workspace {
             )
             .aria_label(format!("Remove {folder}"))
             .on_click(cx.listener(move |w, _, _, cx| {
+                // The last chip's × goes with it; the others' place takes the next one.
+                if i == last {
+                    cx.global_mut::<FolderUi>().refocus = true;
+                }
                 w.set_pref(|p| p.graph.ignore_folders.retain(|x| x != &name), cx)
             }));
             chips = chips.child(
@@ -781,32 +785,36 @@ impl Workspace {
                     &field,
                     180.,
                 ))
-                .child(
-                    Button::outline("reader-folder-confirm")
-                        .label("Add")
-                        .sized(button_size())
-                        .debug_selector(|| "reader-folder-confirm".into())
-                        .report_bounds()
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            let typed = cx.global::<FolderUi>().field.read(cx).text.clone();
-                            w.add_skipped_folder(&typed, cx);
-                        })),
-                )
+                .child(action("reader-folder-confirm", "Add").on_click(cx.listener(
+                    move |w, _, _, cx| {
+                        let typed = cx.global::<FolderUi>().field.read(cx).text.clone();
+                        w.add_skipped_folder(&typed, cx);
+                    },
+                )))
         } else {
-            chips.child(
-                Button::outline("reader-folder-add")
-                    .label("Add folder")
-                    .sized(button_size())
-                    .debug_selector(|| "reader-folder-add".into())
-                    .report_bounds()
-                    .on_click(cx.listener(|_, _, window, cx| {
-                        ensure_folder_ui(cx);
-                        cx.global_mut::<FolderUi>().adding = true;
-                        let f = cx.global::<FolderUi>().field.clone();
-                        window.focus(&f.read(cx).focus_handle(cx), cx);
-                        cx.notify();
-                    })),
+            let add = crate::design::focus::control(
+                crate::delu_settings::page_button("reader-folder-add", "Add folder")
+                    .debug_selector(|| "reader-folder-add".into()),
+                radius(),
+                true,
+                false,
+                true,
+                window,
+                cx,
             )
+            .on_click(cx.listener(|_, _, window, cx| {
+                ensure_folder_ui(cx);
+                cx.global_mut::<FolderUi>().adding = true;
+                let f = cx.global::<FolderUi>().field.clone();
+                window.focus(&f.read(cx).focus_handle(cx), cx);
+                cx.notify();
+            }));
+            // Where the keys go once the field shuts or the last folder is taken off.
+            if std::mem::take(&mut cx.global_mut::<FolderUi>().refocus) {
+                let handle = crate::design::focus::handle(&"reader-folder-add".into(), window, cx);
+                window.focus(&handle, cx);
+            }
+            chips.child(add)
         };
         div()
             .flex()

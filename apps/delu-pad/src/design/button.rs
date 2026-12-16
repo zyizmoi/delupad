@@ -43,9 +43,6 @@ pub enum ButtonSize {
     Lg,
     /// 48 at 15pt text: a phone sheet's full-width action (mockup-epoch-raise frame 2).
     Touch,
-    /// 44 at small text: a small button at touch density keeps the small
-    /// button's weight (padding and text) with a touch-sized target.
-    SmTouch,
 }
 
 impl ButtonSize {
@@ -58,7 +55,6 @@ impl ButtonSize {
             ButtonSize::Xs => 24.,
             ButtonSize::Lg => 34.,
             ButtonSize::Touch => 48.,
-            ButtonSize::SmTouch => 44.,
         }
     }
     /// `[&_svg]:size-4`, `size-3` at xs beside a label. An icon-only xs button keeps the 16pt glyph
@@ -72,11 +68,9 @@ impl ButtonSize {
     /// px-2.5, px-2 at xs.
     fn px(self) -> f32 {
         match self {
-            ButtonSize::Default
-            | ButtonSize::Sm
-            | ButtonSize::Lg
-            | ButtonSize::Touch
-            | ButtonSize::SmTouch => geo().button_px,
+            ButtonSize::Default | ButtonSize::Sm | ButtonSize::Lg | ButtonSize::Touch => {
+                geo().button_px
+            }
             ButtonSize::Tool | ButtonSize::Xs => 8.,
         }
     }
