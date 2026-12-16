@@ -19,8 +19,10 @@ pub(crate) fn comparing_on(p: &Preferences) -> bool {
 }
 
 /// Whether the agree row is on: either half runs (your note as you write, pairs of notes).
+/// With Ask questions off nothing reads your paragraph, so only the comparing counts.
 pub(crate) fn agree_on(p: &Preferences) -> bool {
-    p.reader.tensions_row && (p.reader.kinds[TENSION_KIND] || p.graph.ai_relations_on())
+    let paragraph = p.reader.questions_enabled && p.reader.kinds[TENSION_KIND];
+    p.reader.tensions_row && (paragraph || p.graph.ai_relations_on())
 }
 
 /// A press on the agree row. Off mutes both halves and keeps their own switches; on turns
