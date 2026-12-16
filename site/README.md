@@ -162,7 +162,11 @@ How it works:
 | `foot_top` | Footer "Back to top" | |
 | `credit_link` | Footer "Delupad contributors" (example.com) | |
 
-The page says so in its footer: "This site counts anonymous clicks."
+The page says so in its footer: "This site counts anonymous visits and clicks."
+
+## Visitor statistics
+
+Visits come from Cloudflare Web Analytics (dashboard: Web Analytics, `example.com`), which Cloudflare adds to the live page by itself; nothing in this folder loads it. It reports page views, the referring page and load times to the site's own `/cdn-cgi/rum`. It is the one script from another host the safety headers allow (`src/headers.ts`).
 
 ### Querying
 

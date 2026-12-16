@@ -35,7 +35,7 @@ Rules: short, concrete, plain English a first-time user understands. Show, don't
 | Where do my notes live?, closing line | **There's no account, and your writing stays on your device unless you turn on AI or sync.** | The one plain sentence about where words go. |
 | Where does it run? | **Where does it run?** · macOS, Linux, Android: **Closed beta, by invitation** · Windows, iOS, Web: **Coming soon** | Says who can get it. Windows has no build yet, so Coming soon like iOS. There is no way to ask yet, so no email or form. |
 | Footer | **Go on. Write something worth arguing with.** · MIT licence · Made by **Delupad contributors** · Back to top | No link under the sign-off: the platform table is right above it, so a link to it did nothing on a tall window. |
-| Footer note | **This site counts anonymous clicks.** | What the site does. README lists exactly what is counted. |
+| Footer note | **This site counts anonymous visits and clicks.** | What the site does. README lists exactly what is counted. |
 | Share picture | You write. It asks. · A writing app with a reader that pushes back · the draft's claim and its Unstated assumption card | The link preview carries the same promise and one real question. |
 
 ## Sample notes

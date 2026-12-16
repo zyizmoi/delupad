@@ -114,7 +114,7 @@ Rules kept everywhere:
 
 **Weight (16 Dec 2026, this build).** JavaScript 45 KB gzip in total (motion bundle 37 KB including GSAP core and the thought scene, bench 5 KB, player 3 KB), against a 90 KB aim. A first load of HTML, CSS, JavaScript and fonts is 335 KB raw, 181 KB gzip. Under a four times slower processor the longest task at load was 67 ms at 390 (five runs). No request to any other host.
 
-**Safety headers.** The build writes `dist/_headers` (`src/headers.ts`): a Content-Security-Policy that names no other host and hashes the inline scripts, Referrer-Policy, X-Content-Type-Options and Permissions-Policy.
+**Safety headers.** The build writes `dist/_headers` (`src/headers.ts`): a Content-Security-Policy that allows one other host (Cloudflare's visitor statistics) and hashes the inline scripts, Referrer-Policy, X-Content-Type-Options and Permissions-Policy.
 
 ## Departures from Hallmark, and why
 
