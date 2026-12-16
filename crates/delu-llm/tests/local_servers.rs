@@ -5,13 +5,10 @@
 //! replies shaped like the documented wires; no model is loaded and no
 //! address outside `127.0.0.1` is contacted.
 //!
-//! Faults the suite would like fixed are written as the desired
-//! behaviour and marked `#[ignore]` with their finding number from
-//! `docs/research/local-model-servers.md` / the local-servers audit:
-//! F6 Ollama reached as a custom `/v1` address without a sized
-//! context. Removing an
-//! `ignore` is the fix landing. Every wire shape
-//! here is quoted in the research doc's Quotes table (part 0).
+//! Each test names its finding (F1-F11) from
+//! `docs/research/local-model-servers.md` / the local-servers audit.
+//! Every wire shape here is quoted in the research doc's Quotes table
+//! (part 0).
 
 #![cfg(not(target_family = "wasm"))]
 
@@ -1109,29 +1106,60 @@ fn think_text_with_braces_still_extracts_the_reply() {
     );
 }
 
-/// F6: Ollama reached as a custom `/v1` address (any non-default port)
-/// gets no `num_ctx`, so its 4096 default silently truncates — the
-/// native wire, or at least a sized context, must be used there too.
+/// F6: Ollama on a non-default port, typed as another address, is
+/// recognised by its native tags shape and reported as Ollama — so it
+/// is called on the native wire, the only one that sizes its context
+/// (the `/v1` surface would truncate silently at the 4096 default).
 #[tokio::test]
-#[ignore = "F6: custom /v1 to Ollama sends no num_ctx and truncates at the default"]
 async fn custom_address_to_ollama_still_sizes_the_context() {
     let fake = start(|req: &Seen| {
-        if req.first_line.starts_with("POST /v1/chat/completions") {
-            Resp::Json(200, "application/json", openai_reply("{}"))
+        if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"models":[{"name":"m","size":1234}]}"#.to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /api/show") {
+            Resp::Json(200, "application/json", r#"{"capabilities":["completion"]}"#.to_owned())
+        } else if req.first_line.starts_with("POST /api/chat") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"model":"m","message":{"role":"assistant","content":"{}"},"done":true,"done_reason":"stop","prompt_eval_count":3,"eval_count":1}"#
+                    .to_owned(),
+            )
         } else {
             Resp::Json(404, "application/json", "{}".to_owned())
         }
     })
     .await;
-    let kind = ProviderKind::OpenAiCompatible {
-        base_url: format!("{}/v1", fake.root),
-    };
-    let c = client(kind.clone(), None, "m");
-    let _ = c.complete(shaped(kind, "m")).await.expect("answers");
-    let bodies = fake.bodies();
+
+    let found = probe(&fake.root, LocalServerKind::Custom, 2_000)
+        .await
+        .expect("Ollama-shaped custom root found");
+    assert_eq!(
+        found.kind,
+        LocalServerKind::Ollama,
+        "native tags shape means Ollama, whatever the port"
+    );
+
+    let c = client(ProviderKind::Ollama, Some(fake.root.clone()), "m");
+    let reply = c
+        .complete(shaped(ProviderKind::Ollama, "m"))
+        .await
+        .expect("native chat answers");
+    assert_eq!(reply.text, "{}");
+    let chats: Vec<String> = fake
+        .seen()
+        .into_iter()
+        .filter(|s| s.first_line.starts_with("POST /api/chat"))
+        .map(|s| s.body)
+        .collect();
+    assert_eq!(chats.len(), 1, "called on the native wire");
     assert!(
-        bodies.iter().any(|b| b.contains("num_ctx")),
-        "a sized context reaches an Ollama-shaped /v1 server: {bodies:?}"
+        chats[0].contains("\"num_ctx\""),
+        "context sized: {}",
+        chats[0]
     );
     fake.stop();
 }

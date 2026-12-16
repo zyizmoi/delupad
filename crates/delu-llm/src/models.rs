@@ -736,9 +736,13 @@ async fn enrich_llama_props(
 /// Probes one loopback `root` as the server kind `hint` says. Ollama answers natively
 /// first (`/api/tags`, which also reports sizes), then through its `/v1/models`; LM
 /// Studio answers `/v1/models`, and its REST list (`/api/v0/models`, when it answers)
-/// supplements context lengths. A custom root tries both shapes and reports as
-/// [`LocalServerKind::Custom`] either way. An answered-but-empty model list is a found
-/// server with no models, never an error.
+/// supplements context lengths. A custom root tries both shapes: one
+/// answering with the native tags shape is Ollama on another port and
+/// reports as [`LocalServerKind::Ollama`] (so it gets the native wire,
+/// the only one that sizes its context); anything else answering the
+/// OpenAI shape reports as [`LocalServerKind::Custom`]. An
+/// answered-but-empty model list is a found server with no models,
+/// never an error.
 ///
 /// # Errors
 /// As [`list_models`], from the last shape tried.
@@ -864,7 +868,7 @@ pub async fn probe_local_server(
             {
                 let mut models = tags_infos(&v);
                 enrich_ollama_caps(http, &bare, &mut models, api_key, timeout_ms).await;
-                return Ok(found(LocalServerKind::Custom, models));
+                return Ok(found(LocalServerKind::Ollama, models));
             }
             let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
             let mut models = data_infos(&v);
