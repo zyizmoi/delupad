@@ -663,6 +663,25 @@ async fn enrich_ollama_caps(
     }
 }
 
+/// A model `/api/show` did not answer about in time stays unknown and offered, except one
+/// that is plainly an embedding model: its family in `list` is a BERT one (an encoder,
+/// which cannot chat), or its name says "embed".
+fn mark_embedders(list: &Value, models: &mut [LocalModelInfo]) {
+    let items = list.get("models").and_then(Value::as_array);
+    for m in models.iter_mut().filter(|m| m.chat.is_none()) {
+        let family = items
+            .into_iter()
+            .flatten()
+            .find(|item| item.get("name").and_then(Value::as_str) == Some(m.id.as_str()))
+            .and_then(|item| item.get("details")?.get("family")?.as_str());
+        if family.is_some_and(|f| f.ends_with("bert"))
+            || m.id.to_ascii_lowercase().contains("embed")
+        {
+            m.chat = Some(false);
+        }
+    }
+}
+
 /// Ollama's native list (`GET /api/tags`): `{"models": [{"name": .., "size": bytes}]}`.
 fn tags_infos(value: &Value) -> Vec<LocalModelInfo> {
     let Some(items) = value.get("models").and_then(Value::as_array) else {
@@ -938,6 +957,7 @@ async fn probe(
             {
                 let mut models = tags_infos(&v);
                 enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
+                mark_embedders(&v, &mut models);
                 return Ok(found(LocalServerKind::Ollama, models));
             }
             if own_answer {
@@ -946,6 +966,7 @@ async fn probe(
             let v = get_json(http, &format!("{bare}/v1/models"), None, timeout_ms).await?;
             let mut models = data_infos(&v);
             enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
+            mark_embedders(&v, &mut models);
             Ok(found(LocalServerKind::Ollama, models))
         }
         LocalServerKind::LmStudio => {
@@ -1021,6 +1042,7 @@ async fn probe(
                 {
                     let mut models = tags_infos(&v);
                     enrich_ollama_caps(http, b, &mut models, api_key, timeout_ms).await;
+                    mark_embedders(&v, &mut models);
                     return Ok(DiscoveredLocalServer {
                         kind: LocalServerKind::Ollama,
                         root: b.clone(),
