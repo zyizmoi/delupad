@@ -531,13 +531,33 @@ fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppCont
         before + 1,
         "the double press made exactly one note"
     );
+    // The window is the executor clock's: just inside it (399 ms) a press
+    // is still the double press; just outside (401 ms) it is a new one.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(399));
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 1,
+        "a press just inside the window makes no note"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(2));
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 2,
+        "a press just outside the window makes its note"
+    );
     cx.simulate_keystrokes("cmd-n");
     cx.run_until_parked();
     cx.simulate_keystrokes("cmd-n");
     cx.run_until_parked();
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
-        before + 3,
+        before + 4,
         "two deliberate ⌘N presses made two notes"
     );
 }
