@@ -6612,11 +6612,10 @@ impl Store {
         // and the tests pin that it reads back equal.
         // (The `title:` key is Delu's to keep up to date, so a text that differs in it is a change
         // even when the page reads back as itself.)
-        let same = self.is_markdown(id)
-            && disk.as_deref().is_some_and(|d| {
-                d == xml
-                    || (delu_md::frontmatter_key(d, "title")
-                        == delu_md::frontmatter_key(&xml, "title")
+        let same = disk.as_deref().is_some_and(|d| d == xml.as_str())
+            || (self.is_markdown(id)
+                && disk.as_deref().is_some_and(|d| {
+                    delu_md::frontmatter_key(d, "title") == delu_md::frontmatter_key(&xml, "title")
                         && delu_md::frontmatter_key(d, crate::markdown::DELU_TITLE)
                             == delu_md::frontmatter_key(&xml, crate::markdown::DELU_TITLE)
                         && self
