@@ -156,6 +156,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .shot.sh .stage{width:440px;min-width:0}.shot.sh .frame{display:block;height:auto;border:0;border-radius:0;box-shadow:none;background:none}.shot.sh .note,.shot.sh .pn,.shot.sh .gr{display:none}.shot.sh .veil{position:static;padding:0;background:none}.shot.sh .sheet{box-shadow:none}
 .shot.full .stage{width:1392px}.shot.full .frame{box-shadow:none;border-radius:0;border:0}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (max-width:639px){#sw fieldset{max-width:100%;min-width:0}#sw .o{flex-wrap:wrap;overflow:visible;max-width:100%}}
 </style>
 </head>
 <body>
@@ -177,10 +178,10 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 <dl class="ans">
 <dt>Everything is on</dt><dd>Connect an AI and say yes once: questions, notes that agree or disagree, and similar notes are all on. Before that yes, nothing leaves the device. “Not now” keeps it all off.</dd>
 <dt>Off stays off</dt><dd>Whatever you switch off stays off, also after an update or with another AI.</dd>
-<dt>When is there a line at the end?</dt><dd>Only while there is something for you to do: no AI yet, comparing switched off, or a download on mobile data. Otherwise the list just ends.</dd>
+<dt>When is there a line at the end?</dt><dd>Only while there is something for you to do: no AI yet, comparing is off, or a download on mobile data. Otherwise the list just ends.</dd>
 <dt>How do I see that Delu found something?</dt><dd>On the note itself, in the count on Tensions and in the Graph. The list never scrolls by itself.</dd>
 <dt>Where do I switch it off?</dt><dd>In Settings, Delu AI, with the other switches.</dd>
-<dt>How often does the line ask?</dt><dd>Without AI it is the last line of the list until you put it away. If you switched comparing off yourself, it offers once, when you next mark two notes by hand, and then never again.</dd>
+<dt>How often does the line ask?</dt><dd>It is there from the start and stays until you press its button or the cross. After the cross it never comes back by itself, also not after an update. Switching comparing off in Settings is an answer too: then there is no line.</dd>
 <dt>Why choose the AI right here?</dt><dd>It is the same list as in Settings, and after two steps you are back at the note you were looking at, with Delu at work on it.</dd>
 <dt>The 30 MB</dt><dd>It is part of the same yes. On mobile data it waits for Wi-Fi, unless you press Download now. Until it is there, questions work, your links are in the list, and you can mark them yourself.</dd>
 <dt>You and Delu see it differently?</dt><dd>Your word stands. Delu drops its suggestion for that pair and does not ask about it again.</dd>
@@ -200,7 +201,7 @@ const NOTES=[
  {id:'library',t:'Open the library late',p:'It is the last warm room in town that asks nothing of you.',b:'similar',x:188,y:440,l:['Open the','library late']},
  {id:'bus',t:'Bus lanes first',p:'A full bus carries sixty people past the queue. Paint is cheap.',b:'link',x:296,y:364,l:['Bus lanes first']}];
 const ME={x:184,y:258},by=id=>NOTES.find(n=>n.id===id);
-const fresh=()=>({said:{},pairs:[],filter:'all',sug:'open',found:false,toast:null,undo:null,menu:null,sheet:null,pick:null,prov:'OpenAI',away:false,yes:false,run:null,mb:0,offer:false,offered:false,locked:false});
+const fresh=()=>({said:{},filter:'all',sug:'open',found:false,toast:null,undo:null,menu:null,sheet:null,pick:null,prov:'OpenAI',away:false,yes:false,run:null,mb:0,locked:false});
 const S={ai:'none',sim:'ready',local:'yes',theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',device:'desktop',...fresh()};
 const root=document.documentElement,shot=()=>root.classList.contains('shot'),still=()=>shot()||matchMedia('(prefers-reduced-motion:reduce)').matches;
 const ic={x:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
@@ -224,7 +225,7 @@ const menu=(n,v)=>'<div class="mn" role="menu">'+[['ag',SAY.ag],['di',SAY.di],['
 /* the last line of the list: only while there is something for the person to do */
 function offer(){const mk=(t,d,w,x)=>'<div class="hint"><span>'+t+'</span><button class="btn" data-do="'+d+'">'+w+'</button>'+(x?'<button class="x" data-do="away" aria-label="Put away for good">'+ic.x+'</button>':'<span></span>')+'</div>';
  if(S.ai==='none')return S.away?'':mk('Delu can spot these for you, with your own API key'+(loc()?' or a local model':'')+'.','setup','Set up',1);
- if(S.ai==='off')return S.away||!S.offer?'':mk('Delu can spot these for you.'+(S.sim!=='ready'?' Needs 30 MB once.':''),'on','Turn on',1);
+ if(S.ai==='off')return S.away?'':mk('Delu can spot these for you.'+(S.sim!=='ready'?' Needs 30 MB once.':''),'on','Turn on',1);
  return S.run==='wait'?mk('Similar notes need a 30 MB download.','now','Download now'):''}
 /* a line that is done folds away, so no empty space stays */
 function fold(bd,h){if(still()||!h)return;const d=document.createElement('div');d.innerHTML=h.html;const g=d.firstChild;g.classList.add('gone');g.inert=true;g.setAttribute('aria-hidden','true');bd.append(g);
@@ -274,17 +275,15 @@ function sync(){const bd=$('#bd'),f=document.activeElement,key=f&&bd.contains(f)
  edges();tell()}
 /* the one place that says Delu is at work; read aloud when the word changes, not at every MB */
 function status(){const r=S.ai==='on'&&S.run,t={dl:'Downloading',wait:'Waiting for Wi-Fi',look:'Reading'}[r]||'Up to date';if($('#ft').textContent!==t)$('#ft').textContent=t;$('#mb').textContent=r==='dl'?S.mb+' of 30 MB':''}
-function tell(){$('#try').textContent=S.ai==='none'?(S.away?'Put away for good. Start again brings it back here.':'The line about Delu is the last one in the list.'):S.ai==='off'?(S.away?'Put away. Delu never offers it again.':S.offer?'The offer is the last line of the list. It comes only once.':S.offered?'Comparing is off. The switch is in Settings.':'Comparing is off. Mark two notes yourself and Delu offers once.'):S.run==='wait'?'On mobile data there is something to decide, so there is a line.':S.run?'Watch the foot of the list, the count on Tensions and the Graph.':'Everything is on, so the list just ends.';
- const sw=[['ai','Delu AI',[['none','No AI'],['on','Connected'],['off','Comparing switched off']]],['sim','Similar notes',[['ready','Ready'],['wifi','Not yet, Wi-Fi'],['mobile','Not yet, mobile data']]],['local','Local models',[['yes','From 0.3.0'],['no','Before']]],['theme','Look',[['light','Light'],['dark','Dark']]],['device','Size',[['desktop','Desktop'],['phone','Phone']]]].filter(([k])=>k!=='device'||innerWidth>=640).map(([k,w,o])=>'<fieldset><legend>'+w+'</legend><div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='sim'?S.simSet||S.sim:S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>').join('')+'<button class="again" data-again>Start again</button>';if($('#sw').dataset.h!==sw){$('#sw').dataset.h=sw;$('#sw').innerHTML=sw}}
+function tell(){$('#try').textContent=S.ai==='none'?(S.away?'Put away for good. Start again brings it back here.':'The line about Delu is the last one in the list.'):S.ai==='off'?(S.away?'Put away for good. The switch is in Settings.':'Comparing is off, so the offer is the last line of the list.'):S.ai==='chose'?'You switched it off yourself, so the list just ends. The switch is in Settings.':S.run==='wait'?'On mobile data there is something to decide, so there is a line.':S.run?'Watch the foot of the list, the count on Tensions and the Graph.':'Everything is on, so the list just ends.';
+ const sw=[['ai','Delu AI',[['none','No AI'],['on','Connected'],['off','Comparing off'],['chose','Off in Settings']]],['sim','Similar notes',[['ready','Ready'],['wifi','Not yet, Wi-Fi'],['mobile','Not yet, mobile data']]],['local','Local models',[['yes','From 0.3.0'],['no','Before']]],['theme','Look',[['light','Light'],['dark','Dark']]],['device','Size',[['desktop','Desktop'],['phone','Phone']]]].filter(([k])=>k!=='device'||innerWidth>=640).map(([k,w,o])=>'<fieldset><legend>'+w+'</legend><div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='sim'?S.simSet||S.sim:S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>').join('')+'<button class="again" data-again>Start again</button>';if($('#sw').dataset.h!==sw){$('#sw').dataset.h=sw;$('#sw').innerHTML=sw}}
 
 let tm,wk;
 const stop=()=>{clearTimeout(wk);clearInterval(wk)};
 function work(){stop();S.fresh=false;S.found=false;if(S.sim==='mobile'){S.run='wait';sync();return}if(S.sim==='wifi'){load();return}look()}
 function load(){S.run='dl';S.mb=0;sync();wk=setInterval(()=>{S.mb+=6;if(S.mb>=30){stop();S.sim='ready';$('#gr').innerHTML=graph();look()}else status()},500)}
 function look(){S.run='look';sync();wk=setTimeout(()=>{S.found=true;S.run=null;S.fresh=isSug('near');sync();S.fresh=false;wk=setTimeout(()=>$('.cd.in')?.classList.remove('in'),1200)},1900)}
-function set(id,v){const was=S.said[id]||'';if(v===was)return;S.undo={id,was};if(v)S.said[id]=v;else delete S.said[id];
- if(v&&!S.pairs.includes(id)){S.pairs.push(id);if(S.pairs.length>1&&S.ai==='off'&&!S.offered)S.offer=S.offered=true}
- S.toast={m:v?'Marked as '+(v==='ag'?'agreeing':'disagreeing'):'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);sync()}
+function set(id,v){const was=S.said[id]||'';if(v===was)return;S.undo={id,was};if(v)S.said[id]=v;else delete S.said[id]; S.toast={m:v?'Marked as '+(v==='ag'?'agreeing':'disagreeing'):'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);sync()}
 function undo(){const u=S.undo;if(!u)return;clearTimeout(tm);S.undo=S.toast=null;if(u.was)S.said[u.id]=u.was;else delete S.said[u.id];sync()}
 /* the pressed button is gone: the reading place is the note just above it. Its title or line, never Confirm */
 const toLast=()=>{const c=$$('#bd .cd').at(-1);(c?$('.rel',c)||$('.tt',c):$('#fl [aria-pressed=true]')).focus({preventScroll:true})};
@@ -293,12 +292,12 @@ function act(b,id){const v=b.dataset.v;({
  pick(){S.menu=null;set(id,v);sync();$('[data-id="'+id+'"] .rel').focus({preventScroll:true})},
  menu(){S.menu=S.menu===id?null:id;sync();$('.mn button[aria-checked=true]')?.focus({preventScroll:true})},undo,
  confirm(){set(id,'di');$('[data-id="'+id+'"] .rel').focus({preventScroll:true})},no(){S.sug='no';sync();$('[data-id="'+id+'"] .rel').focus({preventScroll:true})},
- away(){S.away=true;S.offer=false;sync();toLast()},
+ away(){S.away=true;sync();toLast()},
  setup(){S.sheet='pick';S.pick=null;showSheet()},
  prov(){S.prov=v;if(v==='ChatGPT'||v==='Local model'){S.sheet='sent';showSheet()}else{S.pick=v;showSheet('.sheet input')}},
  connect(){S.sheet='sent';showSheet()},close(){S.sheet=null;showSheet();toLine()},
- yes(){Object.assign(S,{yes:true,ai:'on',offer:false,sheet:null});showSheet();work();toLast()},notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null});showSheet();sync();toLine()},
- on(){if(!S.yes){S.sheet='sent';showSheet();return}S.ai='on';S.offer=false;work();toLast()},now(){S.sim='wifi';load();toLast()},
+ yes(){Object.assign(S,{yes:true,ai:'on',sheet:null});showSheet();work();toLast()},notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null});showSheet();sync();toLine()},
+ on(){if(!S.yes){S.sheet='sent';showSheet();return}S.ai='on';work();toLast()},now(){S.sim='wifi';load();toLast()},
  open(){$('#try').textContent='In the app this opens “'+by(id).t+'”.'},retry(){S.toast=null;sync()}})[b.dataset.do]?.()}
 const begin=()=>{stop();clearTimeout(tm);const k=S.simSet||S.sim;Object.assign(S,fresh());S.simSet=k;S.sim=k;if(S.ai!=='none')S.yes=true;if(S.ai==='on'&&k==='ready')S.found=true;draw();if(S.ai==='on'&&k!=='ready')work()};
 document.addEventListener('click',e=>{const b=e.target.closest('button'),c=e.target.closest('.cd');
@@ -319,16 +318,16 @@ document.addEventListener('keydown',e=>{if($('#zoom').classList.contains('on'))r
 let wasP=isPhone();addEventListener('resize',()=>{if(wasP!==isPhone()){wasP=isPhone();draw()}else sync()});
 
 /* pictures */
-const two={shops:'ag',long:'ag'},OFF={ai:'off',yes:true,offer:true,said:two},ON={ai:'on',yes:true,said:two},P={v:'list ph9',device:'phone'};
+const two={shops:'ag',long:'ag'},OFF={ai:'off',yes:true},ON={ai:'on',yes:true,said:two},P={v:'list ph9',device:'phone'};
 const SH={full:{v:'full',said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},fulldark:{v:'full',theme:'dark',...ON,found:true},
- t1:OFF,t2:{...ON,run:'look'},t3:{...ON,found:true,fresh:true},
+ t1:OFF,t2:{...ON,said:{},run:'look'},t3:{...ON,said:{},found:true,fresh:true},
  s0:{},s1:{v:'sh',sheet:'pick'},s2:{v:'sh',sheet:'pick',pick:'Anthropic'},s3:{v:'sh',sheet:'sent',sim:'wifi'},s4:{v:'sh',sheet:'sent',prov:'Local model'},s5:{v:'sh',sheet:'sent',sim:'mobile',theme:'dark'},s6:{local:'no'},
  d1:{...ON,said:{},sim:'wifi',run:'dl',mb:12},d2:{...ON,said:{},sim:'mobile',run:'wait'},
  rest:{away:true},menu:{away:true,menu:'shops'},focus:{away:true,fo:'library'},chosen:{away:true,said:{shops:'ag',near:'di'}},toastp:{...P,away:true,said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:true,said:{shops:'ag'},toast:'Mark removed'},
  sug:{...ON,found:true},locked:{away:true,locked:true,said:{shops:'ag'}},error:{...P,away:true,toast:'Could not save. Nothing changed.',bad:1},phone:{...P,away:true,menu:'shops'},phdark:{...P,...OFF,theme:'dark'}};
 const CAP={wideA:{full:['Just marked','The card, the Graph and one plain message say the same thing. The same message comes after Confirm.'],fulldark:['Dark, with everything on','Solid lines are your word. The dashed card and the grey line are Delu’s suggestion.']},
- picsT:{t1:['1. The offer','Only for someone who switched comparing off.'],t2:['2. Pressed','The line is gone. Reading, at the foot, is all that says Delu is at work.'],t3:['3. Found','The note itself changes and lights up briefly. The count on Tensions goes up, and the Graph draws its line.']},
- picsS:{s0:['1. The last line of the list','The cross puts it away for good.'],s1:['2. Choose','The same list as in Settings.'],s2:['3. Paste a key','It opens in place. ChatGPT signs in instead.'],s3:['4. One yes','It names everything that is sent, and the download.'],s4:['With a local model','Nothing is sent, so it says only that.'],s6:['Before 0.3.0','Without local models.']},
+ picsT:{t1:['1. The offer','An AI is connected, but comparing is off. The line is there from the start.'],t2:['2. Pressed','The line is gone. Reading, at the foot, is all that says Delu is at work.'],t3:['3. Found','The note itself changes and lights up briefly. The count on Tensions goes up, and the Graph draws its line.']},
+ picsS:{s0:['1. The last line of the list','There from the start. The cross puts it away for good.'],s1:['2. Choose','The same list as in Settings.'],s2:['3. Paste a key','It opens in place. ChatGPT signs in instead.'],s3:['4. One yes','It names everything that is sent, and the download.'],s4:['With a local model','Nothing is sent, so it says only that.'],s6:['Before 0.3.0','Without local models.']},
  picsD:{d1:['On Wi-Fi','Nothing to decide, so no line. The foot says how far it is.'],d2:['On mobile data','It starts by itself on Wi-Fi, or you press now.'],s5:['The yes on mobile data','Dark']},
  picsB:{rest:['At rest','The line above each title is a button.'],menu:['Open','Three full sentences.'],focus:['By keyboard','Up and down go from card to card, Enter opens the menu.'],chosen:['Marked','Each card is one plain sentence.'],sug:['Next to Delu’s suggestion','After Not related the card becomes an ordinary one.'],toastp:['The message, phone',''],removed:['Taken back','By picking Just similar.'],error:['Could not save',''],locked:['Note cannot be changed','No menu, the words stay.'],phone:['Menu, phone','Every target is 48 high.'],phdark:['The offer, phone, dark','']}};
 const PIC=/*PICS*/{}/*/PICS*/;
