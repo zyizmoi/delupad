@@ -3472,10 +3472,10 @@ fn drag_polish_selected(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> S
 }
 
 #[cfg(not(target_family = "wasm"))]
-struct GraphNoticeAndRow(gpui::Entity<Workspace>);
+struct GraphNotice(gpui::Entity<Workspace>);
 
 #[cfg(not(target_family = "wasm"))]
-impl gpui::Render for GraphNoticeAndRow {
+impl gpui::Render for GraphNotice {
     fn render(
         &mut self,
         _: &mut gpui::Window,

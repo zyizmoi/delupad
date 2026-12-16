@@ -3,7 +3,7 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    GraphNoticeAndRow, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready,
+    GraphNotice, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready,
     editor_focused, note_place, open, open_files, open_files_with, open_library,
     open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_graph_point,
     plain_frame,
@@ -966,12 +966,10 @@ fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppC
 /// row lives, not Vault and files. Today it opens the library page and this test catches it.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn the_graph_meaning_notice_opens_the_earlier_note_search_row(cx: &mut TestAppContext) {
-    use crate::settings::Page;
-
+fn the_graph_meaning_notice_opens_the_delu_ai_page(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_two_notes(cx);
     let for_view = ws.clone();
-    let (_, cx) = cx.add_window_view(move |_, _| GraphNoticeAndRow(for_view));
+    let (_, cx) = cx.add_window_view(move |_, _| GraphNotice(for_view));
     cx.simulate_resize(size(px(1000.), px(700.)));
     cx.run_until_parked();
     let button = cx
@@ -986,68 +984,6 @@ fn the_graph_meaning_notice_opens_the_earlier_note_search_row(cx: &mut TestAppCo
             "Turn on leads to the earlier-note search row"
         );
     });
-    assert!(
-        cx.debug_bounds("search-meaning").is_some(),
-        "the Delu page draws the earlier-note search row"
-    );
-}
-
-/// A build that cannot run earlier-note search (test hook): the detail rows are
-/// held-looking and inert, while saved preferences stay untouched.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext) {
-    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
-
-    set_for_test(Some(MeaningSearch::DesktopOnly));
-    let (ws, cx) = open_with_note(cx);
-    let before = crate::settings::prefs().graph.similar;
-    ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("graph-meaning").is_some(),
-        "the master switch is drawn, held-looking"
-    );
-    let switch = cx
-        .debug_bounds("graph-similar")
-        .expect("the similar-notes switch is drawn");
-    cx.simulate_click(switch.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1360., 900.));
-    assert_eq!(
-        crate::settings::prefs().graph.similar,
-        before,
-        "a disabled row does not write the saved preference"
-    );
-    set_for_test(None);
-}
-
-/// Option A: the master row offers the one-time download in place while the
-/// model is missing, and the switch already reads on (new-save default).
-/// The click itself only calls `sync_set_meaning_search(true)` — the same
-/// call the panel's Turn on and the Delu AI row make — so it is not clicked
-/// here: that would start a real download on the test executor.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn the_master_download_button_is_drawn_while_the_model_is_missing(cx: &mut TestAppContext) {
-    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("graph-meaning-download").is_some(),
-        "the in-place Download button is drawn while the model is missing"
-    );
-    assert!(
-        cx.debug_bounds("graph-meaning").is_some(),
-        "the master switch is drawn"
-    );
-    ws.read_with(cx, |w, _| {
-        assert!(
-            !w.sync.embed_armed,
-            "nothing downloads until the person taps Download"
-        );
-    });
-    crate::delu_sync::prefs::set_meaning_for_test(None);
 }
 
 /// Meaning stays disabled until v1.1, but its hover reason is on the control itself.

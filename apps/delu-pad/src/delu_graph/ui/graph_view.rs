@@ -451,7 +451,7 @@ impl Workspace {
             if show_pen {
                 parts.push((28., self.new_note_compact("tb-new-note", 28., cx)));
             }
-            parts.push((28., icon_btn("gx-more", "dots").into_any_element()));
+            parts.push((28., self.gx_more_button(28., cx)));
             parts.push((6., div().w(px(6.)).flex_none().into_any_element()));
             parts.push((
                 crate::shell::chrome::target(),
@@ -463,6 +463,9 @@ impl Workspace {
             + parts.iter().map(|(w, _)| *w).sum::<f32>()
             + 10. * parts.len().saturating_sub(1) as f32;
         let wide_bar = wide_candidate && pane_w >= wide_needed;
+        if wide_bar {
+            self.gx.more.table_here.set(false);
+        }
         if !wide_bar {
             let phone = layout_class.phone();
             // The bar carries the toggle while a docked sidebar's room moves, at the lights'
@@ -502,6 +505,9 @@ impl Workspace {
                         cx,
                     ))
                 });
+            // At the narrowest, with both chips shown, the Table toggle moves into the menu.
+            let tight = !phone && props > 0 && pane_w < 660.;
+            self.gx.more.table_here.set(tight);
             return div()
                 .id("gx-top")
                 .debug_selector(|| "gx-top".into())
@@ -535,7 +541,7 @@ impl Workspace {
                             })),
                     )
                 })
-                .when(!phone, |d| {
+                .when(!phone && !tight, |d| {
                     d.child(
                         div()
                             .id("gx-table-toggle")
@@ -574,6 +580,7 @@ impl Workspace {
                 })
                 .child(tabs)
                 .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
+                .child(self.gx_more_button(if phone { 44. } else { 28. }, cx))
                 .child(crate::shell::chrome::close(self, "graph-close", cx));
         }
         div()

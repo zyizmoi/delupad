@@ -493,7 +493,6 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
         Page::Appearance,
         Page::Shortcuts,
         Page::About,
-        Page::Graph,
         #[cfg(feature = "voice")]
         Page::Voice,
     ] {
@@ -1510,7 +1509,6 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
-        Page::Graph,
         Page::Voice,
         Page::Shortcuts,
     ];
@@ -1519,7 +1517,6 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
-        Page::Graph,
         Page::Shortcuts,
     ];
     assert_eq!(&pages[..expected.len()], &expected, "the pages, in order");

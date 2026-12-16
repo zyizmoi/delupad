@@ -1,14 +1,16 @@
-//! What the "Connections and graph" section of Settings saves (docs/spec/specs/idea-visualisation.md 6.17).
+//! What the idea graph saves (docs/spec/specs/idea-visualisation.md 6.17; where each control
+//! is now: docs/spec/specs/ai-connections.md §10.2).
 //!
 //! Pure data, shared with the web build. Saved with the other preferences.
 
 use delu_graph::BuildConfig;
 use serde::{Deserialize, Serialize};
 
-/// Fewest and most similar notes shown per note.
-pub const SIMILAR_RANGE: (u8, u8) = (3, 10);
-/// Fewest and most relation checks per hour.
-pub const CHECKS_RANGE: (u8, u8) = (1, 12);
+/// Similar notes shown per note. Fixed (ai-connections §10.2); a file that saved fewer keeps
+/// fewer, so an update never compares more than before.
+pub const PER_NOTE: u8 = 5;
+/// Relation checks per hour, fixed the same way.
+pub const CHECKS_PER_HOUR: u8 = 6;
 
 /// The settings of the idea graph. Everything that costs power or tokens is off or cheap by default.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +24,7 @@ pub struct GraphPrefs {
     pub same_question: bool,
     /// Notes in these folders are left out of similar and same question; they stay on the graph with links only.
     pub ignore_folders: Vec<String>,
-    /// Similar notes shown per note, 3 to 10.
+    /// Similar notes shown per note. No control any more: see [`PER_NOTE`].
     pub per_note: u8,
     /// Lay the graph out on battery (off: only when the person presses Tidy, capped at 3 s).
     pub layout_on_battery: bool,
@@ -35,7 +37,8 @@ pub struct GraphPrefs {
     /// never chosen; the marker (absent in old files) is what separates a
     /// real choice from that automatic `false`.
     pub ai_relations_decided: bool,
-    /// Relation checks per hour, 1 to 12. Their own cap; the dollars count toward the one daily cap.
+    /// Relation checks per hour. No control any more: see [`CHECKS_PER_HOUR`]. The dollars
+    /// count toward the one daily cap.
     pub checks_per_hour: u8,
     /// The first-open card of the Graph was dismissed; it is not shown again.
     pub onboarded: bool,
@@ -94,32 +97,16 @@ impl GraphPrefs {
         self.ai_relations_on() && (self.ai_relations_decided || traces_checked)
     }
 
-    /// Similar notes per note, within its range.
+    /// Similar notes per note: at most [`PER_NOTE`].
     #[must_use]
     pub fn per_note(&self) -> usize {
-        usize::from(self.per_note.clamp(SIMILAR_RANGE.0, SIMILAR_RANGE.1))
+        usize::from(self.per_note.clamp(1, PER_NOTE))
     }
 
-    /// Relation checks per hour, within its range.
+    /// Relation checks per hour: at most [`CHECKS_PER_HOUR`].
     #[must_use]
     pub fn hourly_cap(&self) -> u32 {
-        u32::from(self.checks_per_hour.clamp(CHECKS_RANGE.0, CHECKS_RANGE.1))
-    }
-
-    /// Moves "similar notes per note" by `steps`, kept in range.
-    pub fn step_per_note(&mut self, steps: i32) {
-        let v = i32::from(self.per_note() as u8) + steps;
-        self.per_note =
-            u8::try_from(v.clamp(i32::from(SIMILAR_RANGE.0), i32::from(SIMILAR_RANGE.1)))
-                .unwrap_or(5);
-    }
-
-    /// Moves "relation checks per hour" by `steps`, kept in range.
-    pub fn step_checks(&mut self, steps: i32) {
-        let v = i32::from(self.hourly_cap() as u8) + steps;
-        self.checks_per_hour =
-            u8::try_from(v.clamp(i32::from(CHECKS_RANGE.0), i32::from(CHECKS_RANGE.1)))
-                .unwrap_or(6);
+        u32::from(self.checks_per_hour.clamp(1, CHECKS_PER_HOUR))
     }
 
     /// The build settings these preferences ask for.
@@ -221,11 +208,13 @@ mod tests {
     }
 
     #[test]
-    fn steps_stay_in_range_and_old_files_load() {
-        let mut p = GraphPrefs::default();
-        p.step_per_note(-9);
-        p.step_checks(99);
-        assert_eq!((p.per_note(), p.hourly_cap()), (3, 12));
+    fn old_numbers_never_grow_and_old_files_load() {
+        let more: GraphPrefs =
+            serde_json::from_str(r#"{"per_note":10,"checks_per_hour":12}"#).unwrap();
+        assert_eq!((more.per_note(), more.hourly_cap()), (5, 6));
+        let fewer: GraphPrefs =
+            serde_json::from_str(r#"{"per_note":3,"checks_per_hour":1}"#).unwrap();
+        assert_eq!((fewer.per_note(), fewer.hourly_cap()), (3, 1));
         let q: GraphPrefs = serde_json::from_str(r#"{"ai_relations":true,"future":1}"#).unwrap();
         assert!(q.ai_relations && q.similar);
     }
