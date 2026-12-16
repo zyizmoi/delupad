@@ -49,6 +49,24 @@ pub(crate) struct RecordFollow {
     records: Option<(u64, String, Vec<delu_doc::store::MoveRecord>)>,
 }
 
+/// What the append path did, counted for tests. Milliseconds multiply with
+/// machine load; these counts do not, so a test can assert the work is one
+/// write and one read-back per append whatever the machine is doing.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorkCounts {
+    /// `write_all` calls on an annotation log (one per append batch).
+    pub(crate) append_writes: u64,
+    /// Bytes those writes put on disk.
+    pub(crate) bytes_written: u64,
+    /// Parses of `.delu/move-records.jsonl` (length-cached between them).
+    pub(crate) records_reads: u64,
+    /// Read-backs of the log after an append (one per append).
+    pub(crate) log_reads: u64,
+    /// Reads of a source log in settle (at most one per settle unit).
+    pub(crate) settle_source_reads: u64,
+}
+
 /// A [`MemoryVault`] whose `.delu/` files are also kept in `root/.delu/` when `root` is set.
 /// The notes themselves are never written to disk from here.
 #[derive(Debug, Clone)]
@@ -60,6 +78,9 @@ pub(crate) struct SidecarVault {
     /// Roots whose `.delu/format.json` this vault has checked (or written).
     stamped: Arc<std::sync::Mutex<std::collections::HashSet<PathBuf>>>,
     follow: Arc<std::sync::Mutex<RecordFollow>>,
+    /// Work done, for tests only (zero size and no cost in a release).
+    #[cfg(test)]
+    work: Arc<std::sync::Mutex<WorkCounts>>,
 }
 
 /// The note id a `.delu/` sidecar path belongs to, if it is one of the three
@@ -172,6 +193,24 @@ fn union_sidecar(path: &str, mem: &[u8], disk: &[u8]) -> Vec<u8> {
 }
 
 impl SidecarVault {
+    /// The library root this vault persists sidecars under, if any.
+    pub(crate) fn root(&self) -> Option<&std::path::Path> {
+        self.root.as_deref()
+    }
+
+    #[cfg(test)]
+    fn count(&self, f: impl FnOnce(&mut WorkCounts)) {
+        if let Ok(mut g) = self.work.lock() {
+            f(&mut g);
+        }
+    }
+
+    /// A snapshot of the work counters (tests: load-independent, unlike ms).
+    #[cfg(test)]
+    pub(crate) fn work_counts(&self) -> WorkCounts {
+        self.work.lock().map(|g| *g).unwrap_or_default()
+    }
+
     /// An empty mirror; with `root`, existing sidecars are loaded and later changes persist there.
     pub(crate) fn new(root: Option<PathBuf>) -> Self {
         let access = root.as_ref().map_or(Access::ReadWrite, |r| {
@@ -188,6 +227,8 @@ impl SidecarVault {
             access,
             stamped: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             follow: Arc::new(std::sync::Mutex::new(RecordFollow::default())),
+            #[cfg(test)]
+            work: Arc::new(std::sync::Mutex::new(WorkCounts::default())),
         };
         v.load_sidecars();
         v
@@ -268,10 +309,14 @@ impl SidecarVault {
             {
                 return records.clone();
             }
+            #[cfg(test)]
+            self.count(|c| c.records_reads += 1);
             let records = delu_doc::store::read_move_records(root);
             g.records = Some((stamp.0, stamp.1, records.clone()));
             return records;
         }
+        #[cfg(test)]
+        self.count(|c| c.records_reads += 1);
         delu_doc::store::read_move_records(root)
     }
 
@@ -312,6 +357,8 @@ impl SidecarVault {
         {
             return;
         }
+        #[cfg(test)]
+        self.count(|c| c.settle_source_reads += 1);
         let Ok(text) = delu_doc::vfs::read_to_string(&src_log) else {
             return;
         };
@@ -432,10 +479,17 @@ impl SidecarVault {
             // one write call for the whole batch of lines, so another
             // window's append cannot land between two of them
             f.write_all(&buf).map_err(io)?;
+            #[cfg(test)]
+            self.count(|c| {
+                c.append_writes += 1;
+                c.bytes_written += buf.len() as u64;
+            });
         }
         // The write landed; a failed read-back must not turn it into a
         // reported failure (a retry would write the comment twice).
         // Memory appends locally instead (the Ok(None) path).
+        #[cfg(test)]
+        self.count(|c| c.log_reads += 1);
         Ok(delu_doc::vfs::read(&disk).ok())
     }
 

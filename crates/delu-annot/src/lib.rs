@@ -17,6 +17,7 @@
 
 mod anchor;
 mod error;
+mod evidence;
 mod format;
 mod log;
 mod model;
@@ -27,6 +28,9 @@ pub use anchor::{
     DEFAULT_MIN_SCORE, Located, locate, locate_with, reanchor_all, reanchor_events, remap,
 };
 pub use error::Error;
+pub use evidence::{
+    EvidenceRecord, parse_evidence_index, render_evidence_index, telling_quote, text_fingerprint,
+};
 pub use format::{
     Access, Channel, Epoch, FORMAT_PATH, FormatError, Support, UPDATE_NOTICE, format_json,
     merge_format, parse_format,

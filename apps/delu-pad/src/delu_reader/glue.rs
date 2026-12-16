@@ -973,7 +973,8 @@ impl Workspace {
                     .and_then(|p| delu_doc::vfs::read_to_string(&p).ok())
                 {
                     Some(text) => {
-                        delu_ids.push(delu_md::own_note_id(&text).map(delu_annot::NoteId::new));
+                        delu_ids
+                            .push(delu_md::identity_note_id(&text).map(delu_annot::NoteId::new));
                     }
                     None => return, // cannot know: do nothing this round
                 },
@@ -995,7 +996,7 @@ impl Workspace {
             let Ok(text) = delu_doc::vfs::read_to_string(&file) else {
                 continue;
             };
-            let now = delu_md::own_note_id(&text).map(delu_annot::NoteId::new);
+            let now = delu_md::identity_note_id(&text).map(delu_annot::NoteId::new);
             changed_texts.push(text);
             let Some(pos) = paths_in_order.iter().position(|x| x == path) else {
                 continue;

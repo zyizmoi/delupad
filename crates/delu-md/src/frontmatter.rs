@@ -614,7 +614,7 @@ pub fn is_safe_note_id(v: &str) -> bool {
 /// timestamp-0 ULID (the pre-fix path hashes — `UlidIds` never mints
 /// those) or a deterministic `mv-<16 lowercase hex>` repair mint. A
 /// person's own `id:` value is never read, adopted, or removed, whatever
-/// its shape; only `delu-id:` is ours (see `own_note_id`).
+/// its shape; only `delu-id:` is ours (see `own_line_id`).
 #[must_use]
 pub fn is_our_log_id(v: &str) -> bool {
     let v = v.trim();
@@ -634,12 +634,46 @@ pub fn is_our_log_id(v: &str) -> bool {
     })
 }
 
-/// The note's own id from `text`: the `delu-id:` value when it is a safe
-/// note id. Delupad has never written `id:` into a file, so `id:` is the
-/// author's own key and is not read here at all.
+/// The id on the app's own `delu-id:` line, when it is a safe note id.
+///
+/// This is only for code about that line itself (writing it, tracking it
+/// through a splice): it deliberately does not look at the legacy beta.2
+/// `id:`. To ask whose log a note is, use [`identity_note_id`], which
+/// reads both. Delupad has never written `id:` into a file, so an `id:`
+/// is the author's own key unless it has the ULID shape beta.2 minted.
 #[must_use]
-pub fn own_note_id(text: &str) -> Option<String> {
+pub fn own_line_id(text: &str) -> Option<String> {
     frontmatter_get(text, "delu-id").filter(|v| is_safe_note_id(v))
+}
+
+/// The legacy identity key beta.2 wrote: an `id:` value in the ULID
+/// shape beta.2 minted (26 Crockford-base32 characters). Beta.2
+/// libraries carry these lines in their files with logs named by
+/// them, so reading falls back to them; writing never does (the
+/// modern line is `delu-id:`, and the author's own `id:` — any other
+/// shape — is theirs alone and never read as identity).
+#[must_use]
+pub fn legacy_note_id(text: &str) -> Option<String> {
+    frontmatter_get(text, "id").filter(|v| is_ulid_shape(v))
+}
+
+/// Whether `v` has the ULID shape the app mints: 26 Crockford-base32
+/// characters, the first at most `7` (timestamp overflow bound).
+#[must_use]
+pub fn is_ulid_shape(v: &str) -> bool {
+    let b = v.as_bytes();
+    b.len() == 26
+        && (b'0'..=b'7').contains(&b[0])
+        && b.iter().all(|&c| {
+            matches!(c, b'0'..=b'9' | b'A'..=b'H' | b'J' | b'K' | b'M' | b'N' | b'P'..=b'T' | b'V'..=b'Z')
+        })
+}
+
+/// The note identity a text carries: the modern `delu-id:` when
+/// present, else the legacy beta.2 `id:`.
+#[must_use]
+pub fn identity_note_id(text: &str) -> Option<String> {
+    own_line_id(text).or_else(|| legacy_note_id(text))
 }
 
 /// True when the note opens with a `---` fence that never closes: its front

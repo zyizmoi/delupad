@@ -2899,7 +2899,7 @@ mod tests {
             let mut ws = futures::executor::block_on(Workspace::open(
                 vault,
                 FixedClock::new(0),
-                SeqIdGen::new("id"),
+                SeqUlidGen::new(),
             ))
             .unwrap();
             let capture = std::sync::Arc::new(CaptureLlm::default());
@@ -3006,7 +3006,7 @@ mod tests {
         let mut ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let capture = std::sync::Arc::new(CaptureLlm::default());
