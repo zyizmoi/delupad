@@ -287,6 +287,12 @@ impl MarginView {
                         .child(note_field.clone()),
                 );
                 if failed {
+                    // The retry is the Done button here, unless the
+                    // reviewer came with a keyboard (a phone shape with a
+                    // physical key seen): words follow the input in hand.
+                    let tap_done = crate::delu_mobile::metrics::current().phone()
+                        && !(crate::delu_mobile::touch_density()
+                            && crate::delu_mobile::shortcut_hints());
                     col = col.child(
                         div()
                             .ml(px(pad_l))
@@ -295,10 +301,15 @@ impl MarginView {
                             .text_size(px(11.5))
                             .line_height(px(16.))
                             .text_color(ink(Token::Ink3))
-                            .child(format!(
-                                "Not saved. Press {} to try again.",
-                                crate::shortcuts::keys("\u{21b5}")
-                            )),
+                            .debug_selector(|| "note-save-failed".into())
+                            .child(if tap_done {
+                                "Not saved. Tap Done to try again.".to_string()
+                            } else {
+                                format!(
+                                    "Not saved. Press {} to try again.",
+                                    crate::shortcuts::keys("\u{21b5}")
+                                )
+                            }),
                     );
                 }
             } else {

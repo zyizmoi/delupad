@@ -1727,6 +1727,14 @@ fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppC
     assert_eq!(plain1, plain0, "the failed press left the note text alone");
     assert_eq!(gen1, gen0, "the failed press made no edit step");
     assert_eq!(bytes1, bytes0, "the failed press left the file alone");
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.troubled()),
+        "no failed word or worried face: no read failed"
+    );
+    assert!(
+        cx.debug_bounds("note-save-failed").is_some(),
+        "the card carries the retry line"
+    );
     // Writable again: Return tries again and saves, still without touching the note.
     sidecar_thawed(&dir, &files);
     full_return_press(&ws, cx, (1440., 900.));
@@ -1754,6 +1762,10 @@ fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppC
             "a plain caret after the retry"
         );
     });
+    assert!(
+        cx.debug_bounds("note-save-failed").is_none(),
+        "success says nothing: the line is gone"
+    );
     let (plain2, gen2, bytes2) = note_snapshot(&ws, cx);
     assert_eq!(plain2, plain0, "the retry left the note text alone");
     assert_eq!(gen2, gen0, "the retry made no edit step");

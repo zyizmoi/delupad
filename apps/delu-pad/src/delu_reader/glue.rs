@@ -761,7 +761,7 @@ impl Workspace {
                 self.graph_push_annotations(cx);
                 self.reader_maybe_repair(cx, &[]);
             }
-            Err(e) => self.reader_trouble(e.friendly(), cx),
+            Err(e) => self.reader_local_failure(e.friendly(), cx),
         }
     }
 
@@ -885,9 +885,7 @@ impl Workspace {
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    if let Some(key) = self.current.clone() {
-                        self.reader_trouble_at(&key, e.friendly(), cx);
-                    }
+                    self.reader_local_failure(e.friendly(), cx);
                 }
             }
             self.reader.top = top;
@@ -896,7 +894,7 @@ impl Workspace {
         if let Some(b) = &mut self.reader.bridge
             && let Err(e) = b.sync_note(&path, &md)
         {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_local_failure(e.friendly(), cx);
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
@@ -1776,7 +1774,7 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Err(e)) => self.reader_local_failure(e.friendly(), cx),
             Some(Ok(false)) => {
                 // The mirror already held this text, but the sync's repair
                 // pass may have changed annotation states, and the panel
@@ -2459,6 +2457,21 @@ impl Workspace {
         self.reader_trouble_at(&key, why, cx);
     }
 
+    /// A failure of the local keeping, not of a read: the author's own words
+    /// could not be stored (their comment, reply, delete, re-attach), an
+    /// annotation action did not land, or the mirror could not sync. The
+    /// bar's "failed" word and worried face belong to a failed check, so
+    /// these only log; the card or field itself shows what did not happen
+    /// (the comment's card says so and Return there tries again).
+    fn reader_local_failure(&mut self, why: String, cx: &mut Context<Self>) {
+        crate::logging::write(&format!("Delu local keeping failed: {why}"));
+        // The card or field shows what did not happen, so the window must
+        // redraw to say it (the trouble line used to carry the notify,
+        // through the margin's own sync).
+        cx.notify();
+        self.reader_notify_margin(cx);
+    }
+
     /// The same, kept on the note the failure belongs to: it is there when that note is opened.
     /// The worried face and the phone's mark change only while that note is on screen.
     fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
@@ -2855,7 +2868,7 @@ impl Workspace {
             action
         };
         if let Err(e) = b.act(&path, &ann, action) {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_local_failure(e.friendly(), cx);
             return;
         }
         crate::delu_face::play(
@@ -3036,7 +3049,7 @@ impl Workspace {
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
             Ok(p) => p,
             Err(e) => {
-                self.reader_trouble(e.friendly(), cx);
+                self.reader_local_failure(e.friendly(), cx);
                 self.reader_refresh(cx);
                 return false;
             }
@@ -3104,7 +3117,7 @@ impl Workspace {
                 }
                 None => self.reader.set_line_at(key, None),
             },
-            Some(Err(e)) => self.reader_trouble_at(key, e.friendly(), cx),
+            Some(Err(e)) => self.reader_local_failure(e.friendly(), cx),
             None => {}
         }
         if open {
@@ -4321,7 +4334,7 @@ impl Workspace {
         let Some(b) = self.reader.bridge.as_mut() else {
             let why =
                 crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
-            self.reader_trouble(why.clone(), cx);
+            self.reader_local_failure(why.clone(), cx);
             self.reader.comment_failed = Some((id.clone(), why, fresh));
             return false;
         };
@@ -4346,12 +4359,12 @@ impl Workspace {
                 true
             }
             Err(e) => {
-                // The comment could not be saved: say so where a flush
-                // can act on it (its dialog), keep the field's words
-                // and the note open for another try, and still leave
-                // the reason on the note's line through `trouble`.
+                // The comment could not be saved: the card carries the
+                // line (and a flush its dialog), the field keeps its
+                // words and the keys for another try. No trouble line:
+                // no read failed, and the bar stays as it was.
                 let why = e.friendly();
-                self.reader_trouble(why.clone(), cx);
+                self.reader_local_failure(why.clone(), cx);
                 self.reader.comment_failed = Some((id.clone(), why, fresh));
                 self.reader.editing = Some(id);
                 self.reader.fresh = fresh;
@@ -4430,7 +4443,7 @@ impl Workspace {
             return;
         };
         if let Err(e) = b.remove(&path, &AnnotationId::new(id)) {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_local_failure(e.friendly(), cx);
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -4543,7 +4556,7 @@ impl Workspace {
             &text[..r.start],
             &text[r.end..],
         ) {
-            self.reader_trouble(e.friendly(), cx);
+            self.reader_local_failure(e.friendly(), cx);
         }
         self.reader_refresh(cx);
     }
