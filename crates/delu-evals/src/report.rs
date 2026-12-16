@@ -679,6 +679,7 @@ mod tests {
             tone_verdict: 0,
             tone_third_person: 0,
             tone_replacement: 0,
+            tone_repeated_question: 0,
             verdicts: Vec::new(),
         }
     }

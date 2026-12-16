@@ -107,6 +107,12 @@ pub struct CaseScore {
     /// reply, so the check catches them here.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub tone_replacement: usize,
+    /// Annotations whose body asks a question that repeats the question
+    /// line: one card, one question. The question belongs in
+    /// `question_for_author` when there is one; the body only says what
+    /// in the text it is about.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_repeated_question: usize,
     /// A verdict per annotation. Kept in memory for the verdict tables, never serialised.
     #[serde(skip)]
     pub verdicts: Vec<AnnotationVerdict>,
@@ -121,6 +127,10 @@ fn is_zero_count(n: &usize) -> bool {
 /// Which tone rules one annotation's words break. The quote is never
 /// checked: it is the writer's own text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent tone checks on one annotation; packing them would hide which rule fired"
+)]
 pub struct ToneFlags {
     /// Judges the point invalid, wrong, weak or exposed instead of asking
     /// what a sceptical reader would ask.
@@ -130,6 +140,8 @@ pub struct ToneFlags {
     pub third_person: bool,
     /// Offers wording the writer could paste.
     pub replacement: bool,
+    /// The body asks a question that repeats `question_for_author`.
+    pub repeated_question: bool,
 }
 
 const VERDICT_WORDS: [&str; 5] = ["invalid", "flawed", "wrong", "weak", "unsupported"];
@@ -210,7 +222,60 @@ pub fn tone_flags(title: &str, body: &str, question: &str) -> ToneFlags {
             || VERDICT_PHRASES.iter().any(|p| lower.contains(p)),
         third_person: THIRD_PERSON.iter().any(|p| lower.contains(p)),
         replacement: REPLACEMENT.iter().any(|p| lower.contains(p)),
+        repeated_question: repeats_question(body, question),
     }
+}
+
+/// Whether `question` already says what a question sentence in `body`
+/// asks. Content words only (question words and stopwords dropped): a
+/// body question sharing a third or more of the combined vocabulary
+/// with the question line counts as the same question twice. No
+/// question line, or no question in the body, never counts: the body
+/// may carry the card's one question when the line is empty.
+fn repeats_question(body: &str, question: &str) -> bool {
+    if question.trim().is_empty() {
+        return false;
+    }
+    let q_words = content_words(question);
+    if q_words.is_empty() {
+        return false;
+    }
+    body_sentences(body)
+        .filter(|s| s.trim_end().ends_with('?'))
+        .any(|s| {
+            let b_words = content_words(s);
+            let shared = b_words.intersection(&q_words).count();
+            let union = b_words.union(&q_words).count();
+            union > 0 && shared * 3 >= union
+        })
+}
+
+fn body_sentences(body: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0;
+    let mut sentences = Vec::new();
+    for (i, c) in body.char_indices() {
+        if matches!(c, '.' | '?' | '!') {
+            sentences.push(&body[start..=i]);
+            start = i + c.len_utf8();
+        }
+    }
+    if start < body.len() {
+        sentences.push(&body[start..]);
+    }
+    sentences.into_iter()
+}
+
+fn content_words(s: &str) -> std::collections::BTreeSet<String> {
+    const STOP: [&str; 24] = [
+        "the", "and", "you", "your", "what", "have", "has", "would", "does", "did", "are", "is",
+        "for", "with", "that", "this", "they", "them", "when", "where", "which", "how", "can",
+        "could",
+    ];
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2 && !STOP.contains(w))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Reads a reply as a critique. Tolerates prose or code fences around the JSON object.
@@ -256,6 +321,7 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         tone_verdict: 0,
         tone_third_person: 0,
         tone_replacement: 0,
+        tone_repeated_question: 0,
         verdicts: Vec::new(),
     };
     let label = case.label();
@@ -277,6 +343,7 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         s.tone_verdict += usize::from(tone.verdict);
         s.tone_third_person += usize::from(tone.third_person);
         s.tone_replacement += usize::from(tone.replacement);
+        s.tone_repeated_question += usize::from(tone.repeated_question);
         let span = find_span(text, &a.quote);
         let k = s.kinds.entry(a.kind).or_default();
         k.flagged += 1;
@@ -447,6 +514,26 @@ mod tests {
             "What Saturday occupancy have you counted?",
         );
         assert_eq!(clean, ToneFlags::default());
+        // The same question in the body and on the Q line counts once as a
+        // repeat; either place alone does not.
+        let twice = tone_flags(
+            "Peak occupancy",
+            "You cite half-empty car parks. What occupancy have you seen at peak times on Saturdays?",
+            "What peak-time occupancy have you counted on Saturdays?",
+        );
+        assert!(twice.repeated_question && !twice.verdict && !twice.third_person);
+        let body_only = tone_flags(
+            "Peak occupancy",
+            "You cite half-empty car parks. What occupancy have you seen at peak times on Saturdays?",
+            "",
+        );
+        assert!(!body_only.repeated_question);
+        let line_only = tone_flags(
+            "Peak occupancy",
+            "You cite car parks being half empty most of the week.",
+            "What peak-time occupancy have you counted on Saturdays?",
+        );
+        assert!(!line_only.repeated_question);
     }
 
     #[test]
