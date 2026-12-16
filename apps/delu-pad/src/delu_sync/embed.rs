@@ -39,7 +39,12 @@ pub(crate) const MODEL_FILES: [ModelFile; 2] = [
 
 /// What Settings and the graph say when the downloaded model cannot be loaded. The files are
 /// deleted, so "Try again" fetches a fresh copy instead of failing on the same bytes forever.
-pub(crate) const LOAD_FAILED_COPY: &str = "Similar passages are off: the model didn't load";
+pub(crate) const LOAD_FAILED_COPY: &str = "Similar notes are off: the files didn't load";
+
+/// The size of the download, in bytes.
+pub(crate) fn total_bytes() -> u64 {
+    MODEL_FILES.iter().map(|f| f.bytes).sum()
+}
 
 /// The words for a failed model arrival: the load copy itself when the files
 /// would not load, else the download error. One wording for the sheet, the
@@ -48,7 +53,7 @@ pub(crate) fn failed_copy(e: &str) -> String {
     if e == LOAD_FAILED_COPY {
         e.to_owned()
     } else {
-        format!("Could not download the search model. {e}")
+        format!("Could not download the files for similar notes. {e}")
     }
 }
 

@@ -1022,14 +1022,15 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
     for _ in 0..2 {
         draw(cx, &ws, (390., 844.));
     }
+    super::ai_page::connect(&ws, cx);
     for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     let b = cx
         .debug_bounds("reader-cadence-five")
         .expect("the segment is drawn");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 1500.));
     let cadence = crate::settings::prefs().reader.cadence;
     assert_eq!(
         cadence,
@@ -1351,20 +1352,20 @@ fn an_unconfirmed_check_shows_could_not_confirm_with_the_wrong_service_hint(
 #[gpui::test]
 fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 1500.));
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
     for _ in 0..2 {
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     ready_remote(&ws, cx);
     for _ in 0..2 {
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     if consent_open(&ws, cx) {
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     let b = cx
         .debug_bounds("reader-cadence-five")
@@ -1374,7 +1375,7 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
         "the page shows the hold line after the key is saved"
     );
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 1500.));
     assert!(
         consent_open(&ws, cx),
         "the click at the painted segment reached it (held: Review)"
@@ -1861,9 +1862,9 @@ fn a_long_model_list_scrolls_and_filters_at_both_widths(cx: &mut TestAppContext)
     }
 }
 
-/// Spec §9.12: More holds what moved — daily stepper, kinds, caps, battery, full
-/// privacy block, Forget consent and Earlier-note search are absent closed and
-/// present open; tier 1 keeps cadence, daily line and privacy line.
+/// More holds the single switches, kinds, caps, battery, the full privacy block and
+/// Forget consent: absent closed and present open. The page itself keeps the rows, When
+/// and the daily limit with its stepper.
 #[gpui::test]
 fn more_holds_what_moved(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -1875,10 +1876,9 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
     for sel in [
         "reader-battery",
         "reader-kind-0",
-        "reader-cap-more",
-        "reader-cap-less",
         "privacy-guide",
-        "search-meaning",
+        "reader-similar-topic",
+        "reader-compare",
         "reader-privacy-block",
     ] {
         assert!(
@@ -1890,6 +1890,9 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
         "reader-sentence",
         "reader-usage-line",
         "reader-cadence-paragraph",
+        "reader-cap-less",
+        "reader-cap-more",
+        "reader-similar",
     ] {
         assert!(cx.debug_bounds(sel).is_some(), "{sel} stays in tier 1");
     }
@@ -1899,10 +1902,9 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
     for sel in [
         "reader-battery",
         "reader-kind-0",
-        "reader-cap-more",
-        "reader-cap-less",
         "privacy-guide",
-        "search-meaning",
+        "reader-similar-topic",
+        "reader-compare",
     ] {
         assert!(
             cx.debug_bounds(sel).is_some(),
@@ -1932,14 +1934,14 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
             cx,
         );
     });
-    for (w, h) in [(1280., 1500.), (390., 2100.), (320., 2100.)] {
+    for (w, h) in [(1280., 2400.), (390., 3200.), (320., 3200.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
             cx.notify();
         });
         draw(cx, &ws, (w, h));
         draw(cx, &ws, (w, h));
-        // More open: the steppers, kinds and search row are in the same frame.
+        // More open: the steppers, kinds and rows are in the same frame.
         cx.update(|_, cx| crate::delu_settings::set_reader_advanced_open(cx, true));
         draw(cx, &ws, (w, h));
         for sel in [
@@ -1952,7 +1954,7 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
             "reader-cap-more",
             "reader-less",
             "reader-more",
-            "search-meaning",
+            "reader-similar",
             "privacy-guide",
         ] {
             let b = cx
@@ -1978,7 +1980,7 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
         }
         if w <= 390. {
             // Every control the phone touches keeps a 44 px target: the
-            // steppers, the switches, More and the search row.
+            // steppers, the switches, More and the rows.
             for sel in [
                 "reader-advanced",
                 "reader-cap-less",
@@ -1994,7 +1996,7 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
             }
             // Switches keep their painted track; the 44 px target is a hit
             // area (the tap test proves it), not a bigger box.
-            for sel in ["reader-battery", "reader-kind-0", "search-meaning"] {
+            for sel in ["reader-battery", "reader-kind-0", "reader-similar"] {
                 let b = cx.debug_bounds(sel).expect(sel);
                 assert!(
                     b.size.width <= px(44.) && b.size.height <= px(26.),
@@ -2708,14 +2710,14 @@ fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) 
 fn remembered_models_survive_switching(cx: &mut TestAppContext) {
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     ready_remote(&ws, cx);
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
     });
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1440., 1200.));
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    draw(cx, &ws, (1440., 2400.));
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -2728,7 +2730,7 @@ fn remembered_models_survive_switching(cx: &mut TestAppContext) {
             KeyCheck::Works("gpt-6.1-terra".into()),
         );
     });
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     // Each side's model was picked in its menu (a pick per provider).
     ws.update(cx, |w, cx| {
         w.set_pref(
@@ -2740,31 +2742,31 @@ fn remembered_models_survive_switching(cx: &mut TestAppContext) {
             cx,
         );
     });
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "claude-sonnet-5-5",
         "Anthropic in use with its model"
     );
-    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "gpt-6.1-terra",
         "OpenAI in use with its remembered model"
     );
-    draw(cx, &ws, (1440., 1200.));
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    draw(cx, &ws, (1440., 2400.));
     // The first click after a switch's deferred sentence focus is
     // swallowed in the harness; prime with the More row, then Use lands.
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-right-Anthropic", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-right-Anthropic", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "claude-sonnet-5-5",
         "back on Anthropic, its model was kept"
     );
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "gpt-6.1-terra",
@@ -3183,10 +3185,10 @@ fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
 fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1440., 1200.));
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    draw(cx, &ws, (1440., 2400.));
     cx.update(|_, app| {
         crate::delu_settings::seed_local_probe(
             app,
@@ -3212,16 +3214,16 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
             cx,
         );
     });
-    draw(cx, &ws, (1440., 1200.));
-    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
         Provider::OnThisComputer,
         "local stayed in use"
     );
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
     assert!(
         cx.debug_bounds("Nothing. Ollama runs on this computer.")
             .is_some(),
@@ -3443,14 +3445,14 @@ fn undo_restores_the_exact_prior_state_and_dies_with_its_key(cx: &mut TestAppCon
 fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
     ready_remote(&ws, cx);
     super::mock_bridge(&ws, cx);
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
     });
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -3463,10 +3465,10 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
             KeyCheck::Works("gpt-6.1-terra".into()),
         );
     });
-    draw(cx, &ws, (1280., 1200.));
-    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
-    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
-    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 2400.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 2400.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 2400.));
     assert_eq!(crate::settings::prefs().reader.provider, Provider::OpenAi);
     assert!(
         cx.update(|_, app| app
@@ -3479,10 +3481,10 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
     // row, then Remove, then yes. The first click after the switch's
     // deferred sentence focus is swallowed in the harness: prime with
     // the More row first (the pattern at the switch-back test above).
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
-    click_and_draw(cx, &ws, "Anthropic", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
+    click_and_draw(cx, &ws, "Anthropic", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 2400.));
     assert!(
         cx.update(|_, app| app
             .global::<crate::delu_settings::ReaderUi>()
@@ -3491,8 +3493,8 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
         "removing any key ends the Undo offer at once"
     );
     // The dismissal animates out over a few frames.
-    draw(cx, &ws, (1280., 1200.));
-    draw(cx, &ws, (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
+    draw(cx, &ws, (1280., 2400.));
     assert!(
         !cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo")),
         "the toast's Undo is gone with the offer"
@@ -3918,8 +3920,9 @@ fn tab_walk_keeps_every_stop_in_the_fold(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tab_order_holds_the_cadence_the_save_switch_and_more(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
+    super::ai_page::connect(&ws, cx);
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1440., 1500.));
+    draw(cx, &ws, (1440., 2400.));
     let stops = cx.update(|window, _| window.tab_stops());
     for sel in [
         "reader-cadence-paragraph",

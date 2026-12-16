@@ -15,6 +15,17 @@ thread_local! {
     static TEST_MEANING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_STARTED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Overrides "the similar-notes files were asked for" for one test thread. None restores.
+#[cfg(test)]
+pub(crate) fn set_started_for_test(value: Option<bool>) {
+    TEST_STARTED.with(|c| c.set(value));
+}
+
 /// Overrides the saved meaning-search switch for one test thread. None restores.
 #[cfg(test)]
 pub(crate) fn set_meaning_for_test(value: Option<bool>) {
@@ -171,12 +182,19 @@ fn path() -> std::path::PathBuf {
 
 /// The saved settings (read from disk the first time).
 pub(crate) fn get() -> SyncPrefs {
-    let saved = get_saved();
+    #[cfg_attr(
+        not(test),
+        expect(unused_mut, reason = "only the test overrides write it")
+    )]
+    let mut saved = get_saved();
     #[cfg(test)]
-    if let Some(m) = TEST_MEANING.with(|c| c.get()) {
-        let mut p = saved;
-        p.meaning_search = m;
-        return p;
+    {
+        if let Some(m) = TEST_MEANING.with(|c| c.get()) {
+            saved.meaning_search = m;
+        }
+        if let Some(s) = TEST_STARTED.with(|c| c.get()) {
+            saved.similar_started = s;
+        }
     }
     saved
 }
