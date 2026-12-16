@@ -1,0 +1,93 @@
+App::observe_key_releases: hear every key release, ahead of every element
+
+A release is dispatched along the focused element's path. Once the focused handle is no longer drawn that path is the bare root node, and an element may also stop a release. delu keeps a record from a key's press to its release (a press belongs to the place it began), so a release it never hears leaves a record behind that can swallow a later soft keyboard's Return, which arrives as a text commit with no key press.
+
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index b6513c6a1864e62d7a0b2f00906c40f7a5f7d31e..421ffe6f0748e933705fd5e19e73fb9f4e35c09d 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -54,7 +54,7 @@ use crate::{
+     AnyWindowHandle, AppContext, AppLifecyclePhase, Arena, ArenaBox, Asset, AssetSource,
+     BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase,
+     DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload, FocusHandle,
+-    FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, Keymap, Keystroke, LayoutId,
++    FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, KeyUpEvent, Keymap, Keystroke, LayoutId,
+     Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay,
+     PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority, PromptBuilder,
+     PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
+@@ -464,6 +464,9 @@ type Listener = Box<dyn FnMut(&dyn Any, &mut App) -> bool + 'static>;
+ type MissingGlyphCallback = Box<dyn FnMut(&[MissingGlyph], &mut App) + 'static>;
+ pub(crate) type KeystrokeObserver =
+     Box<dyn FnMut(&KeystrokeEvent, &mut Window, &mut App) -> bool + 'static>;
++// delu: see `App::observe_key_releases`.
++pub(crate) type KeyReleaseObserver =
++    Box<dyn FnMut(&KeyUpEvent, &mut Window, &mut App) -> bool + 'static>;
+ type QuitHandler = Box<dyn FnOnce(&mut App) -> LocalBoxFuture<'static, ()> + 'static>;
+ type WindowClosedHandler = Box<dyn FnMut(&mut App, WindowId)>;
+ type ReleaseListener = Box<dyn FnOnce(&mut dyn Any, &mut App) + 'static>;
+@@ -993,6 +996,7 @@ pub struct App {
+     pub(crate) event_listeners: SubscriberSet<EntityId, (TypeId, Listener)>,
+     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
+     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
++    pub(crate) key_release_observers: SingleSubscriberSet<KeyReleaseObserver>,
+     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
+     pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
+     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
+@@ -1150,6 +1154,7 @@ impl App {
+                 release_listeners: SubscriberSet::new(),
+                 keystroke_observers: SingleSubscriberSet::new(),
+                 keystroke_interceptors: SingleSubscriberSet::new(),
++                key_release_observers: SingleSubscriberSet::new(),
+                 keyboard_layout_observers: SingleSubscriberSet::new(),
+                 text_scale_factor_observers: SingleSubscriberSet::new(),
+                 missing_glyph_callback: Rc::default(),
+@@ -2997,6 +3002,22 @@ impl App {
+             }))
+     }
+ 
++    /// Register a callback for every key release in any window, run before any
++    /// element's listeners. delu: a release is dispatched along the focused
++    /// element's path, which is the bare root once the focused handle is no
++    /// longer drawn, and an element may stop it: an app that keeps state from a
++    /// press to its release needs to hear all of them.
++    pub fn observe_key_releases(
++        &mut self,
++        mut f: impl FnMut(&KeyUpEvent, &mut Window, &mut App) + 'static,
++    ) -> Subscription {
++        self.key_release_observers
++            .insert(Box::new(move |event, window, cx| {
++                f(event, window, cx);
++                true
++            }))
++    }
++
+     /// Register key bindings.
+     pub fn bind_keys(&mut self, bindings: impl IntoIterator<Item = KeyBinding>) {
+         self.keymap.borrow_mut().add_bindings(bindings);
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 0caadd08adb42f92900a142771bd806aa9163189..76815442dbde24b0634db1de99f306321f519e28 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -13,7 +13,7 @@ use crate::{
+     Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
+     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
+-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayout,
++    KeyContext, KeyDownEvent, KeyEvent, KeyUpEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayout,
+     LineLayoutIndex,
+     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+     MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
+@@ -8053,6 +8053,13 @@ impl Window {
+             self.draw(cx).clear(cx);
+         }
+ 
++        // delu: see `App::observe_key_releases`.
++        if let Some(release) = event.downcast_ref::<KeyUpEvent>() {
++            cx.key_release_observers
++                .clone()
++                .retain(|callback| (callback)(release, self, cx));
++        }
++
+         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
+         let dispatch_path = self.rendered_frame.dispatch_tree.dispatch_path(node_id);
+ 

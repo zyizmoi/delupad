@@ -202,6 +202,17 @@ struct Snapshot {
     reversed: bool,
 }
 
+/// What kind of change [`TextField::replace_as`] is making, for its undo steps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    /// Text the keyboard committed.
+    Typed,
+    /// Anything else: a step of its own, which nothing joins.
+    Own,
+    /// A composition's end: its start was remembered.
+    Composed,
+}
+
 /// Steps a field remembers.
 const UNDO_DEPTH: usize = 100;
 
@@ -309,6 +320,17 @@ impl TextField {
 
     fn forget_history(&mut self) {
         self.history = History::default();
+    }
+
+    /// The same field's words as another window saved them: the caret and selection stay where
+    /// the words before them are unchanged, and a caret at the end stays at the end.
+    pub(crate) fn take_text(&mut self, s: &str, cx: &mut Context<Self>) {
+        let (sel, reversed) = (self.sel.clone(), self.reversed);
+        let keep = sel.start < self.text.len() && s.starts_with(&self.text[..sel.end]);
+        self.set_text(s, cx);
+        if keep {
+            (self.sel, self.reversed) = (sel, reversed);
+        }
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -419,17 +441,22 @@ impl TextField {
             .unwrap_or(self.text.len())
     }
 
+    /// An edit that is not typing (paste, cut, delete, a new line): a step of its own.
     fn replace(&mut self, range: Range<usize>, s: &str, cx: &mut Context<Self>) {
-        self.replace_as(range, s, true, cx)
+        self.replace_as(range, s, Edit::Own, cx)
     }
 
-    /// `replace`, a step of its own or joined to the typing before it; not `record`ed: a composition's
-    /// end (its start was).
-    fn replace_as(&mut self, range: Range<usize>, s: &str, record: bool, cx: &mut Context<Self>) {
+    fn replace_as(&mut self, range: Range<usize>, s: &str, edit: Edit, cx: &mut Context<Self>) {
         let range = clamp_range(&self.text, range);
-        let typed = range.is_empty() && !s.is_empty() && !s.contains(['\n', '\r']);
+        // typing at the caret or over the selection; typing on joins its step
+        let typed = edit == Edit::Typed
+            && (range.is_empty() || range == self.sel)
+            && !s.is_empty()
+            && !s.contains(['\n', '\r']);
+        let record = edit != Edit::Composed;
         if record {
-            self.remember(range.start, typed);
+            // over a selection it starts a step, never joins the one before
+            self.remember(range.start, typed && range.is_empty());
         }
         let s = self.admit(&range, s);
         // a key's edit (Backspace, ⌘X, ⌘V…) ends a composition: its old range would outlive the text (#505)
@@ -457,9 +484,12 @@ impl TextField {
         )
     }
 
-    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.text.is_empty() {
-            cx.emit(TextFieldEvent::BackspaceEmpty);
+            // Held, it empties the field and stops there: only a new press goes on.
+            if !crate::app::press_repeating(cx, window) {
+                cx.emit(TextFieldEvent::BackspaceEmpty);
+            }
             return;
         }
         if self.sel.is_empty() {
@@ -643,8 +673,8 @@ impl TextField {
     fn tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {
         match (self.tab_events, self.multiline) {
             (true, _) => {
-                // the next or previous field: held, it goes on
-                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                // the next or previous field: held, it stops there
+                crate::app::press_took(cx, window, crate::app::PressTook::Walk);
                 cx.emit(TextFieldEvent::Tab)
             }
             (false, false) => cx.propagate(),
@@ -655,8 +685,8 @@ impl TextField {
     fn shift_tab(&mut self, _: &ShiftTab, window: &mut Window, cx: &mut Context<Self>) {
         match (self.tab_events, self.multiline) {
             (true, _) => {
-                // the next or previous field: held, it goes on
-                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                // the next or previous field: held, it stops there
+                crate::app::press_took(cx, window, crate::app::PressTook::Walk);
                 cx.emit(TextFieldEvent::ShiftTab)
             }
             (false, false) => cx.propagate(),
@@ -964,8 +994,26 @@ impl EntityInputHandler for TextField {
         self.pointer_hidden = true;
         let r = compose_range(&self.text, &self.sel, self.marked.clone(), range);
         // a composition ends: its step began with it
-        let composed = self.marked.take().is_some();
-        self.replace_as(r, s, !composed, cx);
+        let edit = if self.marked.take().is_some() {
+            Edit::Composed
+        } else {
+            Edit::Typed
+        };
+        self.replace_as(r, s, edit, cx);
+    }
+
+    /// A paste the platform delivers itself (the web's `paste` event), not the Paste action.
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = item.text() else {
+            return;
+        };
+        // the key field takes it as it takes a keyboard's whole-string commit
+        if self.masked {
+            return self.replace_text_in_range(None, &text, window, cx);
+        }
+        self.pointer_hidden = true;
+        let r = compose_range(&self.text, &self.sel, self.marked.take(), None);
+        self.replace(r, &text, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1289,5 +1337,72 @@ mod tests {
             (1, 6, 3..3)
         );
         assert_eq!(clamp_range("", 1..2), 0..0);
+    }
+}
+
+// Apart from `tests`: its glob brings in GPUI's `test`, which `#[gpui::test]` would loop on.
+#[cfg(test)]
+mod undo_tests {
+    use super::{TextField, bind_keys};
+    use gpui::{ClipboardItem, EntityInputHandler};
+
+    /// Undo after typing over a selection and pasting, by real key presses: the paste is one
+    /// step, the typed words are one, and Redo goes back the same way. A cut is its own too, and
+    /// so is a paste the platform hands to the field itself (the web's).
+    #[gpui::test]
+    fn a_paste_and_a_cut_are_undo_steps_of_their_own(cx: &mut gpui::TestAppContext) {
+        cx.update(bind_keys);
+        for multiline in [false, true] {
+            let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+            let text =
+                |cx: &mut gpui::VisualTestContext| field.read_with(cx, |f, _| f.text.clone());
+            field.update_in(cx, |f, window, cx| {
+                f.multiline = multiline;
+                f.set_text("old words", cx);
+                window.focus(&f.focus, cx);
+            });
+            cx.run_until_parked();
+            cx.write_to_clipboard(ClipboardItem::new_string(" gamma".into()));
+            cx.simulate_keystrokes("cmd-a");
+            cx.simulate_input("alpha beta");
+            cx.simulate_keystrokes("cmd-v");
+            assert_eq!(text(cx), "alpha beta gamma");
+            // typing after a paste is a new step
+            cx.simulate_input("!?");
+            for expected in ["alpha beta gamma", "alpha beta", "old words"] {
+                cx.simulate_keystrokes("cmd-z");
+                assert_eq!(text(cx), expected, "undo, multiline {multiline}");
+            }
+            for expected in ["alpha beta", "alpha beta gamma", "alpha beta gamma!?"] {
+                cx.simulate_keystrokes("cmd-shift-z");
+                assert_eq!(text(cx), expected, "redo, multiline {multiline}");
+            }
+            // a cut after typing: the cut comes back alone
+            cx.simulate_keystrokes("cmd-a");
+            cx.simulate_input("xy");
+            cx.simulate_keystrokes("cmd-a cmd-x");
+            assert_eq!(text(cx), "");
+            cx.simulate_keystrokes("cmd-z");
+            assert_eq!(text(cx), "xy", "the cut alone, multiline {multiline}");
+            // the platform's own paste
+            field.update_in(cx, |f, window, cx| {
+                f.set_text("", cx);
+                window.focus(&f.focus, cx);
+            });
+            cx.simulate_input("ab");
+            field.update_in(cx, |f, window, cx| {
+                let item = ClipboardItem::new_string("cd".into());
+                EntityInputHandler::paste(f, item, window, cx);
+            });
+            cx.simulate_input("ef");
+            for expected in ["abcd", "ab", ""] {
+                cx.simulate_keystrokes("cmd-z");
+                assert_eq!(
+                    text(cx),
+                    expected,
+                    "the platform's paste, multiline {multiline}"
+                );
+            }
+        }
     }
 }

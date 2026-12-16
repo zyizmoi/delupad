@@ -346,7 +346,7 @@ function row(id){
 function leavesBlock(){
  const u=S.use;
  if(!u)return '<p>Nothing is sent.</p>';
- if(u==='local')return '<p>Nothing. Ollama runs on this computer.</p>';
+ if(u==='local')return '<p>Nothing. Ollama is on this computer.</p>';
  const facts={anthropic:'<p>Billed by Anthropic per token. Anthropic does not train on what you send through the API. Its abuse-monitoring logs are kept for a limited time.</p>',
   openai:'<p>Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.</p>',
   chatgpt:'<p>On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls. ChatGPT and API billing are separate.</p>',

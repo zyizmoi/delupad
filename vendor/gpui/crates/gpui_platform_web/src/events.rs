@@ -553,6 +553,17 @@ impl WebWindowInner {
     /// and express backspace/enter through `beforeinput` instead), so they
     /// run through the same keybinding path as hardware keys.
     fn dispatch_synthetic_keystroke(&self, key: &str, modifiers: Modifiers) {
+        let keystroke = self.dispatch_synthetic_key_down(key, modifiers, false);
+        self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+    }
+
+    /// delu: the press alone, for a key whose real `keyup` follows.
+    fn dispatch_synthetic_key_down(
+        &self,
+        key: &str,
+        modifiers: Modifiers,
+        is_held: bool,
+    ) -> Keystroke {
         let keystroke = Keystroke {
             modifiers,
             key: key.to_string(),
@@ -560,10 +571,10 @@ impl WebWindowInner {
         };
         self.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
             keystroke: keystroke.clone(),
-            is_held: false,
+            is_held,
             prefer_character_input: false,
         }));
-        self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+        keystroke
     }
 
     fn register_pointer_move(self: &Rc<Self>) -> EventListenerHandle {
@@ -733,6 +744,7 @@ impl WebWindowInner {
 
             let is_held = event.repeat();
             let key_char = compute_key_char(&event, &key, &modifiers);
+            this.pending_enter.set(None);
 
             // The software keyboard must edit the mirror itself: cancelling
             // keydown prevents iOS from updating its autocorrect context and
@@ -745,6 +757,10 @@ impl WebWindowInner {
                 && !modifiers.alt
                 && (key_char.is_some() || matches!(key.as_str(), "backspace" | "delete" | "enter"))
             {
+                // delu: `beforeinput` carries no repeat flag; keep this one for it.
+                if key == "enter" {
+                    this.pending_enter.set(Some(is_held));
+                }
                 return;
             }
 
@@ -808,6 +824,9 @@ impl WebWindowInner {
 
             if is_modifier_only_key(&key) {
                 return;
+            }
+            if key == "enter" {
+                this.pending_enter.set(None);
             }
 
             let key_char = compute_key_char(&event, &key, &modifiers);
@@ -1039,7 +1058,14 @@ impl WebWindowInner {
                 // letting it mutate the element.
                 "insertLineBreak" | "insertParagraph" => {
                     event.prevent_default();
-                    this.dispatch_synthetic_keystroke("enter", Modifiers::default());
+                    match this.pending_enter.take() {
+                        // delu: the Return pressed on a keyboard is this same press:
+                        // it keeps its repeat flag, and its `keyup` releases it.
+                        Some(is_held) => {
+                            this.dispatch_synthetic_key_down("enter", Modifiers::default(), is_held);
+                        }
+                        None => this.dispatch_synthetic_keystroke("enter", Modifiers::default()),
+                    }
                     this.schedule_ime_mirror_sync();
                 }
                 // Everything else (insertText, deleteContent*, autocorrect's
