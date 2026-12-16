@@ -564,6 +564,11 @@ local tier's kinds, BRIEF §5.6 tier 1: questions, assumptions,
 evidence gaps and ambiguity only; fallacy and contradiction are
 dropped before the prompt and again after it).
 
+**Its key** (17 Dec 2026). A key pasted here belongs to one address: the one in the field
+when it was pasted, else the saved one, else the first one then used. It is sent there
+and nowhere else; choosing another server from the list sends it nothing. The key row
+says which address it is for.
+
 **Another server on this computer.** An address field for other
 servers that speak the OpenAI API (llama.cpp, Jan, vLLM). Loopback
 only: `127.0.0.0/8`, `::1` or the name `localhost`, checked by

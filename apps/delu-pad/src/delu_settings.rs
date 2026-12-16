@@ -160,6 +160,25 @@ impl LocalApp {
     }
 }
 
+/// The server a key belongs to, as the client calls it: `localhost` as the literal it
+/// resolves to, and no trailing `/v1`.
+fn key_address(address: &str) -> Option<String> {
+    let root = normalize_local_address(address)?;
+    let root = delu_llm::loopback_literal(&root).unwrap_or(root);
+    Some(root.strip_suffix("/v1").unwrap_or(&root).to_owned())
+}
+
+/// The saved key on this computer, only when `address` is the server it was typed for.
+fn local_key_at<S: SecretStore>(
+    secrets: &S,
+    prefs: &ReaderPrefs,
+    address: &str,
+) -> Option<SecretValue> {
+    key_address(address)
+        .filter(|at| *at == prefs.local_key_address)
+        .and_then(|_| resolve_key(secrets, Provider::OnThisComputer))
+}
+
 /// The root the saved server is asked at, `None` when no server is saved or its address
 /// is refused.
 fn saved_root(prefs: &ReaderPrefs) -> Option<String> {
@@ -1202,6 +1221,10 @@ pub struct ReaderPrefs {
     /// "your own server". Absent from the file when there is nothing to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_app: Option<LocalApp>,
+    /// The one server the saved key on this computer belongs to (see [`key_address`]):
+    /// the key is sent there and nowhere else. Empty until it has a server.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_key_address: String,
     /// The day (days since the epoch) the saved spending is for.
     pub spent_day: u64,
     /// Micro-dollars spent that day, saved so a restart does not reset the day's cap.
@@ -1270,6 +1293,7 @@ impl Default for ReaderPrefs {
             local_kind: LocalKind::Custom,
             local_address: String::new(),
             local_app: None,
+            local_key_address: String::new(),
             spent_day: 0,
             spent_micro: 0,
             spent_runs: 0,
@@ -2999,15 +3023,22 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     let p = effective_provider(&prefs);
     prefs.pick_provider(p);
     let builtin_key = uses_builtin_key(&secrets(cx), p);
-    // A custom server on this computer takes an optional key; every other local row none.
-    let custom_local = p == Provider::OnThisComputer
-        && matches!(
-            p.kind_in_checked(&prefs),
-            Some(delu_ai::ProviderKind::OpenAiCompatible { .. })
-        );
-    let key = (p.caps().auth == Auth::ApiKey || custom_local)
-        .then(|| resolve_key(&secrets(cx), p))
-        .flatten();
+    // A custom server on this computer takes an optional key, its own only; every other
+    // local row none.
+    let custom_local = match p.kind_in_checked(&prefs) {
+        Some(delu_ai::ProviderKind::OpenAiCompatible { base_url })
+            if p == Provider::OnThisComputer =>
+        {
+            Some(base_url)
+        }
+        _ => None,
+    };
+    let key = match &custom_local {
+        Some(base_url) => local_key_at(&secrets(cx), &prefs, base_url),
+        None => (p.caps().auth == Auth::ApiKey)
+            .then(|| resolve_key(&secrets(cx), p))
+            .flatten(),
+    };
     let signed_in = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
     // A Free identity-only sign-in has no plan usage: no plan request is ever attempted.
     let chatgpt_free = signed_in && chatgpt_plan_is_free(&secrets(cx));
@@ -7297,9 +7328,8 @@ impl Workspace {
                 };
                 let key = cx
                     .try_global::<ReaderUi>()
-                    .and_then(|ui| resolve_key(&ui.secrets, Provider::OnThisComputer))
-                    .map(|k| k.expose().to_owned())
-                    .filter(|k| !k.is_empty());
+                    .and_then(|ui| local_key_at(&ui.secrets, &prefs, &root))
+                    .map(|k| k.expose().to_owned());
                 (root, kind, key)
             })
         };
@@ -7541,11 +7571,18 @@ impl Workspace {
             refuse(self, cx, e.to_string());
             return;
         }
+        // A key pasted before any address was named belongs to the first one used.
+        let prefs = crate::settings::prefs().reader;
+        if prefs.local_key_address.is_empty()
+            && prefs.key_hint(Provider::OnThisComputer).is_some()
+            && let Some(at) = key_address(&addr)
+        {
+            self.set_pref(|p| p.reader.local_key_address = at, cx);
+        }
         let key = {
             let secrets = cx.global::<ReaderUi>().secrets.clone();
-            resolve_key(&secrets, Provider::OnThisComputer)
+            local_key_at(&secrets, &crate::settings::prefs().reader, &addr)
                 .map(|k| k.expose().to_owned())
-                .filter(|k| !k.is_empty())
         };
         let generation = self.begin_local_probe(cx);
         let test_http = cx.global::<ReaderUi>().local_http_test.clone();
@@ -7967,12 +8004,22 @@ impl Workspace {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
                                 w.end_switch_offer(cx);
+                                // The key belongs to the address in the field, else
+                                // the saved one.
+                                let field = cx.global::<ReaderUi>().local_field.clone();
+                                let typed = field.read(cx).text.trim().to_owned();
+                                let saved = crate::settings::prefs().reader.local_address;
+                                let at = [typed, saved]
+                                    .iter()
+                                    .find_map(|a| key_address(a))
+                                    .unwrap_or_default();
                                 w.set_pref(
                                     |p| {
                                         p.reader.set_key_hint(
                                             Provider::OnThisComputer,
                                             Some(key_hint_for(&text)),
-                                        )
+                                        );
+                                        p.reader.local_key_address = at;
                                     },
                                     cx,
                                 );
@@ -7988,15 +8035,13 @@ impl Workspace {
             );
             if let Some(h) = &hint {
                 key_row = key_row
-                    .child(
-                        div()
-                            .text_size(small)
-                            .text_color(ink(Token::Ink3))
-                            .child(format!(
-                                "Saved key \u{b7} {}",
-                                shown_key_text(true, Some(h)).unwrap_or_default()
-                            )),
-                    )
+                    .child(div().text_size(small).text_color(ink(Token::Ink3)).child({
+                        let key = shown_key_text(true, Some(h)).unwrap_or_default();
+                        match shown_address(&prefs.local_key_address) {
+                            "" => format!("Saved key \u{b7} {key}"),
+                            at => format!("Saved key \u{b7} {key} \u{b7} for {at}"),
+                        }
+                    }))
                     .child(
                         button("reader-local-key-remove", "Remove key", 34.).on_click(cx.listener(
                             |w, _, _, cx| {
@@ -8005,7 +8050,10 @@ impl Workspace {
                                     w.end_switch_offer(cx);
                                 }
                                 w.set_pref(
-                                    |p| p.reader.set_key_hint(Provider::OnThisComputer, None),
+                                    |p| {
+                                        p.reader.set_key_hint(Provider::OnThisComputer, None);
+                                        p.reader.local_key_address.clear();
+                                    },
                                     cx,
                                 );
                                 w.reader_apply_prefs(cx);
@@ -8067,9 +8115,8 @@ impl Workspace {
                 ),
                 Some(delu_ai::ProviderKind::OpenAiCompatible { base_url }) => {
                     let secrets = cx.global::<ReaderUi>().secrets.clone();
-                    let key = resolve_key(&secrets, provider)
-                        .map(|k| k.expose().to_owned())
-                        .filter(|k| !k.is_empty());
+                    let key =
+                        local_key_at(&secrets, &prefs, &base_url).map(|k| k.expose().to_owned());
                     (base_url, delu_llm::LocalServerKind::Custom, key)
                 }
                 _ => {
