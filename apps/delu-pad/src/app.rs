@@ -452,6 +452,19 @@ pub fn bind_keys(cx: &mut App) {
     crate::nav_history::bind_keys(cx);
 }
 
+/// The deadline of a quit waiting, bounded, for a running file task: the
+/// first busy press sets it; a retry after it proceeds regardless.
+#[derive(Default)]
+struct QuitDeadline(Option<Instant>);
+
+impl gpui::Global for QuitDeadline {}
+
+/// How long quitting waits for a file task that is already running (an
+/// import finishing its last files): long enough for honest work, short
+/// enough that ⌘Q never feels refused. Past the bound quitting proceeds
+/// and the note flush in the app-quit hook is the last word.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
 /// 退出: the open document is saved first; when that fails its dialog asks
 /// (重试 / 放弃修改) and quits afterwards. Call it outside any window update
 /// (`cx.defer`): a window on the update stack cannot be asked to save.
@@ -460,13 +473,40 @@ pub fn quit(cx: &mut App) {
     if cfg!(target_family = "wasm") {
         return;
     }
+    // A file task already running gets a bounded chance to land first:
+    // wait on its completion, raced with the bound, then quit again. The
+    // wait is asynchronous (asynchronous completion is what drops the
+    // guard), and the global deadline keeps later presses honest: past
+    // it, this press proceeds at once. Nothing is waited on twice.
+    {
+        let store = cx.global::<SharedStore>().clone();
+        let past = cx
+            .try_global::<QuitDeadline>()
+            .is_some_and(|d| d.0.is_some_and(|until| Instant::now() >= until));
+        if store.file_task_busy() && !past {
+            if cx
+                .try_global::<QuitDeadline>()
+                .is_none_or(|d| d.0.is_none())
+            {
+                cx.set_global(QuitDeadline(Some(Instant::now() + QUIT_WAIT)));
+            }
+            let waiter = store.file_task_waiter();
+            cx.spawn(async move |cx| {
+                let timer = cx.background_executor().timer(QUIT_WAIT);
+                futures::future::select(Box::pin(waiter), Box::pin(timer)).await;
+                cx.update(quit);
+            })
+            .detach();
+            return;
+        }
+    }
     let ready = cx
         .windows()
         .into_iter()
         .filter_map(|w| w.downcast::<Workspace>())
         .map(|w| {
             w.update(cx, |ws, _, cx| {
-                ws.save_before(cx, |_, _, cx| cx.defer(quit))
+                ws.save_for_close(cx, |_, _, cx| cx.defer(quit))
             })
             .unwrap_or(false)
         })
@@ -573,6 +613,10 @@ pub enum Confirm {
     /// The open document could not be written before it was to be replaced
     /// (another document, 新建, 退出): 重试 / 放弃修改, then carry on.
     SaveFailed,
+    /// A comment of the author's being written could not be saved before
+    /// the flush (quit, switch, save): try again, leave without the
+    /// comment, or cancel and stay. The note text is not at stake here.
+    CommentSaveFailed,
     /// The library should move to real folders, and the user is asked first
     /// (it is synced, or used from another computer): 改用文件夹 / 稍后.
     Migrate(crate::store::ConsentReason),
@@ -984,6 +1028,13 @@ pub struct Workspace {
     pub(crate) graph_undo_pending: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
+    /// The `edits` count at which this window last agreed to close or quit
+    /// (its note saved for that press): the platform's own close check
+    /// afterwards honours the agreement instead of deciding again, so a
+    /// second save check seconds later cannot cancel a quit the first
+    /// press already settled. Any edit since (the count moves) or a note
+    /// being typed breaks it.
+    pub(crate) close_agreed_at: Option<u64>,
     /// A3 "The save pulse": when the pear breath along the status hairline
     /// started, and the last one, so a burst of writes pulses once per 2 s.
     pub(crate) save_pulse: Option<Instant>,
@@ -1386,7 +1437,17 @@ impl Workspace {
             this.update(cx, |w, cx| {
                 w.cancel_shortcut_recording(cx);
                 w.flush_view_state(cx);
-                let saved = w.save_before(cx, |w, window, cx| {
+                // A close this window already agreed to (⌘Q, ⌘W, the menu):
+                // its note was saved at that press and nothing has been
+                // edited or typed since, so this check must not re-decide
+                // it. (The VM report: the first ⌘Q saved the half-typed
+                // comment, this second check cancelled the quit, and only
+                // a second press quit.)
+                if w.close_agreed_at == Some(w.edits) && !w.unsaved && w.reader.editing.is_none() {
+                    w.drop_blank_quick_note(cx);
+                    return true;
+                }
+                let saved = w.save_for_close(cx, |w, window, cx| {
                     w.drop_blank_quick_note(cx);
                     window.remove_window()
                 });
@@ -1595,6 +1656,7 @@ impl Workspace {
             unsaved: false,
             graph_undo_pending: false,
             edits: 0,
+            close_agreed_at: None,
             save_pulse: None,
             last_save_pulse: None,
             autosave: None,
@@ -2642,7 +2704,7 @@ impl Workspace {
                     if this.flush(cx) {
                         this.reader_after_save(cx);
                     } else {
-                        this.confirm = Some(Confirm::SaveFailed);
+                        this.confirm = Some(this.save_failed_confirm());
                         cx.notify();
                     }
                 }
@@ -2876,7 +2938,7 @@ impl Workspace {
             return;
         }
         crate::quick_note::persist(cx);
-        if self.save_before(cx, |w, window, cx| {
+        if self.save_for_close(cx, |w, window, cx| {
             w.drop_blank_quick_note(cx);
             window.remove_window()
         }) {
@@ -3791,7 +3853,10 @@ impl Workspace {
         if self.preview.is_some()
             || self.store.file_task_busy()
             || self.tree_writes_pending()
-            || matches!(self.confirm, Some(Confirm::SaveFailed))
+            || matches!(
+                self.confirm,
+                Some(Confirm::SaveFailed | Confirm::CommentSaveFailed)
+            )
         {
             return false;
         }
@@ -4287,8 +4352,20 @@ impl Workspace {
         }
         // A half-typed note of your own in the Delu panel is kept in its
         // note here, where every save, switch, window close and quit
-        // already funnels through.
-        self.reader_submit_editing(cx);
+        // already funnels through. When that write fails the words stay
+        // in the box and this flush fails on the comment's own dialog:
+        // Try again retries the write, and nothing proceeds over the
+        // lost words.
+        let submitted = self.reader_submit_editing(cx);
+        // A comment that could not be saved blocks proceed-actions (quit,
+        // switch, …) through the false returns below, never the note's own
+        // write: the note text is saved here either way, so cancelling the
+        // comment's dialog cannot strand note edits in memory while only
+        // the comment waits.
+        let comment_blocked = self.reader.comment_failed.is_some();
+        if comment_blocked {
+            cx.notify();
+        }
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
@@ -4303,7 +4380,7 @@ impl Workspace {
                 .flatten()
         {
             self.open_note_refused(&f.id, cx);
-            return true;
+            return submitted && !comment_blocked;
         }
         // The file is not text any more: it is never written over, and what was typed since
         // goes to 版本历史 as a failed save's does (§4.3).
@@ -4323,23 +4400,27 @@ impl Workspace {
                 self.unsaved = false;
                 self.dirty_since = None;
             }
-            return true;
+            return submitted && !comment_blocked;
         }
         // 版本历史 preview: the editor holds an older snapshot, so writing it
         // would overwrite the live document with history.
         if self.preview.is_some() {
-            return true;
+            return submitted && !comment_blocked;
         }
         if !self.unsaved {
+            // Already clean: the last landed save holds this text, so a
+            // pause copy holding no more edits than that is superseded.
+            // (A comment-side failure above does not stop the note's own
+            // text from being saved, so it does not stop the discard.)
             if let Some(id) = self.current.clone() {
                 let edits = self.edits;
                 self.discard_pause_copies(&id, edits);
             }
-            return true;
+            return submitted && !comment_blocked;
         }
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             self.unsaved = false;
-            return true;
+            return submitted && !comment_blocked;
         };
         // A rename or move on its way lands first: this save then goes where the file is.
         self.settle_tree_writes(cx);
@@ -4368,7 +4449,10 @@ impl Workspace {
                 if e.downcast_ref::<crate::store::ChangedOnDisk>().is_some()
                     && self.merge_refused_save(&id, cx)
                 {
-                    // Adopted whole: nothing is left unsaved.
+                    // Adopted whole (the merged text was written to disk):
+                    // nothing is left unsaved, and the pause copy's text is
+                    // in that merged save, so it is superseded.
+                    self.discard_pause_copies(&id, landed_edits);
                 } else {
                     self.status = SaveStatus::Failed(crate::localized_format!(
                         "保存失败：{}",
@@ -4381,7 +4465,7 @@ impl Workspace {
         // A failed save tries again SAVE_MAX_DELAY after this attempt, not on every keystroke.
         self.dirty_since = self.unsaved.then(Instant::now);
         cx.notify();
-        !self.unsaved
+        submitted && !self.unsaved && !comment_blocked
     }
 
     /// Save the open document before something replaces it. When the save
@@ -4459,7 +4543,74 @@ impl Workspace {
             return true;
         }
         self.after_save = Some(Box::new(then));
-        self.confirm = Some(Confirm::SaveFailed);
+        self.confirm = Some(self.save_failed_confirm());
+        cx.notify();
+        false
+    }
+
+    /// Which save-failed dialog a failed flush gets: the comment's own
+    /// when a comment is the blocker, the note's otherwise.
+    pub(crate) fn save_failed_confirm(&self) -> Confirm {
+        if self.reader.comment_failed.is_some() {
+            Confirm::CommentSaveFailed
+        } else {
+            Confirm::SaveFailed
+        }
+    }
+
+    /// The comment dialog's choices: try again resubmits the comment (its
+    /// editing state was restored when the save failed) and flushes on; a
+    /// still-failing comment or note reopens the dialog that now fits.
+    /// Leaving without it discards the comment, then flushes on. Either
+    /// way the held-back action runs once nothing blocks it.
+    pub(crate) fn resolve_comment_failed(
+        &mut self,
+        retry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !retry {
+            self.reader_discard_failed_comment(cx);
+        }
+        if !self.flush(cx) {
+            self.confirm = Some(self.save_failed_confirm());
+            return;
+        }
+        if let Some(then) = self.after_save.take() {
+            then(self, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Why the comment could not be saved, for its dialog.
+    pub(crate) fn comment_save_error(&self) -> String {
+        self.reader
+            .comment_failed
+            .as_ref()
+            .map(|(_, why, _)| why.clone())
+            .unwrap_or_else(|| crate::settings::text("保存失败").to_string())
+    }
+
+    /// Save the open document for a close or a quit: like `save_before`,
+    /// but a running file task does not refuse it. The quit route already
+    /// waited for such a task, bounded (`quit`); a window close asked of
+    /// the platform synchronously (the red button, a Dock quit) cannot
+    /// wait asynchronously, and refusing made the first press do nothing
+    /// but toast. A failed save still asks (重试 / 放弃修改) and runs
+    /// `then` after either. Success records the agreement
+    /// (`close_agreed_at`) so the platform's own close check afterwards
+    /// does not decide the same press a second time.
+    pub(crate) fn save_for_close(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> bool {
+        if self.flush(cx) {
+            self.close_agreed_at = Some(self.edits);
+            return true;
+        }
+        self.after_save = Some(Box::new(then));
+        self.confirm = Some(self.save_failed_confirm());
         cx.notify();
         false
     }
@@ -4475,10 +4626,13 @@ impl Workspace {
     ) {
         if retry {
             if !self.flush(cx) {
-                self.confirm = Some(Confirm::SaveFailed);
+                self.confirm = Some(self.save_failed_confirm());
                 return;
             }
         } else {
+            // The half-typed panel note is given up with the note text, by
+            // the author's choice here and nowhere else.
+            self.reader_drop_editing(cx);
             let Some(id) = self.current.clone() else {
                 return;
             };
@@ -5990,6 +6144,15 @@ impl Workspace {
                         return;
                     }
                     if w.view == View::Doc
+                        && w.reader.detached_sheet
+                        && w.layout_seen == crate::delu_mobile::Layout::Compact
+                    {
+                        w.reader_close_detached_sheet(window, cx);
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.view == View::Doc
                         && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
@@ -6175,6 +6338,15 @@ impl Workspace {
                         w.esc_spend();
                         cx.stop_propagation();
                         cx.notify();
+                        return;
+                    }
+                    if w.view == View::Doc
+                        && w.reader.detached_sheet
+                        && w.layout_seen == crate::delu_mobile::Layout::Compact
+                    {
+                        w.reader_close_detached_sheet(window, cx);
+                        w.esc_spend();
+                        cx.stop_propagation();
                         return;
                     }
                     if w.view == View::Doc

@@ -1232,6 +1232,7 @@ impl Workspace {
             Confirm::EmptyTrash => self.empty_trash(cx),
             Confirm::RemoveUnused(files) => self.remove_unused_assets(files, window, cx),
             Confirm::SaveFailed => self.resolve_save_failed(true, window, cx),
+            Confirm::CommentSaveFailed => self.resolve_comment_failed(true, window, cx),
             Confirm::Migrate(_) => self.migrate_library(window, cx),
             Confirm::RemoveFolder(key, _) => self.remove_folder(&key, window, cx),
             Confirm::Convert { id, markdown, .. } => self.convert_doc(&id, markdown, window, cx),
@@ -1403,14 +1404,26 @@ impl Workspace {
                 crate::settings::text("重试"),
                 false,
             ),
+            Confirm::CommentSaveFailed => (
+                crate::settings::tr("此评论无法保存", "Could not save this comment").to_string(),
+                crate::localized_format!("此评论无法保存：{}。你的笔记文本不受影响。", "This comment could not be saved: {}. Your note text is not affected.", self.comment_save_error()),
+                crate::settings::text("重试"),
+                false,
+            ),
         };
         // The wide sheets: a long body (a save error, a migration, the data removal).
         #[cfg(any(target_family = "wasm", target_os = "android"))]
-        let wide = matches!(c, Confirm::SaveFailed | Confirm::Migrate(_));
+        let wide = matches!(
+            c,
+            Confirm::SaveFailed | Confirm::CommentSaveFailed | Confirm::Migrate(_)
+        );
         #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
         let wide = matches!(
             c,
-            Confirm::SaveFailed | Confirm::Migrate(_) | Confirm::RemoveData(_)
+            Confirm::SaveFailed
+                | Confirm::CommentSaveFailed
+                | Confirm::Migrate(_)
+                | Confirm::RemoveData(_)
         );
         // The focus goes to the button ↩ answers (`autofocus`): 取消 on one that deletes or empties (Radix's
         // AlertDialog focuses Cancel), so a stray ↩ never throws anything away; the action on the others.
@@ -1465,6 +1478,19 @@ impl Workspace {
                                 w.dismiss_confirm(cx);
                             })),
                     )
+                    .when(matches!(c, Confirm::CommentSaveFailed), |d| {
+                        d.child(
+                            Button::destructive("confirm-discard-comment")
+                                .label(crate::settings::tr(
+                                    "不保存此评论离开",
+                                    "Leave without this comment",
+                                ))
+                                .on_click(cx.listener(|w, _, window, cx| {
+                                    w.confirm = None;
+                                    w.resolve_comment_failed(false, window, cx);
+                                })),
+                        )
+                    })
                     .when(matches!(c, Confirm::SaveFailed), |d| {
                         d.child(
                             Button::outline("confirm-save-copy")
