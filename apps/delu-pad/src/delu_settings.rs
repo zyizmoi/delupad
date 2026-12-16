@@ -1318,6 +1318,30 @@ pub(crate) fn provider_ready(cx: &mut App, p: Provider) -> bool {
         || p.is_dev_proxy()
 }
 
+/// Nothing connected is in use: the active provider (if any) has no saved
+/// key, sign-in or built-in key behind it, and is not a local server found
+/// with a model or a saved custom address. A merely looked-at row that
+/// connects (a local server found) may then become active by itself; when
+/// something connected is in use it never switches the person underneath.
+pub(crate) fn nothing_connected_in_use(cx: &mut App, prefs: &ReaderPrefs) -> bool {
+    let p = effective_provider(prefs);
+    if p == Provider::NotConnected {
+        return true;
+    }
+    if provider_ready(cx, p) {
+        return false;
+    }
+    if p == Provider::OnThisComputer {
+        let found_model = cx.try_global::<ReaderUi>().is_some_and(|ui| {
+            ui.local_found
+                .as_ref()
+                .is_some_and(|f| !f.models.is_empty())
+        });
+        return !found_model && !Provider::custom_address_in_use(prefs);
+    }
+    true
+}
+
 /// Whether the user themselves connected `p`: a saved key of theirs or a ChatGPT
 /// sign-in — never a key the build provides. Getting started's AI screen skips on
 /// this (an alpha build's built-in key still shows the screen, connected, instead).
@@ -4942,11 +4966,10 @@ impl Workspace {
                                                 .text_color(ink(Token::Ink3))
                                                 .child("Paste your OpenAI API key"),
                                         })
-                                        .on_click(cx.listener(|w, _, window, cx| {
-                                            w.set_pref(
-                                                |p| p.reader.pick_provider(Provider::OpenAi),
-                                                cx,
-                                            );
+                                        .on_click(cx.listener(|_w, _, window, cx| {
+                                            // Clicking into the field only
+                                            // types: it never activates OpenAI
+                                            // (a saved key does, on save).
                                             let f = {
                                                 let ui = cx.global_mut::<ReaderUi>();
                                                 ui.editing = true;
@@ -5589,6 +5612,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let prefs_now = crate::settings::prefs().reader;
+        let nothing_connected = nothing_connected_in_use(cx, &prefs_now);
         let save: (Option<LocalKind>, Option<String>, bool) = {
             let ui = cx.global_mut::<ReaderUi>();
             if ui.local_probe_gen != generation {
@@ -5613,8 +5637,11 @@ impl Workspace {
                         .flatten();
                     // Found with a model while its row is the one being
                     // looked at: connected, so it becomes active with the
-                    // shown model (whichever surface is showing it).
+                    // shown model (whichever surface is showing it) — but
+                    // only when nothing connected is in use. Otherwise a
+                    // deliberate choice (clicking the found row) switches.
                     let activate = ui.viewed == Some(Provider::OnThisComputer)
+                        && nothing_connected
                         && !ids.is_empty()
                         && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
                         && !Provider::custom_address_in_use(&prefs_now);
