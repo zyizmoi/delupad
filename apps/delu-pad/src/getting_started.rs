@@ -172,6 +172,12 @@ pub(crate) struct Flow {
     /// bumps): a search ending later changes only the row's state, never
     /// the order under the pointer or focus. Sentinel seq on start.
     pub(crate) local_first: std::cell::Cell<(u32, bool)>,
+    /// The provider and viewport size whose open detail was last scrolled
+    /// into view on Meet Delu: the detail scrolls in only for a newly
+    /// picked provider (or a resized window), so a detail that grows or
+    /// briefly drops out mid-search (Try again finding a server) moves
+    /// nothing above it.
+    pub(crate) detail_seen: Option<(crate::delu_settings::Provider, u32, u32)>,
     /// The card's natural height at the current width, refreshed on unmeasured frames.
     nat_card_h: Option<f32>,
     /// What the card adds beyond top padding + body + footer (its borders), at rest.
@@ -235,6 +241,7 @@ impl Flow {
         self.tile_bounds.set(None);
         self.detail_bounds.set(None);
         self.tile_refocus = false;
+        self.detail_seen = None;
         self.local_first.set((u32::MAX, false));
         self.nat_card_h = None;
         self.overhead_for = None;
@@ -2023,10 +2030,32 @@ impl Workspace {
                 y += f32::from(vp.top() - b.top());
             }
         }
-        // The open detail on Meet Delu: scroll its bottom into the fold,
-        // never so far that the tile it opened under leaves the top of the
-        // fold (both boxes shift by the same delta this frame applies).
-        if SCREENS[self.getting_started.step].id == ScreenId::Delu
+        // The open detail on Meet Delu: scroll its bottom into the fold only
+        // when it first appears — a detail that later grows or shrinks (Try
+        // again finding a server swaps the guidance for the model choice)
+        // must not move the rows above it; only the part below the tile
+        // changes, and the scrollbar announces the rest. Never so far that
+        // the tile it opened under leaves the top of the fold (both boxes
+        // shift by the same delta this frame applies).
+        let on_delu = SCREENS[self.getting_started.step].id == ScreenId::Delu;
+        let detail_present = on_delu && self.getting_started.detail_bounds.get().is_some();
+        let picked_now = crate::delu_settings::effective_provider(&crate::settings::prefs().reader);
+        let vp_key = (
+            picked_now,
+            f32::from(vp.size.width).to_bits(),
+            f32::from(vp.size.height).to_bits(),
+        );
+        let detail_rising = detail_present && self.getting_started.detail_seen != Some(vp_key);
+        if detail_present {
+            self.getting_started.detail_seen = Some(vp_key);
+        } else if self
+            .getting_started
+            .detail_seen
+            .is_some_and(|(q, _, _)| q != picked_now)
+        {
+            self.getting_started.detail_seen = None;
+        }
+        if detail_rising
             && let (Some(detail), Some(tile)) = (
                 self.getting_started.detail_bounds.get(),
                 self.getting_started.tile_bounds.get(),
