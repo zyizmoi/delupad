@@ -321,6 +321,50 @@ fn the_palette_takes_the_keys_from_the_first_frame(cx: &mut TestAppContext) {
     assert_eq!(before, after, "the note is untouched");
 }
 
+/// Ctrl+K then "Settings" at once (PO follow-up 1): on the web build GPUI maps
+/// the platform modifier to the Meta key always, so Ctrl+K needs its own
+/// binding there; without it the palette never opens and the word lands in the
+/// note. The letters must reach the palette's field, at desktop and phone width.
+#[gpui::test]
+fn ctrl_k_opens_the_palette_and_the_word_stays_out_of_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let before = ws.read_with(cx, note_markdown);
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes("S e t t i n g s");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.search_open, "ctrl-k opened the palette");
+        assert_eq!(w.search.read(cx).text, "Settings", "the word is the query");
+    });
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, note_markdown),
+        before,
+        "the note is untouched"
+    );
+}
+
+#[gpui::test]
+fn ctrl_k_at_phone_width_keeps_the_word_out_of_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let before = ws.read_with(cx, note_markdown);
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes("S e t t i n g s");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.search_open, "ctrl-k opened the palette on the phone");
+        assert_eq!(w.search.read(cx).text, "Settings");
+    });
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, note_markdown),
+        before,
+        "the note is untouched"
+    );
+}
+
 /// The sidebar's search row is a control: the palette opens on the press, not on a completed click.
 #[gpui::test]
 fn the_sidebar_search_row_opens_the_palette_on_press(cx: &mut TestAppContext) {
