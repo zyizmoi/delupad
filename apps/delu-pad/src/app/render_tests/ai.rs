@@ -64,9 +64,9 @@ fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
                 let _ = cx;
             });
             draw(cx, &ws, (width, 900.));
-            let (word, bridge, has_path) = ws.read_with(cx, |w, _| {
+            let (word, bridge, has_path) = ws.read_with(cx, |w, cx| {
                 (
-                    w.reader.bar_status().word.clone(),
+                    w.reader.bar_status(cx, ws.entity_id()).word.clone(),
                     w.reader.bridge.is_some(),
                     w.reader.path.is_some(),
                 )
@@ -540,11 +540,11 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
     draw(cx, &ws, (1360., 900.));
     let calls = check_me_and_wait(&ws, cx, &mock);
     assert!(calls >= 1, "the press sent its request (calls {calls})");
-    let (cards, word, line) = ws.read_with(cx, |w, _| {
+    let (cards, word, line) = ws.read_with(cx, |w, cx| {
         let key = w.reader.note_key().expect("a note").to_owned();
         (
             w.reader.cards.len(),
-            w.reader.bar_status().word.clone(),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
             w.reader.errors.get(&key).cloned(),
         )
     });
@@ -607,10 +607,10 @@ fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext)
             .advance_clock(std::time::Duration::from_millis(100));
     }
     draw(cx, &ws, (1360., 900.));
-    let (word, line, refused) = ws.read_with(cx, |w, _| {
+    let (word, line, refused) = ws.read_with(cx, |w, cx| {
         let key = w.reader.note_key().expect("a note").to_owned();
         (
-            w.reader.bar_status().word.clone(),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
             w.reader.errors.get(&key).cloned(),
             w.reader.refusal.clone(),
         )
@@ -768,7 +768,7 @@ fn missing_model_gated_setup_files<'a>(
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn press_recheck_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (bool, bool, String) {
+fn press_recheck_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (bool, String) {
     let pending = cx.update(|_, app| {
         app.global::<crate::delu_settings::ReaderUi>()
             .press_recheck
@@ -780,7 +780,6 @@ fn press_recheck_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (b
     });
     (
         pending.is_some(),
-        waiting,
         format!(
             "word={word} started={:?} provider={:?}",
             pending.map(|(s, _)| s),
@@ -806,8 +805,11 @@ fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
     let (ws, cx, _fake) = missing_model_gated_setup(cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     pump_ms(cx, 5);
-    let (pending, waiting, why) = press_recheck_state(&ws, cx);
-    assert!(pending && waiting, "the press waits on its look: {why}");
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "the press waits on its look: {why}"
+    );
     assert_eq!(
         ws.read_with(cx, |w, _| w.reader.bar_status().word.clone()),
         "reading",
@@ -831,17 +833,20 @@ fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
         );
     });
     ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
-    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    let (pending, why) = press_recheck_state(&ws, cx);
     assert!(
-        !pending && !waiting,
+        !pending && !why.contains("word=reading"),
         "the replaced look dropped the waiting press: {why}"
     );
 
     // And the next press waits anew (it is not stuck behind the old one).
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     pump_ms(cx, 5);
-    let (pending, waiting, why) = press_recheck_state(&ws, cx);
-    assert!(pending && waiting, "a fresh press waits anew: {why}");
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "a fresh press waits anew: {why}"
+    );
 
     // Backdated past the probe's time limit, the next press starts anew:
     // a new probe generation answers it.
@@ -877,7 +882,7 @@ fn a_provider_change_drops_the_waiting_press(cx: &mut TestAppContext) {
     let (ws, cx, fake) = missing_model_gated_setup(cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     pump_ms(cx, 5);
-    let (pending, _, why) = press_recheck_state(&ws, cx);
+    let (pending, why) = press_recheck_state(&ws, cx);
     assert!(pending, "the press waits: {why}");
     ws.update(cx, |w, cx| {
         w.set_pref(
@@ -887,9 +892,9 @@ fn a_provider_change_drops_the_waiting_press(cx: &mut TestAppContext) {
     });
     fake.open_gate();
     pump_ms(cx, 10);
-    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    let (pending, why) = press_recheck_state(&ws, cx);
     assert!(
-        !pending && !waiting,
+        !pending && !why.contains("word=reading"),
         "the provider change dropped the waiting press: {why}"
     );
     let runs = ws.read_with(cx, |w, _| w.reader.runs.len());
@@ -910,7 +915,7 @@ fn a_note_change_drops_the_waiting_press(cx: &mut TestAppContext) {
     );
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     pump_ms(cx, 5);
-    let (pending, _, why) = press_recheck_state(&ws, cx);
+    let (pending, why) = press_recheck_state(&ws, cx);
     assert!(pending, "the press waits: {why}");
     let second = ws.read_with(cx, |w, _| {
         w.entries
@@ -923,9 +928,9 @@ fn a_note_change_drops_the_waiting_press(cx: &mut TestAppContext) {
     pump_ms(cx, 3);
     fake.open_gate();
     pump_ms(cx, 10);
-    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    let (pending, why) = press_recheck_state(&ws, cx);
     assert!(
-        !pending && !waiting,
+        !pending && !why.contains("word=reading"),
         "the note change dropped the waiting press: {why}"
     );
     let runs = ws.read_with(cx, |w, _| w.reader.runs.len());
@@ -992,23 +997,23 @@ fn r_on_detached_without_selection_flashes_the_panel_sentence(cx: &mut TestAppCo
             break;
         }
     }
-    let prep = ws.read_with(cx, |w, _| {
+    let prep = ws.read_with(cx, |w, cx| {
         let key = w.reader.note_key().expect("a note").to_owned();
         format!(
             "before-r word={} failures={:?} errors={:?}",
-            w.reader.bar_status().word,
+            w.reader.bar_status(cx, ws.entity_id()).word,
             w.reader.failures.get(&key).cloned(),
             w.reader.errors.get(&key).cloned()
         )
     });
     cx.simulate_keystrokes("r");
     draw(cx, &ws, (1360., 900.));
-    let (flashing, line, failed_word) = ws.read_with(cx, |w, _| {
+    let (flashing, line, failed_word) = ws.read_with(cx, |w, cx| {
         let key = w.reader.note_key().expect("a note").to_owned();
         (
             w.reader.detached_hint_until > crate::delu_reader::clock::now_ms(),
             w.reader.errors.get(&key).cloned(),
-            w.reader.bar_status().word.clone(),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
         )
     });
     assert!(
@@ -1372,7 +1377,7 @@ fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext)
         pump_clock(cx, 20);
     }
     // Inside the gap: the rest are waiting, never lost.
-    let waiting = ws.read_with(cx, |w, _| w.reader.status_text());
+    let waiting = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     assert!(
         waiting.contains("waiting to read"),
         "the bar says the finished paragraphs are waiting out the gap: {waiting}"
@@ -1422,7 +1427,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
     cx.simulate_input("for all of us, every time.");
     cx.simulate_keystrokes("enter");
     pump_clock(cx, 30);
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     assert_eq!(mock.calls(), 0, "stopped: no automatic read was sent");
     // H1: the on-save automatic path knows "stopped" too.
     ws.update(cx, |w, cx| {
@@ -1565,7 +1570,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
     }
     cx.run_until_parked();
     assert!(mock.calls() >= 1, "Check me was sent while stopped");
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     crate::delu_reader::env::set_power_for_test(None);
     assert!(
         !status.contains("stopped"),
@@ -1788,7 +1793,7 @@ fn on_battery_the_status_says_automatic_reads_are_paused(cx: &mut TestAppContext
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
     }
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     crate::delu_reader::env::set_power_for_test(None);
     assert_eq!(mock.calls(), 0, "on battery nothing was read on its own");
     assert!(
@@ -3630,7 +3635,7 @@ fn no_provider_ready_the_status_says_automatic_reads_are_paused(cx: &mut TestApp
     cx.simulate_keystrokes("enter");
     pump_clock(cx, 20);
     let held = ws.read_with(cx, |w, _| w.reader.held.to_owned());
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     crate::delu_reader::env::set_power_for_test(None);
     assert_eq!(held, "no provider ready", "the evaluate named the hold");
     assert!(
@@ -4886,7 +4891,7 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
         cx.run_until_parked();
     }
     draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert!(!w.reader.reading(), "the read is done");
         assert!(!w.reader.cards.is_empty(), "the check landed a note");
         assert!(
@@ -5394,7 +5399,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     let stored = || crate::settings::prefs().reader.cadence;
     let assert_still_held = |cx: &mut VisualTestContext, at: &str| {
         assert!(held(cx), "{at}: the hold is still on");
-        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
         assert!(
             status.contains("held until you choose"),
             "{at}: the bar says the hold, not idle ({status})"
@@ -5631,9 +5636,9 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
         "the consequence line is under the cadence control"
     );
     assert!(
-        ws.read_with(cx, |w, _| w
+        ws.read_with(cx, |w, cx| w
             .reader
-            .status_text()
+            .status_text(cx, ws.entity_id())
             .contains("held until you choose")),
         "the bar still describes the hold"
     );
@@ -5667,7 +5672,7 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
         "the bar carries the nothing-new"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.reader.bar_status().word),
+        ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).word),
         "nothing new"
     );
     assert!(

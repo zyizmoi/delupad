@@ -2310,9 +2310,9 @@ impl Workspace {
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
         let reading = self.reader.busy();
-        let status = self.reader.status_text();
+        let status = self.reader.status_text(cx, cx.entity_id());
         // the worried mark while the status says that something Delu tried went wrong
-        let bare = self.reader.bar_status();
+        let bare = self.reader.bar_status(cx, cx.entity_id());
         let delu_mark = crate::delu_face::mark(bare.worried);
         let status = if touch && !long_status {
             status

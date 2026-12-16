@@ -1886,10 +1886,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The probe timeouts in use (discovery, a typed address, a model fetch),
-    /// longest first: a press waiting longer than this starts anew.
-    const PRESS_RECHECK_LIMIT_MS: u64 = 3_000;
-
     /// Whether `why` is the missing-saved-model refusal for the choice in
     /// use right now (its text names the saved pick the live list lacks).
     fn reader_missing_model(&self, cx: &mut Context<Self>, why: &str) -> bool {
@@ -1932,7 +1928,8 @@ impl Workspace {
             let ui = cx.global::<crate::delu_settings::ReaderUi>();
             if let Some(p) = &ui.press_recheck {
                 if p.note_key == key
-                    && now.saturating_sub(p.started_ms) <= Self::PRESS_RECHECK_LIMIT_MS
+                    && now.saturating_sub(p.started_ms)
+                        <= crate::delu_settings::PRESS_RECHECK_LIMIT_MS
                 {
                     return true;
                 }
@@ -1959,7 +1956,17 @@ impl Workspace {
             note_key: key.to_owned(),
             provider: active,
         });
-        self.reader.press_waiting = true;
+        // The busy word is derived from the press, so this window redraws
+        // when the press runs out of its limit even if no look ever lands.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    crate::delu_settings::PRESS_RECHECK_LIMIT_MS,
+                ))
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         true
     }
 
@@ -4599,7 +4606,7 @@ impl Workspace {
             reason = "web-only: called by the browser's __delu debug API"
         )
     )]
-    pub(crate) fn reader_debug_state(&self, cx: &gpui::App) -> serde_json::Value {
+    pub(crate) fn reader_debug_state(&self, cx: &mut Context<Self>) -> serde_json::Value {
         let painted = self
             .editor
             .as_ref()
@@ -4619,7 +4626,7 @@ impl Workspace {
         })).collect();
         serde_json::json!({
             "note": self.reader.path, "status": if self.reader.busy() { "reading" } else { "idle" },
-            "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error(), "notes": notes,
+            "statusText": self.reader.status_text(cx, cx.entity_id()), "reserve": self.reader.reserve.get(), "error": self.reader.error(), "notes": notes,
                         "undo": self.reader.undo.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(),
             "fewer": self.reader.fewer.map(|k| format!("{k:?}")), "marginOpen": self.reader.margin_open,
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),

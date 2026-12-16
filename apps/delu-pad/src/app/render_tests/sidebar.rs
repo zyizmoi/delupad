@@ -1075,7 +1075,7 @@ fn the_status_names_only_a_non_default_schedule_and_fits_the_bar(cx: &mut TestAp
     });
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     assert!(
         !status.contains("reads only") && !status.contains("reads every"),
         "the default says nothing extra: {status}"
@@ -1086,7 +1086,7 @@ fn the_status_names_only_a_non_default_schedule_and_fits_the_bar(cx: &mut TestAp
     cx.run_until_parked();
     for (w, h) in [(1440., 900.), (1024., 900.), (390., 844.)] {
         draw(cx, &ws, (w, h));
-        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
         assert!(
             status.contains("reads only when you ask"),
             "the non-default choice rides the status at {w} px: {status}"

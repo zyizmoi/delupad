@@ -2483,7 +2483,7 @@ impl Workspace {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
         let count = self.reader.live().count();
-        let bare = self.reader.bar_status();
+        let bare = self.reader.bar_status(cx, cx.entity_id());
         let reading = self
             .reader
             .reading()
