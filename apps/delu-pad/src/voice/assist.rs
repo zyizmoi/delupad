@@ -74,8 +74,8 @@ impl Workspace {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let cost =
-            cost_micro.unwrap_or_else(|| crate::delu_reader::runtime::logged_cost(model, &usage));
+        let cost = cost_micro
+            .unwrap_or_else(|| crate::delu_reader::runtime::logged_cost(model, &usage, false));
         if !self.reader.test_double && usage.input > 0 {
             self.reader_spend(model, &usage, cx);
         }

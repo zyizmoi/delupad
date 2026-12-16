@@ -75,7 +75,7 @@ def idle(a):
     # library in a temp folder; the probe sets DELU_HOME to it and stops only its own app.
     plan = [("large", a.warmup, a.seconds), ("stress", a.warmup, max(a.seconds, 60))]
     for scene, warmup, seconds in plan:
-        cmd = [sys.executable, os.path.join(HERE, "idle_probe.py"), os.path.abspath(a.binary), scene,
+        cmd = [sys.executable, os.path.join(HERE, "idle_probe.py"), os.path.abspath(a.binary), scene, "--release-ok",
                "--warmup", str(warmup), "--seconds", str(seconds), "--hidden-seconds", str(a.hidden_seconds),
                "--settle-threshold-pct", str(a.settle_threshold_pct),
                "--settle-consecutive-seconds", str(a.settle_consecutive_seconds),
@@ -106,7 +106,7 @@ def idle(a):
 
 
 def run_script(binary, script, lib, work):
-    env = dict(os.environ, FDL_BIN=os.path.abspath(binary))
+    env = dict(os.environ, FDL_BIN=os.path.abspath(binary), DELU_ALLOW_RELEASE_BINARY='1')
     cmd = [sys.executable, os.path.join(ROOT, "tools", "harness", "run.py"), script, lib, work]
     print("+", " ".join(cmd), flush=True)
     # run.py owns the app's pid and stops it on SIGTERM; a signal to this script reaches it in the finally below.

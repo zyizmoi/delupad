@@ -8,13 +8,1152 @@
 )]
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_text,
-    select_words, text_block,
+    note_markdown, open_files, open_with_note, open_with_text, ready_remote, ready_remote_as,
+    select_text, select_words, text_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
+
+/// The Delu state word stays readable at every width down to 700 (sidebar
+/// hidden, the tester's case): reading, nothing new, failed and stopped
+/// all draw the word with real width; other controls give way first.
+#[gpui::test]
+fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
+    let text = "# A rather long note title for the top bar\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    for width in [700., 800., 900., 1000., 1280.] {
+        for state in ["reading", "nothing", "failed", "stopped"] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = false;
+                w.reader_sync_client(cx);
+                let key = w.reader.note_key().expect("a note").to_owned();
+                let now = crate::delu_reader::clock::now_ms();
+                w.reader.runs.remove(&key);
+                w.reader.stopped = None;
+                w.reader.nothing_until = 0;
+                w.reader.failures.remove(&key);
+                w.reader.errors.remove(&key);
+                match state {
+                    "reading" => {
+                        w.reader.runs.insert(
+                            key,
+                            crate::delu_reader::state::Run {
+                                progress: Some(crate::delu_reader::state::Progress::new(now)),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    "nothing" => {
+                        w.reader.nothing_until = now + 60_000;
+                    }
+                    "failed" => {
+                        w.reader
+                            .set_trouble_at(&key, "Something went wrong.".into());
+                    }
+                    _ => {
+                        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+                            line: "plan limit used up".into(),
+                            action: delu_reader::FailureAction::ChangeModel,
+                            until_ms: now + 3_600_000,
+                            reset_ms: None,
+                        });
+                    }
+                }
+                let _ = cx;
+            });
+            draw(cx, &ws, (width, 900.));
+            let (word, bridge, has_path) = ws.read_with(cx, |w, cx| {
+                (
+                    w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+                    w.reader.bridge.is_some(),
+                    w.reader.path.is_some(),
+                )
+            });
+            let bounds = cx.update(|window, _| window.debug_bounds("reader-state-word"));
+            assert!(
+                bounds.is_some_and(|b| b.size.width > px(20.)),
+                "width {width} state {state}: word {word:?} bridge {bridge} path {has_path} bounds {bounds:?}"
+            );
+        }
+    }
+}
+
+/// A note with a link keeps its Links button at narrow widths: the word
+/// folds at 800, the glyph (with its tooltip) never does; at 1280 the
+/// word is back.
+#[gpui::test]
+fn links_button_survives_narrow_widths(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Parking".to_owned(),
+                "# Parking\n\nEveryone always agrees and nobody shows otherwise. See [[Links target]].\n".to_owned(),
+            ),
+            (
+                "Links target".to_owned(),
+                "# Links target\n\nSome text here for the target note.\n".to_owned(),
+            ),
+        ],
+    );
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.reader_sync_client(cx);
+    });
+    for width in [800., 900.] {
+        draw(cx, &ws, (width, 900.));
+        let conn = cx.update(|window, _| window.debug_bounds("tb-conn"));
+        assert!(
+            conn.is_some_and(|b| b.size.width > px(20.)),
+            "width {width}: Links glyph bounds {conn:?}"
+        );
+    }
+    draw(cx, &ws, (1280., 900.));
+    let conn_wide = cx.update(|window, _| window.debug_bounds("tb-conn"));
+    assert!(
+        conn_wide.is_some_and(|b| b.size.width >= px(33.)),
+        "the button is present at 1280 (word when the folder leaves room): {conn_wide:?}"
+    );
+}
+
+/// A refused press says its reason once: on the note's line when the
+/// comments column stands beside the text (wide), as a toast when it does
+/// not (narrow). Never both.
+#[gpui::test]
+fn refused_press_says_reason_once_wide(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Title only\n");
+    draw(cx, &ws, (1280., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    draw(cx, &ws, (1280., 900.));
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("nothing to read yet")),
+        "wide: the reason is on the note's line: {line:?}"
+    );
+    assert!(
+        !titles.iter().any(|t| t.contains("nothing to read yet")),
+        "wide: and not also in a toast: {titles:?}"
+    );
+}
+
+#[gpui::test]
+fn refused_press_says_reason_once_narrow(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Title only\n");
+    draw(cx, &ws, (700., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    draw(cx, &ws, (700., 900.));
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t.contains("nothing to read yet")),
+        "narrow: the reason is in a toast: {titles:?}"
+    );
+    assert!(
+        !line
+            .as_deref()
+            .is_some_and(|l| l.contains("nothing to read yet")),
+        "narrow: and not also on the note's line: {line:?}"
+    );
+}
+
+/// Looking at a provider row never activates it: only a connected
+/// provider becomes active on the click.
+#[gpui::test]
+fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    let click = |cx: &mut VisualTestContext, name: &'static str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "the remote helper made Anthropic active"
+    );
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "looking at the OpenAI row (no key) does not activate it"
+    );
+    let viewed = cx.update(|_, cx| cx.global::<crate::delu_settings::ReaderUi>().viewed);
+    assert_eq!(
+        viewed,
+        Some(Provider::OpenAi),
+        "its detail is being looked at"
+    );
+    // Connected, the same click activates it.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
+    });
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "chosen while connected: active"
+    );
+}
+
+/// The key field remembers the provider it was opened for: typed (and
+/// pasted, and replaced) for B while A is in use saves under B only, A's
+/// key is untouched, the check goes to B's address only, and A stays active.
+#[gpui::test]
+fn a_typed_key_saves_under_the_viewed_provider_only(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    let (_mock, http) = fake_bridge_http(&ws, cx);
+    let anthropic_key = cx
+        .update(|_, app| {
+            crate::delu_settings::resolve_key(
+                &crate::delu_settings::secrets(app),
+                Provider::Anthropic,
+            )
+            .map(|v| v.expose().to_owned())
+        })
+        .expect("Anthropic keyed by the remote helper");
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    let click = |cx: &mut VisualTestContext, name: &'static str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+    // Look at OpenAI (no key): Anthropic stays in use.
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic
+    );
+    // Open its key field and type: saved under OpenAI, check to OpenAI only.
+    click(cx, "reader-key");
+    cx.simulate_input("sk-openai-typed-1111");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(anthropic_key.as_str()),
+        "Anthropic's key untouched"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-openai-typed-1111"),
+        "typed key saved under OpenAI"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "Anthropic still in use"
+    );
+    let _ = &http;
+    let checked = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .key_checks
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        checked.contains(&Provider::OpenAi),
+        "the saved key was checked for OpenAI: {checked:?}"
+    );
+    assert!(
+        !checked.contains(&Provider::Anthropic),
+        "never checked for Anthropic: {checked:?}"
+    );
+    // The save may have raised the consent sheet for OpenAI: dismiss it so the
+    // paste controls below are the ones clicked.
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+    }
+    // Clipboard paste into the field also lands under OpenAI.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "sk-openai-pasted-2222".to_owned(),
+        ));
+    });
+    let clip = cx.read_from_clipboard().and_then(|i| i.text());
+    assert_eq!(
+        clip.as_deref(),
+        Some("sk-openai-pasted-2222"),
+        "clipboard set"
+    );
+    draw(cx, &ws, (1360., 900.));
+    {
+        let b = cx.debug_bounds("reader-paste").expect("paste drawn");
+        cx.simulate_mouse_move(
+            b.center(),
+            None::<gpui::MouseButton>,
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_down(b.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(b.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    }
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    let prefs_now = crate::settings::prefs();
+    let hint_now = prefs_now.reader.key_hint(Provider::OpenAi);
+    let store_failed =
+        cx.update(|_, app| app.global::<crate::delu_settings::ReaderUi>().store_failed);
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-openai-pasted-2222"),
+        "pasted key saved under OpenAI (hint now {hint_now:?} store_failed {store_failed})"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(anthropic_key.as_str()),
+        "Anthropic still untouched after paste"
+    );
+    // Replace: type again through the field.
+    click(cx, "reader-key");
+    cx.simulate_input("sk-openai-replaced-3333");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-openai-replaced-3333"),
+        "replaced key saved under OpenAI"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(anthropic_key.as_str()),
+        "Anthropic still untouched after replace"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic
+    );
+}
+
+/// At the button: all kinds off, press (said, nothing sent), kinds back
+/// on, press again on the same note: a request goes out.
+#[gpui::test]
+fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    // Local AI is on for this test (the suite default is off).
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [false; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    // A counting mock behind a local built client, installed after the prefs
+    // sync so the press-time sync sees the same choice and keeps it.
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::new());
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, cx| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+            w.reader.test_double = true;
+            w.reader.refusal = None;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(mock.calls(), 0, "all kinds off: nothing sent");
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("All kinds are off")),
+        "the refusal is said on the line: {line:?}"
+    );
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.kinds = [true; 5], cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    let (line2, reading2, choice2, run2) = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader.errors.get(&key).cloned(),
+            w.reader.reading(),
+            format!("{:?}", w.reader.choice),
+            format!(
+                "{:?}",
+                w.reader.runs.get(&key).map(|r| r.progress.is_some())
+            ),
+        )
+    });
+    assert!(
+        calls >= 1,
+        "kinds back on: the press sends a request (calls {calls} line {line2:?} reading {reading2} choice {choice2} run {run2})"
+    );
+}
+
+/// A local answer that was read but cannot be pointed at (gemma quoting
+/// the title): the line says Delu found nothing it could point to and the
+/// header never says failed. "Couldn't read" is for unparseable answers.
+#[gpui::test]
+fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Zebra crossings\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    let reply = r#"{"annotations":[{"block_id":"t-title","quote":"Zebra crossings","kind":"question","severity":"minor","confidence":"high","title":"Who crosses?","body":"Who would use zebra crossings on this street?","question_for_author":"Who crosses here?","sources":[]}]}"#;
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([reply]));
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, cx| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+            w.reader.test_double = true;
+            w.reader.refusal = None;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert!(calls >= 1, "the press sent its request (calls {calls})");
+    let (cards, word, line) = ws.read_with(cx, |w, cx| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader.cards.len(),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+            w.reader.errors.get(&key).cloned(),
+        )
+    });
+    assert_eq!(cards, 0, "the title quote placed nothing");
+    assert_ne!(word, "failed", "header word: {word} (line {line:?})");
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("found nothing it could point to")),
+        "the found-nothing line stands: {line:?}"
+    );
+}
+
+/// The saved model missing from the last answered list: the press asks the
+/// server once before refusing (header neutral, nothing sent), and when the
+/// model is back on the server the next press's own look finds it and the
+/// check runs in that same press, with no Settings visit and no new choice.
+#[gpui::test]
+fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext) {
+    use crate::app::render_tests::getting_started::{FakeLocal, set_fake_local};
+
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "fake-model-1:latest".to_owned();
+            },
+            cx,
+        );
+    });
+    // Opening Delu AI creates the reader UI; the fake server (listing
+    // fake-model-0 only) is installed after it exists, then one probe
+    // against it leaves the answered list lacking the saved pick.
+    let fake = FakeLocal::new(true, true, 0);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    set_fake_local(cx, &fake);
+    fake.open_gate();
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let hits_before = fake.hits();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..40 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let (word, line, refused) = ws.read_with(cx, |w, cx| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+            w.reader.errors.get(&key).cloned(),
+            w.reader.refusal.clone(),
+        )
+    });
+    assert!(
+        fake.hits() > hits_before,
+        "the press asked the server itself (hits {} -> {})",
+        hits_before,
+        fake.hits()
+    );
+    assert!(refused.is_some(), "still missing: refused after the look");
+    assert_ne!(word, "failed", "header word: {word} (line {line:?})");
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("fake-model-1:latest isn't on this computer")),
+        "the missing-model line stands: {line:?}"
+    );
+
+    // The model is pulled again: the next press looks, finds it, and runs
+    // in that same press. The look is gated so the press's own sync lands
+    // first; a counting mock stands behind the choice the look proclaims,
+    // so the resumed check runs on the mock, deterministically.
+    let _ = fake.clone().with_models(2);
+    fake.close_gate();
+    let hits_before = fake.hits();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..5 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([
+        r#"{"annotations":[]}"#.to_owned()
+    ]));
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Ollama,
+                model: "fake-model-1:latest".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, _| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            let mut choice = w.reader.choice.clone().expect("a choice stands");
+            choice.model = "fake-model-1:latest".to_owned();
+            w.reader.choice = Some(choice);
+            w.reader.test_double = true;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    fake.open_gate();
+    let mut calls = 0;
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        calls = mock.calls();
+        if calls >= 1 && ws.read_with(cx, |w, _| w.reader.refusal.is_none()) {
+            break;
+        }
+    }
+    assert!(
+        fake.hits() > hits_before,
+        "the second press asked the server too (hits {} -> {})",
+        hits_before,
+        fake.hits()
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.refusal.clone()),
+        None,
+        "after the re-pull the press's own look clears the refusal"
+    );
+    assert!(
+        calls >= 1,
+        "the check ran in that same press (mock calls {calls})"
+    );
+}
+
+/// The missing-model rig with the gate shut: the saved pick is
+/// fake-model-1, the fake server lists fake-model-0 only, and one probe
+/// has answered so already. Returns the window, context, fake and note key.
+#[cfg(not(target_family = "wasm"))]
+fn missing_model_gated_setup(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    crate::app::render_tests::getting_started::FakeLocal,
+) {
+    missing_model_gated_setup_files(
+        cx,
+        &[(
+            "Parking".to_owned(),
+            "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n".to_owned(),
+        )],
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn missing_model_gated_setup_files<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    crate::app::render_tests::getting_started::FakeLocal,
+) {
+    use crate::app::render_tests::getting_started::{FakeLocal, set_fake_local};
+
+    let (ws, cx) = open_files(cx, files);
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "fake-model-1:latest".to_owned();
+            },
+            cx,
+        );
+    });
+    let fake = FakeLocal::new(true, true, 0);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    set_fake_local(cx, &fake);
+    fake.open_gate();
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    fake.close_gate();
+    (ws, cx, fake)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn press_recheck_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (bool, String) {
+    let pending = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .as_ref()
+            .map(|p| (p.started_ms, p.provider))
+    });
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
+    });
+    (
+        pending.is_some(),
+        format!(
+            "word={word} started={:?} provider={:?}",
+            pending.map(|(s, _)| s),
+            pending.map(|(_, p)| p)
+        ),
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn pump_ms(cx: &mut VisualTestContext, steps: usize) {
+    for _ in 0..steps {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A waiting press whose look is replaced by another look is dropped (not
+/// left Some forever) and the next press asks anew; a press waiting past
+/// the probe's time limit starts anew at the next press.
+#[gpui::test]
+fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
+    let (ws, cx, _fake) = missing_model_gated_setup(cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "the press waits on its look: {why}"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w
+            .reader
+            .bar_status(cx, ws.entity_id())
+            .word
+            .clone()),
+        "reading",
+        "the header shows the busy word while waiting: {why}"
+    );
+
+    // Another look replaces the waiting press's look (a fresh probe answer
+    // is seeded, then a new probe begins): the press is dropped.
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.to_owned(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "fake-model-0:latest".to_owned(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !why.contains("word=reading"),
+        "the replaced look dropped the waiting press: {why}"
+    );
+
+    // And the next press waits anew (it is not stuck behind the old one).
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "a fresh press waits anew: {why}"
+    );
+
+    // Backdated past the probe's time limit, the next press starts anew:
+    // a new probe generation answers it.
+    let gen_before = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .local_probe_gen
+    });
+    cx.update(|_, app| {
+        if let Some(p) = app
+            .global_mut::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .as_mut()
+        {
+            p.started_ms = p.started_ms.saturating_sub(60_000);
+        }
+    });
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let gen_after = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .local_probe_gen
+    });
+    assert!(
+        gen_after > gen_before,
+        "the expired press started a new look ({gen_before} -> {gen_after})"
+    );
+}
+
+/// The provider changed while the look was out: the waiting press is
+/// dropped and nothing is checked for the new provider by it.
+#[gpui::test]
+fn a_provider_change_drops_the_waiting_press(cx: &mut TestAppContext) {
+    let (ws, cx, fake) = missing_model_gated_setup(cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(pending, "the press waits: {why}");
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Anthropic,
+            cx,
+        );
+    });
+    fake.open_gate();
+    pump_ms(cx, 10);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !why.contains("word=reading"),
+        "the provider change dropped the waiting press: {why}"
+    );
+    let runs = ws.read_with(cx, |w, _| w.reader.runs.len());
+    assert_eq!(runs, 0, "nothing was checked by the dropped press");
+}
+
+/// Another note is open when the look lands: the waiting press checks
+/// nothing there.
+#[gpui::test]
+fn a_note_change_drops_the_waiting_press(cx: &mut TestAppContext) {
+    let long = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+    let (ws, cx, fake) = missing_model_gated_setup_files(
+        cx,
+        &[
+            ("Parking".to_owned(), format!("# Parking\n\n{long}\n")),
+            ("Other".to_owned(), format!("# Other\n\n{long}\n")),
+        ],
+    );
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(pending, "the press waits: {why}");
+    let second = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("the second note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&second, window, cx));
+    pump_ms(cx, 3);
+    fake.open_gate();
+    pump_ms(cx, 10);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !why.contains("word=reading"),
+        "the note change dropped the waiting press: {why}"
+    );
+    let runs = ws.read_with(cx, |w, _| w.reader.runs.len());
+    assert_eq!(runs, 0, "nothing was checked anywhere by the dropped press");
+}
+
+/// Two windows share the one press_recheck (app-global) but each window
+/// derives its own busy word: a look begun in window 2 drops window 1's
+/// waiting press and redraws window 1, and a look landing in window 2
+/// resumes the press in window 1 (its own window), never checking in
+/// window 2.
+#[gpui::test]
+fn a_look_in_another_window_drops_then_resumes_the_press_in_its_own(cx: &mut TestAppContext) {
+    let (ws, cx, fake) = missing_model_gated_setup(cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "window 1 waits: {why}"
+    );
+
+    // Window 2 begins its own look, replacing window 1's: window 1's press
+    // is dropped there and its busy word goes, derived from the press.
+    let mut tcx = cx.cx.clone();
+    let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
+    vcx2.run_until_parked();
+    ws2.update(cx, |w, cx| w.reader_probe_local_again(cx));
+    vcx2.run_until_parked();
+    pump_ms(cx, 3);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !why.contains("word=reading"),
+        "window 2's look dropped window 1's press: {why}"
+    );
+
+    // A fresh press in window 1 attaches to window 2's in-flight look.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "window 1 waits on window 2's look: {why}"
+    );
+    let word2 = ws2.read_with(vcx2, |w, cx| {
+        w.reader.bar_status(cx, ws2.entity_id()).word.clone()
+    });
+    assert_ne!(word2, "reading", "window 2 never shows window 1's press");
+
+    // The look lands in window 2: the press resumes in window 1 (still
+    // missing there, refused neutrally on window 1's own line).
+    fake.open_gate();
+    vcx2.run_until_parked();
+    pump_ms(cx, 10);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(!pending, "the press resolved: {why}");
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("fake-model-1:latest isn't on this computer")),
+        "window 1 refused on its own line: {line:?}"
+    );
+    let runs2 = ws2.read_with(vcx2, |w, _| w.reader.runs.len());
+    assert_eq!(runs2, 0, "window 2 checked nothing for window 1's press");
+}
+
+/// R on a detached comment with no selection: the panel sentence flashes;
+/// the header does not say failed, and no undrawn line is set.
+#[gpui::test]
+fn r_on_detached_without_selection_flashes_the_panel_sentence(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.quote.clone())
+            .expect("a card to detach")
+    });
+    select_words(&ws, cx, &quote);
+    cx.simulate_input("gone");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup: the note is detached"
+    );
+    // A clean finished check clears any failure line the editing raised, so
+    // the header starts neutral for the R press itself.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let detached_id = ws.read_with(cx, |w, _| w.reader.detached.first().map(|d| d.id.clone()));
+    for _ in 0..12 {
+        cx.simulate_keystrokes("alt-]");
+        draw(cx, &ws, (1360., 900.));
+        if ws.read_with(cx, |w, _| w.reader.selected.clone()) == detached_id {
+            break;
+        }
+    }
+    let prep = ws.read_with(cx, |w, cx| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        format!(
+            "before-r word={} failures={:?} errors={:?}",
+            w.reader.bar_status(cx, ws.entity_id()).word,
+            w.reader.failures.get(&key).cloned(),
+            w.reader.errors.get(&key).cloned()
+        )
+    });
+    cx.simulate_keystrokes("r");
+    draw(cx, &ws, (1360., 900.));
+    let (flashing, line, failed_word) = ws.read_with(cx, |w, cx| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader.detached_hint_until > crate::delu_reader::clock::now_ms(),
+            w.reader.errors.get(&key).cloned(),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+        )
+    });
+    assert!(
+        flashing,
+        "the panel sentence flashes after R with no selection ({prep})"
+    );
+    assert!(
+        !line
+            .as_deref()
+            .is_some_and(|l| l.contains("Select the new words")),
+        "the never-drawn line is gone: {line:?}"
+    );
+    assert_ne!(
+        failed_word, "failed",
+        "the header does not say failed ({prep}) line now: {line:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "still detached: nothing re-attached without a selection"
+    );
+}
+
+/// Pictures of the reading state at 800 and 900, light and dark, when
+/// `DELU_NARROW_SHOTS` names the folder (skipped otherwise).
+#[gpui::test]
+fn narrow_reading_shots(cx: &mut TestAppContext) {
+    let Ok(dir) = std::env::var("DELU_NARROW_SHOTS") else {
+        return;
+    };
+    let text = "# Parking\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    let handle = cx.windows()[0];
+    for dark in [false, true] {
+        crate::theme::set_dark(dark);
+        for width in [800., 900.] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = false;
+                w.reader_sync_client(cx);
+                let key = w.reader.note_key().expect("a note").to_owned();
+                w.reader.runs.insert(
+                    key,
+                    crate::delu_reader::state::Run {
+                        progress: Some(crate::delu_reader::state::Progress::new(
+                            crate::delu_reader::clock::now_ms(),
+                        )),
+                        ..Default::default()
+                    },
+                );
+            });
+            draw(cx, &ws, (width, 900.));
+            let img = cx
+                .update(|window, _| window.render_to_image())
+                .expect("screenshot");
+            let _ = handle;
+            let path = std::path::Path::new(&dir).join(format!(
+                "narrow-reading-{}-{}.png",
+                width as u32,
+                if dark { "dark" } else { "light" }
+            ));
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .expect("encode");
+            std::fs::create_dir_all(&dir).expect("shots dir");
+            std::fs::write(&path, png).expect("write shot");
+        }
+    }
+    crate::theme::set_dark(false);
+}
 
 /// Esc, 1 to 3 and Enter reach the voice card while the caret is in the note.
 #[cfg(feature = "voice")]
@@ -310,7 +1449,7 @@ fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext)
         pump_clock(cx, 20);
     }
     // Inside the gap: the rest are waiting, never lost.
-    let waiting = ws.read_with(cx, |w, _| w.reader.status_text());
+    let waiting = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     assert!(
         waiting.contains("waiting to read"),
         "the bar says the finished paragraphs are waiting out the gap: {waiting}"
@@ -360,7 +1499,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
     cx.simulate_input("for all of us, every time.");
     cx.simulate_keystrokes("enter");
     pump_clock(cx, 30);
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     assert_eq!(mock.calls(), 0, "stopped: no automatic read was sent");
     // H1: the on-save automatic path knows "stopped" too.
     ws.update(cx, |w, cx| {
@@ -375,7 +1514,9 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         status.contains("stopped") && status.contains("plan limit"),
         "the bar says stopped and why: {status}"
     );
-    let tip = ws.read_with(cx, |w, _| w.reader.bar_status().tip.clone());
+    let tip = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).tip.clone()
+    });
     assert!(
         tip.contains("Plan limit used up"),
         "the popover sentence: {tip}"
@@ -387,8 +1528,11 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         w.reader.consent_held = true;
         w.reader.wake_at = Some(crate::delu_reader::clock::now_ms() + 60_000);
     });
-    let (long, short) = ws.read_with(cx, |w, _| {
-        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    let (long, short) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.status_text(cx, ws.entity_id()),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+        )
     });
     assert_eq!(long, "held until you choose");
     assert_eq!(
@@ -405,8 +1549,11 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         });
         w.reader.replying = Some("n1".into());
     });
-    let (long, short) = ws.read_with(cx, |w, _| {
-        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    let (long, short) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.status_text(cx, ws.entity_id()),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+        )
     });
     assert!(long.starts_with("stopped"), "{long}");
     assert_eq!(short, "stopped");
@@ -503,7 +1650,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
     }
     cx.run_until_parked();
     assert!(mock.calls() >= 1, "Check me was sent while stopped");
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     crate::delu_reader::env::set_power_for_test(None);
     assert!(
         !status.contains("stopped"),
@@ -726,7 +1873,7 @@ fn on_battery_the_status_says_automatic_reads_are_paused(cx: &mut TestAppContext
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
     }
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     crate::delu_reader::env::set_power_for_test(None);
     assert_eq!(mock.calls(), 0, "on battery nothing was read on its own");
     assert!(
@@ -2568,7 +3715,7 @@ fn no_provider_ready_the_status_says_automatic_reads_are_paused(cx: &mut TestApp
     cx.simulate_keystrokes("enter");
     pump_clock(cx, 20);
     let held = ws.read_with(cx, |w, _| w.reader.held.to_owned());
-    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     crate::delu_reader::env::set_power_for_test(None);
     assert_eq!(held, "no provider ready", "the evaluate named the hold");
     assert!(
@@ -2894,7 +4041,9 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
         crate::settings::prefs().reader.consent_declined,
         "Not now is saved as the answer"
     );
-    ws.update(cx, crate::delu_consent::key_saved);
+    ws.update(cx, |w, cx| {
+        crate::delu_consent::key_saved(w, cx, crate::settings::prefs().reader.provider)
+    });
     assert!(
         !consent_open(&ws, cx),
         "a later key save does not reopen the sheet"
@@ -3822,11 +4971,13 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
         cx.run_until_parked();
     }
     draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert!(!w.reader.reading(), "the read is done");
         assert!(!w.reader.cards.is_empty(), "the check landed a note");
         assert!(
-            !w.reader.status_text().contains("nothing to add"),
+            !w.reader
+                .status_text(cx, ws.entity_id())
+                .contains("nothing to add"),
             "notes are the end of the check, not a phrase"
         );
     });
@@ -4330,7 +5481,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     let stored = || crate::settings::prefs().reader.cadence;
     let assert_still_held = |cx: &mut VisualTestContext, at: &str| {
         assert!(held(cx), "{at}: the hold is still on");
-        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
         assert!(
             status.contains("held until you choose"),
             "{at}: the bar says the hold, not idle ({status})"
@@ -4425,6 +5576,9 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     ))
     .collect();
     let mut clicked = 0usize;
+    // A row click activates only a connected provider; looking at a keyless
+    // one leaves the active provider (and its hold) standing.
+    let mut active = crate::settings::prefs().reader.provider;
     for p in listed.iter().copied() {
         let at = format!("provider {}", p.name());
         click(cx, p.name(), &at);
@@ -4432,13 +5586,21 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         draw(cx, &ws, (1360., 900.));
         assert_eq!(mock.calls(), 0, "{at}: nothing sent");
         assert!(http.seen().is_empty(), "{at}: nothing sent");
-        if p == Provider::Anthropic {
+        let ready = cx.update(|_, app| crate::delu_settings::provider_ready(app, p));
+        if ready
+            || (p == Provider::OnThisComputer
+                && cx.update(|_, app| crate::delu_settings::local_infos_for(app, p).is_some()))
+        {
+            active = p;
+        }
+        if active == Provider::Anthropic {
             assert!(held(cx), "{at}: the keyed remote holds");
             if consent_open(&ws, cx) {
                 ws.update(cx, |w, cx| w.consent_dismiss(cx));
                 draw(cx, &ws, (1360., 900.));
             }
-        } else if p.is_remote() && cx.update(|_, app| crate::delu_settings::provider_ready(app, p))
+        } else if active.is_remote()
+            && cx.update(|_, app| crate::delu_settings::provider_ready(app, active))
         {
             assert!(held(cx), "{at}: another keyed remote holds too");
             if consent_open(&ws, cx) {
@@ -4451,7 +5613,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
                 "{at}: local or keyless, so the hold does not apply"
             );
         }
-        assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
+        assert_eq!(
+            crate::settings::prefs().reader.provider,
+            active,
+            "{at}: picked"
+        );
     }
     assert_eq!(
         clicked,
@@ -4552,9 +5718,9 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
         "the consequence line is under the cadence control"
     );
     assert!(
-        ws.read_with(cx, |w, _| w
+        ws.read_with(cx, |w, cx| w
             .reader
-            .status_text()
+            .status_text(cx, ws.entity_id())
             .contains("held until you choose")),
         "the bar still describes the hold"
     );
@@ -4584,15 +5750,21 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
         "no toast on top of the bar's nothing-new: {titles:?}"
     );
     assert!(
-        ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to ask")),
+        ws.read_with(cx, |w, cx| w
+            .reader
+            .status_text(cx, ws.entity_id())
+            .contains("nothing to ask")),
         "the bar carries the nothing-new"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.reader.bar_status().word),
+        ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).word),
         "nothing new"
     );
     assert!(
-        !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),
+        !ws.read_with(cx, |w, cx| w
+            .reader
+            .status_text(cx, ws.entity_id())
+            .contains("nothing to add")),
         "a check that landed nothing left no phrase behind"
     );
 }
@@ -5961,5 +7133,284 @@ fn an_own_highlight_on_deleted_words_stands_in_the_detached_list(cx: &mut TestAp
     assert!(
         ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
         "the deleted highlight stands in the Detached list"
+    );
+}
+/// On this computer at 1440, light and dark, in every probe state: found (with sizes
+/// in the picker data), not found, found with no models, a custom server, and probing.
+/// The web build cannot reach a loopback server, so this native render is the picture:
+/// each state draws its status line, Try again where it belongs, and no fake Test.
+#[gpui::test]
+fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    let was_dark = crate::theme::dark();
+
+    let info = |id: &str, size: Option<u64>| delu_llm::LocalModelInfo {
+        id: id.to_owned(),
+        size_bytes: size,
+        context_length: None,
+    };
+    let states: Vec<(
+        &str,
+        Option<delu_llm::DiscoveredLocalServer>,
+        LocalKind,
+        &str,
+        bool,
+    )> = vec![
+        (
+            "found",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![
+                    info("llama3.1:8b", Some(4_661_222_400)),
+                    info("qwen2.5:7b", None),
+                ],
+            }),
+            LocalKind::Ollama,
+            "llama3.1:8b",
+            false,
+        ),
+        ("not found", None, LocalKind::Custom, "", false),
+        (
+            "no models",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::LmStudio,
+                root: delu_llm::LMSTUDIO_ROOT.into(),
+                models: vec![],
+            }),
+            LocalKind::LmStudio,
+            "",
+            true,
+        ),
+        (
+            "custom",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Custom,
+                root: "http://127.0.0.1:8080/v1".into(),
+                models: vec![info("local-model", Some(2_000_000_000))],
+            }),
+            LocalKind::Custom,
+            "local-model",
+            false,
+        ),
+    ];
+    for (name, found, kind, model, no_models) in states {
+        for dark in [false, true] {
+            crate::theme::set_dark(dark);
+            let found_now = found.clone();
+            let kind_now = kind;
+            let model_now = model.to_owned();
+            ws.update(cx, |w, cx| {
+                w.set_pref(
+                    |p| {
+                        p.reader.provider = Provider::OnThisComputer;
+                        p.reader.local_kind = kind_now;
+                        p.reader.local_address = if kind_now == LocalKind::Custom {
+                            "http://127.0.0.1:8080/v1".into()
+                        } else {
+                            String::new()
+                        };
+                        p.reader.model = model_now;
+                    },
+                    cx,
+                );
+            });
+            // Try again draws only with nothing settled to show: not found, or a
+            // found server with no models yet. A found server with models hides it.
+            let settled = found_now.as_ref().is_some_and(|f| !f.models.is_empty());
+            cx.update(|_, app| {
+                crate::delu_settings::seed_local_probe(app, found_now);
+            });
+            draw(cx, &ws, (1440., 900.));
+            let status = cx
+                .debug_bounds("reader-local-status")
+                .unwrap_or_else(|| panic!("{name} dark={dark}: the probe status draws"));
+            assert!(status.size.width > px(0.), "{name}: status has room");
+            assert_eq!(
+                cx.debug_bounds("reader-local-retry").is_some(),
+                !settled,
+                "{name} dark={dark}: Try again only when nothing is settled"
+            );
+            // The custom address sits behind its toggle: the field and Use draw
+            // only while a custom address is in use (or the section was opened).
+            assert!(
+                cx.debug_bounds("reader-local-custom-toggle").is_some(),
+                "{name} dark={dark}: the custom toggle draws"
+            );
+            assert_eq!(
+                cx.debug_bounds("reader-local-use").is_some(),
+                kind_now == LocalKind::Custom,
+                "{name} dark={dark}: the custom field draws only for a custom address"
+            );
+            assert!(
+                cx.debug_bounds("reader-test").is_none(),
+                "{name}: no fake Test button anywhere"
+            );
+            // No models line of its own: the status line carries it, and the model
+            // field stays hidden until a server with models answers.
+            assert!(
+                cx.debug_bounds("reader-local-no-models").is_none(),
+                "{name} dark={dark}: no separate no-models line"
+            );
+            assert_eq!(
+                cx.debug_bounds("reader-model").is_some(),
+                settled && !no_models,
+                "{name} dark={dark}: the model field draws only with models to pick"
+            );
+        }
+    }
+    // Probing: status draws, Try again does not.
+    crate::theme::set_dark(false);
+    cx.update(|_, app| crate::delu_settings::seed_local_probing(app));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_none(),
+        "no Try again while looking"
+    );
+    crate::theme::set_dark(was_dark);
+}
+
+/// First open with nothing saved: the default kind is Custom with an empty
+/// address, which must read as discovery's states (looking, not found, found),
+/// never as a refused saved address. The custom field stays closed until an
+/// address is actually saved.
+#[gpui::test]
+fn first_open_local_states(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    // Fresh saved choice per state: On this computer chosen, default kind, no address typed.
+    let found = |kind: delu_llm::LocalServerKind| delu_llm::DiscoveredLocalServer {
+        kind,
+        root: match kind {
+            delu_llm::LocalServerKind::Ollama => delu_llm::OLLAMA_ROOT.into(),
+            _ => delu_llm::LMSTUDIO_ROOT.into(),
+        },
+        models: vec![delu_llm::LocalModelInfo {
+            id: "some-model".into(),
+            size_bytes: None,
+            context_length: None,
+        }],
+    };
+    for (name, seed) in [
+        ("nothing running", None),
+        (
+            "Ollama running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+        (
+            "LM Studio running",
+            Some(found(delu_llm::LocalServerKind::LmStudio)),
+        ),
+        // Both running: discovery answers Ollama first (its order is pinned in
+        // delu-llm); the page shows that one found state.
+        (
+            "both running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+    ] {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.provider = Provider::OnThisComputer;
+                    p.reader.local_kind = LocalKind::Custom;
+                    p.reader.local_address = String::new();
+                    p.reader.model = String::new();
+                },
+                cx,
+            );
+        });
+        cx.update(|_, app| crate::delu_settings::seed_local_probe(app, seed.clone()));
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("reader-local-status").is_some(),
+            "{name}: the status line draws (never a refusal for a fresh save)"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-custom-toggle").is_some(),
+            "{name}: the toggle draws"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-use").is_none(),
+            "{name}: no saved address, so the custom field stays closed"
+        );
+        assert_eq!(
+            cx.debug_bounds("reader-model").is_some(),
+            seed.is_some(),
+            "{name}: the model field draws only once something is found"
+        );
+    }
+}
+
+/// Stopped later: a server found at open, then gone (a failed read un-finds
+/// it): the panel drops to the not-found state, model field hidden again.
+#[gpui::test]
+fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::OnThisComputer;
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.local_address = String::new();
+                p.reader.model = "some-model".into();
+            },
+            cx,
+        );
+    });
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "some-model".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-model").is_some(),
+        "found: the model field draws"
+    );
+    // The server stops; a failed read un-finds it (glue calls the same
+    // transition through `ReaderUi::note_unreachable`).
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>()
+            .note_unreachable();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert!(
+        cx.debug_bounds("reader-model").is_none(),
+        "stopped later: not found again, model field hidden"
+    );
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_some(),
+        "stopped later: Try again draws"
     );
 }

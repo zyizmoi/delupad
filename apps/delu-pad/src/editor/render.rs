@@ -3626,6 +3626,21 @@ impl Editor {
                 }
                 // Touch screens (iOS): long press to select.
                 {
+                    // Snapshot whether this press started on an existing
+                    // selection, before either long-press handler can make
+                    // one: only a selection that predates the press may
+                    // lift (see `press_had_selection`).
+                    let e = entity.clone();
+                    window.on_mouse_event(move |ev: &gpui::TouchDragEvent, phase, _window, cx| {
+                        if phase == DispatchPhase::Bubble && ev.phase == TouchPhase::Started {
+                            e.update(cx, |ed, _cx| {
+                                ed.press_had_selection = Some(
+                                    ed.pos_at(ev.start_position)
+                                        .is_some_and(|(pos, _)| ed.core.selection_holds(pos)),
+                                );
+                            });
+                        }
+                    });
                     let e = entity.clone();
                     window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble

@@ -214,6 +214,9 @@ pub(crate) struct Run {
     pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
     /// The library folder the run's bridge covers (None for a note with no folder).
     pub(crate) top: Option<String>,
+    /// The provider that started this run runs on this computer, captured at
+    /// start: the run is priced by it, not by the choice when it lands.
+    pub(crate) local: bool,
     /// Micro-dollars set aside for an automatic run before it was sent, given back when it lands.
     pub(crate) reserved: delu_ai::MicroUsd,
     /// When the first validated card landed, in ms after this run started (Check me only).
@@ -575,6 +578,9 @@ pub(crate) struct DeluReader {
     /// phone (the sheet let go so the words can be selected; the selection
     /// bar's Attach here then carries them). Empty when nothing is armed.
     pub(crate) reattach_pending: Vec<String>,
+    /// Until when (ms) the detached panel's select-words sentence flashes
+    /// its ink after R (or its button) with nothing selected.
+    pub(crate) detached_hint_until: u64,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
     pub(crate) reserve: Rc<Cell<f32>>,
     /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
@@ -671,6 +677,7 @@ impl DeluReader {
             detached_sheet: false,
             notes_pill_focus: cx.focus_handle(),
             reattach_pending: Vec::new(),
+            detached_hint_until: 0,
             editing: None,
             fresh: false,
             comment_failed: None,
@@ -930,7 +937,25 @@ impl DeluReader {
     /// bar's short word can never disagree): read-only, consent-held,
     /// stopped, reading, a failure, waiting, nothing-new, or idle, in
     /// that priority.
-    fn core_kind(&self, now: u64) -> CoreKind {
+    /// Whether a Check me press in this window still waits on its one
+    /// fresh look at the local server: the global press exists, is this
+    /// window's and this note's, and is younger than the probe limit.
+    /// Derived, never stored, so another window ending the look cannot
+    /// strand this window's busy word.
+    pub(crate) fn press_waiting(&self, cx: &gpui::App, window: gpui::EntityId) -> bool {
+        if !cx.has_global::<crate::delu_settings::ReaderUi>() {
+            return false;
+        }
+        let Some(p) = &cx.global::<crate::delu_settings::ReaderUi>().press_recheck else {
+            return false;
+        };
+        p.window.upgrade().is_some_and(|w| w.entity_id() == window)
+            && self.note_key() == Some(p.note_key.as_str())
+            && super::clock::now_ms().saturating_sub(p.started_ms)
+                <= crate::delu_settings::PRESS_RECHECK_LIMIT_MS
+    }
+
+    fn core_kind(&self, now: u64, waiting: bool) -> CoreKind {
         if self.read_only {
             return CoreKind::ReadOnly;
         }
@@ -950,11 +975,13 @@ impl DeluReader {
         if self.replying_here() {
             return CoreKind::Reading("reading\u{2026}".into());
         }
-        // A "nothing to ask" line from an empty read expires with its window
-        // (it becomes Nothing below); a failure stays until a new attempt.
-        if let Some(e) = self.error()
-            && !(e == "read \u{b7} nothing to ask" && now >= self.nothing_until)
-            && e != "read \u{b7} nothing to ask"
+        if waiting {
+            return CoreKind::Reading("reading\u{2026}".into());
+        }
+        // A failure stays until a new attempt. A plain line (stopped, a hint)
+        // is no failure however it reads: only a trouble line counts here.
+        if self.troubled()
+            && let Some(e) = self.note_key().and_then(|k| self.failures.get(k))
         {
             return CoreKind::Failure(e.to_owned());
         }
@@ -971,9 +998,10 @@ impl DeluReader {
     /// It always says what Delu is doing: waiting to read (and roughly
     /// when), reading, read with nothing to ask, stopped with the reason,
     /// or a failure that stays until a new attempt lands.
-    pub(crate) fn status_text(&self) -> String {
+    pub(crate) fn status_text(&self, cx: &gpui::App, window: gpui::EntityId) -> String {
         let now = super::clock::now_ms();
-        match self.core_kind(now) {
+        let waiting = self.press_waiting(cx, window);
+        match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
             CoreKind::Consent => return "held until you choose".into(),
             CoreKind::Stopped => {
@@ -1053,9 +1081,10 @@ impl DeluReader {
     /// The bar's short state (see [`BarStatus`]): the word beside the count,
     /// its tooltip form and the worried face. The count itself is drawn by
     /// the bar around this; with no cards the bar reads "Delu · waiting".
-    pub(crate) fn bar_status(&self) -> BarStatus {
+    pub(crate) fn bar_status(&self, cx: &gpui::App, window: gpui::EntityId) -> BarStatus {
         let now = super::clock::now_ms();
-        match self.core_kind(now) {
+        let waiting = self.press_waiting(cx, window);
+        match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => BarStatus {
                 word: String::new(),
                 tip: delu_annot::UPDATE_NOTICE.into(),

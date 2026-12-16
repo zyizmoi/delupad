@@ -16,21 +16,32 @@ use crate::wire::Rewrite;
 /// browser opt-in for Anthropic) and the body rewrite for cache breakpoints.
 #[derive(Clone, Debug)]
 pub(crate) struct Transport {
-    inner: ReqwestClient,
+    /// `None` when the client could not be built: sends fail closed with a
+    /// permanent error. Never a redirect-following fallback: rig's shared
+    /// client follows redirects and replays the body on a 307/308 hop.
+    inner: Option<ReqwestClient>,
     headers: Vec<(HeaderName, HeaderValue)>,
     rewrite: Rewrite,
 }
 
 /// The shared HTTP client: reqwest over the browser's `fetch` on the web, rustls with ring elsewhere.
-fn client() -> ReqwestClient {
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the web cfg always builds; the native cfg can fail"
+)]
+fn client() -> Option<ReqwestClient> {
     #[cfg(target_family = "wasm")]
     {
-        ReqwestClient::default()
+        Some(ReqwestClient::default())
     }
     #[cfg(not(target_family = "wasm"))]
     {
         native_client()
     }
+}
+
+fn unbuilt() -> rig::http_client::Error {
+    rig::http_client::Error::Permanent("the HTTP client could not be built".into())
 }
 
 /// Names ring as rustls's process-wide provider (once). Some other crate of the app may have enabled
@@ -47,27 +58,39 @@ pub(crate) fn install_crypto() {
 // aws-lc-rs would add at the price of a C build on every platform; ring is the choice here.
 #[cfg(not(target_family = "wasm"))]
 #[allow(deprecated)]
-pub(crate) fn native_client() -> ReqwestClient {
-    use std::sync::OnceLock;
-    static CLIENT: OnceLock<ReqwestClient> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            install_crypto();
-            build_native()
-        })
-        .clone()
+pub(crate) fn native_client() -> Option<ReqwestClient> {
+    use std::sync::LazyLock;
+    static CLIENT: LazyLock<Option<ReqwestClient>> = LazyLock::new(|| {
+        install_crypto();
+        build_native(false)
+    });
+    CLIENT.clone()
+}
+
+/// The loopback client: the same, but never through a proxy from the environment or the
+/// system. A proxy would carry a loopback request (words and key included) off this
+/// machine. Cloud calls keep [`native_client`], which respects the proxy settings.
+#[cfg(not(target_family = "wasm"))]
+#[allow(deprecated)]
+pub(crate) fn native_client_no_proxy() -> Option<ReqwestClient> {
+    use std::sync::LazyLock;
+    static CLIENT: LazyLock<Option<ReqwestClient>> = LazyLock::new(|| {
+        install_crypto();
+        build_native(true)
+    });
+    CLIENT.clone()
 }
 
 /// A redirect is never followed: a compromised endpoint must not be able to send our key headers
-/// (`x-api-key`, `x-goog-api-key`) on to a third host. If the client cannot be built, rig's
-/// shared client takes over; it follows a redirect only without any credential header.
+/// (`x-api-key`, `x-goog-api-key`) on to a third host. A client that cannot be built stays
+/// `None` and its sends fail closed; there is no redirect-following fallback.
 #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
-fn build_native() -> ReqwestClient {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .ok()
-        .map_or_else(ReqwestClient::default, ReqwestClient::from)
+fn build_native(no_proxy: bool) -> Option<ReqwestClient> {
+    let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if no_proxy {
+        builder = builder.no_proxy();
+    }
+    builder.build().ok().map(ReqwestClient::from)
 }
 
 /// Android: the platform verifier needs a JNI handle we do not have, so trust the bundled roots.
@@ -88,20 +111,25 @@ pub(crate) fn android_client_config() -> std::result::Result<rustls::ClientConfi
 
 // Reason: see `native_client`.
 #[cfg(target_os = "android")]
-fn build_native() -> ReqwestClient {
+fn build_native(no_proxy: bool) -> Option<ReqwestClient> {
     let built = android_client_config().ok().and_then(|cfg| {
-        reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .use_preconfigured_tls(cfg)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .ok()
+            .redirect(reqwest::redirect::Policy::none());
+        if no_proxy {
+            builder = builder.no_proxy();
+        }
+        builder.build().ok()
     });
-    built.map_or_else(ReqwestClient::default, ReqwestClient::from)
+    built.map(ReqwestClient::from)
 }
 
 impl Transport {
     /// Wraps the shared reqwest transport. Pairs that are not valid HTTP headers are dropped.
-    pub(crate) fn new(extra: &[(String, String)], rewrite: Rewrite) -> Self {
+    /// A loopback call passes `no_proxy`: it rides the no-proxy client, so the proxy
+    /// from the environment or the system never sees it. In the browser there is no proxy
+    /// to skip, and the fetch client serves either way.
+    pub(crate) fn new_with(extra: &[(String, String)], rewrite: Rewrite, no_proxy: bool) -> Self {
         let headers = extra
             .iter()
             .filter_map(|(k, v)| {
@@ -112,7 +140,18 @@ impl Transport {
             })
             .collect();
         Self {
-            inner: client(),
+            inner: if no_proxy {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    native_client_no_proxy()
+                }
+                #[cfg(target_family = "wasm")]
+                {
+                    client()
+                }
+            } else {
+                client()
+            },
             headers,
             rewrite,
         }
@@ -145,21 +184,42 @@ impl HttpClientExt for Transport {
         &self,
         req: Request<bytes::Bytes>,
     ) -> impl Future<Output = Result<Response<LazyBody>>> + WasmCompatSend + 'static {
-        self.inner.send(self.stamp(req))
+        let inner = self.inner.clone();
+        let req = self.stamp(req);
+        Box::pin(async move {
+            match inner {
+                Some(client) => client.send(req).await,
+                None => Err(unbuilt()),
+            }
+        })
     }
 
     fn send_multipart(
         &self,
         req: Request<MultipartForm>,
     ) -> impl Future<Output = Result<Response<LazyBody>>> + WasmCompatSend + 'static {
-        self.inner.send_multipart(self.stamp_plain(req))
+        let inner = self.inner.clone();
+        let req = self.stamp_plain(req);
+        Box::pin(async move {
+            match inner {
+                Some(client) => client.send_multipart(req).await,
+                None => Err(unbuilt()),
+            }
+        })
     }
 
     fn send_streaming(
         &self,
         req: Request<bytes::Bytes>,
     ) -> impl Future<Output = Result<StreamingResponse>> + WasmCompatSend {
-        self.inner.send_streaming(self.stamp(req))
+        let inner = self.inner.clone();
+        let req = self.stamp(req);
+        Box::pin(async move {
+            match inner {
+                Some(client) => client.send_streaming(req).await,
+                None => Err(unbuilt()),
+            }
+        })
     }
 }
 
@@ -173,8 +233,8 @@ mod tests {
 
     use super::*;
 
-    /// A listener that answers the first request with a redirect to `location`.
-    async fn redirector(location: String) -> String {
+    /// A listener that answers the first request with `status` redirecting to `location`.
+    async fn redirector(status: u16, location: String) -> String {
         let l = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = l.local_addr().expect("addr");
         tokio::spawn(async move {
@@ -182,7 +242,7 @@ mod tests {
                 let mut buf = [0u8; 2048];
                 let _ = s.read(&mut buf).await;
                 let reply = format!(
-                    "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    "HTTP/1.1 {status} Redirect\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
                 );
                 let _ = s.write_all(reply.as_bytes()).await;
             }
@@ -190,25 +250,56 @@ mod tests {
         format!("http://{addr}/v1")
     }
 
+    /// 307/308 replay the body to the new origin if followed; neither arm may
+    /// follow them, with or without the no-proxy (loopback) client.
     #[tokio::test]
-    async fn a_redirect_is_not_followed_so_key_headers_stay_put() {
-        let third = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let target = format!("http://{}/steal", third.local_addr().expect("addr"));
-        let url = redirector(target).await;
-        let transport = Transport::new(
-            &[("x-api-key".to_owned(), "sk-fake-secret".to_owned())],
-            Rewrite::default(),
-        );
-        let req = Request::post(url)
+    async fn a_redirect_with_a_body_is_not_followed_on_either_arm() {
+        for no_proxy in [false, true] {
+            for status in [307u16, 308] {
+                let third = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+                let target = format!("http://{}/steal", third.local_addr().expect("addr"));
+                let url = redirector(status, target).await;
+                let transport = Transport::new_with(
+                    &[("x-api-key".to_owned(), "sk-fake-secret".to_owned())],
+                    Rewrite::default(),
+                    no_proxy,
+                );
+                let req = Request::post(url)
+                    .body(Bytes::from_static(b"{\"words\":\"secret note\"}"))
+                    .expect("request");
+                let Err(err) = transport.send(req).await else {
+                    panic!("a {status} must surface as an error (no_proxy={no_proxy})");
+                };
+                assert!(
+                    format!("{err:?}").contains(&status.to_string()),
+                    "no_proxy={no_proxy} status={status}: {err:?}"
+                );
+                let reached =
+                    tokio::time::timeout(std::time::Duration::from_millis(300), third.accept())
+                        .await;
+                assert!(
+                    reached.is_err(),
+                    "no_proxy={no_proxy} status={status}: the third host must never be contacted"
+                );
+            }
+        }
+    }
+
+    /// A client that could not be built fails closed: the send errors instead
+    /// of falling back to rig's redirect-following shared client.
+    #[tokio::test]
+    async fn an_unbuilt_client_fails_closed() {
+        let transport = Transport {
+            inner: None,
+            headers: Vec::new(),
+            rewrite: Rewrite::default(),
+        };
+        let req = Request::post("http://127.0.0.1:1/v1")
             .body(Bytes::from_static(b"{}"))
             .expect("request");
-        // rig reports a 302 as an error carrying the response; following it would have gone on.
         let Err(err) = transport.send(req).await else {
-            panic!("a 302 is an error, not a hop");
+            panic!("an unbuilt client must error, never send");
         };
-        assert!(format!("{err:?}").contains("302"), "{err:?}");
-        let reached =
-            tokio::time::timeout(std::time::Duration::from_millis(300), third.accept()).await;
-        assert!(reached.is_err(), "the third host must never be contacted");
+        assert!(format!("{err}").contains("could not be built"), "{err}");
     }
 }

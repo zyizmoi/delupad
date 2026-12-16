@@ -175,6 +175,8 @@ impl AndroidPlatform {
             }
             MainEvent::TerminateWindow { .. } => {
                 if let Some(window) = self.window.borrow().as_ref() {
+                    // Round 5: surface lost drains before it clears.
+                    window.drain_ime_store(&app);
                     window.detach_surface();
                 }
             }
@@ -198,6 +200,8 @@ impl AndroidPlatform {
             }
             MainEvent::LostFocus | MainEvent::Pause => {
                 if let Some(window) = self.window.borrow().as_ref() {
+                    // Round 5: backgrounding drains before it clears.
+                    window.drain_ime_store(&app);
                     window.dispatch_active_status(false);
                 }
                 self.lifecycle(if matches!(event, MainEvent::Pause) {
@@ -244,13 +248,21 @@ impl AndroidPlatform {
                 return;
             }
         };
-        while iter.next(|event| {
-            if window.handle_android_input(event) {
-                android_activity::InputStatus::Handled
-            } else {
-                android_activity::InputStatus::Unhandled
-            }
-        }) {}
+        // Round 5 (spec step 2): poll to empty, bounded per pump so a
+        // keyboard that keeps sending cannot starve the frame; leftovers
+        // stay in the native queue for the next pump (nothing dropped).
+        // Idle (nothing typed): the first next() finds no event.
+        let mut consumed = 0usize;
+        while consumed < 256
+            && iter.next(|event| {
+                consumed += 1;
+                if window.handle_android_input(event) {
+                    android_activity::InputStatus::Handled
+                } else {
+                    android_activity::InputStatus::Unhandled
+                }
+            })
+        {}
     }
 }
 

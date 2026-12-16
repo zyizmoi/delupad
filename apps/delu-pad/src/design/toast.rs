@@ -37,6 +37,7 @@ const PEEK: f32 = 10.;
 const NARROW: f32 = 9.;
 /// The title and the description wrap, each to this many lines, then end in an ellipsis.
 const LINES: usize = 3;
+const LIFE_LONG: f32 = 10.;
 const LIFE: f32 = 4.;
 const LIFE_ACTION: f32 = 8.;
 /// A toast leaves over `--dur-short` (design/motion.md, "Toasts": the
@@ -56,6 +57,9 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What a toast says and offers.
 #[derive(Clone, IntoElement)]
 pub struct Toast {
+    /// Stay long enough to read (a refusal the person asked for, on screen
+    /// at every width), instead of the usual few seconds.
+    linger: bool,
     tone: ToastTone,
     title: SharedString,
     description: Option<SharedString>,
@@ -78,6 +82,7 @@ impl Toast {
             close: false,
             glad: false,
             worried: false,
+            linger: false,
             born: Instant::now(),
         }
     }
@@ -95,6 +100,11 @@ impl Toast {
     /// tried went wrong; its mouth turns to the wave once, just after the toast starts.
     pub fn worried(mut self) -> Self {
         self.worried = true;
+        self
+    }
+    /// Stay long enough to read what it says before fading.
+    pub fn lingering(mut self) -> Self {
+        self.linger = true;
         self
     }
     /// A second line in `muted-foreground`: what the title leaves out.
@@ -123,7 +133,9 @@ impl Toast {
             && self.action.as_ref().map(|a| &a.0) == o.action.as_ref().map(|a| &a.0)
     }
     pub(crate) fn life(&self) -> f32 {
-        if self.action.is_some() {
+        if self.linger {
+            LIFE_LONG
+        } else if self.action.is_some() {
             LIFE_ACTION
         } else {
             LIFE

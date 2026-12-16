@@ -51,7 +51,20 @@ impl NativeHttp {
         ))
     }
 
+    /// A client that never consults a proxy from the environment or the system, for calls
+    /// to a server on this computer: a proxy would take the request (and any key) off the
+    /// machine, which is exactly what a loopback address must never do. Cloud calls keep
+    /// the default client, which respects the proxy settings. Redirects still none.
+    #[must_use]
+    pub fn no_proxy() -> Self {
+        Self::with_options(reqwest::redirect::Policy::none(), true)
+    }
+
     fn with_redirects(policy: reqwest::redirect::Policy) -> Self {
+        Self::with_options(policy, false)
+    }
+
+    fn with_options(policy: reqwest::redirect::Policy, no_proxy: bool) -> Self {
         crate::transport::install_crypto();
         // Android: a plain builder selects the platform verifier (feature-unified via rig),
         // which panics when nothing JNI-initialized it; the preconfigured config trusts the
@@ -60,14 +73,22 @@ impl NativeHttp {
         let inner = crate::transport::android_client_config()
             .ok()
             .and_then(|cfg| {
-                reqwest::Client::builder()
+                let mut builder = reqwest::Client::builder()
                     .use_preconfigured_tls(cfg)
-                    .redirect(policy)
-                    .build()
-                    .ok()
+                    .redirect(policy);
+                if no_proxy {
+                    builder = builder.no_proxy();
+                }
+                builder.build().ok()
             });
         #[cfg(not(target_os = "android"))]
-        let inner = reqwest::Client::builder().redirect(policy).build().ok();
+        let inner = {
+            let mut builder = reqwest::Client::builder().redirect(policy);
+            if no_proxy {
+                builder = builder.no_proxy();
+            }
+            builder.build().ok()
+        };
         Self { inner }
     }
 }

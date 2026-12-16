@@ -1240,10 +1240,14 @@ fn a_hostile_model_reply_is_dropped_piece_by_piece() {
         r.open_note(&ws, &path).unwrap();
         write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
         let out = first_run(&mut ws, &mut r, 2_000).await;
-        assert!(out.created().is_empty());
+        // Every hostile piece still drops (wording proposals, absent quote,
+        // wording kind, source-less contradiction) except the card whose
+        // only sin is a made-up block id: its quote is in the note, so it
+        // lands on the paragraph it belongs to and mints the note id.
+        assert_eq!(out.created().len(), 1, "only the rescued card lands");
         assert!(
-            ws.note(&path).unwrap().id.is_none(),
-            "nothing stored, no id minted"
+            ws.note(&path).unwrap().id.is_some(),
+            "the rescued card minted the note id"
         );
     });
 }
@@ -1721,7 +1725,7 @@ fn check_me_after_adding_paragraphs_never_trips_on_blocks_without_text() {
         let all: Vec<BlockRef> = (0..n).map(BlockRef::Index).collect();
         let run = r.check_me(&ws, &path, &all, 6_000).unwrap();
         let out = r.run(&mut ws, run, 6_000).await.unwrap();
-        assert!(matches!(out, RunOutcome::Created(_)));
+        assert!(matches!(out, RunOutcome::Created { .. }));
         assert_eq!(llm.calls(), 1);
         // A block that is not in the note at all is still refused, and says so kindly.
         let err = r
@@ -1803,7 +1807,11 @@ fn a_check_me_that_only_repeats_what_is_there_reports_empty_with_the_validated_c
         let out = r.run(&mut ws, second, 2_000).await.unwrap();
         assert_eq!(
             out,
-            RunOutcome::Empty { validated: 3 },
+            RunOutcome::Empty {
+                validated: 3,
+                unlocated: 0,
+                drops: vec![("duplicate", 3)],
+            },
             "the same reply again is all duplicates, and says so"
         );
         assert_eq!(ws.annotations(&path).await.unwrap().len(), 3);
@@ -1811,7 +1819,11 @@ fn a_check_me_that_only_repeats_what_is_there_reports_empty_with_the_validated_c
         let out = r.run(&mut ws, third, 3_000).await.unwrap();
         assert_eq!(
             out,
-            RunOutcome::Empty { validated: 0 },
+            RunOutcome::Empty {
+                validated: 0,
+                unlocated: 0,
+                drops: Vec::new(),
+            },
             "nothing to flag is empty with nothing validated"
         );
     });
