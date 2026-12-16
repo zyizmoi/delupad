@@ -1012,8 +1012,10 @@ fn dsync_offscreen() {
 /// `AI_SHOT` names the PNG. Env: `AI_SHOT_STATE` one of in-use-anthropic,
 /// in-use-openai (Anthropic's key saved beside it), in-use-anthropic-nokey,
 /// model-menu, just-switched, could-not-reach, offline, failed-save,
-/// removing, header-hint, getting-started; `AI_SIZE` WxH (default
-/// 1280x900); `AI_LOOK` light|dark (default light).
+/// removing, header-hint, getting-started, or the owner's QA states:
+/// nothing-connected, permission-missing, row-open-no-key, key-refused,
+/// more-open; `AI_SIZE` WxH (default 1280x900); `AI_LOOK` light|dark
+/// (default light).
 ///
 /// ```sh
 /// AI_SHOT=target/shots/ai-settings/in-use-anthropic-light-1280.png \
@@ -1281,6 +1283,39 @@ fn ai_settings_offscreen() {
         "removing" => {
             anthropic_in_use(&mut cx, &frame, true);
             click(&mut cx, "reader-remove");
+            frame(&mut cx);
+        }
+        // The owner's QA states of the Delu AI page, as the 16 Dec pictures
+        // show them (no server, no keychain, made-up keys in the test store).
+        "nothing-connected" => {
+            open_reader(&mut cx);
+            frame(&mut cx);
+        }
+        "permission-missing" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            ws.update(&mut cx, |w, cx| {
+                w.set_pref(|p| p.reader.consent_once = false, cx);
+            });
+            frame(&mut cx);
+        }
+        "row-open-no-key" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            click(&mut cx, "OpenAI");
+            frame(&mut cx);
+        }
+        "key-refused" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            cx.update(|app| {
+                crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000");
+                crate::delu_settings::seed_test_key_check(app, Provider::OpenAi, KeyCheck::Refused);
+            });
+            frame(&mut cx);
+            click(&mut cx, "OpenAI");
+            frame(&mut cx);
+        }
+        "more-open" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            cx.update(|app| crate::delu_settings::set_reader_advanced_open(app, true));
             frame(&mut cx);
         }
         "header-hint" => {
