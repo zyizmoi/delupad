@@ -18,7 +18,7 @@ use crate::input::{TextField, TextFieldEvent};
 use crate::settings::{Preferences, switch_labeled};
 
 const ASK_TITLE: &str = "Ask questions about my writing";
-const SIMILAR_TITLE: &str = "Find similar notes";
+pub(crate) const SIMILAR_TITLE: &str = "Find similar notes";
 const AGREE_TITLE: &str = "Spot where notes agree or disagree";
 const SIMILAR_DOES: &str = "Finds notes on the same subject, on this device without AI.";
 const AGREE_DOES: &str = "Delu compares similar notes and says whether they agree.";
