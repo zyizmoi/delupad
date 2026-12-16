@@ -750,6 +750,19 @@ mod tests {
     }
 
     #[test]
+    fn word_counts_report_median_and_longest_per_field() {
+        // Empty report: nothing measured.
+        let empty = tiny("m", vec![]);
+        assert_eq!(
+            (
+                empty.headline.title_words_median,
+                empty.headline.body_words_max,
+                empty.headline.question_words_median
+            ),
+            (None, None, None)
+        );
+        let mut a = case("a", Category::Planted, 3);
+        a.words = vec![
             AnnotationWords {
                 title: 2,
                 body: 10,
@@ -765,6 +778,35 @@ mod tests {
                 body: 20,
                 question: 12,
             },
+        ];
+        let mut b = case("b", Category::Planted, 1);
+        b.words = vec![AnnotationWords {
+            title: 9,
+            body: 15,
+            question: 5,
+        }];
+        let r = tiny("m", vec![a, b]);
+        // Titles sorted [2,4,6,9]: upper median 6, longest 9.
+        assert_eq!(
+            (r.headline.title_words_median, r.headline.title_words_max),
+            (Some(6), Some(9))
+        );
+        // Bodies sorted [10,15,20,30]: upper median 20, longest 30.
+        assert_eq!(
+            (r.headline.body_words_median, r.headline.body_words_max),
+            (Some(20), Some(30))
+        );
+        // Questions present only: [5,8,12] median 8, longest 12 (the empty one is skipped).
+        assert_eq!(
+            (
+                r.headline.question_words_median,
+                r.headline.question_words_max
+            ),
+            (Some(8), Some(12))
+        );
+    }
+
+    #[test]
     fn false_alarms_count_flagged_controls_only() {
         let r = tiny(
             "m",
