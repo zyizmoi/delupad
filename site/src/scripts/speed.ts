@@ -1,7 +1,7 @@
 // "Will it keep up?" (SpeedSlot.astro): four soft thoughts, one heavy page.
 //
 // The scene is a pure function of time. Every frame one ticker callback works out where each
-// thought, word, the page, its lines and its dog ear are at time T (seconds from the page's
+// thought, word, the page and its lines are at time T (seconds from the page's
 // contact with the lowest thought) and writes a few transform and path attributes; nothing is
 // tweened, nothing is measured per frame, no layout. Ambient bobbing runs from the thoughts'
 // first frame and never stops while they live. Knocks are closed-form damped springs added
@@ -63,19 +63,23 @@ interface Cloud {
 }
 
 export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | null {
-  const st = num(svg.dataset.pageTop), low = num(svg.dataset.pageLow), land = num(svg.dataset.land);
+  const st = num(svg.dataset.pageTop), low = num(svg.dataset.pageLow);
   const hid = num(svg.dataset.hidden), step = num(svg.dataset.step), homeX = num(svg.dataset.homeX);
-  const fs = num(svg.dataset.pageFs), sr = num(svg.dataset.sheetRight), fold = num(svg.dataset.fold);
+  const fs = num(svg.dataset.pageFs), sr = num(svg.dataset.sheetRight);
+  const rise = num(svg.dataset.lift), base = st + num(svg.dataset.homeOff);
+  /** Where list line k is at contact (the page low), once the lines above it have landed. */
+  const lineAt = (k: number) => base + (4 - k) * rise + k * step;
+  const land = lineAt(0);
   const ymin = num(svg.dataset.ymin), sc = num(svg.dataset.vbw) / 600;
   const sheet = svg.querySelector<SVGGElement>(".sheet");
-  const ear = svg.querySelector<SVGPathElement>(".sheet-ear");
   const caret = svg.querySelector<SVGRectElement>(".caret");
   const lightRect = svg.querySelector<SVGRectElement>(".clip-light");
   const darkRect = svg.querySelector<SVGRectElement>(".clip-dark");
   const flyLight = svg.querySelector<SVGGElement>(".fly-light");
   const flyDark = svg.querySelector<SVGGElement>(".fly-dark");
   const lines = all<SVGTextElement>(".home-line", svg);
-  if (!fs || !step || !sheet || !ear || !lightRect || !darkRect || !flyLight || !flyDark || lines.length !== 4) return null;
+  const bullets = all<SVGCircleElement>(".bullet", svg);
+  if (!fs || !step || !sheet || !lightRect || !darkRect || !flyLight || !flyDark || lines.length !== 4 || bullets.length !== 4) return null;
 
   // --- Measure the real Newsreader text: where each page word starts and how wide it is. ---
   const pageWords = lines.map((line) => {
@@ -148,7 +152,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   const done_ = clouds.map((cl) => { const w = cl.words[cl.words.length - 1]!; return w.dep + w.fl; });
   const land_ = done_.map((t) => t - LEAD); // when each line's page jump starts
   const END = done_[3]! + 0.55;
-  const lift = (k: number, T: number) => step * back((T - land_[k]!) / GROW);
+  const lift = (k: number, T: number) => rise * back((T - land_[k]!) / GROW);
 
   // --- Knocks. The page's hit throws the lowest thought up and bumps the next, which tips and
   // swerves away; the impulse runs up the chain, later and weaker. Every landing bumps the
@@ -183,10 +187,9 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     let y = low + (hid - low) * (1 - u) ** 4;
     const t = T - arrive;
     if (t > 0) y -= 5 * Math.exp(-16 * t) * Math.sin(34 * t);
-    for (const l of land_) y -= step * back((T - l) / GROW);
+    for (const l of land_) y -= rise * back((T - l) / GROW);
     return y;
   };
-  const flap = (t: number) => (t > 0 && t < 0.6 ? Math.exp(-6.5 * t) * Math.abs(Math.sin(15 * t)) : 0);
 
   // --- Words: a round sweep per thought into the gutter, down it, and onto the writing line. ---
   const sg = Math.min(0.52, 60 / Math.max(...pageWords.flat().map((p) => p.w)));
@@ -198,7 +201,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
 
   // --- Per-frame state. ---
   let t0: number | null = null, going = false, done = false, running = false, shown = false;
-  let revealed = 0;
+  let revealed = 0, marked = 0;
   const body = (cl: Cloud, c: number, T: number) => {
     const f = 1 + cl.k * 0.13;
     let x = (19 * Math.sin(2.6 * f * c + cl.ph[0]!) + 6 * Math.sin(5.3 * f * c + cl.ph[1]!)) * sc;
@@ -326,7 +329,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
               // the bubble, a turn into the gutter (heading down), the dive, and an elbow onto
               // the writing line.
               const gxw = sr + out - w.w * sg - rnd(w.dep * 91) * 8;
-              const gy = st + (4 - w.k) * step - fs * 1.1 - rnd(w.dep * 7) * 20;
+              const land = lineAt(w.k);
+              const gy = land - fs * 3.4 - rnd(w.dep * 7) * 20;
               // the words of one thought fan out a little, so a swarm, not a stack
               const a = ((SWING[w.k]! + (w.i - 2) * 4) * Math.PI) / 180, l1 = (0.3 * Math.hypot(gxw - hx, gy - hy) + CLIMB[w.k]!) * (0.96 + 0.03 * w.i), l2 = 0.4 * Math.abs(gy - hy) + 40;
               const top = ymin + 30 * sc;
@@ -355,7 +359,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
           // the last words of a line land as the page jumps: they arrive on the rising line
           if (w.k < 4) y -= lift(w.k, T) * sm((x0 - 0.7) / 0.3);
         } else {
-          x = w.tx; y = land - lift(w.k, T); s = 1; rot = 0;
+          x = w.tx; y = lineAt(w.k) - lift(w.k, T); s = 1; rot = 0;
         }
         const mx = (w.w * s!) / 2, my = -fs * s! * 0.3;
         const tf = `translate(${r2(x!)} ${r2(y!)})` + (sx > 1.01 ? ` translate(${r2(mx)} ${r2(my)}) rotate(${r2(th_)}) scale(${r2(sx)} ${r2(1 / Math.sqrt(sx))}) rotate(${r2(-th_)}) translate(${r2(-mx)} ${r2(-my)})` : "") + ` rotate(${r2(rot!)}) scale(${r2(s!)})`;
@@ -364,24 +368,15 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
       }
     }
 
-    // The page, its lines and its ear.
+    // The page and everything on it.
     if (T > -1) {
       if (!shown) { sheet.style.visibility = "visible"; shown = true; }
       const u = c01(u0 + T / 0.32), e = (1 - u) ** 2, cxm = sr / 2;
       sheet.setAttribute("transform", `translate(${r2(cxm)} ${r2(top)}) rotate(${r5(1.3 * e)}) scale(${r5(1 - 0.012 * e)} ${r5(1 + 0.04 * e)}) translate(${r2(-cxm)} ${-st})`);
       clipY(top);
-      // The ear turns about the crease: a scale across it (A and B stay where they are), so it
-      // opens a little after the page's arrival and after each landing, and ends exactly shut.
-      let fl = 1.5 * flap(T - arrive + 0.02);
-      for (const l of land_) fl += 0.8 * flap(T - l);
-      const k = Math.cos(Math.min(fl, 1.3)) - 1, q = (st - sr + fold) / 2;
-      ear.setAttribute("transform", fl > 0.002 ? `matrix(${r5(1 + k / 2)} ${r5(-k / 2)} ${r5(-k / 2)} ${r5(1 + k / 2)} ${r5(k * q)} ${r5(-k * q)})` : "");
-      lines.forEach((line, i) => {
-        let y = (4 - i) * step;
-        for (let k = i; k < 4; k++) y -= lift(k, T);
-        line.setAttribute("transform", `translate(0 ${r2(y)})`);
-      });
     }
+    // A line's bullet comes with its first word.
+    while (marked < 4 && T >= DEP[marked]! + FL[marked]!) bullets[marked++]!.style.opacity = "1";
     // Lines appear as their last word lands, exactly under it; the flying copies retire.
     while (revealed < 4 && T >= done_[revealed]!) {
       lines[revealed]!.style.opacity = "1";
@@ -399,8 +394,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     done = true;
     stop();
     sheet.removeAttribute("transform");
-    ear.removeAttribute("transform");
-    lines.forEach((l) => l.removeAttribute("transform"));
+    if (caret) caret.style.opacity = "";
     slot.classList.add("is-done");
   };
   const dispose = () => { done = true; stop(); };
@@ -424,7 +418,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     triggers.forEach((t) => t.kill());
   };
 
-  // Start states: the sheet below the section, the lines on the one writing line.
+  // Start state: the page below the section.
   sheet.setAttribute("transform", `translate(0 ${hid - st})`);
   clouds.forEach((cl) => { cl.g.setAttribute("opacity", "0"); cl.shards.forEach((s) => s.el.setAttribute("visibility", "hidden")); });
   const scene: SpeedScene = { svg, started: () => going, settle: finish, dispose };

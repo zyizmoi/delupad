@@ -542,7 +542,8 @@ html:not(.js) .modes { display: none; }
 
 /* ---------- Will it keep up? (text only; its picture slot is SpeedSlot.astro) ---------- */
 .speed2 { overflow: hidden; padding-top: var(--space-2xl-4xl); padding-bottom: var(--space-xl-3xl); background: var(--color-night); color: var(--color-night-ink); }
-@media (max-width: 59.99em) { .speed2 { padding-bottom: var(--space-2xs); } }
+/* One column: the editor ends inside the section, with about as much night below it as at its sides. */
+@media (max-width: 59.99em) { .speed2 { padding-bottom: var(--gutter); } }
 .speed2__grid { display: grid; gap: var(--space-l-2xl); }
 .speed2__grid > * { min-width: 0; }
 .speed2__text { display: grid; gap: var(--space-m); align-content: center; }
@@ -556,7 +557,7 @@ html:not(.js) .modes { display: none; }
 /* The thought clouds (SpeedSlot.astro): the stage keeps the drawing's own aspect at every
    width; the phone composition is taller. Overflow is visible so a cloud can float up
    into the section's top padding (wide) and the sheet can rise out of its bottom edge. */
-.speed-slot { position: relative; margin-top: var(--space-l); aspect-ratio: 520 / 640; }
+.speed-slot { position: relative; margin-top: var(--space-l); aspect-ratio: 520 / 500; }
 @media (min-width: 60em) { .speed-slot { margin-top: 0; aspect-ratio: 600 / 520; } }
 .cloud-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; font-family: var(--font-draft); }
 .cloud-svg--wide { display: none; }
@@ -568,15 +569,16 @@ html:not(.motion) .speed-slot .fly-dark { display: none; }
 html.motion .speed-slot .sheet { visibility: hidden; }
 /* Nothing is painted before the scene starts: no thought, and no word of one. */
 html.motion .speed-slot:not(.is-playing) :is(.thought-cloud, .fly-light, .fly-dark) { visibility: hidden; }
-html.motion .speed-slot .home-line, html.motion .speed-slot .caret { opacity: 0; }
+html.motion .speed-slot :is(.home-line, .bullet, .caret) { opacity: 0; }
 /* A safe end for a resize in the middle of the scene, and a final resting state. */
 .speed-slot.is-done .sheet { opacity: 1 !important; visibility: visible !important; }
-.speed-slot.is-done .home-line, .speed-slot.is-done .caret { opacity: 1 !important; }
+.speed-slot.is-done .home-line, .speed-slot.is-done .bullet { opacity: 1 !important; }
+/* The one sign of life once the last word is down: the caret blinks a few times and rests. */
+html.motion .speed-slot.is-done .caret { opacity: 1; animation: caret-blink 1s steps(1) 3; }
+@keyframes caret-blink { 50% { opacity: 0; } }
 .speed-slot.is-done .thought-cloud, .speed-slot.is-done .fly-light, .speed-slot.is-done .fly-dark { display: none; }
 @media (min-width: 60em) { .cloud-svg--wide { display: block; } .cloud-svg--phone { display: none; } }
 .speed-slot .sheet-body { fill: var(--color-raised); }
-/* The back of the paper: the sheet's own tone, a step darker (never a grey card). */
-.speed-slot .sheet-ear { fill: color-mix(in oklch, var(--color-raised) 88%, var(--color-ink)); }
 .speed-slot .cloud-shape { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 2.5; stroke-linejoin: round; }
 .speed-slot .trail-bubble { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 2.5; }
 .speed-slot .shard { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 2.5; stroke-linejoin: round; }
@@ -585,8 +587,14 @@ html.motion .speed-slot .home-line, html.motion .speed-slot .caret { opacity: 0;
 .speed-slot .fly-word { text-anchor: start; }
 .speed-slot .fly-word--light { fill: var(--color-night-ink); }
 .speed-slot .fly-word--dark { fill: var(--color-ink); }
-.speed-slot .home-line { fill: var(--color-ink); }
-.speed-slot .caret { fill: var(--color-ink); }
+.speed-slot :is(.home-line, .bullet, .caret) { fill: var(--color-ink); }
+.speed-slot :is(.bar-t, .note-t, .tag-t) { font-family: var(--font-display); }
+.speed-slot .bar-t { font-weight: 600; fill: var(--color-ink); }
+.speed-slot .bar-t__dim { font-weight: 500; fill: var(--color-ink-3); }
+.speed-slot .bar-rule { fill: none; stroke: var(--color-rule); stroke-width: 2; }
+.speed-slot .note-t { font-weight: 750; letter-spacing: -0.03em; fill: var(--color-ink); }
+.speed-slot .tag { fill: none; stroke: var(--color-rule); stroke-width: 2; }
+.speed-slot .tag-t { fill: var(--color-ink-2); text-anchor: middle; }
 
 /* ---------- Where do my notes live? ---------- */
 .sat { padding-block: var(--space-xl-3xl); }

@@ -3,27 +3,30 @@
 //
 // The picture is drawn at its final geometry, once per composition: four cloud silhouettes
 // (points the script can wobble, trail circles placed outside the outline, the lobes the
-// cloud breaks into) and the sheet at rest with its dog ear and four real Newsreader lines.
-// Under motion the sheet and the printed lines are hidden by CSS and speed.ts brings them in;
+// cloud breaks into) and the page at rest: a small Delupad editor (bar with the folder, the
+// title and the mark; the note's title and tag; four list lines and the caret). It is a
+// drawing, not a window: no frame, no buttons. In two columns the page runs off the bottom of
+// the section; in one column it ends inside it, with its own rounded bottom edge.
+// Under motion the page is hidden by CSS and speed.ts brings it in and prints its lines;
 // the flying words are built there, from the cloud text, after document.fonts is ready. With
 // no script, or with reduced motion, the finished page alone is shown (aria-hidden throughout).
 //
-// Geometry: the sheet grows upward one line per caught thought, from lowTop to finalTop in
-// four equal steps, so every line lands on the same writing line at the bottom of the page
-// and is then carried up by the page. The words dive down the blank column along the sheet's
-// right-hand edge (right of the longest line and of every thought's own words) and turn onto
+// Geometry: the page rises one `lift` per caught thought, from lowTop to finalTop, and each
+// thought lands on its own list line of the page as it is then. The words dive down the blank
+// column along the sheet's right-hand edge (right of the longest line and of every thought's own words) and turn onto
 // the writing line across that edge; the clip paths swap them between night ink (above the
 // page's top edge, or beside it) and paper ink (on the paper) exactly at its edges.
-//
-// The dog ear is the mirror image of the cut-off corner along the crease: its long side is
-// the cut, both ends sit on the paper's edge, its point is inside the page; the same shape
-// as the Delupad mark's turned corner (design/logo): fold 64 of 200, corner radius 28 %.
+import { logoPaths, logoViewBox } from "../logo-paths";
+
 const THOUGHTS: { page: string; lines: [string, string] }[] = [
   { page: "homes on old car parks", lines: ["homes on old", "car parks"] },
   { page: "close to a bus stop", lines: ["close to a", "bus stop"] },
   { page: "no taller than the street", lines: ["no taller than", "the street"] },
   { page: "a share for local families", lines: ["a share for", "local families"] },
 ];
+
+const TITLE = "A home for everyone";
+const ALT = `A small Delupad editor. Four thoughts land as a list in the note “${TITLE}”: ${THOUGHTS.map((t) => t.page).join("; ")}.`;
 
 const rnd = (s: number) => { const x = Math.sin(s * 127.1) * 43758.5453; return x - Math.floor(x); };
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -40,7 +43,13 @@ interface CloudSpec {
 interface Layout {
   id: string; vbW: number; vbH: number; pageFs: number; step: number; homeOff: number;
   finalTop: number; lowTop: number; hiddenTop: number; homeX: number; ymin: number;
-  sheetX: number; sheetRight: number; sheetBottom: number; fold: number; padR: number;
+  /** How far the page rises when a line lands. */
+  lift: number;
+  /** Where the title and bar start; the list's x is homeX. */
+  textX: number;
+  sheetX: number; sheetRight: number; sheetBottom: number; padR: number;
+  /** Bar: height, text and mark size. Below it, from the page's top: title baseline, tag top. */
+  barH: number; barFs: number; titleY: number; titleFs: number; tagY: number;
   clouds: CloudSpec[];
 }
 
@@ -131,22 +140,26 @@ function cloudMarkup(spec: CloudSpec, ti: number): string {
 }
 
 function svgInner(L: Layout): string {
-  const { sheetX: sx, sheetRight: sr, sheetBottom: sb, fold, padR, finalTop: st } = L;
-  const sheet = `M${sx + padR} ${st}H${sr - fold}L${sr} ${st + fold}V${sb}H${sx + padR}A${padR} ${padR} 0 0 1 ${sx} ${sb - padR}V${st + padR}A${padR} ${padR} 0 0 1 ${sx + padR} ${st}Z`;
-  // The ear: the cut corner mirrored along the crease (the cut). A (on the top edge) and B (on
-  // the right edge) are the ends of the cut; the point, mirrored, is inside the page and
-  // softened like the mark's corner. The script flaps it with a matrix about the crease, so
-  // A and B never move.
-  const rr = r1(fold * 0.28);
-  const ear = `M${sr - fold} ${st}L${sr} ${st + fold}H${r1(sr - fold + rr)}A${rr} ${rr} 0 0 1 ${sr - fold} ${r1(st + fold - rr)}Z`;
+  const { sheetX: sx, sheetRight: sr, sheetBottom: sb, padR: q, finalTop: st } = L;
+  const sheet = `M${sx + q} ${st}H${sr - q}A${q} ${q} 0 0 1 ${sr} ${st + q}V${sb - q}A${q} ${q} 0 0 1 ${sr - q} ${sb}H${sx + q}A${q} ${q} 0 0 1 ${sx} ${sb - q}V${st + q}A${q} ${q} 0 0 1 ${sx + q} ${st}Z`;
+  // The bar: folder and note on the left as in the app, the mark on the right, a hairline.
+  const mid = st + L.barH / 2, mark = L.barFs * 1.45, markX = sr - Math.min(L.textX - sx, 34) - mark;
+  const bar = `<text class="bar-t" x="${L.textX}" y="${r1(mid + L.barFs * 0.35)}" style="font-size:${L.barFs}px"><tspan class="bar-t__dim">Essays ›</tspan> ${TITLE}</text>`
+    + `<svg class="bar-mark" x="${r1(markX)}" y="${r1(mid - mark / 2)}" width="${r1(mark)}" height="${r1(mark)}" viewBox="${logoViewBox}">${logoPaths.map((p) => `<path class="logo__${p.part}" d="${p.d}" />`).join("")}</svg>`
+    + `<path class="bar-rule" d="M${sx} ${st + L.barH}H${sr}" />`;
+  const tagH = L.barFs * 1.6;
+  const head = `<text class="note-t" x="${L.textX}" y="${st + L.titleY}" style="font-size:${L.titleFs}px">${TITLE}</text>`
+    + `<rect class="tag" x="${L.textX}" y="${st + L.tagY}" width="${r1(L.barFs * 5.7)}" height="${r1(tagH)}" rx="${r1(tagH / 2)}" />`
+    + `<text class="tag-t" x="${r1(L.textX + L.barFs * 2.85)}" y="${r1(st + L.tagY + tagH / 2 + L.barFs * 0.34)}" style="font-size:${L.barFs}px">#housing</text>`;
   // The lines are drawn where they rest, so no script and reduced motion show the finished
-  // page. Under motion they start at the one writing line and ride the page up.
+  // page. Under motion the whole page moves and each line is shown as its words land.
   const baselines = THOUGHTS.map((_, i) => r1(st + L.homeOff + i * L.step));
+  const bullets = baselines.map((y) => `<circle class="bullet" cx="${r1(L.textX + L.pageFs * 0.22)}" cy="${r1(y - L.pageFs * 0.26)}" r="${r1(L.pageFs * 0.11)}" />`).join("");
   const homeLines = THOUGHTS.map((t, i) =>
     `<text class="home-line" x="${L.homeX}" y="${baselines[i]}" style="font-size:${L.pageFs}px">${t.page}</text>`).join("");
   // The caret's no-script x comes from the last line's measured width in em (10.1007 em at
   // 48 px Newsreader): only a fallback, speed.ts places it exactly after fonts load.
-  const caretX = r1(L.homeX + 10.1007 * L.pageFs + 16);
+  const caretX = r1(L.homeX + 10.1007 * L.pageFs + 8);
   const caretY = baselines[3]!;
   const clouds = L.clouds.map((spec, ti) => cloudMarkup(spec, ti)).join("");
   const clipLight = `speed-light-${L.id}`;
@@ -156,46 +169,49 @@ function svgInner(L: Layout): string {
     + `<clipPath id="${clipDark}" clipPathUnits="userSpaceOnUse"><rect class="clip-dark" x="${L.sheetX}" y="${st}" width="${L.sheetRight - L.sheetX}" height="4400" /></clipPath>`
     + `</defs>`
     + clouds
-    + `<g class="sheet"><path class="sheet-body" d="${sheet}" /><path class="sheet-ear" d="${ear}" /></g>`
-    + `<g class="home-lines">${homeLines}</g>`
-    + `<rect class="caret" x="${caretX}" y="${r1(caretY - L.pageFs * 0.78)}" width="3" height="${r1(L.pageFs * 0.95)}" />`
+    + `<g class="sheet"><path class="sheet-body" d="${sheet}" />${bar}${head}${bullets}${homeLines}`
+    + `<rect class="caret" x="${caretX}" y="${r1(caretY - L.pageFs * 0.78)}" width="3" height="${r1(L.pageFs * 0.95)}" /></g>`
     + `<g class="fly-light" clip-path="url(#${clipLight})"></g>`
     + `<g class="fly-dark" clip-path="url(#${clipDark})"></g>`;
 }
 
-// Wide: the section is about 825 units tall around this 600 x 520 drawing (it reaches 185
-// units above and 120 below), so the four thoughts start spread from near the top edge to
-// near the bottom edge, and the page's low start (lowTop) is where the lowest one ends up.
+// Wide (two columns): the section is about 825 units tall around this 600 x 520 drawing (it
+// reaches 185 units above and 120 below), so the four thoughts start spread from near the top
+// edge downwards, and the page runs off the bottom of the section.
 const wide: Layout = {
-  id: "wide", vbW: 600, vbH: 520, pageFs: 44, step: 96.8, homeOff: 104, ymin: -170,
-  finalTop: 80, lowTop: 80 + 4 * 96.8, hiddenTop: 790, homeX: 42,
-  sheetX: -20, sheetRight: 600, sheetBottom: 900, fold: 52, padR: 18,
+  id: "wide", vbW: 600, vbH: 520, pageFs: 36, step: 56, lift: 88, homeOff: 204, ymin: -170,
+  finalTop: 40, lowTop: 40 + 4 * 88, hiddenTop: 790, textX: 22, homeX: 56,
+  sheetX: -20, sheetRight: 600, sheetBottom: 900, padR: 18,
+  barH: 56, barFs: 20, titleY: 110, titleFs: 46, tagY: 126,
   clouds: [
-    { cx: 440, cy: 500, w: 322, h: 160, fs: 38, seed: 11, n: 7, bottom: 598, throwH: 157, ta: 142, tr: [13, 8, 5] },
-    { cx: 130, cy: 340, w: 292, h: 156, fs: 38, seed: 23, n: 9, bottom: 430, throwH: 110, ta: 128, tr: [12, 8] },
-    { cx: 436, cy: 160, w: 322, h: 152, fs: 37, seed: 37, n: 10, bottom: 245, throwH: 92, ta: 140, tr: [11, 7] },
-    { cx: 122, cy: -5, w: 284, h: 148, fs: 38, seed: 53, n: 8, bottom: 75, throwH: 74, ta: 125, tr: [12, 8] },
+    { cx: 440, cy: 425, w: 322, h: 160, fs: 38, seed: 11, n: 7, bottom: 515, throwH: 157, ta: 142, tr: [13, 8, 5] },
+    { cx: 130, cy: 290, w: 292, h: 156, fs: 38, seed: 23, n: 9, bottom: 376, throwH: 110, ta: 128, tr: [12, 8] },
+    { cx: 436, cy: 145, w: 322, h: 152, fs: 37, seed: 37, n: 10, bottom: 228, throwH: 92, ta: 140, tr: [11, 7] },
+    { cx: 122, cy: -8, w: 284, h: 148, fs: 38, seed: 53, n: 8, bottom: 72, throwH: 74, ta: 125, tr: [12, 8] },
   ],
 };
-// Phone: the drawing sits below the text, so nothing may rise above y = 0 (ymin).
+// One column: the drawing sits below the text (nothing may rise above y = 0, ymin), the
+// thoughts in two columns so the page arrives under them, and the page ends inside the
+// drawing, one line below the caret.
 const phone: Layout = {
-  id: "phone", vbW: 520, vbH: 640, pageFs: 34, step: 108.8, homeOff: 92, ymin: 4,
-  finalTop: 52.8, lowTop: 52.8 + 4 * 108.8, hiddenTop: 820, homeX: 36,
-  sheetX: 0, sheetRight: 520, sheetBottom: 1000, fold: 46, padR: 16,
+  id: "phone", vbW: 520, vbH: 500, pageFs: 32, step: 50, lift: 56, homeOff: 220, ymin: 4,
+  finalTop: 74, lowTop: 74 + 4 * 56, hiddenTop: 720, textX: 30, homeX: 62,
+  sheetX: 0, sheetRight: 520, sheetBottom: 74 + 422, padR: 22,
+  barH: 62, barFs: 25, titleY: 116, titleFs: 40, tagY: 132,
   clouds: [
-    { cx: 366, cy: 540, w: 250, h: 124, fs: 33, seed: 5, n: 7, bottom: 602, throwH: 116, ta: 52, tr: [11, 7] },
-    { cx: 118, cy: 400, w: 236, h: 122, fs: 33, seed: 13, n: 9, bottom: 461, throwH: 85, ta: 128, tr: [10, 6] },
-    { cx: 370, cy: 250, w: 246, h: 118, fs: 32, seed: 29, n: 10, bottom: 309, throwH: 62, ta: 52, tr: [9, 6] },
-    { cx: 112, cy: 120, w: 222, h: 112, fs: 32, seed: 43, n: 8, bottom: 176, throwH: 52, ta: 128, tr: [9, 6] },
+    { cx: 388, cy: 240, w: 250, h: 124, fs: 33, seed: 5, n: 7, bottom: 304, throwH: 116, ta: 52, tr: [11, 7] },
+    { cx: 122, cy: 216, w: 236, h: 118, fs: 33, seed: 13, n: 9, bottom: 276, throwH: 34, ta: 128, tr: [10, 6] },
+    { cx: 390, cy: 104, w: 246, h: 118, fs: 32, seed: 29, n: 10, bottom: 164, throwH: 40, ta: 20, tr: [9, 6] },
+    { cx: 132, cy: 66, w: 222, h: 108, fs: 32, seed: 43, n: 8, bottom: 120, throwH: 30, ta: 160, tr: [9, 6] },
   ],
 };
 ---
 
-<div class="speed-slot" data-speed-slot aria-hidden="true">
-  <svg class="cloud-svg cloud-svg--wide" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid meet" focusable="false"
-    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-land={wide.lowTop + wide.homeOff} data-hidden={wide.hiddenTop} data-step={wide.step} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-fold={wide.fold} data-ymin={wide.ymin} data-vbw={wide.vbW}
+<div class="speed-slot" data-speed-slot role="img" aria-label={ALT}>
+  <svg class="cloud-svg cloud-svg--wide" viewBox={`0 0 ${wide.vbW} ${wide.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
+    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-hidden={wide.hiddenTop} data-step={wide.step} data-lift={wide.lift} data-home-off={wide.homeOff} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-ymin={wide.ymin} data-vbw={wide.vbW}
     set:html={svgInner(wide)}></svg>
-  <svg class="cloud-svg cloud-svg--phone" viewBox="0 0 520 640" preserveAspectRatio="xMidYMid meet" focusable="false"
-    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-land={phone.lowTop + phone.homeOff} data-hidden={phone.hiddenTop} data-step={phone.step} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-fold={phone.fold} data-ymin={phone.ymin} data-vbw={phone.vbW}
+  <svg class="cloud-svg cloud-svg--phone" viewBox={`0 0 ${phone.vbW} ${phone.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
+    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-hidden={phone.hiddenTop} data-step={phone.step} data-lift={phone.lift} data-home-off={phone.homeOff} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-ymin={phone.ymin} data-vbw={phone.vbW}
     set:html={svgInner(phone)}></svg>
 </div>
