@@ -193,6 +193,9 @@ pub(crate) struct BottomBarActions {
     pub(crate) listening: bool,
     /// The reader's status is a failure: the pill's Delu mark is the worried one.
     pub(crate) troubled: bool,
+    /// The pill opens the permission review (the banner is up and there is
+    /// no comment to show), so a screen reader is told that.
+    pub(crate) review: bool,
 }
 
 /// The bar. `safe_bottom` the bottom inset.
@@ -219,6 +222,7 @@ pub(crate) fn phone_bottom_bar(
         a.listening,
     );
     let nn_tip = a.new_note_tip;
+    let review = a.review;
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
     let label = dock_label(count, word, detached, width);
@@ -259,7 +263,15 @@ pub(crate) fn phone_bottom_bar(
                 .text_color(delu::color(Token::Ink))
                 .whitespace_nowrap()
                 .cursor_pointer()
+                .role(gpui::Role::Button)
+                .when(review, |d| {
+                    d.aria_label("Delu needs your permission. Review")
+                })
                 .when_some(pill_focus, |d, f| d.track_focus(f))
+                .focus_visible(|s| {
+                    s.border_2()
+                        .border_color(crate::design::color::focus_ring())
+                })
                 .on_click(move |_, w, cx| n(w, cx))
                 .when(width >= TIGHT_BELOW, |d| {
                     d.child(

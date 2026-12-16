@@ -261,7 +261,7 @@ pub(crate) mod say {
     /// A remote provider is ready, but where the text goes is not confirmed.
     pub(crate) const PERMISSION: &str = "Delu needs your permission before it sends anything.";
     /// The short bar word for the same state, where a sentence has no room.
-    pub(crate) const PERMISSION_SHORT: &str = "needs your yes";
+    pub(crate) const PERMISSION_SHORT: &str = "needs your permission";
     /// A read is under way.
     pub(crate) const READING: &str = "Delu is reading this note.";
     /// A read landed no notes.
@@ -325,6 +325,15 @@ pub(crate) enum SentenceAction {
     Review,
     /// Stop the read under way.
     Stop,
+}
+
+impl SentenceAction {
+    /// Whether the helping button is the surface's one main button. It never
+    /// is beside a comment, whose Fair point is that button, and Stop never
+    /// is anywhere: nobody is invited to stop.
+    pub(crate) fn is_main(self, beside_comments: bool) -> bool {
+        !beside_comments && self != Self::Stop
+    }
 }
 
 /// The bar's short state beside the count: one word ("waiting", "reading",
@@ -829,7 +838,7 @@ impl DeluReader {
             detached: Vec::new(),
             detached_open: true,
             sheet_alone: false,
-            notes_pill_focus: cx.focus_handle(),
+            notes_pill_focus: cx.focus_handle().tab_stop(true),
             reattach_pending: Vec::new(),
             detached_hint_until: 0,
             editing: None,

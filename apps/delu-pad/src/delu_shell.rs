@@ -2513,20 +2513,14 @@ impl Workspace {
         let words_extra = if reader {
             let size = if touch { 13.5 } else { 12.5 };
             if held {
-                let n = self.reader.live().count();
-                let counter = if n == 1 {
-                    "1 comment".to_owned()
-                } else {
-                    format!("{n} comments")
-                };
-                let full = if long_status {
-                    format!("Delu \u{b7} {status}")
-                } else {
-                    status.clone()
-                };
-                (bar_text_w(window, &full, size, FontWeight(600.))
-                    - bar_text_w(window, &counter, size, FontWeight(600.)))
-                .max(0.)
+                // As drawn (the mark, the lock, the dot, the words, 8 px
+                // apart), beyond the counter's room, which the hold has free.
+                let mut drawn = 16. + 8. + 12. + 8.;
+                if long_status {
+                    drawn += bar_text_w(window, "\u{b7}", size, FontWeight(400.)) + 8.;
+                }
+                drawn += bar_text_w(window, &status, size, FontWeight(400.));
+                (drawn - COUNTER_W - COUNTER_TEXT).max(0.)
             } else if bare.word.is_empty() {
                 0.
             } else {
@@ -2548,6 +2542,11 @@ impl Workspace {
         // where they folded, "reading"/"nothing new"/"failed"/"stopped"
         // could not be read at all (QA 50 P2-1, then the narrow-window
         // reports). A phone-width pane (< 700) keeps its own fold.
+        // The hold's words are the longest the bar says. Where even the
+        // title's slack cannot hold them they go, and the lock and the face
+        // stay (the banner and the popover still say the sentence).
+        let held_words = held && room + title_slack >= words_extra;
+        let words_extra = if held && !held_words { 0. } else { words_extra };
         let (room, words_extra) = if held || window.viewport_size().width >= px(700.) {
             (room - words_extra, 0.)
         } else {
@@ -2601,7 +2600,7 @@ impl Workspace {
         // with its way to Settings, a failure or a wait with just the
         // sentence), hung from the status cluster. The sentence and its
         // button come from the one function the phone sheet draws too.
-        let sentence = self.reader.sentence(cx, cx.entity_id());
+        let sentence = self.bar_sentence(cx, cx.entity_id());
         let stopped_pop: Option<AnyElement> = if self.reader.stopped_open
             && let Some((tip, action)) = sentence
         {
@@ -2624,6 +2623,8 @@ impl Workspace {
                             .text_color(ink)
                             .child(tip),
                     );
+                // Stop is never the main button: nobody is invited to stop.
+                let second = action.is_some_and(|a| !a.is_main(false));
                 let action: Option<AnyElement> = action.map(|a| {
                     use crate::delu_reader::state::SentenceAction as A;
                     let (id, label) = match a {
@@ -2633,7 +2634,12 @@ impl Workspace {
                         A::Review => ("reader-sentence-review", "Review"),
                         A::Stop => ("reader-sentence-stop", "Stop"),
                     };
-                    crate::design::Button::primary(id)
+                    let button = if a.is_main(false) {
+                        crate::design::Button::primary(id)
+                    } else {
+                        crate::design::Button::outline(id)
+                    };
+                    button
                         .label(label)
                         .debug_name("reader-sentence-action")
                         .on_click(cx.listener(move |w, _, window, cx| {
@@ -2651,7 +2657,15 @@ impl Workspace {
                         .into_any_element()
                 });
                 if let Some(action) = action {
-                    pop = pop.child(div().flex().justify_end().child(action));
+                    pop = pop.child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .when(second, |d| {
+                                d.debug_selector(|| "reader-sentence-second".into())
+                            })
+                            .child(action),
+                    );
                 }
                 let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
                 deferred(
@@ -2882,117 +2896,140 @@ impl Workspace {
             // reader off (specs/empty-states.md §6).
             .children(palette_el)
             .when(reader, |d| {
-                d.child(
-                    div()
-                        .id("reader-status")
-                        .debug_selector(|| "reader-status".into())
-                        .relative()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(if touch { 13.5 } else { 12.5 }))
-                        .text_color(ink3)
-                        .whitespace_nowrap()
-                        .child(match &header_sentence {
-                            Some(s) => div()
-                                .id("reader-mark-tip")
-                                .debug_selector(|| "reader-mark-tip".into())
-                                .flex_none()
-                                .aria_label(SharedString::from(s.clone()))
-                                .tip(s.as_str(), None)
-                                .child(glyph(delu_mark, ink2))
-                                .into_any_element(),
-                            None => glyph(delu_mark, ink2).into_any_element(),
-                        })
-                        .children(counter.filter(|_| !self.reader.consent_held).map(|n| {
-                            div()
-                                .font_weight(FontWeight(600.))
-                                .text_color(ink2)
-                                .child(if n == 1 {
-                                    "1 comment".to_string()
-                                } else {
-                                    format!("{n} comments")
-                                })
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .items_center()
-                                .min_w_0()
-                                // with cards the count carries the line ("9 comments · waiting");
-                                // the name shows only with no cards ("Delu · waiting")
-                                .children(
-                                    (long_status && show_status && counter.is_none() && !held)
-                                        .then(|| {
-                                            div()
-                                                .font_weight(FontWeight(600.))
-                                                .text_color(ink2)
-                                                .child("Delu")
-                                        }),
-                                )
-                                .children((show_status && (held || !bare.word.is_empty())).then(
+                let cluster = div()
+                    .id("reader-status")
+                    .debug_selector(|| "reader-status".into())
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(if touch { 13.5 } else { 12.5 }))
+                    .text_color(ink3)
+                    .whitespace_nowrap()
+                    .child(match &header_sentence {
+                        Some(s) => div()
+                            .id("reader-mark-tip")
+                            .debug_selector(|| "reader-mark-tip".into())
+                            .flex_none()
+                            .aria_label(SharedString::from(s.clone()))
+                            .tip(s.as_str(), None)
+                            .child(glyph(delu_mark, ink2))
+                            .into_any_element(),
+                        None => glyph(delu_mark, ink2).into_any_element(),
+                    })
+                    .children(counter.filter(|_| !self.reader.consent_held).map(|n| {
+                        div()
+                            .font_weight(FontWeight(600.))
+                            .text_color(ink2)
+                            .child(if n == 1 {
+                                "1 comment".to_string()
+                            } else {
+                                format!("{n} comments")
+                            })
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .items_center()
+                            .min_w_0()
+                            // with cards the count carries the line ("9 comments · waiting");
+                            // the name shows only with no cards ("Delu · waiting")
+                            .children(
+                                (long_status && show_status && counter.is_none() && !held).then(
                                     || {
                                         div()
-                                            .debug_selector(|| "reader-state-word".into())
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .when(held, |d| {
-                                                d.debug_selector(|| "reader-held".into())
-                                            })
-                                            .children(
-                                                held.then(|| {
-                                                    crate::design::icon("lock", 12., ink3)
-                                                }),
-                                            )
-                                            // Even gaps around the dot: gap, dot, gap, word.
-                                            .children(
-                                                (if held {
-                                                    long_status
-                                                } else {
-                                                    counter.is_some() || long_status
-                                                })
-                                                .then(|| div().child("\u{b7}")),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .text_ellipsis()
-                                                    .child(if held {
-                                                        status.clone()
-                                                    } else {
-                                                        bare.word.clone()
-                                                    }),
-                                            )
+                                            .font_weight(FontWeight(600.))
+                                            .text_color(ink2)
+                                            .child("Delu")
                                     },
-                                )),
-                        )
-                        .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
-                        // A word with a sentence opens it; a bare word on a
-                        // narrow bar toggles the margin instead.
-                        .when(!bare.tip.is_empty(), |d| {
-                            d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
-                                w.reader.stopped_open = !w.reader.stopped_open;
-                                cx.notify();
-                            }))
-                        })
-                        .when(!wide && bare.tip.is_empty(), |d| {
-                            d.cursor_pointer().on_click(
-                                cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
+                                ),
                             )
-                        })
-                        .child({
-                            let cell = self.reader.status_bounds.clone();
-                            canvas(move |b, _, _| *cell.borrow_mut() = Some(b), |_, _, _, _| {})
-                                .absolute()
-                                .inset_0()
-                        }),
-                )
+                            .children((show_status && (held || !bare.word.is_empty())).then(
+                                || {
+                                    div()
+                                        .debug_selector(|| "reader-state-word".into())
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .when(held, |d| d.debug_selector(|| "reader-held".into()))
+                                        .children(
+                                            held.then(|| crate::design::icon("lock", 12., ink3)),
+                                        )
+                                        // Even gaps around the dot: gap, dot, gap, word.
+                                        .children(
+                                            (if held {
+                                                long_status && held_words
+                                            } else {
+                                                counter.is_some() || long_status
+                                            })
+                                            .then(|| div().child("\u{b7}")),
+                                        )
+                                        .children((!held || held_words).then(|| {
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .when(held, |d| {
+                                                    d.debug_selector(|| "reader-held-words".into())
+                                                })
+                                                .child(if held {
+                                                    status.clone()
+                                                } else {
+                                                    bare.word.clone()
+                                                })
+                                        }))
+                                },
+                            )),
+                    )
+                    .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
+                    // A word with a sentence opens it; a bare word on a
+                    // narrow bar toggles the margin instead.
+                    .when(!bare.tip.is_empty(), |d| {
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                // the banner already says it: act on it
+                                if w.consent_banner_up(cx, cx.entity_id()) {
+                                    w.reader_permission_press(!wide, window, cx);
+                                } else {
+                                    w.reader.stopped_open = !w.reader.stopped_open;
+                                    cx.notify();
+                                }
+                            }))
+                    })
+                    // Under the hold the cluster is how the review is
+                    // reached: a button for keys and screen readers too.
+                    .when(held, |d| {
+                        d.role(Role::Button).aria_label(
+                            if self.consent_banner_up(cx, cx.entity_id())
+                                && !wide
+                                && self.reader.live().next().is_some()
+                            {
+                                "Delu needs your permission. Show comments"
+                            } else {
+                                "Delu needs your permission. Review"
+                            },
+                        )
+                    })
+                    .when(!wide && bare.tip.is_empty(), |d| {
+                        d.cursor_pointer().on_click(
+                            cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
+                        )
+                    })
+                    .child({
+                        let cell = self.reader.status_bounds.clone();
+                        canvas(move |b, _, _| *cell.borrow_mut() = Some(b), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0()
+                    });
+                d.child(if held {
+                    crate::design::focus::focusable(cluster, 6.).into_any_element()
+                } else {
+                    cluster.into_any_element()
+                })
                 .children(stopped_pop)
                 // the design's order: status, Links, Check me, more (the schedule lives in
                 // Settings and the palette; a non-default choice rides the status words)
