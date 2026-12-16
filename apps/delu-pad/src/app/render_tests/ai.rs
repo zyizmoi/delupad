@@ -708,7 +708,7 @@ fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext)
 /// R on a detached comment with no selection: the line says to select the
 /// new words; the header does not say failed.
 #[gpui::test]
-fn r_on_detached_without_selection_says_select_not_failed(cx: &mut TestAppContext) {
+fn r_on_detached_without_selection_flashes_the_panel_sentence(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,
         include_str!(
@@ -776,21 +776,23 @@ fn r_on_detached_without_selection_says_select_not_failed(cx: &mut TestAppContex
     });
     cx.simulate_keystrokes("r");
     draw(cx, &ws, (1360., 900.));
-    let (line, failed_word) = ws.read_with(cx, |w, _| {
+    let (flashing, line, failed_word) = ws.read_with(cx, |w, _| {
         let key = w.reader.note_key().expect("a note").to_owned();
         (
-            w.reader
-                .errors
-                .get(&key)
-                .cloned()
-                .map(|l| format!("{l} || failures={:?}", w.reader.failures.get(&key).cloned())),
+            w.reader.detached_hint_until > crate::delu_reader::clock::now_ms(),
+            w.reader.errors.get(&key).cloned(),
             w.reader.bar_status().word.clone(),
         )
     });
     assert!(
-        line.as_deref()
+        flashing,
+        "the panel sentence flashes after R with no selection ({prep})"
+    );
+    assert!(
+        !line
+            .as_deref()
             .is_some_and(|l| l.contains("Select the new words")),
-        "the line says to select first: {line:?} ({prep})"
+        "the never-drawn line is gone: {line:?}"
     );
     assert_ne!(
         failed_word, "failed",
