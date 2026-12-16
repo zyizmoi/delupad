@@ -1004,6 +1004,10 @@ impl Workspace {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        // Tests never reach the network: the phase says what was asked for, and stops there.
+        if cfg!(test) {
+            return;
+        }
         // The ticker: while this download runs, copy its newest report into
         // the sync state and repaint only when the percent (or the verifying
         // flag) actually changed. It stops with the download: no timer at rest.

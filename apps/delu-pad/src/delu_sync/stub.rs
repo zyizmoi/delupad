@@ -100,7 +100,7 @@ async fn load_web_model(
                     f.url, f.bytes, progress, done, total_all,
                 )
                 .await
-                .map_err(|e| format!("Could not download the model: {e}"))?;
+                .map_err(|e| e.to_string())?;
                 progress.set_verifying(true);
                 let ok = embed::verified(&f, &fetched);
                 progress.set_verifying(false);
@@ -594,94 +594,5 @@ impl Workspace {
             crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element(),
             self.dsync_group(cx),
         ]
-    }
-
-    /// The "Earlier-note search" row of Settings > Delu, in its web state: the same
-    /// switch and model states as desktop; only where the model lives differs (the
-    /// browser's private storage instead of the app cache).
-    pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = crate::delu_mobile::touch_targets();
-        let on = crate::delu_sync::prefs::get().meaning_search;
-        let armed = self.sync.embed_armed;
-        // The switch shows the truth, not just the saved wish: off until the
-        // person turns it on (the saved default is only a wish), on while the
-        // model loads or is ready.
-        let shown_on = on && (armed || !matches!(self.sync.embed, EmbedPhase::Off));
-        let status: Option<(String, bool)> = match &self.sync.embed {
-            EmbedPhase::Failed(e) => Some((embed::failed_copy(e), true)),
-            EmbedPhase::Verifying => Some((
-                "Checking the model on this device\u{2026}".to_owned(),
-                false,
-            )),
-            EmbedPhase::Loading => {
-                Some(("Loading the model on this device\u{2026}".to_owned(), false))
-            }
-            EmbedPhase::Downloading => Some((
-                match embed::percent_of(self.sync.embed_received, self.sync.embed_total) {
-                    Some(p) if self.sync.embed_verifying => {
-                        format!("Checking the model on this device\u{2026} {p}%")
-                    }
-                    Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
-                    None => "Downloading from huggingface.co\u{2026}".to_owned(),
-                },
-                false,
-            )),
-            EmbedPhase::Ready => None,
-            EmbedPhase::Off => Some(("One 30 MB download.".to_owned(), false)),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .when(t, |d| d.border_t_1().border_color(color(Token::Rule)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(if t { 48. } else { 30. }))
-                    .text_size(px(if t { 15. } else { 13. }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .when(t, |d| d.flex_col())
-                            .when(!t, |d| d.items_baseline())
-                            .child("Earlier-note search")
-                            .child(
-                                div()
-                                    .when(!t, |d| d.ml(px(8.)))
-                                    .whitespace_normal()
-                                    .text_size(px(if t { 12.5 } else { 12. }))
-                                    .text_color(color(Token::Ink3))
-                                    .child("Finds contradictions in your library."),
-                            ),
-                    )
-                    .child(div().ml_auto().flex_none().child(
-                        crate::settings::switch("search-meaning", shown_on).on_click(cx.listener(
-                            move |w, _, _, cx| {
-                                let arm_only = on
-                                    && matches!(w.sync.embed, EmbedPhase::Off)
-                                    && !w.sync.embed_armed;
-                                w.sync_set_meaning_search(!on || arm_only, cx)
-                            },
-                        )),
-                    )),
-            )
-            .children(status.clone().map(|(text, _)| {
-                div()
-                    .whitespace_normal()
-                    .text_size(px(12.))
-                    .text_color(color(Token::Ink3))
-                    .child(text)
-            }))
-            .when(matches!(self.sync.embed, EmbedPhase::Failed(_)), |d| {
-                d.child(
-                    crate::settings::button("search-retry", "Try again")
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))),
-                )
-            })
-            .into_any_element()
     }
 }

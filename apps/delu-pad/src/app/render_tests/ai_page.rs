@@ -1,0 +1,500 @@
+//! Settings › Delu AI: the three rows and what hangs on them, one test per state of
+//! docs/spec/specs/ai-connections.md §4.3. Library data is temporary; nothing is sent.
+
+use super::{draw, open_with_note};
+use crate::app::Workspace;
+use crate::delu_sync::capability::set_similar_files_for_test;
+use crate::delu_sync::prefs::{set_meaning_for_test, set_started_for_test};
+use crate::delu_sync::{EmbedPhase, SimilarFiles};
+use crate::settings::Page;
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+const WIDE: (f32, f32) = (1440., 2400.);
+
+const ASK: &str = "Delu underlines and asks about the paragraph you just wrote. It never writes.";
+const SIMILAR: &str = "Finds notes on the same subject, on this device without AI.";
+const SIMILAR_NAMING_THE_OPTION: &str = "Finds notes on the same subject, on this device \
+     without AI. To see whether they agree, use the option below.";
+const SIMILAR_TO_FETCH: &str = "Finds notes on the same subject, on this device without AI. \
+     One 30 MB download. To see whether they agree, use the option below.";
+const AGREE: &str = "Delu compares similar notes and says whether they agree. Uses your AI.";
+const AGREE_NO_AI: &str = "Delu compares similar notes and says whether they agree. Needs an AI.";
+const FIRST: &str = "Turn on Find similar notes first.";
+
+/// The saved sync choices and the files as one test sees them.
+struct Device;
+
+impl Device {
+    fn new(wanted: bool, started: bool, files: bool) -> Self {
+        set_meaning_for_test(Some(wanted));
+        set_started_for_test(Some(started));
+        set_similar_files_for_test(files);
+        Device
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        set_meaning_for_test(None);
+        set_started_for_test(None);
+        set_similar_files_for_test(false);
+    }
+}
+
+/// A provider in use and the consent sheet answered yes.
+pub(super) fn connect(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    use crate::delu_settings::{Provider, save_test_key};
+    cx.update(|_, app| save_test_key(app, Provider::Google, "g-test-1"));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::Google;
+                p.reader.consent_once = true;
+                p.reader.consent_version = 1;
+            },
+            cx,
+        );
+    });
+}
+
+fn show(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Reader, cx);
+        cx.notify();
+    });
+    // The first frame asks about the files; the second shows the answer.
+    draw(cx, ws, size);
+    draw(cx, ws, size);
+}
+
+fn press(ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &'static str) {
+    let b = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, ws, WIDE);
+}
+
+fn has(cx: &mut VisualTestContext, what: &'static str) -> bool {
+    cx.debug_bounds(what).is_some()
+}
+
+#[track_caller]
+fn all(cx: &mut VisualTestContext, what: &[&'static str]) {
+    for w in what {
+        assert!(has(cx, w), "{w} is on the page");
+    }
+}
+
+#[track_caller]
+fn none(cx: &mut VisualTestContext, what: &[&'static str]) {
+    for w in what {
+        assert!(!has(cx, w), "{w} is not on the page");
+    }
+}
+
+/// s-none: no provider. The AI rows and When say "Needs an AI." with Set up, the limit is
+/// held, and similar notes run and name the option below.
+#[gpui::test]
+fn with_no_ai_the_ai_rows_offer_set_up(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    show(&ws, cx, WIDE);
+    all(
+        cx,
+        &[
+            "reader-ask-setup",
+            "reader-agree-setup",
+            "reader-similar",
+            "Needs an AI.",
+            AGREE_NO_AI,
+            SIMILAR_NAMING_THE_OPTION,
+            "Needs an AI. Find similar notes works without one.",
+            "Nothing sent today \u{b7} no AI connected",
+            "Folders left out of similar notes",
+        ],
+    );
+    none(cx, &["reader-ask", "reader-agree", "reader-stopped"]);
+    let cap = crate::settings::prefs().reader.daily_cap_cents;
+    press(&ws, cx, "reader-cap-more");
+    assert_eq!(
+        crate::settings::prefs().reader.daily_cap_cents,
+        cap,
+        "the limit is held with nothing to spend"
+    );
+    let cadence = crate::settings::prefs().reader.cadence;
+    press(&ws, cx, "reader-cadence-ask");
+    assert_eq!(
+        crate::settings::prefs().reader.cadence,
+        cadence,
+        "When is held"
+    );
+}
+
+/// Set up goes up to the providers on this page and puts the keys on the first one.
+#[gpui::test]
+fn set_up_moves_the_keys_to_the_first_provider(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    let short = (1100., 500.);
+    show(&ws, cx, short);
+    // Scroll until Set up is at the top of the window, the providers above it.
+    let below = cx.debug_bounds("reader-agree-setup").expect("Set up").top();
+    let scroll = crate::design::scroll::handle("reader-page");
+    scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(60.) - below));
+    draw(cx, &ws, short);
+    let setup = cx.debug_bounds("reader-agree-setup").expect("Set up");
+    cx.simulate_click(setup.center(), gpui::Modifiers::none());
+    draw(cx, &ws, short);
+    draw(cx, &ws, short);
+    let first = crate::delu_settings::Provider::listed(false)
+        .next()
+        .expect("a provider")
+        .name();
+    let row = cx.debug_bounds(first).expect("the first provider row");
+    let focused = cx.update(|window, cx| {
+        window
+            .focused(cx)
+            .and_then(|h| crate::design::focus::bounds_of(&h))
+    });
+    let focused = focused.expect("the keys are somewhere");
+    assert!(
+        focused.contains(&row.center()),
+        "the first provider has the keys: {focused:?} vs {row:?}"
+    );
+    assert!(
+        row.top() >= gpui::px(0.) && row.bottom() <= gpui::px(short.1),
+        "and is in view: {row:?}"
+    );
+}
+
+/// Connected, files here: all three on, the plain sentences, nothing extra.
+#[gpui::test]
+fn connected_everything_is_on(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    show(&ws, cx, WIDE);
+    all(
+        cx,
+        &[
+            "reader-ask",
+            "reader-similar",
+            "reader-agree",
+            ASK,
+            SIMILAR,
+            AGREE,
+            "$0.00 of $1.00 today \u{b7} resets at midnight",
+        ],
+    );
+    none(
+        cx,
+        &[
+            "reader-ask-setup",
+            "reader-agree-setup",
+            "reader-similar-download",
+            "reader-similar-bar",
+            "reader-stopped",
+            SIMILAR_NAMING_THE_OPTION,
+        ],
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| (w.sync.similar_files, w.sync.embed.clone())),
+        (SimilarFiles::Kept, EmbedPhase::Loading),
+        "files already here are loaded, not fetched"
+    );
+    // Each switch writes its own saved choice.
+    press(&ws, cx, "reader-ask");
+    assert!(!crate::settings::prefs().reader.questions_enabled);
+    press(&ws, cx, "reader-agree");
+    assert!(!crate::settings::prefs().reader.tensions_row);
+    all(cx, &[SIMILAR_NAMING_THE_OPTION]);
+}
+
+/// s-nodl: the download on its way, the agree row on and waiting.
+#[gpui::test]
+fn a_download_shows_its_bar_and_its_megabytes(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, false);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    show(&ws, cx, WIDE);
+    ws.update(cx, |w, cx| {
+        w.sync.embed = EmbedPhase::Downloading;
+        w.sync.embed_received = 12_400_000;
+        w.sync.embed_total = Some(30_236_760);
+        cx.notify();
+    });
+    draw(cx, &ws, WIDE);
+    all(
+        cx,
+        &[
+            "Downloading 12 of 30 MB",
+            "reader-similar-bar",
+            AGREE,
+            "reader-agree",
+        ],
+    );
+    let track = cx.debug_bounds("reader-similar-bar").expect("the bar");
+    let filled = cx
+        .debug_bounds("reader-similar-bar-fill")
+        .expect("the filled part");
+    let part = f32::from(filled.size.width) / f32::from(track.size.width);
+    assert!((0.37..0.45).contains(&part), "{part}");
+}
+
+/// Asked for once and gone from the device: Download now, and nothing fetched until pressed.
+#[gpui::test]
+fn missing_files_wait_for_a_press(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, false);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    show(&ws, cx, WIDE);
+    all(cx, &["reader-similar-download", "reader-similar"]);
+    ws.read_with(cx, |w, _| {
+        assert!(!w.sync.embed_armed);
+        assert_eq!(
+            w.sync.embed,
+            EmbedPhase::Off,
+            "nothing is fetched by itself"
+        );
+    });
+    press(&ws, cx, "reader-similar-download");
+    assert!(
+        ws.read_with(cx, |w, _| w.sync.embed_armed),
+        "the press asks"
+    );
+}
+
+/// A save from before this page with similar notes "on" but never fetched: shown off, one
+/// download named, the agree row held. The update downloads nothing.
+#[gpui::test]
+fn never_fetched_shows_off_and_the_agree_row_waits_for_it(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    show(&ws, cx, WIDE);
+    all(cx, &[SIMILAR_TO_FETCH, FIRST]);
+    ws.read_with(cx, |w, _| {
+        assert!(!w.similar_facts().row().on());
+        assert!(!w.sync.embed_armed);
+        assert_eq!(w.sync.embed, EmbedPhase::Off);
+    });
+    let row = crate::settings::prefs().reader.tensions_row;
+    press(&ws, cx, "reader-agree");
+    assert_eq!(crate::settings::prefs().reader.tensions_row, row, "held");
+    press(&ws, cx, "reader-similar");
+    assert!(
+        ws.read_with(cx, |w, _| w.sync.embed_armed),
+        "the row's switch is the press that fetches"
+    );
+}
+
+/// A failed download says why and offers another try.
+#[gpui::test]
+fn a_failed_download_offers_another_try(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, false);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    show(&ws, cx, WIDE);
+    ws.update(cx, |w, cx| {
+        w.sync.embed = EmbedPhase::Failed("no network".to_owned());
+        cx.notify();
+    });
+    draw(cx, &ws, WIDE);
+    all(
+        cx,
+        &[
+            "reader-similar-retry",
+            "Could not download the files for similar notes. no network",
+        ],
+    );
+}
+
+/// s-stopped: the notice, the full bar, When held; Raise the limit lets Delu on again.
+#[gpui::test]
+fn at_the_daily_limit_the_page_says_stopped(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.daily_cap_cents = 25, cx);
+        let usage = delu_ai::Usage {
+            input: 4_000_000,
+            output: 1_000_000,
+            ..delu_ai::Usage::default()
+        };
+        w.reader.spend.borrow_mut().record(
+            crate::delu_reader::clock::now_ms(),
+            "claude-haiku-5-5",
+            &usage,
+            false,
+        );
+    });
+    show(&ws, cx, WIDE);
+    all(
+        cx,
+        &[
+            "reader-stopped",
+            "reader-raise-limit",
+            "Held until tomorrow, or until you raise the limit.",
+        ],
+    );
+    let track = cx.debug_bounds("reader-limit-bar").expect("the bar");
+    let filled = cx.debug_bounds("reader-limit-bar-fill").expect("the fill");
+    assert!(filled.size.width >= track.size.width - gpui::px(2.));
+    press(&ws, cx, "reader-raise-limit");
+    assert_eq!(crate::settings::prefs().reader.daily_cap_cents, 50);
+}
+
+/// s-off: all three off. Each row says so with its switch, and When is held.
+#[gpui::test]
+fn all_off_keeps_the_sentences_and_holds_what_cannot_run(cx: &mut TestAppContext) {
+    let _device = Device::new(false, true, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.questions_enabled = false, cx);
+    });
+    show(&ws, cx, WIDE);
+    all(
+        cx,
+        &[
+            ASK,
+            SIMILAR_NAMING_THE_OPTION,
+            FIRST,
+            "Ask questions about my writing is off.",
+        ],
+    );
+    assert!(!ws.read_with(cx, |w, _| w.similar_facts().row().on()));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.sync.embed.clone()),
+        EmbedPhase::Off,
+        "a saved off loads nothing"
+    );
+}
+
+/// Check me with questions off says so, with the way to switch them on; nothing is read
+/// and no sheet opens.
+#[gpui::test]
+fn check_me_says_questions_are_off(cx: &mut TestAppContext) {
+    let _device = Device::new(false, false, false);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.questions_enabled = false, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(has(cx, "toaster"), "the press is answered");
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::pending(app, ws.entity_id())),
+        None
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.active_notes()),
+        0,
+        "nothing is being read"
+    );
+}
+
+/// The folders: a chip each, removed by its ×, added from the field.
+#[gpui::test]
+fn skipped_folders_are_chips_that_can_go_and_come(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    show(&ws, cx, WIDE);
+    all(cx, &["reader-folder-0", "reader-folder-add"]);
+    press(&ws, cx, "reader-folder-remove-0");
+    assert!(crate::settings::prefs().graph.ignore_folders.is_empty());
+    press(&ws, cx, "reader-folder-add");
+    cx.simulate_input("Work/");
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, WIDE);
+    assert_eq!(crate::settings::prefs().graph.ignore_folders, ["Work"]);
+    all(cx, &["reader-folder-0", "reader-folder-add"]);
+}
+
+/// More holds the single switches; each says why when it cannot move.
+#[gpui::test]
+fn more_has_the_single_switches(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    show(&ws, cx, WIDE);
+    none(
+        cx,
+        &["reader-similar-topic", "reader-compare", "reader-kind-4"],
+    );
+    press(&ws, cx, "reader-advanced");
+    all(
+        cx,
+        &[
+            "reader-similar-topic",
+            "reader-same-question",
+            "reader-compare",
+            "reader-kind-4",
+            "reader-battery",
+            "reader-less",
+            "privacy-guide",
+        ],
+    );
+    none(cx, &["search-meaning", FIRST]);
+    press(&ws, cx, "reader-compare");
+    assert!(!crate::settings::prefs().graph.ai_relations_on());
+    press(&ws, cx, "reader-similar-topic");
+    assert!(!crate::settings::prefs().graph.similar);
+    // With the agree row off, the two switches under it are held and keep their value.
+    press(&ws, cx, "reader-agree");
+    all(cx, &["Turn on Spot where notes agree or disagree first."]);
+    let kind = crate::settings::prefs().reader.kinds[4];
+    press(&ws, cx, "reader-kind-4");
+    assert_eq!(crate::settings::prefs().reader.kinds[4], kind);
+}
+
+/// Every state fits a phone: nothing sideways, the picture on top and the sentence across.
+#[gpui::test]
+fn the_rows_fit_a_phone(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    for width in [390., 320.] {
+        let size = (width, 2600.);
+        show(&ws, cx, size);
+        for id in [
+            "reader-row-ask",
+            "reader-row-similar",
+            "reader-row-agree",
+            "reader-pic-ask",
+            "reader-pic-similar",
+            "reader-pic-agree",
+            "reader-ask",
+            "reader-similar",
+            "reader-agree",
+            "reader-limit-bar",
+            "reader-cap-more",
+            ASK,
+            SIMILAR,
+            AGREE,
+        ] {
+            let b = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("{id} at {width}"));
+            assert!(
+                b.left() >= gpui::px(0.) && b.right() <= gpui::px(width),
+                "{id} fits across {width}: {b:?}"
+            );
+        }
+        let pic = cx.debug_bounds("reader-pic-ask").expect("the picture");
+        let row = cx.debug_bounds("reader-row-ask").expect("the row");
+        let words = cx.debug_bounds(ASK).expect("the sentence");
+        assert!(
+            pic.size.width >= row.size.width - gpui::px(1.),
+            "full width"
+        );
+        assert!(words.top() > pic.bottom(), "under the picture");
+        assert!(
+            words.size.width >= row.size.width - gpui::px(1.),
+            "full width"
+        );
+    }
+}

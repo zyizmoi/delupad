@@ -3578,6 +3578,21 @@ fn scroll_focused_into_view(scroll: &ScrollHandle, window: &mut Window, cx: &mut
     }
 }
 
+/// "$1.00" for a limit in cents.
+fn dollars(cents: u32) -> String {
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// Today's money in micro-dollars, two decimals; under a cent says so.
+fn dollars_spent(micro: u64) -> String {
+    let cents = (micro + 5_000) / 10_000;
+    if micro > 0 && cents == 0 {
+        "less than $0.01".to_owned()
+    } else {
+        format!("${}.{:02}", cents / 100, cents % 100)
+    }
+}
+
 fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
     let t = td();
     div()
@@ -4798,12 +4813,32 @@ impl Workspace {
             .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, false, window, cx))
             .collect();
         let keyed_in_use = in_use_p.is_some_and(|u| u.is_remote());
-        let when = self.when_it_reads(&prefs, held, keyed_in_use, cx);
-        let daily_line = self.daily_line(&prefs, cx);
-        let advanced_row = self.advanced_row(window, cx);
-        let caps = advanced.then(|| self.reader_caps(&prefs, window, cx));
+        let shape = crate::delu_ai_page::PageShape {
+            ai: in_use_p.is_some(),
+            compact,
+            narrow: f32::from(window.viewport_size().width) < 900.,
+            providers: sentence_focus_handle(window, cx),
+        };
+        let stopped = self.spent_to_the_limit(&prefs, in_use_p);
+        let notice = stopped.then(|| self.stopped_notice(cx));
+        let rows_group = self.ai_rows(&shape, cx);
+        // Why the choice of when cannot be changed right now.
+        let when_held = if in_use_p.is_none() {
+            Some("Needs an AI. Find similar notes works without one.")
+        } else if !prefs.questions_enabled {
+            Some("Ask questions about my writing is off.")
+        } else if stopped {
+            Some("Held until tomorrow, or until you raise the limit.")
+        } else {
+            None
+        };
+        let when = self.when_it_reads(&prefs, held, when_held, cx);
+        let daily = self.daily_group(&prefs, in_use_p, compact, window, cx);
+        let folders = self.skipped_folders(window, cx);
+        let advanced_row = self.advanced_row(compact, window, cx);
+        let single = advanced.then(|| self.single_features(shape.ai, cx));
         let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed_in_use, cx));
-        let search = advanced.then(|| self.sync_search_row(cx));
+        let caps = advanced.then(|| self.reader_caps(&prefs, window, cx));
         let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, window, cx));
         // A switch that landed off-screen (a check answer, a probe) and a
         // "What leaves this device" ask put focus where the change is.
@@ -4829,13 +4864,15 @@ impl Workspace {
         let check = div()
             .flex()
             .flex_col()
-            .gap(px(22.))
+            .gap(px(28.))
+            .child(rows_group)
             .child(when)
-            .child(daily_line)
+            .child(daily)
+            .child(folders)
             .child(advanced_row)
-            .children(caps)
+            .children(single)
             .children(looks)
-            .children(search)
+            .children(caps)
             .children(privacy);
         div()
             .id("reader-page")
@@ -4868,13 +4905,14 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .child(heading)
+                    .children(notice.map(|n| div().mt(px(16.)).child(n)))
                     .child(div().mt(px(22.)).child(sentence))
                     .child(div().mt(px(10.)).child(status))
                     .child(div().mt(px(22.)).child(crate::design::focus::Roving::new(
                         "reader-connect",
                         div().flex().flex_col().gap(px(2.)).children(rows),
                     )))
-                    .child(div().mt(px(26.)).child(check)),
+                    .child(div().mt(px(28.)).child(check)),
             )
             .into_any_element()
     }
@@ -8375,12 +8413,11 @@ impl Workspace {
         &self,
         prefs: &ReaderPrefs,
         held: bool,
-        keyed: bool,
+        why: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = td();
-        let p = effective_provider(prefs);
-        let _ = (p, keyed);
+        let off = why.is_some();
         // Phone widths stack the segments full-width: the spec labels ("After each
         // paragraph" and friends) do not fit three across at 360, and shortening
         // them per width would make the control say different words on a phone.
@@ -8464,8 +8501,10 @@ impl Workspace {
                 )
                 .picked(on)
                 .report_bounds()
+                .disabled(off)
                 .on_click(cx.listener(move |w, _, _, cx| {
-                    if held {
+                    if off {
+                    } else if held {
                         // the sheet owns the cadence while held; the segment is its trigger
                         crate::delu_consent::review(cx);
                     } else {
@@ -8474,12 +8513,28 @@ impl Workspace {
                 }))
             }));
         let seg = crate::design::focus::Roving::new("reader-cadence", segs);
+        let mut on_save = switch("reader-on-save", prefs.on_save_check)
+            .debug_selector(|| "reader-on-save".into())
+            .disabled(off);
+        if !off {
+            on_save = on_save.on_click(cx.listener(|w, _, _, cx| {
+                w.set_pref(|p| p.reader.on_save_check = !p.reader.on_save_check, cx)
+            }));
+        }
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(label("When Delu checks"))
-            .child(seg)
+            .child(crate::delu_ai_page::group_head("When Delu checks"))
+            .child(div().when(off, |d| d.opacity(0.5)).child(seg))
+            .children(why.map(|why| {
+                div()
+                    .debug_selector(move || why.to_owned())
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(ink(Token::Ink3))
+                    .child(why)
+            }))
             .child(
                 div()
                     .flex()
@@ -8489,12 +8544,10 @@ impl Workspace {
                     .text_size(px(if t { 15. } else { 13. }))
                     .child("Also check when I save")
                     .child(
-                        switch("reader-on-save", prefs.on_save_check)
-                            .debug_selector(|| "reader-on-save".into())
+                        div()
                             .ml_auto()
-                            .on_click(cx.listener(|w, _, _, cx| {
-                                w.set_pref(|p| p.reader.on_save_check = !p.reader.on_save_check, cx)
-                            })),
+                            .when(off, |d| d.opacity(0.45))
+                            .child(on_save),
                     ),
             )
             .into_any_element()
@@ -8624,6 +8677,13 @@ impl Workspace {
                             })),
                     ),
             )
+            .children((!crate::delu_reader::env::battery_known()).then(|| {
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(ink(Token::Ink3))
+                    .child("Battery status is not available here, so it counts as plugged in.")
+            }))
             .child(
                 opt(false)
                     .debug_selector(|| "reader-max-notes-row".into())
@@ -8648,62 +8708,174 @@ impl Workspace {
                     )
                     .child(stepper),
             )
-            // No dollar limit for a model on this computer: there is no price to cap.
-            .children((!prefs.provider.is_local()).then(|| self.daily_limit(prefs, window, cx)))
             .into_any_element()
     }
 
-    /// Tier 1's daily line: spend today against the cap, text only, with the ChatGPT
-    /// Manage usage link beside it when ChatGPT is chosen (spec §4.1). The stepper is
-    /// `daily_limit`, behind More.
-    fn daily_line(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+    /// Whether today's money is used up, so Delu reads nothing more by itself.
+    fn spent_to_the_limit(&self, prefs: &ReaderPrefs, in_use: Option<Provider>) -> bool {
         let now = crate::delu_reader::clock::now_ms();
         let spend = self.reader.spend.borrow();
-        let usage = spend.summary(now);
-        // The day line follows the provider in use: nothing in use has
-        // sent nothing, and a reached limit replaces the count.
-        let text = match in_use_provider(cx, prefs) {
-            None => "Nothing sent today".to_owned(),
-            Some(p) if !p.is_local() && spend.spent(now).0 >= spend.cap().0 => {
-                "Limit reached \u{b7} Check me still works".to_owned()
-            }
-            _ => usage,
-        };
-        drop(spend);
+        in_use.is_some_and(|p| !p.is_local())
+            && prefs.daily_cap_cents > 0
+            && spend.spent(now).0 >= spend.cap().0
+    }
+
+    /// The strip over the page while the limit holds Delu.
+    fn stopped_notice(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
+            .id("reader-stopped")
+            .debug_selector(|| "reader-stopped".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.))
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(ink(Token::Rule2))
+            .bg(ink(Token::Paper2))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .text_color(ink(Token::Ink2))
+            .child(div().flex_1().min_w(px(200.)).child(
+                "Stopped. Daily limit reached. Delu reads again tomorrow. Check me still works.",
+            ))
+            .child(
+                crate::design::Button::outline("reader-raise-limit")
+                    .label("Raise the limit")
+                    .sized(if td() {
+                        crate::design::ButtonSize::SmTouch
+                    } else {
+                        crate::design::ButtonSize::Sm
+                    })
+                    .debug_selector(|| "reader-raise-limit".into())
+                    .report_bounds()
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.set_pref(|p| p.reader.step_daily_cap(1), cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The daily limit, once: a bar of today's money and the stepper beside it. A model on
+    /// this computer has no price, so it gets the day's count alone.
+    fn daily_group(
+        &self,
+        prefs: &ReaderPrefs,
+        in_use: Option<Provider>,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let now = crate::delu_reader::clock::now_ms();
+        let (spent, cap, count) = {
+            let spend = self.reader.spend.borrow();
+            (spend.spent(now).0, spend.cap().0, spend.summary(now))
+        };
+        let local = in_use.is_some_and(Provider::is_local);
+        let text = match in_use {
+            None => "Nothing sent today \u{b7} no AI connected".to_owned(),
+            Some(_) if local => count,
+            Some(_) => {
+                let resets = if compact {
+                    ""
+                } else {
+                    " \u{b7} resets at midnight"
+                };
+                format!(
+                    "{} of {} today{resets}",
+                    dollars_spent(spent),
+                    dollars(prefs.daily_cap_cents)
+                )
+            }
+        };
+        let manage = (prefs.provider == Provider::ChatGpt
+            && cx
+                .try_global::<ReaderUi>()
+                .is_some_and(|ui| ui.account.is_some()))
+        .then(|| {
+            div()
+                .id("reader-manage-usage-daily")
+                .debug_selector(|| "reader-manage-usage-daily".into())
+                .font_weight(FontWeight(650.))
+                .text_color(ink(Token::Ink))
+                .cursor_pointer()
+                .child("Manage usage")
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
+        });
+        let line = div()
             .id("reader-usage-line")
             .debug_selector(|| "reader-usage-line".into())
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .text_size(px(12.))
+            .font_family(theme::MONO_FONT)
+            .text_size(px(11.5))
             .line_height(px(17.))
             .text_color(ink(Token::Ink3))
-            .child(text)
-            .children(
-                (prefs.provider == Provider::ChatGpt
-                    && cx
-                        .try_global::<ReaderUi>()
-                        .is_some_and(|ui| ui.account.is_some()))
-                .then(|| {
-                    div()
-                        .id("reader-manage-usage-daily")
-                        .debug_selector(|| "reader-manage-usage-daily".into())
-                        .font_weight(FontWeight(650.))
-                        .text_color(ink(Token::Ink))
-                        .cursor_pointer()
-                        .child("Manage usage")
-                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
-                        .into_any_element()
-                }),
+            .child(
+                div()
+                    .debug_selector({
+                        let t = text.clone();
+                        move || t
+                    })
+                    .child(text),
             )
+            .children(manage);
+        if local {
+            return div().child(line).into_any_element();
+        }
+        let part = if in_use.is_none() || cap == 0 {
+            0.
+        } else {
+            (spent as f64 / cap as f64) as f32
+        };
+        let stepper = self.cap_stepper(prefs, in_use.is_none(), window, cx);
+        let track = crate::delu_ai_page::bar("reader-limit-bar", part);
+        let body = if compact {
+            div().flex().flex_col().gap(px(8.)).child(track).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().flex_1().min_w_0().child(line))
+                    .child(stepper),
+            )
+        } else {
+            div()
+                .flex()
+                .items_end()
+                .gap(px(18.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(track)
+                        .child(line),
+                )
+                .child(stepper)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::delu_ai_page::group_head("Daily limit"))
+            .child(body.pt(px(14.)).pb(px(4.)))
             .into_any_element()
     }
 
     /// The one Advanced disclosure row (ux-simplify slice 10): toggles
     /// `ReaderUi.advanced_open`, session-only, closed by default.
-    fn advanced_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn advanced_row(
+        &self,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = reader_advanced_open(cx);
         let t = td();
         let row = div()
@@ -8729,7 +8901,17 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_color(ink(Token::Ink))
                     .child("More"),
-            );
+            )
+            .when(!compact && !open, |d| {
+                d.child(
+                    div()
+                        .ml_auto()
+                        .font_family(theme::MONO_FONT)
+                        .text_size(px(11.))
+                        .text_color(ink(Token::Ink3))
+                        .child("single features \u{b7} kinds \u{b7} battery \u{b7} what leaves this device"),
+                )
+            });
         crate::design::focus::control(row, 6., false, false, true, window, cx)
             .on_click(cx.listener(|_, _, _, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
@@ -8739,88 +8921,54 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The daily spend limit and what has been used: the stepper half, behind
-    /// the Advanced disclosure in `reader_caps` (ux-simplify slice 10). Tier 1
-    /// keeps only the text line (`daily_line`).
-    pub(crate) fn daily_limit(
+    /// The limit's two steps and the figure between. Held while nothing can spend.
+    fn cap_stepper(
         &self,
         prefs: &ReaderPrefs,
+        held: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = td();
-        let note = (!crate::delu_reader::env::battery_known())
-            .then_some("Battery status is not available here, so it counts as plugged in.");
+        let mut step = |id: &'static str, sign: &'static str, by: i32, cx: &mut Context<Self>| {
+            if held {
+                return step_button(id, sign).cursor_default();
+            }
+            crate::design::focus::control(
+                step_button(id, sign),
+                if t { 10. } else { 6. },
+                false,
+                false,
+                true,
+                window,
+                cx,
+            )
+            .on_click(cx.listener(move |w, _, _, cx| {
+                w.set_pref(|p| p.reader.step_daily_cap(by), cx);
+            }))
+        };
+        let less = step("reader-cap-less", "\u{2212}", -1, cx);
+        let more = step("reader-cap-more", "+", 1, cx);
         div()
+            .flex_none()
             .flex()
-            .flex_col()
-            .gap(px(8.))
+            .items_center()
+            .border_1()
+            .border_color(ink(Token::Rule3))
+            .rounded(px(if t { 10. } else { 6. }))
+            .bg(ink(Token::Raised))
+            .font_family(theme::MONO_FONT)
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(12.5))
+            .when(held, |d| d.opacity(0.45))
+            .child(less)
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(if t { 48. } else { 30. }))
-                    .text_size(px(if t { 15. } else { 13. }))
-                    .child(div().flex_1().min_w_0().child("Daily limit"))
-                    .child(
-                        div()
-                            .ml_auto()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .border_1()
-                            .border_color(ink(Token::Rule3))
-                            .rounded(px(if t { 10. } else { 6. }))
-                            .bg(ink(Token::Raised))
-                            .font_family(theme::MONO_FONT)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(12.5))
-                            .child(
-                                crate::design::focus::control(
-                                    step_button("reader-cap-less", "\u{2212}"),
-                                    if t { 10. } else { 6. },
-                                    false,
-                                    false,
-                                    true,
-                                    window,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(-1), cx),
-                                )),
-                            )
-                            .child(div().min_w(px(52.)).text_center().child(format!(
-                                "${}.{:02}",
-                                prefs.daily_cap_cents / 100,
-                                prefs.daily_cap_cents % 100
-                            )))
-                            .child(
-                                crate::design::focus::control(
-                                    step_button("reader-cap-more", "+"),
-                                    if t { 10. } else { 6. },
-                                    false,
-                                    false,
-                                    true,
-                                    window,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx),
-                                )),
-                            ),
-                    ),
+                    .min_w(px(52.))
+                    .text_center()
+                    .child(dollars(prefs.daily_cap_cents)),
             )
-            // No usage line here: Tier 1's daily line is the one copy
-            // (ux-simplify slice 10 review). The battery note stays.
-            .children(note.map(|n| {
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(ink(Token::Ink3))
-                    .child(n)
-                    .into_any_element()
-            }))
+            .child(more)
             .into_any_element()
     }
 
@@ -8867,8 +9015,12 @@ impl Workspace {
             let t = td();
             let wide_sample = delu_mobile::touch_density() && delu_mobile::metrics::current().docked();
             let contra = kind == Kind::Contradiction;
+            let name = if contra { "Tension" } else { name };
+            let muted = contra && !prefs.tensions_row;
             let sub: Option<String> = contra.then(|| {
-                if !prefs.kinds[i] {
+                if muted {
+                    "Turn on Spot where notes agree or disagree first.".to_owned()
+                } else if !prefs.kinds[i] {
                     "Off \u{b7} no passages from earlier notes are sent".to_owned()
                 } else if held || p == Provider::NotConnected {
                     String::new()
@@ -8916,17 +9068,20 @@ impl Workspace {
                         })),
                 )
                 .when(!t || wide_sample, |d| d.child(sample))
-                .child(
-                    switch(
+                .child({
+                    let mut s = switch(
                         SharedString::from(format!("reader-kind-{i}")),
                         prefs.kinds[i],
                     )
                     .debug_selector(move || format!("reader-kind-{i}"))
-                    .ml_auto()
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        w.set_pref(|p| p.reader.kinds[i] = !p.reader.kinds[i], cx)
-                    })),
-                )
+                    .disabled(muted);
+                    if !muted {
+                        s = s.on_click(cx.listener(move |w, _, _, cx| {
+                            w.set_pref(|p| p.reader.kinds[i] = !p.reader.kinds[i], cx)
+                        }));
+                    }
+                    div().ml_auto().when(muted, |d| d.opacity(0.45)).child(s)
+                })
         });
         div()
             .flex()

@@ -8,6 +8,8 @@
 
 mod ai;
 
+mod ai_page;
+
 mod check_nav;
 
 mod drag;
@@ -3482,12 +3484,7 @@ impl gpui::Render for GraphNoticeAndRow {
         use gpui::{ParentElement, Styled};
         self.0.update(cx, |w, cx| {
             let notice = w.gx_notice(cx);
-            let row = w.sync_search_row(cx);
-            gpui::div()
-                .relative()
-                .size_full()
-                .children(notice)
-                .child(row)
+            gpui::div().relative().size_full().children(notice)
         })
     }
 }
