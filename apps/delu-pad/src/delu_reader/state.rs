@@ -195,12 +195,14 @@ fn is_sticky_line(text: &str) -> bool {
         || text == crate::delu_settings::unreadable_line(false)
 }
 
-/// The bar's one short word for a plain line.
+/// The bar's one short word for a plain line: a whole plain phrase on its
+/// own ("nothing switched on", "couldn't place it"), never a bare word
+/// that needs the tooltip to mean anything.
 fn line_word(text: &str) -> &'static str {
     if text == delu_reader::NO_KINDS_LINE {
-        "off"
+        "nothing switched on"
     } else if text.starts_with("Delu found nothing") {
-        "couldn't place"
+        "couldn't place it"
     } else if text.starts_with("Delu couldn't read") {
         "couldn't read"
     } else {

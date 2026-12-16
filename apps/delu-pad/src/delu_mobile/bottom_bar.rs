@@ -61,6 +61,38 @@ const TIGHT_BELOW: f32 = 360.;
 /// first thing the dock gives up, never the notes label.
 const SEARCH_LABEL_MIN: f32 = 400.;
 
+/// The notes pill's label at this width. Below 360 the state word gives
+/// way, then the word "comments" too: the number alone stands. At 390
+/// and 360: "9 comments · waiting" whole. A detached count outranks the
+/// state word where the pill is narrow: "4 · 1 detached" whole at 390,
+/// where the full text would ellipsize the very segment that says the
+/// sheet's last group is waiting. The everything-off word is long
+/// ("nothing switched on"): below 430 it shortens to "all off" with the
+/// count, whole at every width; the full sentence stands on the top
+/// bar's status tap, one tap away.
+pub(crate) fn dock_label(count: usize, word: &str, detached: usize, width: f32) -> String {
+    let all_off = || {
+        if count == 0 {
+            "all off".to_owned()
+        } else {
+            format!("{count} \u{b7} all off")
+        }
+    };
+    if width >= TIGHT_BELOW {
+        if word == "nothing switched on" && width < 430. {
+            all_off()
+        } else if detached > 0 && width < 430. {
+            format!("{count} \u{b7} {detached} detached")
+        } else {
+            pill_text(count, word, detached)
+        }
+    } else if word == "nothing switched on" {
+        all_off()
+    } else {
+        count.to_string()
+    }
+}
+
 pub(crate) fn bar_pad(width: f32) -> f32 {
     if width < NARROW_BELOW { 10. } else { 14. }
 }
@@ -189,20 +221,7 @@ pub(crate) fn phone_bottom_bar(
     let nn_tip = a.new_note_tip;
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
-    // Below 360 the state word gives way, then the word "comments" too:
-    // the number alone stands. At 390 and 360: "9 comments · waiting" whole.
-    // A detached count outranks the state word where the pill is narrow:
-    // "4 · 1 detached" whole at 390, where the full text would ellipsize
-    // the very segment that says the sheet's last group is waiting.
-    let label = if width >= TIGHT_BELOW {
-        if detached > 0 && width < 430. {
-            format!("{count} \u{b7} {detached} detached")
-        } else {
-            pill_text(count, word, detached)
-        }
-    } else {
-        count.to_string()
-    };
+    let label = dock_label(count, word, detached, width);
     div()
         .w_full()
         .flex_none()
@@ -385,6 +404,36 @@ mod tests {
         assert_eq!(
             pill_text(0, "nothing new", 1),
             "0 comments \u{b7} 1 detached \u{b7} nothing new"
+        );
+    }
+
+    #[test]
+    fn the_all_off_word_shortens_only_where_the_pill_is_narrow() {
+        // Wide: the whole plain phrase stands.
+        assert_eq!(
+            dock_label(0, "nothing switched on", 0, 1440.),
+            "0 comments \u{b7} nothing switched on"
+        );
+        assert_eq!(
+            dock_label(3, "nothing switched on", 0, 430.),
+            "3 comments \u{b7} nothing switched on"
+        );
+        // Phone widths: "all off" whole, never ellipsized mid-phrase.
+        assert_eq!(dock_label(0, "nothing switched on", 0, 390.), "all off");
+        assert_eq!(
+            dock_label(3, "nothing switched on", 0, 390.),
+            "3 \u{b7} all off"
+        );
+        assert_eq!(dock_label(0, "nothing switched on", 0, 320.), "all off");
+        assert_eq!(
+            dock_label(3, "nothing switched on", 0, 320.),
+            "3 \u{b7} all off"
+        );
+        // Other words keep today's narrowing (count alone below 360).
+        assert_eq!(dock_label(3, "waiting", 0, 320.), "3");
+        assert_eq!(
+            dock_label(3, "couldn't place it", 0, 430.),
+            "3 comments \u{b7} couldn't place it"
         );
     }
 

@@ -582,7 +582,7 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
             w.reader.status_text(cx, ws.entity_id()),
         )
     });
-    assert_eq!(word, "couldn't place", "drawn word: {status:?}");
+    assert_eq!(word, "couldn't place it", "drawn word: {status:?}");
     assert!(
         tip.contains("found nothing it could point to"),
         "tip: {tip:?}"
@@ -598,7 +598,7 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
             w.reader.status_text(cx, ws.entity_id()),
         )
     });
-    assert_eq!(word, "couldn't place", "phone width word: {status:?}");
+    assert_eq!(word, "couldn't place it", "phone width word: {status:?}");
     assert!(status.contains("found nothing it could point to"));
 }
 

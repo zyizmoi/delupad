@@ -2208,7 +2208,7 @@ fn a_press_with_every_kind_off_sends_nothing_and_says_so(cx: &mut TestAppContext
             w.reader.status_text(cx, ws.entity_id()),
         )
     });
-    assert_eq!(word, "off", "drawn word: {status:?}");
+    assert_eq!(word, "nothing switched on", "drawn word: {status:?}");
     assert_eq!(tip, "Everything Delu looks for is switched off.");
     assert!(
         status.contains("Everything Delu looks for is switched off."),
