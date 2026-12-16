@@ -3085,7 +3085,7 @@ impl Workspace {
     fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::delu_graph::model::Phase;
         let st = self.graph.read(cx).status();
-        let ai_on = crate::settings::prefs().graph.ai_relations;
+        let ai_on = crate::settings::prefs().graph.ai_relations_on();
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
         let turn_on =
             !ai_on && st.error.is_none() && !st.checking && matches!(st.phase, Phase::Ready);
@@ -3150,6 +3150,8 @@ impl Workspace {
                 Phase::Off => ("No library index yet".to_owned(), false, None, false),
                 Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None, true),
                 Phase::Ready if st.held == crate::delu_reader::state::say::PERMISSION => (
+                    // Plain words where the person stands, with Review
+                    // beside: no hold words, the sheet is one press away.
                     crate::delu_reader::state::say::PERMISSION.to_owned(),
                     false,
                     None,
@@ -3264,6 +3266,20 @@ impl Workspace {
                 );
             }
             Some(_) => {}
+            None if st.held == crate::delu_reader::state::say::PERMISSION => {
+                out.push(
+                    btn("gx-foot-choose", "Review")
+                        .h(px(22.))
+                        .px(px(8.))
+                        .text_size(px(11.))
+                        .flex_none()
+                        .debug_selector(|| "gx-foot-choose".into())
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            crate::delu_consent::request_relations(cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
             None if turn_on && off_line => {
                 // Leads to the existing consent, never around it: while consent is
                 // held the sheet opens; only when no consent is needed does the
@@ -3279,7 +3295,7 @@ impl Workspace {
                             if crate::delu_consent::live_held(cx) {
                                 crate::delu_consent::review(cx);
                             } else {
-                                w.set_pref(|p| p.graph.ai_relations = true, cx);
+                                w.set_pref(|p| p.graph.set_ai_relations(true), cx);
                             }
                         }))
                         .into_any_element(),

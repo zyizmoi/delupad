@@ -508,16 +508,16 @@ impl Workspace {
                 vec![
                     if connected {
                         row("Suggest how notes relate", desc(if local {
-                            "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do. Pair checks run on this computer too, when you turn them on."
+                            "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do. Pair checks run on this computer too."
                         } else {
                             "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do."
                         }),
-                            switch("graph-ai", p.ai_relations).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.ai_relations = !p.graph.ai_relations, cx)))).into_any_element()
+                            switch("graph-ai", p.ai_relations_on()).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.set_ai_relations(!p.graph.ai_relations_on()), cx)))).into_any_element()
                     } else {
                         row("Suggest how notes relate", desc("First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do."),
                             button("graph-ai-connect", "Connect Delu AI").debug_name("graph-ai-connect").on_click(cx.listener(|w, _, _, cx| w.open_settings(crate::settings::Page::Reader, cx))).into_any_element()).into_any_element()
                     },
-                    if p.ai_relations {
+                    if p.ai_relations_on() {
                         row("Pairs compared per hour", desc(if local {
                             "Delu compares at most this many pairs each hour, on this computer. There is no cost to count."
                         } else {

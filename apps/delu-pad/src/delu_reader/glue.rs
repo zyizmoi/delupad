@@ -1371,14 +1371,14 @@ impl Workspace {
             bearer.as_ref(),
             crate::delu_egress::HoldFlag::new(),
         );
-        // A saved local pick the server no longer lists refuses by name
-        // (kept saved: when it comes back in the list it simply works).
-        if choice.provider.is_local()
-            && let Some(why) = crate::delu_settings::missing_saved_model(
-                &prefs.model,
-                crate::delu_settings::live_models_for(cx, choice.provider).as_deref(),
-            )
-        {
+        // A saved pick the provider no longer lists refuses by name,
+        // local or cloud (kept saved: when it comes back in the list it
+        // simply works; it is never silently replaced).
+        if let Some(why) = crate::delu_settings::missing_pick_line(
+            choice.provider,
+            &prefs.model,
+            crate::delu_settings::live_models_for(cx, choice.provider).as_deref(),
+        ) {
             built.refusal = Some(why);
         }
         built.hold.set(held);

@@ -200,7 +200,7 @@ pub(crate) fn request(action: Action, cx: &mut Context<Workspace>) -> bool {
     }
     let id = cx.entity_id();
     let workspace = cx.entity().downgrade();
-    open_app(Some(action), true, id, workspace, cx);
+    open_app(Some(action), true, id, workspace, cx, false);
     true
 }
 
@@ -218,19 +218,28 @@ pub(crate) fn request_auto(action: Action, cx: &mut Context<Workspace>) -> bool 
         return false;
     }
     let workspace = cx.entity().downgrade();
-    open_app(Some(action), false, id, workspace, cx);
+    open_app(Some(action), false, id, workspace, cx, false);
     true
 }
 
 /// Opens the sheet for the Graph's Check. It is a person's action, but a relation pass is not an
-/// automatic read: the window's `Not now` is kept.
+/// automatic read: the window's `Not now` is kept. Also the path for a
+/// stale yes (answered an older sheet that did not name the pairs):
+/// ordinary reads stay consented, pairs wait for this sheet.
 pub(crate) fn request_relations(cx: &mut Context<Workspace>) -> bool {
-    if !live_held(cx) {
+    let stale = {
+        let prefs = crate::settings::prefs().reader;
+        crate::delu_settings::relations_consent_stale(
+            &prefs,
+            Some(&crate::delu_settings::reader_choice(cx)),
+        )
+    };
+    if !live_held(cx) && !stale {
         return false;
     }
     let id = cx.entity_id();
     let workspace = cx.entity().downgrade();
-    open_app(Some(Action::Relations(id)), false, id, workspace, cx);
+    open_app(Some(Action::Relations(id)), false, id, workspace, cx, stale);
     true
 }
 
@@ -239,7 +248,7 @@ pub(crate) fn review(cx: &mut Context<Workspace>) {
     if live_held(cx) {
         let id = cx.entity_id();
         let workspace = cx.entity().downgrade();
-        open_app(None, true, id, workspace, cx);
+        open_app(None, true, id, workspace, cx, false);
     }
 }
 
@@ -257,9 +266,12 @@ fn open_app(
     id: EntityId,
     workspace: WeakEntity<Workspace>,
     cx: &mut App,
+    // A stale relations yes: the sheet returns although ordinary reads
+    // are already consented (the caller checked the stale gate).
+    stale_yes: bool,
 ) {
     let prefs = crate::settings::prefs().reader;
-    if !prefs.provider.is_remote() || prefs.is_confirmed() {
+    if !prefs.provider.is_remote() || (prefs.is_confirmed() && !stale_yes) {
         return;
     }
     ensure(cx);
@@ -308,7 +320,7 @@ pub(crate) fn key_saved(
         workspace.reader_sync_client(cx);
         let id = cx.entity_id();
         let weak = cx.entity().downgrade();
-        open_app(None, true, id, weak, cx);
+        open_app(None, true, id, weak, cx, false);
     }
 }
 
@@ -355,6 +367,9 @@ impl Workspace {
             },
             cx,
         );
+        // Answering the sheet changes consent: any Undo offer made
+        // against the old answer ends (review round 2).
+        self.end_switch_offer(cx);
         if cx.try_global::<ConsentUi>().is_some() {
             let ui = cx.global_mut::<ConsentUi>();
             if let Some(sheet) = sheet_at(ui, id) {
@@ -416,6 +431,7 @@ impl Workspace {
         }
         if was_open {
             self.set_pref(|prefs| prefs.reader.decline(), cx);
+            self.end_switch_offer(cx);
         }
         cx.notify();
     }
@@ -651,7 +667,7 @@ impl Workspace {
                             .text_size(px(if phone { 17. } else { 19. }))
                             .line_height(px(if phone { 21. } else { 24. }))
                             .font_weight(FontWeight(700.))
-                            .child("Before Delu reads"),
+                            .child("Before Delu starts"),
                     )
                     .child(
                         div()

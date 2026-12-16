@@ -2250,7 +2250,7 @@ fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, (390., 844.));
-    fits(cx, "held");
+    fits(cx, "permission");
 
     ws.update(cx, |w, cx| {
         w.reader.consent_held = false;
