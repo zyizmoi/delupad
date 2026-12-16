@@ -3,19 +3,19 @@
 // which only adds the .motion class the starting states below hang off).
 //
 // GSAP 3.13 made every plugin free (https://gsap.com/blog/3-13), DrawSVG and SplitText
-// included, but this page imports only what it uses: gsap core and ScrollTrigger. The drawn
+// included, but this page imports only what it uses: gsap core: "once it comes into view" is IntersectionObserver
+// (seen.ts), so nothing runs on a still page. The drawn
 // lines use pathLength="1" plus stroke-dashoffset, and the underlines are word spans from the
 // server, so the heavier plugins would buy nothing here (DESIGN.md records the sizes).
 //
 // Playful, never pushy: transform, opacity and stroke only; nothing loops at rest; a scene
-// plays once (the pinned Graph is the one scrubbed exception, and its buttons seek within the
-// pin, so a visitor's own choice always wins over the scroll). Small things may overshoot
-// (notes dropping in, a tick, the pad); panels and text never do. Reduced motion: this file
+// plays once (no scene is pinned or tied to the scroll position, and a visitor's own choice,
+// the Graph's switch, is never changed by scrolling). Small things may overshoot
+// (notes dropping in, a tick, the pad, the thoughts popping in); panels and page text never do. Reduced motion: this file
 // adds no scenes at all, only the Graph buttons' plain switching.
 import { gsap } from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-
-gsap.registerPlugin(ScrollTrigger);
+import { onGone, onNear, onSeen } from "./seen";
+import { buildSpeed, type SpeedScene } from "./speed";
 
 declare global {
   interface Window { __motionGuard?: number }
@@ -25,11 +25,17 @@ const root = document.documentElement;
 const all = <T extends Element>(sel: string, scope: ParentNode = document) => Array.from(scope.querySelectorAll<T>(sel));
 const EASE = "expo.out"; // the page's --ease-out
 const motionOn = root.classList.contains("motion");
+// Ends the SpeedSlot scene safely if a resize swaps its drawing; set once its fonts are in.
+let speedFinish: () => void = () => {};
 
 // The nav gains its rule once the page has moved.
 const nav = document.querySelector<HTMLElement>("[data-nav]");
 if (nav) {
-  ScrollTrigger.create({ start: 12, end: "max", onToggle: (self) => nav.classList.toggle("is-stuck", self.isActive) });
+  // A 12 px strip at the very top: the rule shows once it has scrolled away.
+  const top = document.body.appendChild(document.createElement("div"));
+  top.setAttribute("aria-hidden", "true");
+  top.style.cssText = "position:absolute;top:0;left:0;width:1px;height:12px;pointer-events:none;visibility:hidden";
+  new IntersectionObserver(([e]) => nav.classList.toggle("is-stuck", !e!.isIntersecting)).observe(top);
 }
 
 // --- The pad's face, shared by the hero and its two later reactions (peek, then sleep). ---
@@ -61,10 +67,9 @@ const peekPad = (scope: ParentNode) => {
 };
 
 // --- The Graph's two views. Wiring runs with or without motion (reduced motion gets plain
-// switching); the pinned scene further down only takes over the buttons while it exists. ---
+// switching); the arrival further down only draws it. ---
 const graphFig = document.querySelector<HTMLElement>("[data-gx]");
-const graphButtons = graphFig?.closest("section") ?? graphFig;
-let graphPin: ScrollTrigger | null = null;
+const graphButtons = graphFig?.closest("section") ?? graphFig ?? undefined;
 const setGraphMode = (mode: "all" | "ten") => {
   if (!graphFig) return;
   graphFig.dataset.mode = mode;
@@ -73,39 +78,40 @@ const setGraphMode = (mode: "all" | "ten") => {
   });
 };
 // Note names never drop below 15 px rendered: each drawing's label size follows its on-screen
-// width (15 px target inside a 1200- or 360-unit viewBox), within D's own 18/15 px sizes above.
+// width (a hair over 15 px inside a 1200- or 360-unit viewBox), never under D's own 18/15.
 const sizeGraphLabels = (): void => {
   if (!graphFig) return;
-  all<SVGSVGElement>(".gx__svg", graphFig).forEach((svg) => {
+  // Every width first, then every write: one layout.
+  const sized = all<SVGSVGElement>(".gx__svg", graphFig).map((svg) => ({ svg, w: svg.clientWidth }));
+  sized.forEach(({ svg, w }) => {
     const wide = svg.classList.contains("gx__svg--wide");
-    const w = svg.clientWidth;
     if (!w) return;
-    const fs = Math.min(24, Math.max(wide ? 18 : 15, (15 * (wide ? 1200 : 360)) / w));
+    const fs = Math.max(wide ? 18 : 12, (15.2 * (wide ? 1200 : 360)) / w);
     const val = `${fs.toFixed(1)}px`;
     if (svg.style.getPropertyValue("--fs") !== val) svg.style.setProperty("--fs", val);
   });
 };
 if (graphFig) {
-  sizeGraphLabels();
+  // The observer reports once at the start, after layout, and again at every change.
   new ResizeObserver(sizeGraphLabels).observe(graphFig);
-  addEventListener("resize", sizeGraphLabels, { passive: true });
   all<HTMLButtonElement>("[data-gx-btn]", graphButtons).forEach((b) => {
-    b.addEventListener("click", () => {
-      const mode = b.dataset.gxBtn === "ten" ? "ten" : "all";
-      if (graphPin) {
-        // Seek within the pin: the scroll position is the timeline, so the choice and the
-        // scene stay in step, and the next scroll takes over from exactly there.
-        const p = mode === "ten" ? 0.66 : 0.05;
-        window.scrollTo({ top: Math.round(graphPin.start + p * (graphPin.end - graphPin.start)), behavior: "auto" });
-      } else {
-        setGraphMode(mode);
-      }
-    });
+    b.addEventListener("click", () => setGraphMode(b.dataset.gxBtn === "ten" ? "ten" : "all"));
   });
 }
 
+// Importing GSAP starts its ticker; with nothing ever to move, stop it at once.
+if (!motionOn) gsap.ticker.sleep();
+
 if (motionOn) {
   const mm = gsap.matchMedia();
+
+  // A width change can swap the SpeedSlot drawing. The scene cannot cross that swap, so
+  // after the resize has settled it either keeps playing (same drawing) or ends.
+  let speedResize = 0;
+  addEventListener("resize", () => {
+    clearTimeout(speedResize);
+    speedResize = window.setTimeout(() => speedFinish(), 180);
+  }, { passive: true });
 
   // The pad peeks at each new question (asks.ts says when), if it is on screen.
   document.addEventListener("delu:question", () => {
@@ -119,11 +125,14 @@ if (motionOn) {
       // runs exactly one branch, fractional sizes included (77.49em/51.99em caps left a
       // hairline gap a zoomed window could hit; the old 59.99em cap left the whole
       // 60em to 77.5em tall band with no scene and starting states stuck hidden).
-      wide: "(min-width: 77.5em) and (min-height: 52em)",
-      other: "not all and (min-width: 77.5em) and (min-height: 52em)",
+      wide: "(min-width: 60em)",
+      other: "not all and (min-width: 60em)",
     },
     (context) => {
       const wide = Boolean(context.conditions?.wide);
+      const stops: (() => void)[] = [];
+      /** Plays a paused tween once its element is seen. */
+      const playSeen = (el: Element, at: number, tween: gsap.core.Animation) => stops.push(onSeen([el], at, () => tween.play()));
 
       // 1. Hero: text rises (it was never hidden), the mark draws, the sleeping pad tips in,
       // its corner folds down, and the z's arrive one by one. Once, on load.
@@ -147,7 +156,7 @@ if (motionOn) {
         const card = enter.filter((el) => el.matches("[data-asks]"));
         const rest = enter.filter((el) => !el.matches("[data-asks]"));
         if (rest.length) {
-          gsap.to(rest, { opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08, scrollTrigger: { trigger: scene, start: "top 80%", once: true } });
+          playSeen(scene, 0.8, gsap.to(rest, { paused: true, opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.08 }));
         }
         let readySent = false;
         const ready = () => {
@@ -157,30 +166,22 @@ if (motionOn) {
           document.dispatchEvent(new Event("delu:asks-ready"));
         };
         if (card.length) {
-          gsap.to(card, {
-            opacity: 1, y: 0, duration: 0.8, ease: EASE, delay: 0.08,
-            scrollTrigger: { trigger: card[0], start: "top 85%", once: true },
-            onComplete: ready,
-          });
+          const arrive = gsap.to(card, { paused: true, opacity: 1, y: 0, duration: 0.8, ease: EASE, delay: 0.08, onComplete: ready });
+          // With its delay: play() would skip it.
+          stops.push(onSeen([card[0]!], 0.85, () => arrive.restart(true)));
         } else ready();
       }
       const draft = document.querySelector<HTMLElement>("[data-scene] .draft");
       if (draft) {
-        gsap.to(all(".u .w", draft), {
-          "--d": 1, duration: 0.2, stagger: 0.035, ease: "none",
-          scrollTrigger: { trigger: draft, start: "top 78%", once: true },
-        });
+        playSeen(draft, 0.78, gsap.to(all(".u .w", draft), { paused: true, "--d": 1, duration: 0.2, stagger: 0.035, ease: "none" }));
       }
 
       // 3. Does it write for me? The buttons Delupad does not have are struck out one by one.
-      gsap.to("[data-strike]", {
-        "--d": 1, duration: 0.4, stagger: 0.16, ease: EASE,
-        scrollTrigger: { trigger: ".chips--gone", start: "top 72%", once: true },
-      });
+      const gone = document.querySelector(".chips--gone");
+      if (gone) playSeen(gone, 0.72, gsap.to("[data-strike]", { paused: true, "--d": 1, duration: 0.4, stagger: 0.16, ease: EASE }));
 
       // 4. The Graph, drawn. Notes drop in and settle with a small uneven bounce, links draw
-      // themselves, the tension lines pull taut with their chips and end notes, then (wide
-      // screens, inside the one pinned scene) only the tensions are left.
+      // themselves, then the tension lines pull taut with their chips and end notes.
       if (graphFig) {
         graphFig.classList.add("in");
         // GSAP owns the stroke offsets from here; the stylesheet's own dash transition (the
@@ -213,79 +214,36 @@ if (motionOn) {
           return at + 1.3;
         };
 
-        if (wide) {
-          const svg = graphFig.querySelector(".gx__svg--wide")!;
-          const section = graphFig.closest<HTMLElement>("section")!;
-          // The notes drop in and the links draw scrubbed to the scroll, completing just
-          // before the pin starts, so the first notes are already there when the section
-          // arrives and the pinned scene never opens blank. (Scrubbed, an anchor jump past
-          // the section lands with progress 1: the finished drawing, not a blank stage.)
-          const arrival = gsap.timeline({
-            defaults: { ease: "none" },
-            scrollTrigger: { trigger: graphFig, start: "top bottom", end: "top 45%", scrub: 0.3, refreshPriority: 1 },
-          });
-          const afterDrop = dropNotes(arrival, svg, 0);
-          drawLinks(arrival, svg, afterDrop);
-
-          // Then the pin takes the whole section, heading and switch included, with the
-          // section's own top padding as air under the sticky nav (the drawing is height-
-          // capped while pinned, see .graph.is-pinned in global.css). Inside it, the
-          // tensions pull taut and everything else fades to only the tensions.
-          const tl = gsap.timeline({ defaults: { ease: "none" } });
-          const afterTension = pullTensions(tl, svg, 0.1);
-          tl.to({}, { duration: 0.3 });
-          tl.to(svg.querySelector(".gx__rest"), { opacity: 0, duration: 0.55, ease: "none", clearProps: "opacity" }, afterTension + 0.3);
-          tl.to({}, { duration: 0.45 });
-          const st = ScrollTrigger.create({
-            trigger: section, start: "top top", end: "+=950", pin: true, scrub: 0.4, anticipatePin: 1, refreshPriority: 2,
-            animation: tl,
-            onUpdate: (self) => {
-              graphPin = self;
-              setGraphMode(self.progress > 0.55 ? "ten" : "all");
-            },
-            onToggle: (self) => {
-              // The class compacts the pinned section by transform only (see global.css):
-              // no padding or spacing moves, so engaging the pin shifts no layout at all.
-              section.classList.toggle("is-pinned", self.isActive);
-              if (self.isActive) graphPin = self;
-            },
-          });
-          graphPin = st;
-        } else {
-
-        // Phones and short windows: the same beats, played once on arrival. No pin.
-        graphPin = null;
-        const svg = graphFig.querySelector(".gx__svg--tall") ?? graphFig;
-        const tl = gsap.timeline({ paused: true }).timeScale(1.35);
-        const afterDrop = dropNotes(tl, svg, 0);
-        const afterLinks = drawLinks(tl, svg, afterDrop);
-        pullTensions(tl, svg, afterLinks);
-        // Resting state, as in D: every link showing, tensions drawn. The switch is the
-        // reader's to flip; nothing changes by itself once the drawing has landed.
-        ScrollTrigger.create({
-          trigger: graphFig, start: "top 88%", once: true,
-          onEnter: () => tl.play(0),
-          onEnterBack: () => tl.play(0),
-        });
-        // Jumped past it (an anchor): the finished drawing, at once.
-        if (graphFig.getBoundingClientRect().bottom < 0) tl.progress(1);
-        }
+        // Played once, when the drawing comes into view: notes, links, then the two tensions
+        // with their marks. No pin and nothing tied to the scroll; it rests on Every link and
+        // the switch is the reader's alone.
+        const svg = graphFig.querySelector(wide ? ".gx__svg--wide" : ".gx__svg--tall") ?? graphFig;
+        // Built when it comes near, so loading the page neither measures nor writes it.
+        stops.push(onNear(graphFig, () => context.add(() => {
+          const tl = gsap.timeline({ paused: true }).timeScale(1.35);
+          const afterDrop = dropNotes(tl, svg, 0);
+          const afterLinks = drawLinks(tl, svg, afterDrop);
+          pullTensions(tl, svg, afterLinks);
+          let played = false;
+          stops.push(onSeen([svg], 0.8, () => {
+            played = true;
+            // Jumped past it (an anchor): the finished drawing, at once.
+            if (svg.getBoundingClientRect().bottom < 0) tl.progress(1);
+            else tl.play(0);
+          }));
+          // Off screen either way, a started arrival stops: the finished drawing is what is left.
+          stops.push(onGone(graphFig.closest("section") ?? graphFig, () => { if (played) tl.progress(1); }));
+        })));
       }
 
       // 5. The small app: the bench arrives as one piece; its map notes drop in. The responses
       // to choosing, ticking, linking and asking are the bench's own (bench.ts + CSS transitions).
       const benchEl = document.querySelector<HTMLElement>("[data-bench]");
       if (benchEl) {
-        gsap.from(benchEl, {
-          opacity: 0, y: 24, duration: 0.7, ease: EASE, clearProps: "transform,opacity",
-          scrollTrigger: { trigger: benchEl, start: "top 85%", once: true },
-        });
+        playSeen(benchEl, 0.85, gsap.from(benchEl, { paused: true, opacity: 0, y: 24, duration: 0.7, ease: EASE, clearProps: "transform,opacity" }));
         const mapEl = benchEl.querySelector<HTMLElement>(".bench__map");
         if (mapEl) {
-          gsap.from(all(".node", mapEl), {
-            opacity: 0, y: -12, duration: 0.5, ease: "back.out(1.7)", stagger: 0.05, clearProps: "transform,opacity",
-            scrollTrigger: { trigger: mapEl, start: "top 82%", once: true },
-          });
+          playSeen(mapEl, 0.82, gsap.from(all(".node", mapEl), { paused: true, opacity: 0, y: -12, duration: 0.5, ease: "back.out(1.7)", stagger: 0.05, clearProps: "transform,opacity" }));
         }
       }
 
@@ -293,124 +251,83 @@ if (motionOn) {
       // goes back to sleep, its z's arriving once.
       const tree = document.querySelector<HTMLElement>("[data-b-tree]");
       if (tree) {
-        gsap.from(all("li", tree), {
-          opacity: 0, y: 8, duration: 0.45, ease: EASE, stagger: 0.06, clearProps: "transform,opacity",
-          scrollTrigger: { trigger: tree, start: "top 85%", once: true },
-        });
+        playSeen(tree, 0.85, gsap.from(all("li", tree), { paused: true, opacity: 0, y: 8, duration: 0.45, ease: EASE, stagger: 0.06, clearProps: "transform,opacity" }));
       }
-      gsap.to("[data-pad-sleep] .zed", {
-        opacity: 1, y: -4, duration: 0.5, stagger: 0.2, ease: EASE,
-        scrollTrigger: { trigger: "[data-pad-sleep]", start: "top 92%", once: true },
-      });
+      const sleeper = document.querySelector("[data-pad-sleep]");
+      if (sleeper) playSeen(sleeper, 0.92, gsap.to(all(".zed", sleeper), { paused: true, opacity: 1, y: -4, duration: 0.5, stagger: 0.2, ease: EASE }));
 
-      // 6b. Will it keep up? The thought cloud (SpeedSlot.astro), one timeline played once
-      // when the section is well in view, then still. Bubbles pop from the sheet upward, the
-      // cloud opens over it, its right-hand lobes detach as round puffs that shrink and drift
-      // off while the letters slip out, a beat, then every letter snaps home on the sheet
-      // fast, bottom line first, caret last; the empty cloud fades away completely. With
-      // reduced motion or no script the
-      // picture rests at the mid-slip still the component renders. A hidden tab stops
-      // the ticker by itself; off screen afterwards nothing runs.
+      // 6b. Will it keep up? Four thoughts, one page (SpeedSlot.astro, scene in speed.ts). The
+      // drawing is final geometry; speed.ts builds the scene after the fonts are in, so the
+      // words can fly from, and onto, the browser's own text. It plays once, well in view; a
+      // jump past it, a fast scroll, reduced motion, no script or a resize that swaps the
+      // drawing all leave the finished page.
       const slot = document.querySelector<HTMLElement>("[data-speed-slot]");
+      let speedScene: SpeedScene | null = null;
       if (slot) {
-        const cloudTimelines = all<SVGSVGElement>(".cloud-svg", slot).map((svg) => {
-          const q = <T extends Element>(sel: string) => all<T>(sel, svg);
-          const flies = q<SVGTextElement>(".fly-letter");
-          const homes = q<SVGTextElement>(".home-letter");
-          const sheet = svg.querySelector(".sheet");
-          const cloud = svg.querySelector(".cloud");
-          const bubbles = svg.querySelector(".bubbles");
-          const caret = svg.querySelector(".caret");
-          gsap.set(sheet, { opacity: 0 });
-          gsap.set(flies, { opacity: 0, x: 0, y: 0, rotation: 0 });
-          gsap.set(homes, { opacity: 0 });
-          const tl = gsap.timeline({ paused: true, defaults: { ease: "power1.out" } });
-          const bubbleCount = q(".bubble").length;
-          q(".bubble").forEach((bEl, i) => {
-            tl.fromTo(bEl, { opacity: 0, scale: 0.3, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, (bubbleCount - 1 - i) * 0.13);
-          });
-          tl.fromTo(cloud, { opacity: 0, scale: 0.82, transformOrigin: "20% 90%" }, { opacity: 1, scale: 1, duration: 0.55, ease: "power3.out" }, 0.36);
-          flies.forEach((f, i) => {
-            const a = Number(f.dataset.a ?? 0);
-            tl.to(f, { opacity: 1, duration: 0.35 }, 0.55 + i * 0.012);
-            if (a > 0) {
-              tl.to(f, {
-                x: Number(f.dataset.dx), y: Number(f.dataset.dy), rotation: Number(f.dataset.rot),
-                opacity: 1 - 0.3 * a, duration: 1.25, ease: "sine.inOut",
-              }, 1.25 + (1 - a) * 0.3);
-            }
-          });
-          // The right-hand lobes detach as whole round puffs: each shrinks, drifts off and
-          // fades, and the letters slip out through the gap that opens. No straight edge,
-          // no fill without its outline, at any moment.
-          q<SVGCircleElement>(".cloud-puff").forEach((pEl, i) => {
-            tl.to(pEl, {
-              x: Number(pEl.dataset.dx ?? 0), y: Number(pEl.dataset.dy ?? 0),
-              scale: 0.55, transformOrigin: "50% 50%", opacity: 0,
-              duration: 1.15, ease: "sine.in",
-            }, 1.3 + i * 0.1);
-          });
-          const T = 2.85;
-          tl.set(sheet, { opacity: 1 }, T);
-          tl.fromTo(sheet, { scale: 0.985, transformOrigin: "50% 0%" }, { scale: 1, duration: 0.09, ease: "power2.out" }, T);
-          flies.forEach((f, i) => {
-            const home = homes[i];
-            const at = T + 0.03 + Number(f.dataset.order) * 0.017;
-            tl.to(f, {
-              x: Number(f.dataset.hdx), y: Number(f.dataset.hdy), rotation: 0,
-              duration: 0.17, ease: "power2.in",
-            }, at);
-            // Landing swaps the flying letter for the one at home (timeline sets, so a
-            // jumped-past progress(1) finishes in the same state as a played ending).
-            tl.set(f, { opacity: 0 }, at + 0.17);
-            if (home) tl.set(home, { opacity: 1 }, at + 0.17);
-          });
-          tl.to([cloud, bubbles], { opacity: 0, duration: 0.7, ease: "power1.inOut" }, T + 0.55);
-          tl.set(caret, { opacity: 1 }, T + 0.75);
-          tl.to({}, { duration: 0.3 }, T + 0.8);
-          return tl;
-        });
-        ScrollTrigger.create({
-          trigger: "#speed", start: "top 65%", once: true,
-          onEnter: () => cloudTimelines.forEach((t) => t.play(0)),
-        });
-        // Jumped past it (an anchor): played through at once, finished still above.
-        const speedRect = slot.getBoundingClientRect();
-        if (speedRect.bottom < 0) cloudTimelines.forEach((t) => t.progress(1));
+        const svgs = all<SVGSVGElement>(".cloud-svg", slot);
+        // Measuring needs the real Newsreader advances. Wait for them, but never past the
+        // inline guard's 4 s hand-back, which would otherwise find the page hidden.
+        const ready = Promise.race([
+          document.fonts.ready.then(() => undefined),
+          new Promise<void>((resolve) => { setTimeout(resolve, 3200); }),
+        ]);
+        let branch = true;
+        // Built when it comes near: well before it is seen, and nothing at load.
+        const build = () => {
+          if (!branch || !root.classList.contains("motion") || slot.classList.contains("is-done")) return;
+          const visible = svgs.find((svg) => svg.clientWidth > 0);
+          speedScene = visible ? buildSpeed(slot, visible) : null;
+          if (!speedScene) {
+            slot.classList.add("is-done");
+            return;
+          }
+          speedFinish = () => {
+            if (!speedScene) return;
+            // The same drawing scales with the window and keeps playing; a swap between the
+            // wide and phone compositions cannot, so it ends on the finished page.
+            if (svgs.find((svg) => svg.clientWidth > 0) === speedScene.svg) return;
+            speedScene.settle();
+          };
+        };
+        stops.push(() => { branch = false; }, onNear(slot, () => { void ready.then(build); }));
       }
 
       // 7. Everything else rises once, and each highlighter mark is drawn once. After a jump
       // (an anchor link, the End key) whatever is already behind the reader appears at once,
       // so nothing above is ever blank.
-      ScrollTrigger.batch(all<HTMLElement>("[data-rise]"), {
-        start: "top 88%",
-        once: true,
-        onEnter: (batch) => {
+      stops.push(onSeen(all<HTMLElement>("[data-rise]"), 0.88, (batch) => {
           const passed = batch.filter((el) => el.getBoundingClientRect().bottom < 0);
           const seenEls = batch.filter((el) => !passed.includes(el));
           gsap.set(passed, { opacity: 1, y: 0, overwrite: true });
           gsap.to(seenEls, { opacity: 1, y: 0, duration: 0.8, ease: EASE, stagger: 0.06, overwrite: true });
-        },
-      });
+      }));
       all<HTMLElement>(".mark").filter((m) => !m.closest(".hero")).forEach((mark) => {
-        gsap.to(mark, { "--d": 1, duration: 0.7, ease: EASE, scrollTrigger: { trigger: mark, start: "top 84%", once: true } });
+        playSeen(mark, 0.84, gsap.to(mark, { paused: true, "--d": 1, duration: 0.7, ease: EASE }));
       });
 
       // 8. Footer: one last small surprise. The pad in the footer logo peeks once as the
       // closing line arrives (its hover hop is CSS).
       const footHome = document.querySelector<HTMLElement>(".foot__home");
       if (footHome) {
-        ScrollTrigger.create({
-          trigger: ".foot", start: "top 75%", once: true,
-          onEnter: () => peekPad(footHome),
-        });
+        const foot = document.querySelector(".foot");
+        if (foot) stops.push(onSeen([foot], 0.75, () => peekPad(footHome)));
       }
 
       // Scenes are set up: the 4 second guard in Base.astro can stand down. If setup
       // throws before here, or no condition ever matches, it still fires and unhides.
       window.clearTimeout(window.__motionGuard);
+
+      // A breakpoint change reverts this branch. A started SpeedSlot scene ends on its
+      // page (the drawing may have swapped under it); an unstarted one is rebuilt by the
+      // new branch. The SpeedSlot scene is built after fonts load, so it is not owned by
+      // this context and must be killed here.
+      return () => {
+        stops.forEach((stop) => stop());
+        if (speedScene && speedScene.started()) speedScene.settle();
+        speedScene?.dispose();
+        speedScene = null;
+        speedFinish = () => {};
+      };
     },
   );
-
-  document.fonts?.ready.then(() => ScrollTrigger.refresh());
 }

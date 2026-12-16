@@ -45,21 +45,24 @@ if (bench) {
     if (tree) tree.innerHTML = treeHtml(notes, open);
   };
 
+  const fill = (name: string) => {
+    el("title").textContent = name;
+    el("tags").innerHTML = notes[name]!.tags.map((t) => `<span>#${esc(t)}</span>`).join("");
+    el("body").innerHTML = bodyHtml(notes, name);
+    const back = names.filter((x) => x !== name && linksOf(notes, x).includes(name));
+    el("back").innerHTML = back.length
+      ? `<b>Linked here</b>${back.map((x) => `<button type="button" data-go="${esc(x)}">${esc(x)}</button>`).join("")}`
+      : "";
+  };
+
   const drawNote = (animate = false) => {
-    const n = notes[open]!;
-    el("title").textContent = open;
-    el("tags").innerHTML = n.tags.map((t) => `<span>#${esc(t)}</span>`).join("");
+    fill(open);
     const body = el("body");
-    body.innerHTML = bodyHtml(notes, open);
     if (animate && !still) {
       body.classList.remove("is-new");
       void body.offsetWidth;
       body.classList.add("is-new");
     }
-    const back = names.filter((x) => x !== open && linksOf(notes, x).includes(open));
-    el("back").innerHTML = back.length
-      ? `<b>Linked here</b>${back.map((x) => `<button type="button" data-go="${esc(x)}">${esc(x)}</button>`).join("")}`
-      : "";
     showRaw();
     bench.querySelectorAll<HTMLButtonElement>("[data-ask]").forEach((c) => {
       const k = c.dataset.ask as AskKey;
@@ -70,6 +73,27 @@ if (bench) {
   const drawMap = () => {
     el("lines").innerHTML = linesHtml(notes, asked, fresh);
     el("nodes").innerHTML = nodesHtml(notes, asked, open);
+  };
+
+  // Notes differ in length. The card keeps the height of the longest, so opening another one
+  // moves nothing below it: not the map under the pointer, not the questions further down.
+  const card = bench.querySelector<HTMLElement>(".bench__note")!;
+  const reserve = () => {
+    card.style.minHeight = "";
+    card.style.alignSelf = "start";
+    const tall = Math.max(...names.map((name) => { fill(name); return card.getBoundingClientRect().height; }));
+    card.style.alignSelf = "";
+    card.style.minHeight = `${Math.ceil(tall)}px`;
+    fill(open);
+  };
+
+  const keep = (anchor: HTMLElement, change: () => void) => {
+    const root = document.documentElement;
+    root.style.overflowAnchor = "none"; // or the browser's own anchoring moves it a second time
+    const top = anchor.getBoundingClientRect().top;
+    change();
+    scrollBy({ top: anchor.getBoundingClientRect().top - top, behavior: "instant" });
+    requestAnimationFrame(() => { root.style.overflowAnchor = ""; });
   };
 
   const draw = (animate = false) => { drawNote(animate); drawMap(); };
@@ -227,7 +251,8 @@ if (bench) {
   bench.addEventListener("click", (e) => {
     const target = e.target as Element;
     const askBtn = target.closest<HTMLElement>("[data-ask]");
-    if (askBtn) { ask(askBtn.dataset.ask as AskKey); return; }
+    // The question goes into the note above, which may grow a line: the chip stays where it is.
+    if (askBtn) { keep(askBtn, () => ask(askBtn.dataset.ask as AskKey)); return; }
     const goBtn = target.closest<HTMLElement>("[data-go]");
     if (!goBtn) return;
     if (dragged) { dragged = false; return; }
@@ -325,14 +350,20 @@ if (bench) {
   bench.addEventListener("pointerup", endDrag);
   bench.addEventListener("pointercancel", endDrag);
 
-  // Show the found pair. The opening question is already in its note, and the page already
-  // renders the pair (so it is there with no script, at its final height: re-rendering the
-  // same pair when the section arrives cannot shift the page). When the section first comes
-  // into view untouched, it re-renders and the two questions slide together.
+  // The page already renders the found pair (so it is there with no script, at its final
+  // height). When the section first comes into view untouched, the two questions slide
+  // together. The same words are not written again: the pair is a live region, and a screen
+  // reader would read it out a second time. Another open note does change the words.
   const pairBox = el("pair");
-  const showPair = () => { pairBox.innerHTML = pairHtml(ASK_AT_START, open); };
+  const showPair = () => {
+    const two = pairBox.querySelector<HTMLElement>(".twoq");
+    if (open !== OPEN_AT_START || !two) { pairBox.innerHTML = pairHtml(ASK_AT_START, open); return; }
+    two.classList.remove("is-new");
+    void two.offsetWidth;
+    two.classList.add("is-new");
+  };
   if (still) {
-    showPair();
+    // Nothing moves: the pair is as the page rendered it.
   } else if ("IntersectionObserver" in window) {
     const io = new IntersectionObserver((entries) => {
       for (const entry of entries) {
@@ -343,9 +374,19 @@ if (bench) {
     }, { threshold: 0.4 });
     const askedEl = bench.querySelector<HTMLElement>(".bench__asked");
     if (askedEl) io.observe(askedEl);
-  } else {
-    showPair();
   }
 
   draw();
+  // Once, when the fonts are in (before motion.ts, which waits for the same, measures the page),
+  // and again only if the width changes.
+  let width = 0;
+  const resized = new ResizeObserver(([entry]) => {
+    const now = Math.round(entry!.contentRect.width);
+    if (now !== width) { width = now; reserve(); }
+  });
+  void document.fonts.ready.then(() => {
+    width = Math.round(bench.getBoundingClientRect().width);
+    reserve();
+    resized.observe(bench);
+  });
 }
