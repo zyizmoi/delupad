@@ -321,12 +321,6 @@ pub fn bind_keys(cx: &mut App) {
             None,
         ),
         KeyBinding::new("cmd-k", FocusSearch, None),
-        // On the web GPUI maps the platform modifier to the Meta key always
-        // (gpui_web events), so Ctrl+K is the palette key there too; without
-        // it the palette never opens on Ctrl and the typed word lands in the
-        // note (PO follow-up 1). Native builds keep Cmd/Ctrl via "cmd-k".
-        #[cfg(any(target_family = "wasm", test))]
-        KeyBinding::new("ctrl-k", FocusSearch, None),
         // Code mode's skip chord: after ⌘K, so the keymap keeps the second
         // stroke pending instead of firing 搜索文档 (keymap ::pending).
         KeyBinding::new(
