@@ -303,83 +303,107 @@ if (motionOn) {
         scrollTrigger: { trigger: "[data-pad-sleep]", start: "top 92%", once: true },
       });
 
-      // 6b. Will it keep up? Four thought clouds (SpeedSlot.astro), each animated on its
-      // own ScrollTrigger and timeline, in the order they stand on the page: arrival,
-      // letters slipping out through the cloud's dissolving right edge (lobes detach as
-      // whole round puffs), snapping onto their page line fast, the empty cloud fading
-      // completely, the page rising one line. Each catch gets quicker. Caret last. With
-      // reduced motion or no script the component rests on the finished page alone.
+      // 6b. Will it keep up? Four thought clouds (SpeedSlot.astro), one timeline per
+      // composition, started once when the section is well in view. No page at first:
+      // the four bubbles float calmly, spread over the whole height, for about a second.
+      // Then the page comes in hot from below the section edge (one tiny overshoot),
+      // hits the lowest bubble and shoves the chain up (each 0.04 s after the one below,
+      // with a short squash). Nearly at once the words shoot onto the page in line
+      // order: a 0.1 s wind-up, a fast dart down the clear right-hand corridor (clear of
+      // every landed line), then straight left onto the line (expo.out, letters 12 ms
+      // apart, darkening only as they land on the page); the cloud pops as its text
+      // leaves and the page grows one line on the same beat. Caret last. About 3.5 s
+      // from the entry to the last line. Reduced motion or no script: the finished page.
       const slot = document.querySelector<HTMLElement>("[data-speed-slot]");
       if (slot) {
-        const ESCAPE = [1.05, 0.9, 0.78, 0.65];
-        const allTimelines: gsap.core.Timeline[] = [];
+        const START = [1.8, 2.14, 2.45, 2.74];
+        const FLIGHT = [0.34, 0.32, 0.29, 0.26];
+        const timelines: { tl: gsap.core.Timeline; svg: SVGSVGElement }[] = [];
         all<SVGSVGElement>(".cloud-svg", slot).forEach((svg) => {
           const q = <T extends Element>(sel: string) => all<T>(sel, svg);
           const sheet = svg.querySelector(".sheet");
           const caret = svg.querySelector(".caret");
-          const step = (svg.classList.contains("cloud-svg--wide") ? 48 : 38) * 1.6;
-          gsap.set(sheet, { y: step * 4 });
+          const step = Number(svg.dataset.step ?? 105.6);
+          const corrX = Number(svg.dataset.corr ?? 560);
+          gsap.set(sheet, { y: step * 4 + 190, autoAlpha: 0 });
           gsap.set(q(".home-line"), { opacity: 0 });
           gsap.set(caret, { opacity: 0 });
+          const tl = gsap.timeline({ paused: true, defaults: { ease: "power1.out" } });
           const landed: Element[] = [];
-          let nextFree = 0;
-          q<SVGGElement>(".thought").forEach((thought, i) => {
-            const cloud = thought.querySelector(".cloud");
-            const bubbles = thought.querySelector(".bubbles");
-            const lettersG = thought.querySelector(".letters");
-            const flies = all<SVGTextElement>(".fly-letter", thought);
-            const escape = ESCAPE[i]!;
-            const snapT = 0.9 + escape + 0.05;
+          const clouds = q<SVGGElement>(".thought-cloud");
+          const letterGroups = q<SVGGElement>(".thought-letters");
+          clouds.forEach((cloudG, i) => {
+            const arrive = i * 0.12;
+            tl.fromTo(cloudG, { opacity: 0, scale: 0.85, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.5, ease: "power3.out" }, arrive);
+            tl.fromTo(letterGroups[i], { opacity: 0 }, { opacity: 1, duration: 0.4 }, arrive + 0.08);
+            all(".bubble", cloudG).forEach((bEl, bi) => {
+              tl.fromTo(bEl, { opacity: 0, scale: 0.3, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.32, ease: "power3.out" }, arrive + 0.12 + bi * 0.12);
+            });
+          });
+          // The page comes in hot to its low start, then the shove runs up the chain.
+          tl.set(sheet, { autoAlpha: 1 }, 1.05);
+          tl.to(sheet, { y: step * 4, duration: 0.38, ease: "back.out(1.3)" }, 1.05);
+          clouds.forEach((cloudG, k) => {
+            const push = Number(cloudG.dataset.push ?? 0);
+            const hit = 1.13 + k * 0.04;
+            const targets = [cloudG, letterGroups[k]];
+            tl.to(targets, { y: -push, duration: 0.42, ease: "power3.out" }, hit);
+            tl.to(targets, { scaleY: 0.84, transformOrigin: "50% 100%", duration: 0.07, ease: "power2.out" }, hit);
+            tl.to(targets, { scaleY: 1, duration: 0.18, ease: "power2.out" }, hit + 0.07);
+          });
+          clouds.forEach((cloudG, i) => {
+            const lettersG = letterGroups[i];
+            const flies = all<SVGTextElement>(".fly-letter", lettersG!);
+            const lettersInner = lettersG!.querySelector(".letters");
+            const groupScale = Number(lettersInner?.getAttribute("data-scale") ?? 1);
+            const push = Number(cloudG.dataset.push ?? 0);
+            const start = START[i]!;
+            const flight = FLIGHT[i]!;
+            const stageA = flight * 0.55;
             const offsetBefore = (4 - i) * step;
-            const tl = gsap.timeline({ paused: true, defaults: { ease: "power1.out" } });
-            tl.fromTo(cloud, { opacity: 0, scale: 0.85, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.5, ease: "power3.out" }, 0);
-            tl.fromTo(lettersG, { opacity: 0 }, { opacity: 1, duration: 0.4 }, 0.08);
-            all(".bubble", thought).forEach((bEl, bi) => {
-              tl.fromTo(bEl, { opacity: 0, scale: 0.3, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.32, ease: "power3.out" }, 0.12 + bi * 0.13);
-            });
+            const cloud = cloudG.querySelector(".cloud");
+            const bubbles = cloudG.querySelector(".bubbles");
             flies.forEach((f) => {
-              const a = Math.min(1, Math.abs(Number(f.dataset.dx ?? 0)) / 90 + Math.abs(Number(f.dataset.dy ?? 0)) / 96);
-              tl.to(f, { x: Number(f.dataset.dx), y: Number(f.dataset.dy), rotation: Number(f.dataset.rot), duration: escape, ease: "sine.inOut" }, 0.85 + (1 - a) * escape * 0.18);
+              // Wind-up: a small pull back and lean, then the shoot.
+              tl.to(f, { x: -7, rotation: -4, duration: 0.1, ease: "sine.out" }, start - 0.1 + Number(f.dataset.order) * 0.012);
+              // Stage A: dart down the clear right-hand corridor to the line's own row.
+              tl.to(f, {
+                x: corrX - Number(f.dataset.bx), y: Number(f.dataset.hdy) + offsetBefore + push,
+                scaleX: 1.18, duration: stageA, ease: "expo.out",
+              }, start + Number(f.dataset.order) * 0.012);
+              // Stage B: straight left onto the line, stopping hard; fill darkens only
+              // once the letter is over the page.
+              const atB = start + stageA + Number(f.dataset.order) * 0.012;
+              tl.to(f, {
+                x: Number(f.dataset.hdx), scale: groupScale, scaleX: groupScale, rotation: 0,
+                duration: flight - stageA, ease: "expo.out",
+              }, atB);
+              tl.set(f, { attr: { class: "fly-letter landed" } }, atB);
             });
-            // The right-hand lobes detach as whole round puffs and drift off; no straight
-            // edge, no fill without its outline, at any moment.
-            all<SVGCircleElement>(".cloud-puff", thought).forEach((pEl, pi) => {
-              tl.to(pEl, { x: Number(pEl.dataset.dx ?? 0), y: Number(pEl.dataset.dy ?? 0), scale: 0.55, transformOrigin: "50% 50%", opacity: 0, duration: Math.max(0.6, escape), ease: "sine.in" }, 1.0 + pi * 0.06);
+            if (lettersInner) landed.push(lettersInner);
+            // The cloud pops away quickly once its text has left; its lobes puff off.
+            all<SVGCircleElement>(".cloud-puff", cloudG).forEach((pEl, pi) => {
+              tl.to(pEl, { x: Number(pEl.dataset.dx ?? 0), y: Number(pEl.dataset.dy ?? 0), scale: 0.6, transformOrigin: "50% 50%", opacity: 0, duration: 0.3, ease: "sine.in" }, start + pi * 0.02);
             });
-            flies.forEach((f) => {
-              const at = snapT + Number(f.dataset.order) * 0.04;
-              tl.to(f, { x: Number(f.dataset.hdx), y: Number(f.dataset.hdy) + offsetBefore, rotation: 0, fontSize: svg.classList.contains("cloud-svg--wide") ? 48 : 38, duration: 0.17, ease: "power2.in" }, at);
-              tl.set(f, { attr: { class: "fly-letter landed" } }, at + 0.12);
-            });
-            if (lettersG) landed.push(lettersG);
-            tl.to([cloud, bubbles], { opacity: 0, duration: 0.45, ease: "power1.inOut" }, snapT + 0.22);
-            // The page rises one line (sheet and every landed thought ride together),
-            // to absolute end positions so overlapping timelines cannot drift apart.
+            tl.to([cloud, bubbles], { opacity: 0, scale: 0.6, transformOrigin: "50% 50%", duration: 0.22, ease: "power2.in" }, start + 0.06);
+            // The page grows one line taller on the same beat, to absolute positions.
             const risen = landed.slice();
             tl.to([sheet, ...risen], {
               y: (idx: number) => (idx === 0 ? (3 - i) * step : -(i - idx + 2) * step),
-              duration: 0.45, ease: "power2.out", overwrite: "auto",
-            }, snapT + 0.3);
-            if (i === 3) tl.to(caret, { opacity: 1, duration: 0.3 }, snapT + 0.55);
-            tl.to({}, { duration: 0.25 }, snapT + 0.85);
-            allTimelines.push(tl);
-            ScrollTrigger.create({
-              trigger: slot, start: `top ${88 - i * 8}%`, once: true,
-              onEnter: () => {
-                if (!svg.clientWidth) return; // the other composition is display:none here
-                // Catches run in order on their own triggers; if several fire together
-                // (an anchor jump), each waits until the previous catch starts its rise.
-                const now = gsap.globalTimeline.time();
-                const wait = Math.max(0, nextFree - now);
-                gsap.delayedCall(wait, () => { if (tl.progress() === 0) tl.play(0); });
-                nextFree = now + wait + snapT + 0.3;
-              },
-            });
+              duration: 0.3, ease: "power3.out", overwrite: "auto",
+            }, start + 0.16);
           });
+          tl.to(caret, { opacity: 1, duration: 0.25 }, 3.3);
+          tl.to({}, { duration: 0.2 }, 3.45);
+          timelines.push({ tl, svg });
         });
-        // Jumped past it (an anchor): every timeline played through at once, finished.
+        ScrollTrigger.create({
+          trigger: "#speed", start: "top 65%", once: true,
+          onEnter: () => timelines.forEach(({ tl, svg }) => { if (svg.clientWidth) tl.play(0); }),
+        });
+        // Jumped past it (an anchor): played through at once, finished.
         const speedRect = slot.getBoundingClientRect();
-        if (speedRect.bottom < 0) allTimelines.forEach((t) => t.progress(1));
+        if (speedRect.bottom < 0) timelines.forEach(({ tl }) => tl.progress(1));
       }
 
       // 7. Everything else rises once, and each highlighter mark is drawn once. After a jump

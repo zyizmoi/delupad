@@ -1,14 +1,18 @@
 ---
-// The picture for "Will it keep up?": four thoughts in four clouds (owner, 16 Dec). The
-// clouds stand in a vertical cascade, each its own shape and size, each animated on its
-// own trigger (motion.ts): it arrives, its letters slip out through its dissolving right
-// edge, snap onto their line on the pad sheet, the empty cloud fades away completely and
-// the page rises one line to catch the next. The page starts low and ends filling the
-// section's black space, four lines with air between them, caret after the last. With
-// reduced motion or no JavaScript the picture is the finished page alone: four lines and
-// the caret, no clouds. Decorative throughout (aria-hidden); the section's own lines carry
-// the meaning. Two compositions: wide (600x520) and phone (520x640), each drawn at its
-// final, risen geometry; the timelines offset the sheet down and rise it per catch.
+// The picture for "Will it keep up?": four thoughts in four bubbles (owner, 16 Dec). No
+// page at first: the four bubbles float calmly, spread over the whole height of the right
+// column, loose and uneven, none touching another, each its own shape and size (six
+// points round an ellipse; a plain cloud; a small cloud trailing thought bubbles; a
+// ragged pointy cloud with a speech-bubble tail). Then the page comes in hot from below,
+// hits the lowest bubble and shoves the chain up; nearly at once the words shoot onto
+// the page (lower bubbles first, so the space is free as the page grows one line per
+// landing), the bubbles pop as their text leaves, and the page ends high, filling the
+// section, four lines spaced wide with the caret after the last. With reduced motion or
+// no JavaScript the picture is the finished page alone. Decorative throughout
+// (aria-hidden). Two compositions: wide (600x520) and phone (520x640), each drawn at its
+// final, risen geometry; the timeline brings the sheet in and rises it per catch. Paint
+// order: clouds and bubbles first (under everything), then the sheet, then the flying
+// letters, so nothing uncaught ever covers the page or its landed words.
 
 const THOUGHTS: { page: string; cloud: [string, string] }[] = [
   { page: "homes on old car parks", cloud: ["homes on old", "car parks"] },
@@ -30,13 +34,13 @@ const textW = (s: string, fs: number): number => [...s].reduce((acc, ch) => acc 
 
 interface CloudSpec {
   cx: number; cy: number; w: number; h: number; fs: number; seed: number; n: number;
-  factor?: number; tail?: boolean; inner?: boolean;
+  factor?: number; tail?: boolean; push: number;
   bubbles: [number, number, number][];
 }
 interface Layout {
-  id: string; vbW: number; vbH: number; pageFs: number;
+  id: string; vbW: number; vbH: number; pageFs: number; stepK: number; homeOff: number;
   sheetX: number; sheetTop: number; sheetRight: number; sheetBottom: number; fold: number; padR: number;
-  homeX: number; escapeX: number; escapeScale: number;
+  homeX: number; escapeX: number; escapeScale: number; corrX: number;
   clouds: CloudSpec[];
 }
 
@@ -50,7 +54,7 @@ function thoughtLetters(L: Layout, spec: CloudSpec, ti: number): Letter[] {
   const lh = spec.fs * 1.2;
   const out: Letter[] = [];
   const page = THOUGHTS[ti]!.page;
-  const homeBaseY = L.sheetTop + 58 + ti * L.pageFs * 1.6 + L.pageFs * 0.35;
+  const homeBaseY = L.sheetTop + L.homeOff + ti * L.pageFs * L.stepK + L.pageFs * 0.35;
   // Landing order: the cloud's second line first, then its first, left to right within a line.
   const cloudLines = THOUGHTS[ti]!.cloud;
   const seq: [number, number][] = [];
@@ -95,17 +99,14 @@ function thoughtLetters(L: Layout, spec: CloudSpec, ti: number): Letter[] {
   return out;
 }
 
-interface CloudGeo { fill: string; lines: string[]; inner: string; puffs: { cx: number; cy: number; r: number; dx: number; dy: number }[] }
+interface CloudGeo { fill: string; lines: string[]; puffs: { cx: number; cy: number; r: number; dx: number; dy: number }[] }
 
 // The cloud is round lobes only, in every frame. The fill and its single continuous outline
 // run outward arcs all the way round, the right-hand side included, so the edge underneath
 // is round, never a chord. Each right-hand lobe also has its own full circle (.cloud-puff)
 // behind the fill: the very circle its arc lies on, so at rest it is hidden exactly behind
 // the lobe and the joins are clean. In the timeline a puff drifts out from behind its lobe,
-// shrinking and fading as a whole circle. Shapes differ per cloud: six points round an
-// ellipse (the home-grown cloud's n), a smaller cloud nested at the bottom inside, a
-// ragged cloud with semicircle lobes and a pointy speech tail, a plain ten-lobe cloud
-// trailing thought bubbles.
+// shrinking and fading as a whole circle.
 function cloudGeo(spec: CloudSpec): CloudGeo {
   const { cx, cy, w, h, n, seed } = spec;
   const factor = spec.factor ?? 0.56;
@@ -149,83 +150,65 @@ function cloudGeo(spec: CloudSpec): CloudGeo {
     }
   });
   fill += "Z";
-  let inner = "";
-  if (spec.inner) {
-    // A smaller cloud nested inside, at the bottom: outline only, same drawing method.
-    const icx = cx;
-    const icy = cy + h * 0.24;
-    const iw = w * 0.4;
-    const ih = h * 0.3;
-    const inPts: [number, number][] = [];
-    for (let k = 0; k < 7; k++) {
-      const a = ((k + (rnd(seed + 40 + k) - 0.5) * 0.42) / 7) * Math.PI * 2 - Math.PI / 2;
-      inPts.push([icx + Math.cos(a) * iw * 0.42, icy + Math.sin(a) * ih * 0.37]);
-    }
-    inner = `M${r1(inPts[0]![0])} ${r1(inPts[0]![1])}`;
-    inPts.forEach((p, i) => {
-      const q = inPts[(i + 1) % 7]!;
-      const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      inner += `A${r1(d * 0.56)} ${r1(d * 0.56)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
-    });
-    inner += "Z";
-  }
-  return { fill, lines: [lines], inner, puffs };
+  return { fill, lines: [lines], puffs };
 }
 
 function svgInner(L: Layout): string {
   const { sheetX: sx, sheetTop: st, sheetRight: sr, sheetBottom: sb, fold, padR } = L;
   const sheet = `M${sx + padR} ${st}H${sr - fold}L${sr} ${st + fold}V${sb}H${sx + padR}A${padR} ${padR} 0 0 1 ${sx} ${sb - padR}V${st + padR}A${padR} ${padR} 0 0 1 ${sx + padR} ${st}Z`;
   const ear = `M${sr - fold} ${st}L${sr} ${st + fold}H${r1(sr - fold * 0.72)}A${r1(fold * 0.28)} ${r1(fold * 0.28)} 0 0 1 ${sr - fold} ${r1(st + fold * 0.72)}Z`;
-  const step = L.pageFs * 1.6;
+  const step = L.pageFs * L.stepK;
   const homeLines = THOUGHTS.map((t, i) =>
-    `<text class="home-line" x="${L.homeX}" y="${r1(st + 58 + i * step + L.pageFs * 0.35)}">${t.page}</text>`).join("");
-  const caretX = r1(L.homeX + textW(THOUGHTS[3]!.page, L.pageFs) + 8);
-  const caretY = r1(st + 58 + 3 * step + L.pageFs * 0.35);
-  const thoughts = L.clouds.map((spec, ti) => {
+    `<text class="home-line" x="${L.homeX}" y="${r1(st + L.homeOff + i * step + L.pageFs * 0.35)}">${t.page}</text>`).join("");
+  const caretX = r1(L.homeX + textW(THOUGHTS[3]!.page, L.pageFs) + 18);
+  const caretY = r1(st + L.homeOff + 3 * step + L.pageFs * 0.35);
+  const cloudsLayer = L.clouds.map((spec, ti) => {
     const cloud = cloudGeo(spec);
     const puffEls = cloud.puffs.map((p) => `<circle class="cloud-puff" cx="${p.cx}" cy="${p.cy}" r="${p.r}" data-dx="${p.dx}" data-dy="${p.dy}" />`).join("");
     const outlines = cloud.lines.map((d) => `<path class="cloud-line" d="${d}" />`).join("");
-    const innerEl = cloud.inner ? `<path class="cloud-inner" d="${cloud.inner}" />` : "";
     const bubbles = spec.bubbles.map(([x, y, r]) => `<circle class="bubble" cx="${x}" cy="${y}" r="${r}" />`).join("");
-    const fly = thoughtLetters(L, spec, ti).map((t) =>
-      `<text class="fly-letter" data-bx="${t.bx}" data-by="${t.by}" data-dx="${t.dx}" data-dy="${t.dy}" data-rot="${t.rot}" data-hdx="${r1(t.hx - t.bx)}" data-hdy="${r1(t.hy - t.by)}" data-order="${t.order}" x="${t.bx}" y="${t.by}">${t.ch}</text>`).join("");
-    return `<g class="thought" data-thought="${ti}">`
-      + `<g class="cloud">${puffEls}<path class="cloud-fill" d="${cloud.fill}" />${outlines}${innerEl}</g>`
+    return `<g class="thought-cloud" data-thought="${ti}" data-push="${spec.push}">`
+      + `<g class="cloud">${puffEls}<path class="cloud-fill" d="${cloud.fill}" />${outlines}</g>`
       + `<g class="bubbles">${bubbles}</g>`
-      + `<g class="letters" style="font-size:${spec.fs}px">${fly}</g>`
       + `</g>`;
   }).join("");
-  return `<g class="sheet"><path class="sheet-body" d="${sheet}" /><path class="sheet-ear" d="${ear}" /></g>`
+  const lettersLayer = L.clouds.map((spec, ti) => {
+    const fly = thoughtLetters(L, spec, ti).map((t) =>
+      `<text class="fly-letter" data-bx="${t.bx}" data-by="${t.by}" data-dx="${t.dx}" data-dy="${t.dy}" data-rot="${t.rot}" data-hdx="${r1(t.hx - t.bx)}" data-hdy="${r1(t.hy - t.by)}" data-order="${t.order}" x="${t.bx}" y="${t.by}">${t.ch}</text>`).join("");
+    return `<g class="thought-letters" data-thought="${ti}"><g class="letters" data-scale="${r1(L.pageFs / spec.fs)}" style="font-size:${spec.fs}px">${fly}</g></g>`;
+  }).join("");
+  return cloudsLayer
+    + `<g class="sheet"><path class="sheet-body" d="${sheet}" /><path class="sheet-ear" d="${ear}" /></g>`
     + `<g class="home-lines">${homeLines}</g>`
-    + thoughts
+    + lettersLayer
     + `<rect class="caret" x="${caretX}" y="${r1(caretY - L.pageFs * 0.78)}" width="3" height="${r1(L.pageFs * 0.95)}" />`;
 }
 
 const wide: Layout = {
-  id: "wide", vbW: 600, vbH: 520, pageFs: 48,
-  sheetX: -20, sheetTop: 95, sheetRight: 600, sheetBottom: 715, fold: 54, padR: 20,
-  homeX: 42, escapeX: 90, escapeScale: 1,
+  id: "wide", vbW: 600, vbH: 520, pageFs: 48, stepK: 2.2, homeOff: 84,
+  sheetX: -20, sheetTop: 100, sheetRight: 600, sheetBottom: 715, fold: 54, padR: 20,
+  homeX: 42, escapeX: 90, escapeScale: 1, corrX: 560,
   clouds: [
-    { cx: 425, cy: 72, w: 300, h: 125, fs: 34, seed: 11, n: 6, bubbles: [[305, 141, 14], [275, 160, 8.5]] },
-    { cx: 145, cy: 168, w: 255, h: 130, fs: 35, seed: 23, n: 9, inner: true, bubbles: [[43, 240, 13], [20, 260, 8]] },
-    { cx: 420, cy: 258, w: 285, h: 135, fs: 36, seed: 37, n: 10, bubbles: [[312, 333, 14], [285, 352, 9], [262, 366, 6]] },
-    { cx: 140, cy: 345, w: 250, h: 120, fs: 36, seed: 53, n: 9, factor: 0.5, tail: true, bubbles: [[38, 318, 13], [15, 300, 8]] },
+    { cx: 450, cy: 465, w: 290, h: 135, fs: 34, seed: 11, n: 6, push: 105, bubbles: [[338, 545, 13], [315, 562, 8]] },
+    { cx: 155, cy: 330, w: 260, h: 130, fs: 35, seed: 23, n: 9, push: 70, bubbles: [[45, 400, 13], [22, 418, 8]] },
+    { cx: 440, cy: 205, w: 280, h: 128, fs: 34, seed: 37, n: 10, push: 50, bubbles: [[330, 278, 14], [303, 296, 9], [280, 308, 6]] },
+    { cx: 150, cy: 95, w: 255, h: 120, fs: 35, seed: 53, n: 9, factor: 0.5, tail: true, push: 24, bubbles: [[52, 58, 12], [28, 40, 7]] },
   ],
 };
 const phone: Layout = {
-  id: "phone", vbW: 520, vbH: 640, pageFs: 38,
-  sheetX: -15, sheetTop: 110, sheetRight: 545, sheetBottom: 800, fold: 48, padR: 22,
-  homeX: 40, escapeX: 70, escapeScale: 0.8,
+  id: "phone", vbW: 520, vbH: 640, pageFs: 38, stepK: 2.55, homeOff: 78,
+  sheetX: -15, sheetTop: 104, sheetRight: 545, sheetBottom: 800, fold: 48, padR: 22,
+  homeX: 40, escapeX: 70, escapeScale: 0.8, corrX: 500,
   clouds: [
-    { cx: 300, cy: 68, w: 290, h: 118, fs: 32, seed: 5, n: 6, bubbles: [[184, 133, 13], [160, 150, 8]] },
-    { cx: 140, cy: 180, w: 240, h: 122, fs: 32, seed: 13, n: 9, inner: true, bubbles: [[44, 248, 12], [24, 266, 7.5]] },
-    { cx: 305, cy: 288, w: 265, h: 128, fs: 33, seed: 29, n: 10, bubbles: [[199, 359, 13], [174, 376, 8.5], [154, 388, 6]] },
-    { cx: 140, cy: 398, w: 245, h: 115, fs: 33, seed: 43, n: 9, factor: 0.5, tail: true, bubbles: [[42, 372, 12], [20, 354, 7.5]] },
+    { cx: 340, cy: 430, w: 240, h: 125, fs: 31, seed: 5, n: 6, push: 95, bubbles: [[228, 498, 12], [205, 514, 7.5]] },
+    { cx: 130, cy: 300, w: 215, h: 118, fs: 32, seed: 13, n: 9, push: 62, bubbles: [[24, 366, 12], [4, 382, 7.5]] },
+    { cx: 350, cy: 170, w: 235, h: 118, fs: 31, seed: 29, n: 10, push: 48, bubbles: [[238, 238, 12], [216, 254, 7.5]] },
+    { cx: 115, cy: 88, w: 200, h: 110, fs: 32, seed: 43, n: 9, factor: 0.5, tail: true, push: 20, bubbles: [[18, 62, 11], [2, 44, 7]] },
   ],
 };
 ---
 
 <div class="speed-slot" data-speed-slot aria-hidden="true">
-  <svg class="cloud-svg cloud-svg--wide" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(wide)}></svg>
-  <svg class="cloud-svg cloud-svg--phone" viewBox="0 0 520 640" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(phone)}></svg>
+  <svg class="cloud-svg cloud-svg--wide" data-step="105.6" data-corr="560" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(wide)}></svg>
+  <svg class="cloud-svg cloud-svg--phone" data-step="96.9" data-corr="500" viewBox="0 0 520 640" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(phone)}></svg>
 </div>

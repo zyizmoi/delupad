@@ -542,7 +542,8 @@ html:not(.js) .modes { display: none; }
 @media (max-width: 47.99em) { .bench__find kbd { display: none; } }
 
 /* ---------- Will it keep up? (text only; its picture slot is SpeedSlot.astro) ---------- */
-.speed2 { overflow: hidden; padding-block: var(--space-2xl-4xl); background: var(--color-night); color: var(--color-night-ink); }
+.speed2 { overflow: hidden; padding-top: var(--space-2xl-4xl); padding-bottom: var(--space-xl-3xl); background: var(--color-night); color: var(--color-night-ink); }
+@media (max-width: 59.99em) { .speed2 { padding-bottom: var(--space-2xs); } }
 .speed2__grid { display: grid; gap: var(--space-l-2xl); }
 .speed2__grid > * { min-width: 0; }
 .speed2__text { display: grid; gap: var(--space-m); align-content: center; }
@@ -563,7 +564,11 @@ html:not(.js) .modes { display: none; }
 .cloud-svg--wide .home-line { font-size: 48px; }
 .cloud-svg--phone .home-line { font-size: 38px; }
 /* Reduced motion and no JavaScript rest on the finished page: lines and caret, no clouds. */
-html:not(.motion) .speed-slot .thought { display: none; }
+html:not(.motion) .speed-slot .thought-cloud, html:not(.motion) .speed-slot .thought-letters { display: none; }
+/* With motion the sheet and its printed lines start hidden (the timeline brings the sheet
+   in hot); without it they are the finished page. */
+html.motion .speed-slot .sheet { visibility: hidden; }
+html.motion .speed-slot .home-line { opacity: 0; }
 @media (min-width: 60em) { .cloud-svg--wide { display: block; } .cloud-svg--phone { display: none; } }
 .speed-slot .sheet-body { fill: var(--color-raised); }
 .speed-slot .sheet-ear { fill: var(--color-rule-2); }
