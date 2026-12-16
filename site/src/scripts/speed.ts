@@ -32,6 +32,17 @@ const LEAD = 0.05; // the page jumps this long before a line's last word lands, 
 const GROW = 0.12;
 const LEAD_IN = 0.7; // pop-ins and the beat to read, before the touch
 const POP_GAP = 0.065, POP = 0.17;
+/** Flattened by q along one line (wider across it) and drawn out by s along another. */
+function strain(q: number, axis: number, s: number, way: number): [number, number, number] {
+  let a = 1, b = 0, d = 1;
+  const add = (deg: number, along: number, across: number) => {
+    const c = Math.cos((deg * Math.PI) / 180), n = Math.sin((deg * Math.PI) / 180);
+    a += along * c * c + across * n * n; b += (along - across) * c * n; d += along * n * n + across * c * c;
+  };
+  add(axis, -q, q * 0.7);
+  add(way, s, -s * 0.55);
+  return [a, b, d];
+}
 /** back.out(1.2): a gentler pop where the thoughts stand close (one column). */
 const popSoft = (x: number) => back(x);
 /** back.out(2.4): a thought popping in. */
@@ -53,11 +64,14 @@ interface Cloud {
   words: Word[]; gone: boolean; apLast: number; ap: number;
 }
 
-/** A thought at one moment: moved, turned, squashed (a symmetric matrix [a, b, d]) and sized. */
-interface Pose { x: number; y: number; r: number; size: number; q: number; axis: number; sq: [number, number, number]; tx: number; ty: number }
+/** A thought at one moment: moved, turned, squashed or drawn out (a symmetric matrix [a, b, d])
+ * and sized. */
+interface Pose { x: number; y: number; r: number; size: number; q: number; axis: number; s: number; way: number; sq: [number, number, number]; tx: number; ty: number }
 
 export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | null {
-  const st = num(svg.dataset.pageTop), low = num(svg.dataset.pageLow), vmax = num(svg.dataset.vmax), speed = num(svg.dataset.speed);
+  const st = num(svg.dataset.pageTop), low = num(svg.dataset.pageLow), speed = num(svg.dataset.speed), launch = num(svg.dataset.launch), over = num(svg.dataset.over);
+  // Two strengths to compare (temporary: the parameter goes before the merge).
+  const hit = new URLSearchParams(location.search).get("hit") === "2" ? 2 : 1;
   const hid = num(svg.dataset.hidden), step = num(svg.dataset.step), homeX = num(svg.dataset.homeX);
   const fs = num(svg.dataset.pageFs), sr = num(svg.dataset.sheetRight);
   const rise = num(svg.dataset.lift), base = st + num(svg.dataset.homeOff);
@@ -127,7 +141,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     const cl: Cloud = {
       k, g, pos: g.querySelector(".cloud-pos")!, shape: g.querySelector(".cloud-shape")!, ...dots(g, k),
       cx, cy, hw: num(g.dataset.hw), hh: num(g.dataset.hh), fs: num(g.dataset.fs), ph: [0, 1, 2, 3, 4].map((i) => rnd(k * 13 + i) * 6.28),
-      words: [], gone: false, apLast: -1, ap: 0, now: { x: 0, y: 0, r: 0, size: 1, q: 0, axis: 90, sq: [1, 0, 1], tx: 0, ty: 0 },
+      words: [], gone: false, apLast: -1, ap: 0, now: { x: 0, y: 0, r: 0, size: 1, q: 0, axis: 90, s: 0, way: 90, sq: [1, 0, 1], tx: 0, ty: 0 },
     };
     return cl;
   });
@@ -140,8 +154,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   // The flight: worked out here, played back by time.
   const sim = simulate({
     bodies: clouds.map((cl, k) => ({ cx: cl.cx, cy: cl.cy, a: cl.hw, b: cl.hh, words: pageWords[k]!.length })),
-    hidden: hid, low, lift: rise, vmax, speed,
-    minX: wide ? 20 : 24 - side, maxX: wide ? 615 : vbw - 20 + side, minY: ymin - (wide ? 0 : 2),
+    hidden: hid, low, lift: rise, speed, launch, over, hit,
+    minX: wide ? 20 : 24 - side, maxX: wide ? 615 : vbw - 20 + side, minY: ymin - (wide ? 0 : 2) + (hit === 2 ? 6 : 0),
   });
 
   const ease = (x: number) => (x < 0.5 ? 0.5 * Math.pow(2 * x, 1.35) : 1 - 0.5 * Math.pow(2 * (1 - x), 1.8));
@@ -187,8 +201,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
 
   // --- Per-frame state. ---
   let t0: number | null = null, going = false, done = false, running = false, shown = false;
-  let revealed = 0, marked = 0;
-  const sample = [0, 0, 0, 0, 0, 0, 0, 0];
+  let revealed = 0, marked = 0, jolted = false;
+  const sample = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   /** Where thought `cl` is: the solver's place, plus its bobbing until the page arrives. */
   const place = (cl: Cloud, c: number, T: number): Pose => {
     sim.at(cl.k, T, sample);
@@ -196,11 +210,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     const x = sample[0]! + (19 * Math.sin(2.6 * f * c + cl.ph[0]!) + 6 * Math.sin(5.3 * f * c + cl.ph[1]!)) * m;
     const y = sample[1]! + (14 * Math.sin(3.1 * f * c + cl.ph[2]!) + 5 * Math.sin(6.1 * f * c + cl.ph[3]!)) * m;
     const r = sample[2]! + (2.6 * Math.sin(2.3 * f * c + cl.ph[4]!) + 0.8 * Math.sin(5.7 * f * c + cl.ph[0]!)) * calm;
-    // Flatter along the line of a hit, wider across it.
-    const q = sample[3]!, axis = sample[4]!, ang = (axis * Math.PI) / 180, ca = Math.cos(ang), sa = Math.sin(ang);
-    const along = 1 - q, over = 1 + q * 0.7;
-    const sq: Pose["sq"] = [ca * ca * along + sa * sa * over, ca * sa * (along - over), sa * sa * along + ca * ca * over];
-    return { x, y, r, q, axis, sq, tx: sample[5]!, ty: sample[6]!, size: sample[7]! };
+    const q = sample[3]!, axis = sample[4]!, long = sample[8]!, way = sample[9]!;
+    return { x, y, r, q, axis, s: long, way, sq: strain(q, axis, long, way), tx: sample[5]!, ty: sample[6]!, size: sample[7]! };
   };
   /** Where a word still in its thought is at time T: its place, and the scale of its letters.
    * The words draw together as the thought gets smaller, and the lower line moves up to the
@@ -236,7 +247,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
       cl.ap = ap;
       cl.now = place(cl, c, T);
       if (cl.gone) continue;
-      const { x, y, r, size, q, axis, tx, ty } = cl.now;
+      const { x, y, r, size, q, axis, s: long, way, tx, ty } = cl.now;
       if (size <= 0) {
         cl.gone = true;
         cl.g.setAttribute("visibility", "hidden");
@@ -254,9 +265,9 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
         cl.words.forEach((w) => w.el.forEach((e) => e.setAttribute("opacity", o)));
         cl.apLast = ap;
       }
-      // The outline gives way and wobbles back.
-      const deg = axis - r;
-      cl.shape.setAttribute("transform", Math.abs(q) < 0.002 ? "" : `translate(${cl.cx} ${cl.cy}) rotate(${r2(deg)}) scale(${r5(1 - q)} ${r5(1 + q * 0.7)}) rotate(${r2(-deg)}) translate(${-cl.cx} ${-cl.cy})`);
+      // The outline gives way and wobbles back (in the thought's own, turned frame).
+      const [a, b, d] = strain(q, axis - r, long, way - r);
+      cl.shape.setAttribute("transform", Math.abs(q) < 0.002 && long < 0.002 ? "" : `matrix(${r5(a)} ${r5(b)} ${r5(b)} ${r5(d)} ${r2(cl.cx - a * cl.cx - b * cl.cy)} ${r2(cl.cy - b * cl.cx - d * cl.cy)})`);
       cl.trail.setAttribute("transform", `translate(${r2(tx)} ${r2(ty)})`);
     }
 
@@ -325,9 +336,12 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     clipY(top);
     if (T >= sim.start) {
       if (!shown) { sheet.style.visibility = "visible"; shown = true; }
-      const e = (1 - c01((T - sim.start) / 0.4)) ** 2, cxm = sr / 2;
-      sheet.setAttribute("transform", `translate(${r2(cxm)} ${r2(top)}) rotate(${r5(1.3 * e)}) scale(${r5(1 - 0.012 * e)} ${r5(1 + 0.04 * e)}) translate(${r2(-cxm)} ${-st})`);
+      const tall = sim.stretch(T), cxm = sr / 2;
+      sheet.setAttribute("transform", `translate(${r2(cxm)} ${r2(top)}) scale(${r5(1 - (tall - 1) * 0.3)} ${r5(tall)}) translate(${r2(-cxm)} ${-st})`);
     }
+    // The drawing (not the text beside it) jolts at the hit.
+    const kick = sim.jolt(T);
+    if (kick || jolted) { svg.style.translate = kick ? `0 ${r2(kick)}px` : ""; jolted = kick !== 0; }
     // A line's bullet comes with its first word.
     while (marked < 4 && T >= sim.dep[marked]! + FLIGHT) bullets[marked++]!.style.opacity = "1";
     // Lines appear as their last word lands, exactly under it; the flying copies retire.
@@ -347,6 +361,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     done = true;
     stop();
     sheet.removeAttribute("transform");
+    svg.style.translate = "";
     if (caret) caret.style.opacity = "";
     slot.classList.add("is-done");
   };

@@ -38,10 +38,10 @@ interface CloudSpec {
   ta: number; tr: number[];
 }
 interface Layout {
-  /** The fastest a thought may fly (units a second). */
-  vmax: number;
-  /** The page's speed as it comes up (units a second). */
-  speed: number;
+  /** The page's speed as it comes up and the speed it throws a thought at (units a second). */
+  speed: number; launch: number;
+  /** How far the page shoots over its place. */
+  over: number;
   id: string; vbW: number; vbH: number; pageFs: number; step: number; homeOff: number;
   finalTop: number; lowTop: number; hiddenTop: number; homeX: number; ymin: number;
   /** How far the page rises when a line lands. */
@@ -177,7 +177,7 @@ function svgInner(L: Layout): string {
 // reaches 185 units above and 120 below), so the four thoughts start spread from near the top
 // edge downwards, and the page runs off the bottom of the section.
 const wide: Layout = {
-  id: "wide", vmax: 900, speed: 1400, vbW: 600, vbH: 520, pageFs: 36, step: 56, lift: 84, homeOff: 246, ymin: -146,
+  id: "wide", speed: 3000, launch: 3200, over: 18, vbW: 600, vbH: 520, pageFs: 36, step: 56, lift: 84, homeOff: 246, ymin: -142,
   finalTop: 24, lowTop: 24 + 4 * 84, hiddenTop: 790, textX: 22, homeX: 56,
   sheetX: -20, sheetRight: 600, sheetBottom: 900, padR: 18,
   barH: 56, barFs: 20, titleY: 133, titleFs: 46, tagY: 152,
@@ -192,7 +192,7 @@ const wide: Layout = {
 // thoughts are staggered in two columns, none touching another, their text clear of the right
 // gutter the words dive down; the page arrives under them and ends inside the drawing.
 const phone: Layout = {
-  id: "phone", vmax: 650, speed: 1000, vbW: 520, vbH: 550, pageFs: 32, step: 50, lift: 52, homeOff: 244, ymin: 4,
+  id: "phone", speed: 2400, launch: 2400, over: 20, vbW: 520, vbH: 550, pageFs: 32, step: 50, lift: 52, homeOff: 244, ymin: 4,
   finalTop: 112, lowTop: 112 + 4 * 52, hiddenTop: 720, textX: 30, homeX: 62,
   sheetX: 0, sheetRight: 520, sheetBottom: 112 + 434, padR: 22,
   barH: 62, barFs: 25, titleY: 130, titleFs: 40, tagY: 148,
@@ -207,9 +207,9 @@ const phone: Layout = {
 
 <div class="speed-slot" data-speed-slot role="img" aria-label={ALT}>
   <svg class="cloud-svg cloud-svg--wide" viewBox={`0 0 ${wide.vbW} ${wide.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
-    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-hidden={wide.hiddenTop} data-step={wide.step} data-lift={wide.lift} data-home-off={wide.homeOff} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-ymin={wide.ymin} data-vmax={wide.vmax} data-speed={wide.speed} data-vbw={wide.vbW}
+    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-hidden={wide.hiddenTop} data-step={wide.step} data-lift={wide.lift} data-home-off={wide.homeOff} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-ymin={wide.ymin} data-speed={wide.speed} data-launch={wide.launch} data-over={wide.over} data-vbw={wide.vbW}
     set:html={svgInner(wide)}></svg>
   <svg class="cloud-svg cloud-svg--phone" viewBox={`0 0 ${phone.vbW} ${phone.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
-    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-hidden={phone.hiddenTop} data-step={phone.step} data-lift={phone.lift} data-home-off={phone.homeOff} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-ymin={phone.ymin} data-vmax={phone.vmax} data-speed={phone.speed} data-vbw={phone.vbW}
+    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-hidden={phone.hiddenTop} data-step={phone.step} data-lift={phone.lift} data-home-off={phone.homeOff} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-ymin={phone.ymin} data-speed={phone.speed} data-launch={phone.launch} data-over={phone.over} data-vbw={phone.vbW}
     set:html={svgInner(phone)}></svg>
 </div>
