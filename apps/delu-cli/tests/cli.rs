@@ -608,7 +608,7 @@ fn serves_mcp() {
     use std::io::Write;
     let lib = library(&[("Plan", PLAN)]);
     let mut child = Command::new(env!("CARGO_BIN_EXE_delu"))
-        .args(["mcp", "--library"])
+        .args(["mcp", "--allow-changes", "--library"])
         .arg(&lib)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -637,6 +637,10 @@ fn serves_mcp() {
     assert_eq!(replies.len(), 5, "the notification gets no reply: {out}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "delu");
     assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 2);
+    // started with --allow-changes: the annotations say writes are possible
+    let ann = &replies[1]["result"]["tools"][0]["annotations"];
+    assert_eq!(ann["readOnlyHint"], false, "{ann}");
+    assert_eq!(ann["destructiveHint"], true, "{ann}");
     assert!(
         replies[2]["result"]["content"][0]["text"]
             .as_str()
@@ -1638,9 +1642,19 @@ fn guide_import_makes_a_folder_of_its_own() {
 
 /// Tool calls to `delu mcp` on `lib`: each (tool, arguments) answered with (text, is_error).
 fn mcp(lib: &Path, calls: &[(&str, serde_json::Value)]) -> Vec<(String, bool)> {
+    mcp_mode(lib, calls, &["mcp", "--library"])
+}
+
+/// The same server as the person started it with `--allow-changes` (audit F5):
+/// the only way an MCP call may write.
+fn mcp_changes(lib: &Path, calls: &[(&str, serde_json::Value)]) -> Vec<(String, bool)> {
+    mcp_mode(lib, calls, &["mcp", "--allow-changes", "--library"])
+}
+
+fn mcp_mode(lib: &Path, calls: &[(&str, serde_json::Value)], mode: &[&str]) -> Vec<(String, bool)> {
     use std::io::Write;
     let mut child = Command::new(env!("CARGO_BIN_EXE_delu"))
-        .args(["mcp", "--library"])
+        .args(mode)
         .arg(lib)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1726,8 +1740,8 @@ fn mcp_refuses_every_command_outside_the_allowlist() {
     }
     assert!(!target.exists(), "an export got through");
     assert!(!ok(&lib, &["ls"]).contains("data"), "an import got through");
-    // what an agent may do still works
-    let r = mcp(
+    // what an agent may do still works (writes under --allow-changes, F5)
+    let r = mcp_changes(
         &lib,
         &[
             ("delu", serde_json::json!({ "args": ["find", "Ship"] })),
@@ -1869,16 +1883,29 @@ fn mcp_script_previews_until_applied_and_cannot_purge() {
     let (_, failed) = call("lib.doc('Plan').append('previewed'); return 1", Some(false));
     assert!(!failed);
     assert!(!ok(&lib, &["read", "Plan"]).contains("previewed"));
-    let (_, failed) = call("lib.doc('Plan').append('written'); return 1", Some(true));
-    assert!(!failed);
+    // read-only as started: apply:true is the person's to grant, not the agent's
+    let (text, failed) = call("lib.doc('Plan').append('written'); return 1", Some(true));
+    assert!(failed, "{text}");
+    assert!(text.contains("--allow-changes"), "{text}");
+    assert!(!ok(&lib, &["read", "Plan"]).contains("written"));
+    // with --allow-changes the same call writes (still preview-first per call)
+    let call_rw = |code: &str, apply: Option<bool>| {
+        let mut a = serde_json::json!({ "code": code });
+        if let Some(b) = apply {
+            a["apply"] = b.into();
+        }
+        mcp_changes(&lib, &[("delu_run", a)]).remove(0)
+    };
+    let (text, failed) = call_rw("lib.doc('Plan').append('written'); return 1", Some(true));
+    assert!(!failed, "{text}");
     assert!(ok(&lib, &["read", "Plan"]).contains("written"));
-    // the trash is the user's to empty
+    // the trash is the user's to empty, even with --allow-changes
     for code in [
         "lib.purge('all', {force: true})",
         "lib.purge('Old', {force: true})",
         "lib.call('trash_purge', {all: true, force: true})",
     ] {
-        let (text, failed) = call(code, Some(true));
+        let (text, failed) = call_rw(code, Some(true));
         assert!(failed, "{code}: {text}");
     }
     assert!(ok(&lib, &["trash"]).contains("Old"));
@@ -1931,13 +1958,13 @@ fn mcp_command_previews_until_applied() {
     for (text, failed) in &r {
         assert!(!failed, "{text}");
     }
-    assert!(r[0].0.contains("apply: true"), "{}", r[0].0);
     let md = ok(&lib, &["read", "Plan"]);
     assert!(
         !md.contains("previewed") && md.contains("Ship the CLI"),
         "{md}"
     );
     assert!(!ok(&lib, &["ls"]).contains("Dashed"));
+    // read-only as started: apply:true is refused, naming --allow-changes (F5)
     let r = mcp(
         &lib,
         &[(
@@ -1945,6 +1972,25 @@ fn mcp_command_previews_until_applied() {
             serde_json::json!({ "args": ["insert", "Plan", "--md", "written"], "apply": true }),
         )],
     );
+    assert!(r[0].1, "{}", r[0].0);
+    assert!(r[0].0.contains("--allow-changes"), "{}", r[0].0);
+    assert!(!ok(&lib, &["read", "Plan"]).contains("written"));
+    // with --allow-changes the preview still holds until apply:true
+    let r = mcp_changes(
+        &lib,
+        &[
+            (
+                "delu",
+                serde_json::json!({ "args": ["insert", "Plan", "--md", "previewed2"] }),
+            ),
+            (
+                "delu",
+                serde_json::json!({ "args": ["insert", "Plan", "--md", "written"], "apply": true }),
+            ),
+        ],
+    );
+    assert!(!r[0].1 && r[0].0.contains("apply: true"), "{}", r[0].0);
+    assert!(!r[1].1, "{}", r[1].0);
     assert!(!r[0].1, "{}", r[0].0);
     assert!(ok(&lib, &["read", "Plan"]).contains("written"));
 }

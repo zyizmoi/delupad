@@ -3,12 +3,13 @@
 Use `FDL_SCRIPT` to drive a window and take screenshots with a line-oriented script. Each run first copies `lib_dir` to `work_dir/lib` and points `DELU_HOME` at the copy to keep the user's library safe.
 
 ```sh
-cargo build --release --features devtools   # Production builds omit the script driver
+cargo build --features devtools   # A debug build; production builds omit the script driver
 python3 tools/harness/run.py tools/harness/examples/scroll.txt            # Uses lib_clean and writes to /tmp/fdl-run
 python3 tools/harness/run.py my.txt /path/to/lib /tmp/my-run              # Custom input library and output directory
 FDL_BIN=/other/delu-pad python3 tools/harness/run.py my.txt
 ```
 
+- Every run sets `DELU_IN_MEMORY_SECRETS=1` on the app itself: secrets stay in memory in any profile, a scripted run never opens the real keychain, and `run.py` refuses a binary that predates the switch. The default binary is the debug build; name a release binary through `FDL_BIN` only for a speed measurement.
 - Screenshots go to `<work_dir>/<name>.png`. An offscreen `shot` draws the transparent sidebar on the window background, as in fullscreen, without the desktop or system glass. Use `deskshot` to capture the actual glass. Comparing against an older binary with a black sidebar will show sidebar differences.
 - Logs go to `<work_dir>/log`. Run `grep -a bench log` for benchmark results.
 - `lib_clean/` contains a review document covering all block styles and several example images.
@@ -17,7 +18,7 @@ FDL_BIN=/other/delu-pad python3 tools/harness/run.py my.txt
 ## Screenshot regression checks
 
 ```sh
-python3 tools/harness/compare.py tools/harness/examples/menus.txt <old-binary> target/release/delu-pad
+python3 tools/harness/compare.py tools/harness/examples/menus.txt <old-binary> target/debug/delu-pad
 ```
 
 - The comparison runs the same script against both binaries and compares every screenshot pixel by pixel. It reports the number and bounds of changed pixels and writes differences to `/tmp/fdl-compare/diff-<name>.png`.
@@ -33,8 +34,8 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <old-binary> t
 - `python3 tools/harness/create_menu_stable.py` opens 我的文档's "+" menu and its 导入 submenu, adds a file to the library while they are open and checks that both look the same seconds later (every 新建 menu has the submenu). Requires Pillow.
 - `python3 tools/harness/table_paste.py` uses a simulated clipboard to verify content-based initial Markdown column widths, including Chinese text, paste, import, save/reopen and undo/redo. It also checks that existing widths survive.
 - `python3 tools/harness/checkbox_toggle.py` checks that clicking a task checkbox changes completion while preserving the caret, selection and scroll position. It covers both themes, nesting, callouts, tables, save and undo/redo in a temporary library. Requires Pillow. Set `CHECKBOX_CASES` to a comma-separated list of scenarios.
-- `python3 tools/harness/mermaid_shots.py` draws one Mermaid diagram of each of the 13 types in both looks, plus a syntax error, an undrawn type, the code under a diagram while the caret is in it and a wide flowchart in a narrow window. Build with `--release --features devtools`; `MERMAID_CASES` selects `light`, `dark`, `narrow`.
-- `python3 tools/harness/start_view.py` checks that the main window returns to the document read last (#234), not the one modified last. Build with `--release --features devtools`.
+- `python3 tools/harness/mermaid_shots.py` draws one Mermaid diagram of each of the 13 types in both looks, plus a syntax error, an undrawn type, the code under a diagram while the caret is in it and a wide flowchart in a narrow window. Build with `--features devtools`; `MERMAID_CASES` selects `light`, `dark`, `narrow`.
+- `python3 tools/harness/start_view.py` checks that the main window returns to the document read last (#234), not the one modified last. Build with `--features devtools`.
 - `python3 tools/harness/big_open.py` checks a big Markdown page (40 MB) read and parsed off the main thread when opened: keys typed meanwhile go into the page on screen, another page chosen meanwhile stays, the page open in a second window too saves one edit once, a write by another program while it is read is taken in and an edit after it saved on top, and quitting meanwhile changes nothing. `BIG_OPEN_CASES` selects `type`, `switch`, `window`, `external`, `quit`.
 - `python3 tools/harness/blank_lines.py` checks that blank lines and spaces typed in a page stay, in a Markdown file and a DocxXML page: Enter pressed several times, a line of only spaces, spaces at a line's start, middle and end. After the autosave the page must look the same when another program changes the file and the app takes it in, when it is opened again and after a relaunch, and each file must hold exactly the expected text. Requires Pillow.
 - `python3 tools/harness/scroll_intent.py` checks that folding and expanding headings preserves the viewport and selection, a hidden caret stays visible after moving to the heading, and typing or arrow keys still follow the caret. It also checks persistence and position when resizing columns or wrapping code in either theme. Requires Pillow. Select scenarios with `SCROLL_CASES`.
@@ -62,7 +63,7 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <old-binary> t
 - `python3 tools/harness/attachment_window.py` checks that a Markdown attachment opens in a window of its own (in place, as 打开文件… does): the card clicked opens a second window on the attachment's own file, a save there changes that file and the size on the card in the first window, the card clicked again opens no third window, its eye and a PDF still ask for Quick Look (only logged in a scripted run), and a double click opens it again once that window is closed. It uses the `window` and `windows` steps. Requires Pillow.
 - `python3 tools/harness/paste_remote_images.py` uses local HTTP and a simulated clipboard to verify remote images pasted from webpages become library assets (#220). It covers undo/redo, zero network requests when automatic downloads are disabled, and preservation of expired links. Requires Pillow.
 - Comparisons disable caret blinking (`FDL_NOBLINK`). Move the pointer to an empty spot at the start of the script so the real cursor position does not trigger hover in the screenshots.
-- To build an older binary, run `git worktree add /tmp/old <commit>`, then `CARGO_TARGET_DIR=<repository>/target cargo build --release --features devtools` there. Copy the resulting binary out before building another version.
+- To build an older binary, run `git worktree add /tmp/old <commit>`, then `CARGO_TARGET_DIR=<repository>/target cargo build --features devtools` there. Copy the resulting binary out before building another version.
 
 ## Script commands
 

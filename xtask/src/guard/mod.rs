@@ -13,6 +13,7 @@ mod perf_hud;
 mod screenshots;
 mod secrets;
 mod size;
+mod trial_ledger;
 mod updater;
 mod version;
 mod voice;
@@ -39,8 +40,9 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("english") => english::run(),
         Some("no-updater") => updater::run(),
         Some("no-voice") => voice::run(),
+        Some("no-trial-ledger") => trial_ledger::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-updater|no-voice|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
+            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-updater|no-voice|no-trial-ledger|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
         ),
     }
 }

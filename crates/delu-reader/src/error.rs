@@ -28,6 +28,9 @@ pub enum ReaderError {
     /// Feedback actions apply to AI annotations only.
     #[error("not an AI annotation: {0}")]
     NotAiAnnotation(String),
+    /// Every kind a local model may raise is turned off: no check runs.
+    #[error("all kinds are off")]
+    NoKinds,
 }
 
 impl ReaderError {
@@ -57,6 +60,9 @@ impl ReaderError {
             }
             Self::NoSuchAnnotation(_) | Self::NotAiAnnotation(_) => {
                 "That note is gone or not Delu's to change.".into()
+            }
+            Self::NoKinds => {
+                "All kinds are off. Turn one back on in Settings \u{203a} Delu AI.".into()
             }
         }
     }
@@ -483,6 +489,14 @@ pub fn day_month(ms: u64, tz_offset_ms: i64) -> String {
     format!("{d} {}", MONTHS[idx])
 }
 
+/// Whether a transport failure's message means the call ran out of time. Native
+/// reqwest says "timed out"; the browser fetch says "timeout"; both match loosely
+/// (the same loose match `delu-llm` uses for its key checks).
+fn is_timeout_message(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("timed out") || m.contains("timeout") || m.contains("deadline")
+}
+
 /// A failed model call as one short plain line and the action that helps:
 /// a used-up plan says when it frees up (when the provider named a time in
 /// a named field), a refused key or model points at picking another, and
@@ -527,6 +541,9 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
             None,
         ),
         E::Unsupported(_) => plain("this model can't do that", FailureAction::ChangeModel, None),
+        E::Network(m) if is_timeout_message(m) => {
+            plain("took too long", FailureAction::TryAgain, None)
+        }
         E::Network(_) => plain("couldn't reach the model", FailureAction::TryAgain, None),
         E::Unavailable { .. } => plain(
             "the AI service is unavailable",

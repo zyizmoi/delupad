@@ -118,6 +118,11 @@ pub struct Keychain;
 
 impl Credentials for Keychain {
     fn delete_service(&self, service: &str) -> Result<usize, String> {
+        // A forced-memory run (harness, devtools script, perf probe) never touches the
+        // real keychain: this session stored nothing there, so nothing is deleted.
+        if crate::delu_settings::secrets_forced_memory() {
+            return Ok(0);
+        }
         // An unusable keychain is an error, not an empty one: entries may still be
         // there, so the removal must not report success and quit over them.
         let store =
