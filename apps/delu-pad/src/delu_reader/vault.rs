@@ -172,6 +172,11 @@ fn union_sidecar(path: &str, mem: &[u8], disk: &[u8]) -> Vec<u8> {
 }
 
 impl SidecarVault {
+    /// The library root this vault persists sidecars under, if any.
+    pub(crate) fn root(&self) -> Option<&std::path::Path> {
+        self.root.as_deref()
+    }
+
     /// An empty mirror; with `root`, existing sidecars are loaded and later changes persist there.
     pub(crate) fn new(root: Option<PathBuf>) -> Self {
         let access = root.as_ref().map_or(Access::ReadWrite, |r| {

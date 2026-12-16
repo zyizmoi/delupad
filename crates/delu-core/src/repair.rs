@@ -30,6 +30,12 @@ pub struct LogSnapshot {
     pub id: NoteId,
     /// The log file's text.
     pub text: String,
+    /// The recorded home passed the evidence check (same file, same
+    /// text, or a telling quote still in the note there) when this
+    /// snapshot was taken. A home that fails it does not count as the
+    /// keeper in duplicate ownership or adoption: a path alone never
+    /// proves a note is the same note.
+    pub home_ok: bool,
 }
 
 /// One thing the apply step does. Actions are independent except that a
@@ -143,7 +149,11 @@ pub fn plan_repairs(notes: &[NoteSnapshot], logs: &[LogSnapshot]) -> RepairPlan 
         if delu_md::is_safe_note_id(log.id.as_str()) {
             let events = delu_annot::parse_jsonl(&log.text).events;
             let anns = delu_annot::fold(&events);
-            let home = delu_annot::home_path(&events).map(str::to_owned);
+            let home = if log.home_ok {
+                delu_annot::home_path(&events).map(str::to_owned)
+            } else {
+                None
+            };
             ctx.plan_log(&log.id, &anns, home.as_deref());
         }
     }
@@ -326,7 +336,9 @@ impl<'a> PlanCtx<'a> {
             let mut recorded_home: Option<String> = None;
             for l in logs.iter().filter(|l| &l.id == id) {
                 let events = delu_annot::parse_jsonl(&l.text).events;
-                if let Some(h) = delu_annot::home_path(&events) {
+                if l.home_ok
+                    && let Some(h) = delu_annot::home_path(&events)
+                {
                     recorded_home = Some(h.to_owned());
                 }
                 quotes.extend(events.into_iter().filter_map(|e| match e {

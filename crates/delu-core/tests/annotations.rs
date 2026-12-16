@@ -700,6 +700,7 @@ fn plan_strips_the_copy_and_keeps_the_quote_holder() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new(&id),
         text: log(&vault, &id),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -746,6 +747,7 @@ fn plan_falls_back_to_the_older_file_when_no_note_holds_the_quotes() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new(&id),
         text: log(&vault, &id),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -846,10 +848,12 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         delu_core::LogSnapshot {
             id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
             text: log_before.clone(),
+            home_ok: true,
         },
         delu_core::LogSnapshot {
             id: b_mint.clone(),
             text: log(&vault, b_mint.as_str()),
+            home_ok: true,
         },
     ];
     let plan = delu_core::plan_repairs(&notes, &logs);
@@ -893,10 +897,12 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         delu_core::LogSnapshot {
             id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
             text: log(&vault, "00000000000009515GDCKH559V"),
+            home_ok: true,
         },
         delu_core::LogSnapshot {
             id: b_id.clone(),
             text: log(&vault, b_id.as_str()),
+            home_ok: true,
         },
     ];
     let plan2 = delu_core::plan_repairs(&notes2, &logs2);
@@ -918,10 +924,12 @@ fn plan_splits_two_notes_cards_and_undoes_a_wrong_detach() {
         delu_core::LogSnapshot {
             id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
             text: log(&vault, "00000000000009515GDCKH559V"),
+            home_ok: true,
         },
         delu_core::LogSnapshot {
             id: b_id.clone(),
             text: log(&vault, b_id.as_str()),
+            home_ok: true,
         },
     ];
     assert!(
@@ -975,6 +983,7 @@ fn plan_never_attaches_a_multi_home_card_by_adoption() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
         text: log(&vault, "00000000000009515GDCKH559V"),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     // No adoption: the shared card would attach to Keeper through the
@@ -1035,10 +1044,12 @@ fn two_devices_planning_the_same_library_converge() {
             delu_core::LogSnapshot {
                 id: delu_core::NoteId::new(K),
                 text: log(&vault, K),
+                home_ok: true,
             },
             delu_core::LogSnapshot {
                 id: b_mint.clone(),
                 text: log(&vault, b_mint.as_str()),
+                home_ok: true,
             },
         ];
         delu_core::plan_repairs(&notes, &logs)
@@ -1093,6 +1104,7 @@ fn plan_on_a_large_healthy_library_is_empty() {
         logs.push(delu_core::LogSnapshot {
             id: delu_core::NoteId::new(&id),
             text: log(&vault, &id),
+            home_ok: true,
         });
     }
     let plan = delu_core::plan_repairs(&notes, &logs);
@@ -1128,6 +1140,7 @@ fn plan_dup_equal_times_keeps_the_base_name_over_finder_copies() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
         text: log(&vault, "00000000000009515GDCKH559V"),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -1171,6 +1184,7 @@ fn plan_reattaches_a_stale_card_whose_words_are_unchanged() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new(&id),
         text: log(&vault, &id),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -1208,6 +1222,7 @@ fn plan_dup_gone_incumbent_falls_back_to_the_base_name() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
         text: log(&vault, "00000000000009515GDCKH559V"),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -1258,6 +1273,7 @@ fn plan_dup_home_wins_when_the_original_was_edited_after_copying() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
         text: with_home(&base, "Inbox test three.md"),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -1314,6 +1330,7 @@ fn plan_lone_carrier_becomes_the_home() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
         text: without_home,
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert_eq!(
@@ -1354,6 +1371,7 @@ fn first_annotation_with_a_file_id_but_no_log_writes_no_home() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new(id),
         text: raw,
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -1405,6 +1423,7 @@ fn record_home_stays_ahead_of_a_clock_behind_the_last_home() {
         &[delu_core::LogSnapshot {
             id: delu_core::NoteId::new(id),
             text: raw,
+            home_ok: true,
         }],
     );
     let record = plan1
@@ -1428,6 +1447,7 @@ fn record_home_stays_ahead_of_a_clock_behind_the_last_home() {
         &[delu_core::LogSnapshot {
             id: delu_core::NoteId::new(id),
             text: raw.clone(),
+            home_ok: true,
         }],
     );
     assert!(
@@ -1509,6 +1529,7 @@ fn plan_dup_home_matches_a_case_only_rename() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
         text: with_home(&base, "Note.md"),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(
@@ -1552,6 +1573,7 @@ fn plan_dup_copy_name_shapes_lose_to_the_base_name() {
         let logs = vec![delu_core::LogSnapshot {
             id: delu_core::NoteId::new("00000000000009515GDCKH559V"),
             text: log(&vault, "00000000000009515GDCKH559V"),
+            home_ok: true,
         }];
         let plan = delu_core::plan_repairs(&notes, &logs);
         assert!(
@@ -1592,6 +1614,7 @@ fn plan_leaves_a_legitimately_stale_card_stale() {
     let logs = vec![delu_core::LogSnapshot {
         id: delu_core::NoteId::new(&id),
         text: log(&vault, &id),
+        home_ok: true,
     }];
     let plan = delu_core::plan_repairs(&notes, &logs);
     assert!(

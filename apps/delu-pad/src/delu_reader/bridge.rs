@@ -186,6 +186,21 @@ pub(crate) struct Bridge {
     /// Recorded home path per delu-id (from the logs' Home events):
     /// the one record of who had the id first.
     home_by_id: HashMap<NoteId, String>,
+    /// Evidence that a file is still the note its log belongs to
+    /// (`.delu/identity.jsonl`): recorded home, file identity, text
+    /// fingerprint per id. A path alone never adopts a log.
+    evidence: HashMap<String, delu_annot::EvidenceRecord>,
+    /// The evidence index changed in memory; flush it at rest (drain,
+    /// quit, open adoption), never per save.
+    evidence_dirty: bool,
+    /// Telling quotes per log (up to three), from the logs at open:
+    /// quote evidence for adoption checks.
+    telling_quotes: HashMap<NoteId, Vec<String>>,
+    /// Paths whose next sync is the editor's own save (marked by
+    /// `sync_note_with_map`): identity continuity there is the
+    /// session's, not evidence's — typing may replace the file and
+    /// rewrite the quoted words away in the same save.
+    own_saves: HashSet<String>,
 }
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
@@ -299,6 +314,7 @@ impl Drop for Bridge {
                 let _ = drive(self.ws.append_home(&vp));
             }
         }
+        self.flush_evidence();
     }
 }
 
@@ -354,6 +370,10 @@ impl Bridge {
             pending_home: HashMap::new(),
             reservations: vec![],
             home_by_id: HashMap::new(),
+            evidence: HashMap::new(),
+            evidence_dirty: false,
+            telling_quotes: HashMap::new(),
+            own_saves: HashSet::new(),
         };
         // Repairs are planned over the whole library off the window
         // thread (glue) and applied through `apply_repair_plan`; opening
@@ -362,9 +382,11 @@ impl Bridge {
         // file carries no `delu-id:` takes its identity from its log's
         // recorded home, in the mirror only, until the person's own
         // action in the note writes the line.
+        bridge.load_evidence();
         bridge.load_homes();
         bridge.adopt_homes();
         bridge.strip_duplicate_carriers();
+        bridge.flush_evidence();
         Ok(bridge)
     }
 
@@ -404,6 +426,11 @@ impl Bridge {
                     {
                         drive(self.ws.set_own_id_line(&vp, Some(id)))
                             .ok_or(BridgeError::NotReady)??;
+                        // The assigned identity is evidence-backed from
+                        // here on: record it (and the log's telling
+                        // quotes) so later syncs keep it by evidence.
+                        self.refresh_quotes_for(id);
+                        self.record_evidence_for(id, &p, &text);
                     }
                     self.file_ids.remove(&p);
                     // Mirror only (Article 7): the line reaches the file
@@ -529,10 +556,18 @@ impl Bridge {
                 drive(delu_ports::Vault::read(&self.vault, &p)).and_then(Result::ok)
                 && let Ok(text) = String::from_utf8(bytes)
             {
-                out.push(delu_core::LogSnapshot {
-                    id: delu_annot::NoteId::new(stem),
-                    text,
+                let id = delu_annot::NoteId::new(stem);
+                // The recorded home (loaded at open, refreshed on
+                // stores) checked by evidence — no second parse of the
+                // log here.
+                let home_ok = self.home_by_id.get(&id).is_some_and(|home| {
+                    Self::path(home).is_ok_and(|vp| {
+                        self.ws
+                            .text(&vp)
+                            .is_some_and(|t| self.evidence_ok(&id, home, t))
+                    })
                 });
+                out.push(delu_core::LogSnapshot { id, text, home_ok });
             }
         }
         out
@@ -575,6 +610,8 @@ impl Bridge {
         }
         let _ = drive(self.ws.append_home(&vp));
         self.refresh_home(&id);
+        self.refresh_quotes_for(&id);
+        self.record_evidence(path);
     }
 
     /// Reloads one log's recorded home from the vault memory.
@@ -596,34 +633,228 @@ impl Bridge {
         }
     }
 
-    /// Gives every note without a mirror id the id whose recorded home
-    /// is its path (mirror only — the file is not touched). This is how
-    /// a note the app never spliced a line into, or whose line the
-    /// person removed by hand, keeps its identity across restarts:
-    /// from `.delu` alone (log plus home record).
-    fn adopt_homes(&mut self) {
-        let mut by_path: HashMap<String, NoteId> = HashMap::new();
-        for (id, home) in &self.home_by_id {
-            by_path.entry(home.clone()).or_insert_with(|| id.clone());
+    /// The current file identity for `path` under the vault root.
+    fn current_file_identity(&self, path: &str) -> Option<(u64, u64, u64)> {
+        let root = self.vault.root()?;
+        delu_doc::vfs::file_identity(&root.join(path))
+    }
+
+    /// Whether the file at `path` with `text` is still the note `id`'s
+    /// log belongs to, by evidence: a telling quote from the log
+    /// survives in the text, or the recorded file identity (device,
+    /// file number, creation time) still matches this file, or the
+    /// recorded text fingerprint still matches. A path alone never
+    /// proves it.
+    fn evidence_ok(&self, id: &NoteId, path: &str, text: &str) -> bool {
+        if let Some(qs) = self.telling_quotes.get(id)
+            && qs.iter().any(|q| text.contains(q.as_str()))
+        {
+            return true;
         }
-        let paths: Vec<VaultPath> = self.ws.notes().map(|n| n.path.clone()).collect();
-        for p in paths {
-            if self.ws.note(&p).and_then(|n| n.id.as_ref()).is_some() {
+        let Some(rec) = self.evidence.get(id.as_str()) else {
+            return false;
+        };
+        if let Some(fid) = rec.file_identity()
+            && self.current_file_identity(path) == Some(fid)
+        {
+            return true;
+        }
+        !rec.fingerprint.is_empty() && rec.fingerprint == delu_annot::text_fingerprint(text)
+    }
+
+    /// The one id `path`/`text` may adopt by evidence, if exactly one
+    /// candidate passes: candidates are ids whose recorded home is this
+    /// path, whose recorded file or fingerprint matches what is here,
+    /// or whose telling quote survives in the text.
+    fn try_adopt(&self, path: &str, text: &str) -> Option<NoteId> {
+        let mut candidates: std::collections::HashSet<NoteId> = std::collections::HashSet::new();
+        for (id, home) in &self.home_by_id {
+            if path_eq(path, home) || path.eq_ignore_ascii_case(home) {
+                candidates.insert(id.clone());
+            }
+        }
+        let fid = self.current_file_identity(path);
+        let fp = delu_annot::text_fingerprint(text);
+        for (id, rec) in &self.evidence {
+            if (rec.file_identity().is_some() && rec.file_identity() == fid && fid.is_some())
+                || (!rec.fingerprint.is_empty() && rec.fingerprint == fp)
+            {
+                candidates.insert(NoteId::new(id));
+            }
+        }
+        for (id, qs) in &self.telling_quotes {
+            if qs.iter().any(|q| text.contains(q.as_str())) {
+                candidates.insert(id.clone());
+            }
+        }
+        let mut passing = candidates
+            .into_iter()
+            .filter(|id| self.evidence_ok(id, path, text));
+        let one = passing.next()?;
+        if passing.next().is_some() {
+            return None;
+        }
+        Some(one)
+    }
+
+    /// Records (in memory; flushed at rest) what this id's file is now:
+    /// home path, file identity, text fingerprint.
+    fn record_evidence_for(&mut self, id: &NoteId, path: &str, text: &str) {
+        let (dev, ino, created) = self.current_file_identity(path).unwrap_or((0, 0, 0));
+        self.evidence.insert(
+            id.as_str().to_owned(),
+            delu_annot::EvidenceRecord {
+                home: path.to_owned(),
+                dev,
+                ino,
+                created_nanos: created,
+                fingerprint: delu_annot::text_fingerprint(text),
+            },
+        );
+        self.evidence_dirty = true;
+    }
+
+    /// Rebuilds one log's telling quotes from its current content (a
+    /// store in this session may have added the first telling quote
+    /// after open collected none).
+    fn refresh_quotes_for(&mut self, id: &NoteId) {
+        let Ok(p) = VaultPath::new(format!(".delu/annotations/{id}.jsonl")) else {
+            return;
+        };
+        let Some(Ok(bytes)) = drive(delu_ports::Vault::read(&self.vault, &p)) else {
+            return;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            return;
+        };
+        let mut qs: Vec<String> = vec![];
+        for e in delu_annot::parse_jsonl(&text).events {
+            if let delu_annot::Event::Created { annotation, .. } = e
+                && qs.len() < 3
+                && delu_annot::telling_quote(&annotation.anchor.exact)
+                && !qs.contains(&annotation.anchor.exact)
+            {
+                qs.push(annotation.anchor.exact);
+            }
+        }
+        if qs.is_empty() {
+            self.telling_quotes.remove(id);
+        } else {
+            self.telling_quotes.insert(id.clone(), qs);
+        }
+    }
+
+    fn record_evidence(&mut self, path: &str) {
+        let Ok(vp) = Self::path(path) else { return };
+        let (Some(id), Some(text)) = (
+            self.ws.note(&vp).and_then(|n| n.id.clone()),
+            self.ws.text(&vp).map(str::to_owned),
+        ) else {
+            return;
+        };
+        self.record_evidence_for(&id, path, &text);
+    }
+
+    /// Writes the evidence index under `.delu` when it changed in
+    /// memory. At rest only (drain, quit, after open adoption): never a
+    /// write per save.
+    pub(crate) fn flush_evidence(&mut self) {
+        if !self.evidence_dirty {
+            return;
+        }
+        self.evidence_dirty = false;
+        let Some(root) = self.vault.root().map(|r| r.to_path_buf()) else {
+            return;
+        };
+        let dir = root.join(".delu");
+        let _ = delu_doc::vfs::create_dir_all(&dir);
+        let text = delu_annot::render_evidence_index(&self.evidence);
+        let _ = delu_doc::vfs::write_atomic(dir.join("identity.jsonl"), text.as_bytes());
+    }
+
+    /// Loads the evidence index recorded at rest (bridge open).
+    fn load_evidence(&mut self) {
+        let Some(root) = self.vault.root().map(|r| r.to_path_buf()) else {
+            return;
+        };
+        if let Ok(text) = delu_doc::vfs::read_to_string(root.join(".delu/identity.jsonl")) {
+            self.evidence = delu_annot::parse_evidence_index(&text);
+        }
+    }
+
+    /// The identity gate for a note the mirror currently carries `id`:
+    /// with no line in the file, the mirror may keep the id only while
+    /// evidence still ties this file to that log. On failure the mirror
+    /// id is evicted (the note starts empty; its first own action mints
+    /// a new id) and `false` is returned.
+    fn validate_identity(&mut self, path: &str, id: &NoteId) -> bool {
+        let Ok(vp) = Self::path(path) else {
+            return false;
+        };
+        if self.file_ids.get(path).is_some_and(|f| f == id.as_str()) {
+            return true;
+        }
+        let text = self.ws.text(&vp).unwrap_or_default().to_owned();
+        if self.evidence_ok(id, path, &text) {
+            return true;
+        }
+        let _ = drive(self.ws.set_own_id_line(&vp, None));
+        self.session.close_note(&vp);
+        false
+    }
+
+    /// Gives every note without a mirror id the one id it can prove by
+    /// evidence (same file, same text, or a telling quote surviving) —
+    /// mirror only, the file is not touched. This is how a note the
+    /// app never spliced a line into, or whose line the person removed
+    /// by hand, keeps its identity across restarts: from `.delu` alone
+    /// (log, home record and evidence index). A path reused by a new
+    /// note proves nothing and adopts nothing.
+    fn adopt_homes(&mut self) {
+        let notes: Vec<(VaultPath, String)> = self
+            .ws
+            .notes()
+            .filter_map(|n| {
+                n.id.as_ref()
+                    .is_none()
+                    .then(|| {
+                        self.ws
+                            .text(&n.path)
+                            .map(|t| (n.path.clone(), t.to_owned()))
+                    })
+                    .flatten()
+            })
+            .collect();
+        for (p, text) in notes {
+            if !Self::spliceable(&text) {
                 continue;
             }
-            if let Some(id) = by_path.get(p.as_str())
-                && Self::spliceable(self.ws.text(&p).unwrap_or_default())
-            {
-                let _ = drive(self.ws.set_own_id_line(&p, Some(id)));
+            if let Some(id) = self.try_adopt(p.as_str(), &text) {
+                let _ = drive(self.ws.set_own_id_line(&p, Some(&id)));
+                self.record_evidence_for(&id, p.as_str(), &text);
             }
         }
     }
 
-    /// Loads every dial's recorded home (bridge open).
+    /// Loads every log's recorded home and telling quotes (bridge open).
     fn load_homes(&mut self) {
         for l in self.log_snapshots() {
-            if let Some(h) = delu_annot::home_path(&delu_annot::parse_jsonl(&l.text).events) {
+            let events = delu_annot::parse_jsonl(&l.text).events;
+            if let Some(h) = delu_annot::home_path(&events) {
                 self.home_by_id.insert(l.id.clone(), h.to_owned());
+            }
+            let mut qs: Vec<String> = vec![];
+            for e in &events {
+                if let delu_annot::Event::Created { annotation, .. } = e
+                    && qs.len() < 3
+                    && delu_annot::telling_quote(&annotation.anchor.exact)
+                    && !qs.contains(&annotation.anchor.exact)
+                {
+                    qs.push(annotation.anchor.exact.clone());
+                }
+            }
+            if !qs.is_empty() {
+                self.telling_quotes.insert(l.id.clone(), qs);
             }
         }
     }
@@ -811,6 +1042,18 @@ impl Bridge {
     fn queue_id_write(&mut self, path: &str) {
         let Ok(vp) = Self::path(path) else { return };
         let cur = self.ws.note(&vp).and_then(|n| n.id.clone());
+        // Right before a line would be written into the file, the
+        // evidence is checked once more: a mirror id the file does not
+        // carry may be spliced only while this file still proves to be
+        // that log's note. On failure the mirror id is evicted and
+        // nothing is queued (the action itself stands under a fresh id
+        // minted by its store path, never under the old log's id).
+        if let Some(id) = &cur
+            && !self.file_ids.get(path).is_some_and(|f| f == id.as_str())
+            && !self.validate_identity(path, id)
+        {
+            return;
+        }
         let queued = match (self.file_ids.get(path), &cur) {
             (None, Some(id)) => Some(Some(id.as_str().to_owned())),
             (Some(file), Some(id)) if file != id.as_str() => Some(Some(id.as_str().to_owned())),
@@ -838,7 +1081,9 @@ impl Bridge {
     /// (log plus home record) and a duplicate's line stays in its file
     /// until the person's own action there gives it its own line.
     pub(crate) fn drain_id_writes(&mut self) -> Vec<(String, Option<String>)> {
-        std::mem::take(&mut self.id_writes)
+        let writes = std::mem::take(&mut self.id_writes);
+        self.flush_evidence();
+        writes
     }
 
     /// Sets what a restored pending read must match to be sent (see the field).
@@ -877,6 +1122,7 @@ impl Bridge {
     /// new note. A legacy rename the bridge did not hear about (no
     /// `delu-id:` in the file yet) is recovered by the repair plan.
     pub(crate) fn sync_note(&mut self, path: &str, md: &str) -> Result<bool, BridgeError> {
+        let owned = self.own_saves.remove(path);
         let vp = Self::path(path)?;
         let file_id = Self::effective_id(md);
         match &file_id {
@@ -890,14 +1136,25 @@ impl Bridge {
         let wanted = if file_id.is_some() {
             md.to_owned()
         } else {
-            // No adoption by text: a same-text note at a freed path is a
-            // new note, not a rename. A renamed note whose file carries
-            // its delu-id needs none (the id travels); a legacy rename
-            // the bridge did not hear about is recovered by the repair
-            // plan, which sees the whole library.
+            // The file carries no line. The mirror id may ride only
+            // while evidence ties this file to that log (same file,
+            // same text, surviving quote) — a path reused under the
+            // running app evicts at once, not at restart. With no
+            // mirror id, evidence may adopt one (a Finder rename seen
+            // by the watcher); without evidence the note starts empty.
             match self.ws.text(&vp).and_then(Self::effective_id) {
-                Some(id) => Self::with_effective_id(md, &id),
-                None => md.to_owned(),
+                Some(id) if owned || self.evidence_ok(&NoteId::new(&id), path, md) => {
+                    self.record_evidence_for(&NoteId::new(&id), path, md);
+                    Self::with_effective_id(md, &id)
+                }
+                Some(_) => md.to_owned(),
+                None => match self.try_adopt(path, md) {
+                    Some(id) => {
+                        self.record_evidence_for(&id, path, md);
+                        Self::with_effective_id(md, id.as_str())
+                    }
+                    None => md.to_owned(),
+                },
             }
         };
         if self.ws.text(&vp) == Some(wanted.as_str()) {
@@ -1058,6 +1315,9 @@ impl Bridge {
         md: &str,
         updates: &[(String, String, String, String)],
     ) -> Result<bool, BridgeError> {
+        // The editor's own save (the only caller): identity continuity
+        // is the session's, evidence is refreshed, never evicting.
+        self.own_saves.insert(path.to_owned());
         let changed = self.sync_note(path, md)?;
         for (id, quote, before, after) in updates {
             let _ = self.reattach(path, &AnnotationId::new(id.as_str()), quote, before, after);
@@ -1166,6 +1426,7 @@ impl Bridge {
         self.pending_home.remove(&id);
         let _ = drive(self.ws.append_home(&vp));
         self.refresh_home(&id);
+        self.record_evidence(path);
     }
 
     /// The note `from` is now at `to` (its title changed, and the file is named after the title).
@@ -1642,6 +1903,12 @@ impl Bridge {
         body: &str,
     ) -> Result<AnnotationId, BridgeError> {
         let vp = Self::path(path)?;
+        // Before anything is stored under the mirror id, evidence must
+        // still tie this file to that log (a reused path evicts here, so
+        // the comment mints a new id instead of landing in the old log).
+        if let Some(id) = self.ws.note(&vp).and_then(|n| n.id.clone()) {
+            self.validate_identity(path, &id);
+        }
         self.reserve_id_at(path);
         let (start, end) = self.mirror_range(&vp, selected, before, after)?;
         let mut new = delu_core::NewAnnotation::new(kind, delu_annot::Author::User, start, end);
@@ -2241,7 +2508,7 @@ mod tests {
         b.remove_note("Cars.md").unwrap();
         let out = b.finish(run, result).unwrap();
         assert!(out.created().is_empty());
-        b.sync_note("Cars.md", ESSAY).unwrap();
+        b.sync_note_with_map("Cars.md", ESSAY, &[]).unwrap();
         assert!(
             b.annotations("Cars.md").is_empty(),
             "no late write brings the old note's card back"
@@ -2436,7 +2703,7 @@ mod tests {
         );
         b.sync_note("Cars copy.md", &away).unwrap();
         let edited = held.replace("over now.\n", "over nowadays.\n");
-        b.sync_note("Cars.md", &edited).unwrap();
+        b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
         let writes = b.drain_id_writes();
         assert!(
             writes.is_empty(),
@@ -4441,7 +4708,7 @@ mod tests {
                 )
                 .unwrap(),
             );
-            b.sync_note("Cars.md", ESSAY).unwrap();
+            b.sync_note_with_map("Cars.md", ESSAY, &[]).unwrap();
             b.sync_note("Other.md", other).unwrap();
             let run = b.check_me("Cars.md").unwrap();
             let client = b.client();
@@ -4520,6 +4787,202 @@ mod tests {
             "exactly the one line added, the rest byte for byte"
         );
         assert_eq!(after.matches("delu-id:").count(), 1);
+        drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Blocking case (review P2, at restart): a note with the person's
+    /// comment is deleted outside the app and a different note takes its
+    /// path. The old log must not show on the new note — a path alone
+    /// proves nothing — and the person's first action on the new note
+    /// mints a new id; the old log stays untouched on disk.
+    #[test]
+    fn path_reuse_after_restart_shows_nothing_and_mints_a_new_id() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a_text = "# A\n\nA OWNER BODY words here.\n";
+        std::fs::write(dir.join("Cars.md"), a_text).unwrap();
+        let a_id;
+        {
+            let mut b = with_mock(
+                Bridge::open(
+                    &[("Cars.md".into(), a_text.into())],
+                    Some(dir.clone()),
+                    ReaderSettings::default(),
+                )
+                .unwrap(),
+            );
+            b.annotate_user("Cars.md", Kind::Highlight, "A OWNER BODY", "", "", "")
+                .unwrap();
+            a_id = b.note_id_at("Cars.md").unwrap();
+            assert_eq!(b.annotations("Cars.md").len(), 1);
+        }
+        let a_log = std::fs::read(dir.join(format!(".delu/annotations/{a_id}.jsonl"))).unwrap();
+        // A is deleted outside the app; B takes the path, no line.
+        let b_text = "# B\n\nTotally different note.\n";
+        std::fs::remove_file(dir.join("Cars.md")).unwrap();
+        std::fs::write(dir.join("Cars.md"), b_text).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), b_text.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            b.annotations("Cars.md").len(),
+            0,
+            "nothing of the old log shows on the new note"
+        );
+        assert_eq!(b.note_id_at("Cars.md"), None);
+        b.annotate_user("Cars.md", Kind::Highlight, "Totally different", "", "", "")
+            .unwrap();
+        let writes = b.drain_id_writes();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(writes[0].0, "Cars.md");
+        assert_ne!(
+            writes[0].1.as_deref(),
+            Some(a_id.as_str()),
+            "the first action on the new note mints a new id"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("Cars.md")).unwrap(),
+            b_text.as_bytes(),
+            "the file itself is untouched until the splice is applied"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(format!(".delu/annotations/{a_id}.jsonl"))).unwrap(),
+            a_log,
+            "the old log is untouched on disk"
+        );
+        drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review P2 while running: the path is reused under the open app.
+    /// The watcher sync must evict the old identity at once — the cards
+    /// must not wait for a restart to (wrongly) appear.
+    #[test]
+    fn path_reuse_while_running_evicts_the_old_identity_at_sync() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a_text = "# A\n\nA OWNER BODY words here.\n";
+        std::fs::write(dir.join("Cars.md"), a_text).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), a_text.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user("Cars.md", Kind::Highlight, "A OWNER BODY", "", "", "")
+            .unwrap();
+        let a_id = b.note_id_at("Cars.md").unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        // Deleted and replaced outside the app; the watcher syncs B.
+        let b_text = "# B\n\nTotally different note.\n";
+        std::fs::remove_file(dir.join("Cars.md")).unwrap();
+        std::fs::write(dir.join("Cars.md"), b_text).unwrap();
+        b.sync_note("Cars.md", b_text).unwrap();
+        assert_eq!(
+            b.annotations("Cars.md").len(),
+            0,
+            "the old cards vanish at sync, not at restart"
+        );
+        assert_eq!(b.note_id_at("Cars.md"), None);
+        b.annotate_user("Cars.md", Kind::Highlight, "Totally different", "", "", "")
+            .unwrap();
+        let writes = b.drain_id_writes();
+        assert!(
+            writes
+                .iter()
+                .any(|(p, i)| p == "Cars.md" && i.as_deref() != Some(a_id.as_str()) && i.is_some()),
+            "a new id is minted for the new note: {writes:?}"
+        );
+        drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Evidence holds across the shapes a note legitimately changes in:
+    /// edited in place by another editor (same file), replaced by a
+    /// safe-save editor (new file, quote survives), renamed in Finder
+    /// (same file, new path), case-only rename, and a git checkout
+    /// there and back. The cards stay; no file changes.
+    #[test]
+    fn evidence_holds_across_edit_replace_rename_and_checkout() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a_text = "# A\n\nA OWNER BODY words here.\n";
+        std::fs::write(dir.join("Cars.md"), a_text).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), a_text.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user("Cars.md", Kind::Highlight, "A OWNER BODY", "", "", "")
+            .unwrap();
+        let a_id = b.note_id_at("Cars.md").unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        // Edited in place by another editor (same file identity).
+        let edited = "# A\n\nA OWNER BODY words here, plus more.\n";
+        std::fs::write(dir.join("Cars.md"), edited).unwrap();
+        b.sync_note("Cars.md", edited).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1, "same file: kept");
+        assert_eq!(b.note_id_at("Cars.md").as_deref(), Some(a_id.as_str()));
+        // Safe-save replace (new file) with the quote surviving.
+        let replaced = "# A\n\nA OWNER BODY words here, rewritten.\n";
+        std::fs::write(dir.join(".tmp-save"), replaced).unwrap();
+        std::fs::rename(dir.join(".tmp-save"), dir.join("Cars.md")).unwrap();
+        b.sync_note("Cars.md", replaced).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1, "quote evidence: kept");
+        // Git checkout away (different text, replaced file) and back.
+        let other = "# Other branch\n\nWords from another version.\n";
+        std::fs::write(dir.join(".tmp-co"), other).unwrap();
+        std::fs::rename(dir.join(".tmp-co"), dir.join("Cars.md")).unwrap();
+        b.sync_note("Cars.md", other).unwrap();
+        assert_eq!(
+            b.annotations("Cars.md").len(),
+            0,
+            "the other version shows nothing of the log"
+        );
+        std::fs::write(dir.join(".tmp-co"), replaced).unwrap();
+        std::fs::rename(dir.join(".tmp-co"), dir.join("Cars.md")).unwrap();
+        b.sync_note("Cars.md", replaced).unwrap();
+        assert_eq!(
+            b.annotations("Cars.md").len(),
+            1,
+            "checkout back: the fingerprint (or quote) re-ties it"
+        );
+        // Finder rename (same file), then case-only rename. The watcher
+        // removes the old path and syncs the new one.
+        std::fs::rename(dir.join("Cars.md"), dir.join("Autos.md")).unwrap();
+        let _ = b.remove_note("Cars.md");
+        b.sync_note("Autos.md", replaced).unwrap();
+        assert_eq!(b.annotations("Autos.md").len(), 1, "renamed: kept");
+        assert_eq!(b.note_id_at("Autos.md").as_deref(), Some(a_id.as_str()));
+        std::fs::rename(dir.join("Autos.md"), dir.join("autos.md")).unwrap();
+        let _ = b.remove_note("Autos.md");
+        b.sync_note("autos.md", replaced).unwrap();
+        assert_eq!(b.annotations("autos.md").len(), 1, "case-only rename: kept");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("autos.md")).unwrap(),
+            replaced,
+            "no file was written by any of this"
+        );
+        assert!(
+            b.drain_id_writes().is_empty() || {
+                // Own-action queue from the first annotate may still hold the
+                // original splice; it names the original path, never a write
+                // beyond the one line.
+                let w = b.drain_id_writes();
+                w.iter().all(|(p, _)| p == "Cars.md") && w.len() == 1
+            }
+        );
         drop(b);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4793,9 +5256,10 @@ mod tests {
                 "",
             )
             .unwrap();
-        b.sync_note(
+        b.sync_note_with_map(
             "Cars.md",
             &ESSAY.replace("nobody has ever shown otherwise", "it is plain"),
+            &[],
         )
         .unwrap();
         assert_eq!(b.annotations("Cars.md")[0].state, State::Detached);
@@ -4830,11 +5294,11 @@ mod tests {
             "gone",
         ] {
             text = ESSAY.replace("nobody has ever shown otherwise", tail);
-            b.sync_note("Cars.md", &text).unwrap();
+            b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
         }
         assert_ne!(b.annotations("Cars.md")[0].state, State::Open);
         // undo: the original text comes back
-        b.sync_note("Cars.md", ESSAY).unwrap();
+        b.sync_note_with_map("Cars.md", ESSAY, &[]).unwrap();
         let a = &b.annotations("Cars.md")[0];
         assert_eq!(a.id, h);
         assert_eq!(a.state, State::Open);
@@ -4843,8 +5307,8 @@ mod tests {
             (first.start, first.end, "nobody has ever shown otherwise")
         );
         // redo: the typed text again, the highlight follows or waits, then undo again
-        b.sync_note("Cars.md", &text).unwrap();
-        b.sync_note("Cars.md", ESSAY).unwrap();
+        b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
+        b.sync_note_with_map("Cars.md", ESSAY, &[]).unwrap();
         assert_eq!(b.annotations("Cars.md")[0].state, State::Open);
     }
 
@@ -4872,9 +5336,9 @@ mod tests {
             .collect();
         // Backspace at the start of the paragraph: it joins the title
         let merged = ESSAY.replacen("# Cars\n\nEveryone", "# CarsEveryone", 1);
-        b.sync_note("Cars.md", &merged).unwrap();
+        b.sync_note_with_map("Cars.md", &merged, &[]).unwrap();
         // undo
-        b.sync_note("Cars.md", ESSAY).unwrap();
+        b.sync_note_with_map("Cars.md", ESSAY, &[]).unwrap();
         let now = b.annotations("Cars.md");
         assert_eq!(now.len(), before.len());
         for a in &now {
@@ -4910,8 +5374,8 @@ mod tests {
         b.repair_now().unwrap();
         assert_eq!(b.annotations("Cars.md").len(), 1);
         let merged = ESSAY.replacen("# Cars\n\nEveryone", "# CarsEveryone", 1);
-        b.sync_note("Cars.md", &merged).unwrap();
-        b.sync_note("Cars.md", ESSAY).unwrap();
+        b.sync_note_with_map("Cars.md", &merged, &[]).unwrap();
+        b.sync_note_with_map("Cars.md", ESSAY, &[]).unwrap();
         let now = b.annotations("Cars.md");
         assert_eq!(now[0].anchor.exact, quote);
         assert_eq!(now[0].state, State::Open);
@@ -5046,7 +5510,7 @@ mod tests {
             .into_iter()
             .filter(|a| a.id.as_str().ends_with("Z7") || a.id.as_str().ends_with("Z8"))
             .collect();
-        b.sync_note("Cars.md", note).unwrap();
+        b.sync_note_with_map("Cars.md", note, &[]).unwrap();
         let now = b.annotations("Cars.md");
         let by = |n: u32| {
             now.iter()
@@ -5090,7 +5554,7 @@ mod tests {
         );
         std::fs::write(&log, format!("{before_log}{late}\n")).unwrap();
         let mut b = open();
-        b.sync_note("Cars.md", note).unwrap();
+        b.sync_note_with_map("Cars.md", note, &[]).unwrap();
         assert!(by_id(&b, 9).is_some(), "not checked again");
         assert!(past_front(note, "Second paragraph").is_none());
         assert!(
@@ -5130,8 +5594,8 @@ mod tests {
                 .unwrap();
         }
         let merged = doc.replacen("# Cars\n\nAlpha", "# CarsAlpha", 1);
-        b.sync_note("Cars.md", &merged).unwrap();
-        b.sync_note("Cars.md", &merged).unwrap();
+        b.sync_note_with_map("Cars.md", &merged, &[]).unwrap();
+        b.sync_note_with_map("Cars.md", &merged, &[]).unwrap();
         // a longer detour whose earlier texts have no record of open notes
         b.sync_note("Cars.md", "# Cars\n\nGone.\n").unwrap();
         b.history.clear();
@@ -5249,7 +5713,7 @@ mod tests {
             .block_index_of("Cars.md", PARA_B)
             .expect("B before the merge");
         let merged = format!("# Cars\n\n{PARA_A}{PARA_B}\n\n{PARA_C_EDITED}\n");
-        b.sync_note("Cars.md", &merged).unwrap();
+        b.sync_note_with_map("Cars.md", &merged, &[]).unwrap();
         let now = now_ms();
         b.leave("Cars.md", Some(i), Some(PARA_B)).unwrap();
         assert!(
@@ -5298,7 +5762,7 @@ mod tests {
         let split = format!(
             "# Cars\n\n{PARA_A}\n\nThe council voted to double every\n\n{second}\n\n{PARA_C_EDITED}\n"
         );
-        b.sync_note("Cars.md", &split).unwrap();
+        b.sync_note_with_map("Cars.md", &split, &[]).unwrap();
         let i = b
             .block_index_of("Cars.md", second)
             .expect("the second half before the undo");
@@ -5379,14 +5843,14 @@ mod tests {
             .unwrap(),
         );
         b.repair_now().unwrap();
-        b.sync_note("Cars.md", &text).unwrap();
+        b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
         assert_eq!(
             b.annotations("Cars.md").len(),
             1,
             "the seeded card is there"
         );
         let split = format!("# Cars\n\n{s1}\n\n{s2}\n");
-        b.sync_note("Cars.md", &split).unwrap();
+        b.sync_note_with_map("Cars.md", &split, &[]).unwrap();
         let anns = b.annotations("Cars.md");
         assert_eq!(anns[0].state, State::Open, "the split kept the card open");
         assert_eq!(anns[0].anchor.exact, quote);
@@ -5407,7 +5871,7 @@ mod tests {
         let split2 = format!(
             "# Cars\n\n{s1}\n\nNobody ever rides the bus by choice and transit agencies always\n\nwaste money on empty routes in every city without fail here always now again.\n"
         );
-        b.sync_note("Cars.md", &split2).unwrap();
+        b.sync_note_with_map("Cars.md", &split2, &[]).unwrap();
         let anns = b.annotations("Cars.md");
         assert_eq!(
             anns[0].state,
@@ -5436,7 +5900,7 @@ mod tests {
         let (h1, h2) = PARA.split_at(PARA.find("town,").unwrap() + 5);
         let h2 = h2.trim_start();
         let split = ESSAY.replace(PARA, &format!("{h1}\n\n{h2}"));
-        b.sync_note("Cars.md", &split).unwrap();
+        b.sync_note_with_map("Cars.md", &split, &[]).unwrap();
         assert!(
             b.tick_at(now + 35_000, env(true, false, false)).is_empty(),
             "the pure split reads nothing"
@@ -5483,18 +5947,18 @@ mod tests {
             .unwrap(),
         );
         b.repair_now().unwrap();
-        b.sync_note("Cars.md", &text).unwrap();
+        b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
         let split = format!(
             "# Cars\n\n{p1}\n\nThe rent carr\n\nies the bill for every shop on the street.\n"
         );
-        b.sync_note("Cars.md", &split).unwrap();
+        b.sync_note_with_map("Cars.md", &split, &[]).unwrap();
         let anns = b.annotations("Cars.md");
         assert_eq!(anns[0].anchor.exact, quote, "step 1: the split sync");
         assert_eq!(anns[0].state, State::Open);
         let edited = format!(
             "# Cars\n\n{p1} Everybody claims nobody ever watches the street at night.\n\nThe rent carr\n\nies the bill for every shop on the street.\n"
         );
-        b.sync_note("Cars.md", &edited).unwrap();
+        b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
         let anns = b.annotations("Cars.md");
         assert_eq!(anns[0].state, State::Open);
         assert_eq!(
@@ -5513,7 +5977,8 @@ mod tests {
         let now = now_ms();
         b.sync_note("Cars.md", ESSAY).ok();
         let full = format!("{PARA} {}", MORE.trim());
-        b.sync_note("Cars.md", &ESSAY.replace(PARA, &full)).unwrap();
+        b.sync_note_with_map("Cars.md", &ESSAY.replace(PARA, &full), &[])
+            .unwrap();
         let i = b
             .block_index_of("Cars.md", &full)
             .expect("the paragraph before the split");
@@ -5591,7 +6056,7 @@ mod tests {
             let result = drive(run.call(&*b.client())).unwrap();
             b.finish(run, result).unwrap();
             // A new paragraph is finished inside the 90 s gap: it waits.
-            b.sync_note("Cars.md", &edited).unwrap();
+            b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
             b.leave("Cars.md", None, Some(PARA_B)).unwrap();
             assert_eq!(
                 b.next_wake(t0 + 1_000),
@@ -5610,7 +6075,7 @@ mod tests {
             .unwrap(),
         );
         b.repair_now().unwrap();
-        b.sync_note("Cars.md", &edited).unwrap();
+        b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
         assert_eq!(
             b.next_wake(t0 + 1_000),
             Some(t0 + 90_000),
@@ -5655,7 +6120,7 @@ mod tests {
                 .unwrap();
             let result = drive(run.call(&*b.client())).unwrap();
             b.finish(run, result).unwrap();
-            b.sync_note("Cars.md", &edited).unwrap();
+            b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
             b.leave("Cars.md", None, Some(PARA_B)).unwrap();
         }
         let mut b = with_mock(
@@ -5667,7 +6132,7 @@ mod tests {
             .unwrap(),
         );
         b.set_pending_stamp(stamp_b.to_owned());
-        b.sync_note("Cars.md", &edited).unwrap();
+        b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
         assert!(
             b.tick_at(t0 + 90_000, env(true, false, false)).is_empty(),
             "a moved stamp holds the restored read"
@@ -5718,7 +6183,7 @@ mod tests {
                 .unwrap();
             let result = drive(run.call(&*b.client())).unwrap();
             b.finish(run, result).unwrap();
-            b.sync_note("Cars.md", &edited).unwrap();
+            b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
             b.leave("Cars.md", None, Some(PARA_B)).unwrap();
         }
         let mut b = with_mock(
@@ -5729,7 +6194,7 @@ mod tests {
             )
             .unwrap(),
         );
-        b.sync_note("Cars.md", &edited).unwrap();
+        b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
         // The author re-enters paragraph B and edits it: it owes a read only
         // after it settles again, never at once.
         let edited2 = edited.replace(PARA_B, &format!("{PARA_B} truly"));
@@ -5787,7 +6252,7 @@ mod tests {
             .expect("the finished paragraph reads");
         let result = drive(run.call(&*b.client())).unwrap();
         b.finish(run, result).unwrap();
-        b.sync_note("Cars.md", &edited).unwrap();
+        b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
         b.leave("Cars.md", None, Some(PARA_B)).unwrap();
         let pending_dir = dir.join(".delu").join("pending");
         let files: Vec<_> = std::fs::read_dir(&pending_dir)
@@ -5894,7 +6359,7 @@ mod tests {
         for (i, p) in PARAS.iter().enumerate() {
             let now = u64::try_from(i).unwrap() * 40_000;
             let text = format!("# Cars\n\n{}\n", PARAS[..=i].join("\n\n"));
-            b.sync_note("Cars.md", &text).unwrap();
+            b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
             b.leave("Cars.md", None, Some(p)).unwrap();
             run_all(&mut b, now, &mut calls, &mut tokens);
         }
@@ -5921,7 +6386,7 @@ mod tests {
         let whole = format!("# Cars\n\n{first} {second}\n");
         b.sync_note("Cars.md", &whole).unwrap();
         let text = format!("# Cars\n\n{first}\n\n{second}\n");
-        b.sync_note("Cars.md", &text).unwrap();
+        b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
         let now = now_ms();
         b.leave("Cars.md", None, Some(first)).unwrap();
         let runs = b.tick_at(now, env(true, false, false));
@@ -5947,7 +6412,7 @@ mod tests {
         b.sync_note("Cars.md", ESSAY).ok();
         let item = "- Parking minimums are a land tax dressed as safety.";
         let text = format!("# Cars\n\n{item}\n");
-        b.sync_note("Cars.md", &text).unwrap();
+        b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
         let now = now_ms();
         b.leave("Cars.md", None, Some(item.trim_start_matches("- ")))
             .unwrap();
@@ -5964,7 +6429,7 @@ mod tests {
         });
         let para = "Nobody checks the numbers before the rent goes up.";
         let text = format!("# Cars\n\n{item}\n\n{para}\n");
-        b.sync_note("Cars.md", &text).unwrap();
+        b.sync_note_with_map("Cars.md", &text, &[]).unwrap();
         let saved = b.saved("Cars.md", env(true, false, false)).unwrap();
         assert!(saved.is_some(), "the saved short paragraph reads");
     }

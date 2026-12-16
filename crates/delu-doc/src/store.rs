@@ -537,6 +537,12 @@ pub struct Store {
     /// open: a note counts as its id's carrier here through its home
     /// even when its file carries no `delu-id:` line.
     pub(crate) log_homes: HashMap<String, String>,
+    /// Telling quotes per log (up to three), scanned with the homes:
+    /// quote evidence for carrier checks.
+    pub(crate) log_quotes: HashMap<String, Vec<String>>,
+    /// The bridge's evidence index as read at open (`.delu/identity.jsonl`):
+    /// file identity + text fingerprint per id.
+    pub(crate) evidence: HashMap<String, delu_annot::EvidenceRecord>,
     /// `not_utf8_list` no longer matches `not_utf8`.
     not_utf8_due: bool,
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
@@ -689,6 +695,10 @@ struct Parsed {
     /// The note's `delu-id:` as parsed from its frontmatter: what the
     /// index holds of identity, so repair triggers need no file reads.
     delu_id: Option<String>,
+    /// Fingerprint of the file's text (`delu-id:` lines removed): the
+    /// text evidence that this file is the note a log's home names,
+    /// computed at parse so settle needs no file reads.
+    fingerprint: String,
     icon: Option<String>,
     body: std::sync::Arc<str>,
     reminders: Vec<crate::model::InlineReminder>,
@@ -704,7 +714,7 @@ struct Parsed {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 8;
+const PARSED_CACHE: u32 = 9;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -725,6 +735,8 @@ struct CachedDoc {
     files: Vec<String>,
     #[serde(default)]
     delu_id: Option<String>,
+    #[serde(default)]
+    fingerprint: String,
 }
 
 /// `ParsedCache` as written: the same JSON, borrowed from `Store::parsed` (`Store::save_parsed`).
@@ -760,6 +772,7 @@ impl Serialize for DocsRef<'_> {
                         .collect(),
                     files: &p.files,
                     delu_id: p.delu_id.as_deref(),
+                    fingerprint: &p.fingerprint,
                 },
             )
         }))
@@ -778,6 +791,7 @@ struct CachedDocRef<'a> {
     links: Vec<(&'a str, usize, &'a [(String, Option<String>)])>,
     files: &'a [String],
     delu_id: Option<&'a str>,
+    fingerprint: &'a str,
 }
 
 /// A document's plain links to files, and its `[[…]]` links (`delu-wiki:`, which a move may
@@ -980,8 +994,8 @@ mod subdocs;
 #[path = "welcome_import.rs"]
 mod welcome_import;
 pub use across::{
-    MoveRecord, Place, SettleJob, carry_orphaned_logs, read_move_records, resolve_move_chain,
-    scan_log_homes, settle_job_file,
+    MoveRecord, Place, SettleJob, carry_orphaned_logs, read_evidence_index, read_move_records,
+    resolve_move_chain, scan_log_homes, settle_job_file,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -2791,7 +2805,8 @@ impl Store {
         ));
         let v5 = !flat && Self::format_at(&root) >= 5;
         let v6 = v5 && Self::format_at(&root) >= 6;
-        let log_homes = across::scan_log_homes(&root);
+        let (log_homes, log_quotes) = across::scan_log_homes(&root);
+        let evidence = across::read_evidence_index(&root);
         let mut store = Store {
             file_changes: vec![],
             top_dir: root,
@@ -2811,6 +2826,8 @@ impl Store {
             reserved_ids: HashMap::new(),
             settled_lens: HashMap::new(),
             log_homes,
+            log_quotes,
+            evidence,
             not_utf8_due: false,
             checked: HashMap::new(),
             written_stamp: std::cell::RefCell::new(HashMap::new()),
@@ -4558,6 +4575,7 @@ impl Store {
                     let body = doc.plain_text();
                     let parsed = Parsed {
                         delu_id: delu_md::own_note_id(&text),
+                        fingerprint: delu_annot::text_fingerprint(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
                         body: body.into(),
@@ -5696,6 +5714,7 @@ impl Store {
                     let body = doc.plain_text();
                     let parsed = Parsed {
                         delu_id: delu_md::own_note_id(&text),
+                        fingerprint: delu_annot::text_fingerprint(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
                         body: body.into(),
@@ -6048,6 +6067,7 @@ impl Store {
                     Parsed {
                         title: d.title,
                         delu_id: d.delu_id,
+                        fingerprint: d.fingerprint,
                         icon: d.icon,
                         body: d.body.into(),
                         reminders,
@@ -14822,6 +14842,8 @@ mod tests {
             reserved_ids: HashMap::new(),
             settled_lens: HashMap::new(),
             log_homes: HashMap::new(),
+            log_quotes: HashMap::new(),
+            evidence: HashMap::new(),
             not_utf8_due: false,
             checked: HashMap::new(),
             written_stamp: std::cell::RefCell::new(HashMap::new()),
