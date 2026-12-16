@@ -107,7 +107,7 @@ What `worker/cloudflare.config.ts` declares:
 - `domains: ["beta.example.com"]`: the custom domain. It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
 - `observability.enabled: false`: no request logs, which would hold IP addresses and user agents.
 
-To deploy (the owner's step; nothing has been deployed, and no dataset, route or DNS record has been created):
+To deploy (only on the owner's go; live since 14 December 2026):
 
 ```sh
 cd site
