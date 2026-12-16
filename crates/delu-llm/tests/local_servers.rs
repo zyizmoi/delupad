@@ -346,6 +346,12 @@ async fn lmstudio_profile_supplements_context_from_rest_list() {
                 r#"{"object":"list","data":[{"id":"qwen2.5-7b-instruct","object":"model"},{"id":"text-embedding-nomic","object":"model"}]}"#
                     .to_owned(),
             ),
+            l if l.starts_with("GET /api/v1/models") => Resp::Json(
+                200,
+                "application/json",
+                r#"{"models":[{"type":"llm","publisher":"lmstudio-community","key":"qwen2.5-7b-instruct","display_name":"Qwen2.5 7B Instruct","architecture":"qwen2","size_bytes":4683074250,"params_string":"7B","loaded_instances":[{"id":"qwen2.5-7b-instruct","config":{"context_length":32768,"eval_batch_size":512}}],"max_context_length":131072},{"type":"embedding","publisher":"nomic-ai","key":"text-embedding-nomic","display_name":"Nomic Embed","loaded_instances":[],"max_context_length":2048}]}"#
+                    .to_owned(),
+            ),
             l if l.starts_with("GET /api/v0/models") => Resp::Json(
                 200,
                 "application/json",
@@ -404,7 +410,7 @@ async fn llama_profile_streams_reasoning_separately_from_text() {
             Resp::Json(
                 200,
                 "application/json",
-                r#"{"object":"list","data":[{"id":"m.gguf","object":"model","owned_by":"llamacpp","architecture":{"input_modalities":["text"],"output_modalities":["text"]}}]}"#
+                r#"{"object":"list","data":[{"id":"m.gguf","object":"model","owned_by":"llamacpp","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"created":1735142223,"meta":{"vocab_type":2,"n_vocab":128256,"n_ctx_train":131072,"n_embd":4096,"n_params":8030261312,"size":4912898304}}]}"#
                     .to_owned(),
             )
         } else if req.first_line.starts_with("POST /v1/chat/completions") {
@@ -462,7 +468,8 @@ async fn other_profile_schema_ignored_prose_reply_still_parses() {
             Resp::Json(
                 200,
                 "application/json",
-                r#"{"data":[{"id":"generic-7b"}]}"#.to_owned(),
+                r#"{"data":[{"id":"generic-7b","object":"model","created":1735142223,"owned_by":"vllm","root":"generic-7b","max_model_len":32768}]}"#
+                    .to_owned(),
             )
         } else if req.first_line.starts_with("GET /api/tags") {
             Resp::Json(404, "application/json", "{}".to_owned())
@@ -894,9 +901,12 @@ async fn a_server_that_stops_between_probe_and_call_fails_plainly() {
 // ----------------------------------------------------- desired, not yet true
 
 /// F1: a llama.cpp-style server reports its context at `/props`
-/// (`default_context_size`); the probe never asks, so the reader's cap
-/// stays unknown and an over-long prompt is sent to be cut or refused
-/// by the server instead of settled as too long here.
+/// (`default_generation_settings.n_ctx`, the quoted real field; there
+/// is no `default_context_size`); the probe never asks, so the reader's
+/// cap stays unknown and an over-long prompt is sent to be cut or
+/// refused by the server instead of settled as too long here. The fake
+/// asserts the probe asks with `autoload=false` (router mode loads the
+/// model otherwise) and answers the complete quoted `/props` shape.
 #[tokio::test]
 #[ignore = "F1: probe never reads /props, so llama/custom context stays unknown"]
 async fn llama_profile_reports_context_length_from_props() {
@@ -905,7 +915,8 @@ async fn llama_profile_reports_context_length_from_props() {
             Resp::Json(
                 200,
                 "application/json",
-                r#"{"default_context_size":8192,"total_slots":4}"#.to_owned(),
+                r#"{"default_generation_settings":{"id":0,"id_task":-1,"n_ctx":8192,"speculative":false,"is_processing":false,"params":{"n_predict":-1}},"total_slots":4,"modalities":{"vision":false},"chat_template_caps":{},"is_sleeping":false}"#
+                    .to_owned(),
             )
         } else if req.first_line.starts_with("GET /v1/models") {
             Resp::Json(
