@@ -35,6 +35,7 @@ use super::build::{BuildJob, Built, UpdateOutcome};
 use super::checks::{self, Checked};
 use super::core::{ActionError, Confirmation, GraphCore, ProposalCard};
 use super::prefs::GraphPrefs;
+use super::rules::LinkRules;
 use super::usage::{UsageLedger, UsageRecord};
 use crate::delu_egress::Egress;
 use crate::delu_reader::clock::{UlidIds, now_ms};
@@ -256,6 +257,23 @@ pub(crate) fn shared_for(
     model
 }
 
+/// A switch that decides links was pressed: `own` and every other open library's graph
+/// take the settings now.
+pub(crate) fn switches_changed(own: &Entity<GraphModel>, cx: &mut App) {
+    let prefs = crate::settings::prefs().graph;
+    let mut graphs: Vec<Entity<GraphModel>> = cx
+        .try_global::<SharedGraphs>()
+        .map(|g| g.0.values().filter_map(WeakEntity::upgrade).collect())
+        .unwrap_or_default();
+    if !graphs.contains(own) {
+        graphs.push(own.clone());
+    }
+    for graph in graphs {
+        let prefs = prefs.clone();
+        graph.update(cx, |g, cx| g.set_prefs(prefs, cx));
+    }
+}
+
 /// What a layout was made for: the notes, their lines and their areas. The same shape needs no new layout.
 fn layout_shape(n: usize, edges: &[(u32, u32, f32)], area_of: &[Option<u32>]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -368,7 +386,8 @@ impl GraphModel {
         self.close_library(cx);
         let id = format!("{:016x}", delu_graph::content_hash(&root.to_string_lossy()));
         let cache_root = crate::store::Store::settings_dir();
-        let core = GraphCore::new(root, cache_root, &id, Box::new(UlidIds));
+        let mut core = GraphCore::new(root, cache_root, &id, Box::new(UlidIds));
+        core.set_rules(LinkRules::of(&self.prefs));
         self.saved = core.load().positions;
         // the shape the saved places were made for: the same shape on the next load keeps them as they are
         self.layout_shape = core.read_state("layout-shape.txt").trim().parse().ok();
@@ -409,12 +428,33 @@ impl GraphModel {
         let key = prefs.build_key();
         let rebuild = self.build_key.as_ref().is_some_and(|k| *k != key);
         self.prefs = prefs;
-        if rebuild {
+        // Find similar notes and the left-out folders take their links away now; the build
+        // that follows brings back whatever is allowed again.
+        let cut = self.cut_links(cx);
+        if rebuild || cut {
             self.full_next = true;
             self.schedule_build(true, cx);
         }
         self.evaluate_checks(cx);
         cx.notify();
+    }
+
+    /// Cuts the installed graph to the switches as they stand, and lets go of a model handle
+    /// that was switched off. Says whether anything changed; a build is then due.
+    fn cut_links(&mut self, cx: &mut Context<Self>) -> bool {
+        // A closed handle never embeds again: kept, the next one would look like the same model.
+        let closed = self.embedder.as_ref().is_some_and(|(e, _)| !e.available());
+        if closed {
+            self.embedder = None;
+        }
+        let rules = LinkRules::of(&self.prefs);
+        let cut = self.core.as_mut().is_some_and(|c| c.set_rules(rules));
+        if cut {
+            self.estimate = std::cell::RefCell::default();
+            cx.emit(GraphEvent::Changed);
+            cx.notify();
+        }
+        closed || cut
     }
 
     /// The local embedding model, once meaning search is on; `None` turns similar notes off and frees the vectors.
@@ -426,7 +466,8 @@ impl GraphModel {
     ) {
         let same = match (&self.embedder, &e) {
             // Peer windows each hold their own handle to the one model; the id says it is the same one.
-            (Some((a, ia)), Some((b, ib))) => Arc::ptr_eq(a, b) || ia == ib,
+            // A closed handle is not that model any more: the new one takes its place.
+            (Some((a, ia)), Some((b, ib))) => Arc::ptr_eq(a, b) || (ia == ib && a.available()),
             (None, None) => true,
             _ => false,
         };
@@ -1109,6 +1150,12 @@ impl GraphModel {
             cx.emit(GraphEvent::Changed);
             cx.notify();
         }
+        // With Find similar notes off nothing is compared, and nothing waits to be.
+        if !LinkRules::of(&self.prefs).similar() {
+            self.check_scope.clear();
+            self.library_pass = false;
+            return;
+        }
         if self.checking
             || self.building
             || !held.is_empty()
@@ -1179,6 +1226,13 @@ impl GraphModel {
                 .map(|n| n + delu_ai::thinking_headroom(t.thinking));
         }
         cx.spawn(async move |this, cx| {
+            // The switches may have moved since this was planned.
+            if !this
+                .update(cx, |m, cx| m.may_still_send(&plan, cx))
+                .unwrap_or(false)
+            {
+                return;
+            }
             let t0 = web_time::Instant::now();
             #[cfg(not(target_family = "wasm"))]
             let result = {
@@ -1195,6 +1249,20 @@ impl GraphModel {
             });
         })
         .detach();
+    }
+
+    /// Whether every pair of a planned check may still be compared. If not, nothing of it
+    /// is sent and what is still allowed is planned again.
+    fn may_still_send(&mut self, plan: &checks::Plan, cx: &mut Context<Self>) -> bool {
+        let rules = LinkRules::of(&self.prefs);
+        if plan.pairs.iter().all(|p| rules.may_compare(&p.a, &p.b)) {
+            return true;
+        }
+        self.checking = false;
+        cx.emit(GraphEvent::Changed);
+        cx.notify();
+        self.evaluate_checks(cx);
+        false
     }
 
     fn finish_check(
@@ -1250,7 +1318,10 @@ impl GraphModel {
                     }
                     _ => 0,
                 };
+                let rules = LinkRules::of(&self.prefs);
                 let applied = self.core.as_mut().map(|c| {
+                    // A reply that lands after a switch moved is read under the new one.
+                    c.set_rules(rules);
                     checks::apply_reply(c, plan, &resp.text, &name, i64::try_from(now).unwrap_or(0))
                 });
                 let proposed = match applied {
@@ -1328,6 +1399,12 @@ impl GraphModel {
                 cx.notify();
             }
         }
+    }
+
+    /// A fresh hourly allowance, for tests that send more than an hour allows.
+    #[cfg(test)]
+    pub(crate) fn reset_gate_for_test(&mut self) {
+        self.gate = RelationGate::new(self.prefs.hourly_cap());
     }
 
     /// "Check the whole library once": how many pairs and about what it costs, before anything is sent.

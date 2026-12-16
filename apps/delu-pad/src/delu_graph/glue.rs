@@ -43,7 +43,7 @@ impl Workspace {
         self.web_dsync_kick(cx);
         // Nothing loads for opening a library. A copy another window loaded is taken, so
         // this window's handle never takes similar notes out of a graph they share.
-        self.similar_drop_closed();
+        self.similar_drop_closed(cx);
         if matches!(self.sync.embed, crate::delu_sync::EmbedPhase::Off)
             && self.similar_facts().wanted
             && let Some(model) = crate::delu_sync::similar_model::ready(cx)

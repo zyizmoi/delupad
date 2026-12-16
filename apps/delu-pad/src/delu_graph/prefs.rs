@@ -126,10 +126,7 @@ impl GraphPrefs {
     /// True if `path` is in a folder left out of similar and same question.
     #[must_use]
     pub fn ignores(&self, path: &str) -> bool {
-        self.ignore_folders.iter().any(|f| {
-            let f = f.trim_matches('/');
-            !f.is_empty() && (path == f || path.strip_prefix(f).is_some_and(|r| r.starts_with('/')))
-        })
+        in_folders(&self.ignore_folders, path)
     }
 
     /// Everything that changes what a build produces. When this differs a rebuild is due; a change
@@ -143,6 +140,14 @@ impl GraphPrefs {
             self.per_note(),
         )
     }
+}
+
+/// True if `path` is one of `folders` or inside one.
+pub(crate) fn in_folders(folders: &[String], path: &str) -> bool {
+    folders.iter().any(|f| {
+        let f = f.trim_matches('/');
+        !f.is_empty() && (path == f || path.strip_prefix(f).is_some_and(|r| r.starts_with('/')))
+    })
 }
 
 #[cfg(test)]

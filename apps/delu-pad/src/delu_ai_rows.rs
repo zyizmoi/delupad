@@ -261,7 +261,7 @@ impl Workspace {
     pub(crate) fn similar_unused(&mut self, cx: &mut Context<Self>) {
         crate::delu_sync::similar_model::release(cx);
         self.sync.embed_armed = false;
-        self.similar_drop_closed();
+        self.similar_drop_closed(cx);
         self.gx_live_clear();
         self.sync_poke();
     }
@@ -271,7 +271,7 @@ impl Workspace {
     /// window; missing files are left missing.
     pub(crate) fn similar_need(&mut self, opened: bool, cx: &mut Context<Self>) {
         self.sync.similar_opened |= opened;
-        self.similar_drop_closed();
+        self.similar_drop_closed(cx);
         let facts = self.similar_facts();
         if !facts.wanted || facts.device == MeaningSearch::DesktopOnly {
             return;

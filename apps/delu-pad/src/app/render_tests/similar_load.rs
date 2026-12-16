@@ -35,7 +35,7 @@ fn open_with_two_notes(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visu
 
 /// A counting stand-in for the files: how often they were read, and how often embedded with.
 #[derive(Clone, Default)]
-struct Model {
+pub(super) struct Model {
     reads: Arc<AtomicUsize>,
     embeds: Arc<AtomicUsize>,
 }
@@ -54,7 +54,7 @@ impl Embedder for Counted {
 }
 
 impl Model {
-    fn hand_in() -> Self {
+    pub(super) fn hand_in() -> Self {
         let model = Self::default();
         let (reads, embeds) = (model.reads.clone(), model.embeds.clone());
         similar_model::set_load_for_test(Some(Arc::new(move || {
@@ -342,5 +342,8 @@ fn a_comparison_due_loads_them(cx: &mut TestAppContext) {
         assert_eq!(model.reads(), 0, "nothing at start");
         save_a_change(cx, &ws);
         assert_eq!(model.reads(), usize::from(compares), "comparing {compares}");
+        // Its graph has a note due: left open, the next round's press would rightly compare it.
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
     }
 }

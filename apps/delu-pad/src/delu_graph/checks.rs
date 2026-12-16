@@ -468,6 +468,10 @@ pub(crate) fn apply_reply(
         let Some(pair) = n.checked_sub(1).and_then(|i| plan.pairs.get(i)) else {
             continue;
         };
+        // Switched off while the call was on its way: its answer is dropped.
+        if !core.rules().may_compare(&pair.a, &pair.b) {
+            continue;
+        }
         let Some(engine) = core.engine() else { break };
         let eid = core.new_id();
         match check_relation(engine, &texts, &pair.a, &pair.b, &raw, model, &eid, now) {
@@ -480,7 +484,11 @@ pub(crate) fn apply_reply(
     // time. A pair edited in flight keeps its new hashes uncredited, so it is
     // planned again against the new text instead of vanishing until the next edit.
     for pair in &plan.pairs {
-        if hash_of(core, &pair.a) == pair.hash_a && hash_of(core, &pair.b) == pair.hash_b {
+        // A dropped answer is not a result: the pair is asked again once it is allowed.
+        if core.rules().may_compare(&pair.a, &pair.b)
+            && hash_of(core, &pair.a) == pair.hash_a
+            && hash_of(core, &pair.b) == pair.hash_b
+        {
             out.checked
                 .push(Checked::key(pair.hash_a, pair.hash_b, &plan.model));
         }
@@ -533,7 +541,7 @@ pub(crate) fn reason_ok(s: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use delu_ai::{CompletionResponse, LlmClient, LlmError, LlmFuture, ProviderKind, Usage};
