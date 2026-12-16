@@ -3165,7 +3165,7 @@ fn clipboard_key(cx: &App) -> Result<String, &'static str> {
         Some(raw) if !raw.trim().is_empty() => {
             crate::input::sanitize_paste_token(&raw).ok_or("That doesn't look like a key")
         }
-        _ => Err("The clipboard holds no key"),
+        _ => Err("Nothing to paste. Copy the key first."),
     }
 }
 
@@ -3231,6 +3231,14 @@ pub(crate) fn leaves_focus_handle(window: &mut Window, cx: &mut App) -> FocusHan
 pub(crate) fn reader_advanced_open(cx: &App) -> bool {
     cx.try_global::<ReaderUi>()
         .is_some_and(|ui| ui.advanced_open)
+}
+
+/// Opens or closes More from a test (the phone frame has no pointer to click it).
+#[cfg(test)]
+pub(crate) fn set_reader_advanced_open(cx: &mut App, open: bool) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().advanced_open = open;
+    }
 }
 
 /// Makes the session state on first use.
@@ -3512,12 +3520,43 @@ impl Workspace {
 
 // ---- small parts
 
+/// Keeps the keyboard's focus in the fold: the focused control's reported
+/// box (a `focus::control` or roving member) is scrolled into view, the
+/// least amount that shows it whole (Getting started's rule).
+fn scroll_focused_into_view(scroll: &ScrollHandle, window: &mut Window, cx: &mut App) {
+    let vp = scroll.bounds();
+    if f32::from(vp.size.height) <= 0. {
+        return;
+    }
+    let Some(focused) = window.focused(cx) else {
+        return;
+    };
+    let Some(b) = crate::design::focus::bounds_of(&focused) else {
+        return;
+    };
+    let off = scroll.offset();
+    let mut y = f32::from(off.y);
+    if b.size.height > vp.size.height {
+        y += f32::from(vp.top() - b.top());
+    } else if b.bottom() > vp.bottom() {
+        y -= f32::from(b.bottom() - vp.bottom());
+    } else if b.top() < vp.top() {
+        y += f32::from(vp.top() - b.top());
+    }
+    let max = f32::from(scroll.max_offset().y).max(0.);
+    y = y.clamp(-max, 0.);
+    if (y - f32::from(off.y)).abs() > 0.5 {
+        scroll.set_offset(point(px(0.), px(y)));
+    }
+}
+
 fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
+    let t = td();
     div()
         .id(id)
         .debug_selector(move || id.to_owned())
-        .w(px(28.))
-        .h(px(26.))
+        .w(px(if t { 44. } else { 28. }))
+        .h(px(if t { 44. } else { 26. }))
         .flex()
         .items_center()
         .justify_center()
@@ -3602,37 +3641,10 @@ fn try_again_button(cx: &mut Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
-fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    let (w, h, k) = if td() {
-        (44., 26., 22.)
-    } else {
-        (30., 18., 14.)
-    };
-    let knob = div()
-        .absolute()
-        .top(px(2.))
-        .left(px(if on { w - k - 2. } else { 2. }))
-        .size(px(k))
-        .rounded_full()
-        .bg(if on {
-            ink(Token::Paper)
-        } else {
-            ink(Token::Raised)
-        });
-    div()
-        .id(id)
-        .flex_none()
-        .relative()
-        .w(px(w))
-        .h(px(h))
-        .rounded_full()
-        .bg(if on {
-            ink(Token::Ink)
-        } else {
-            ink(Token::Rule3)
-        })
-        .cursor_pointer()
-        .child(knob)
+/// The one switch: the design system's focusable control (a 44 px target on a
+/// phone around the same painted track), never a second mouse-only drawing.
+fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
+    crate::settings::switch(id, on)
 }
 
 fn label(text: impl Into<SharedString>) -> Div {
@@ -4590,7 +4602,7 @@ impl Workspace {
                 .items_center()
                 .flex_wrap()
                 .gap(px(10.))
-                .child("Delu is held. Confirm where your draft goes.")
+                .child("Delu needs your permission before it sends anything.")
                 .child(
                     crate::design::Button::outline("reader-status-review")
                         .label("Review")
@@ -4800,11 +4812,11 @@ impl Workspace {
         let keyed_in_use = in_use_p.is_some_and(|u| u.is_remote());
         let when = self.when_it_reads(&prefs, held, keyed_in_use, cx);
         let daily_line = self.daily_line(&prefs, cx);
-        let advanced_row = self.advanced_row(cx);
-        let caps = advanced.then(|| self.reader_caps(&prefs, cx));
+        let advanced_row = self.advanced_row(window, cx);
+        let caps = advanced.then(|| self.reader_caps(&prefs, window, cx));
         let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed_in_use, cx));
         let search = advanced.then(|| self.sync_search_row(cx));
-        let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, held, window, cx));
+        let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, window, cx));
         // A switch that landed off-screen (a check answer, a probe) and a
         // "What leaves this device" ask put focus where the change is.
         let (focus_sentence, focus_leaves) = {
@@ -4823,6 +4835,9 @@ impl Workspace {
             window.on_next_frame(move |w, cx| w.focus(&h, cx));
         }
         let reader_scroll = crate::design::scroll::handle("reader-page");
+        // A Tab stop below the fold scrolls the page just enough to show it
+        // whole, so its ring is never off-screen.
+        scroll_focused_into_view(&reader_scroll, window, cx);
         let check = div()
             .flex()
             .flex_col()
@@ -4880,7 +4895,6 @@ impl Workspace {
         &self,
         prefs: &ReaderPrefs,
         secrets: &Secrets,
-        held: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -4942,7 +4956,7 @@ impl Workspace {
                 );
             }
         }
-        let mut block = div()
+        let block = div()
             .track_focus(&leaves_focus_handle(window, cx))
             .id("reader-privacy-block")
             .debug_selector(|| "reader-privacy-block".into())
@@ -4994,44 +5008,46 @@ impl Workspace {
                     .flex_wrap()
                     .gap(px(10.))
                     .child(
-                        div()
-                            .id("privacy-guide")
-                            .debug_selector(|| "privacy-guide".into())
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight(650.))
-                            .text_color(ink(Token::Ink))
-                            .cursor_pointer()
-                            .child("Network and privacy")
-                            .on_click(
-                                cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
-                            ),
+                        crate::design::focus::control(
+                            div()
+                                .id("privacy-guide")
+                                .debug_selector(|| "privacy-guide".into())
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight(650.))
+                                .text_color(ink(Token::Ink))
+                                .cursor_pointer()
+                                .child("Network and privacy"),
+                            4.,
+                            false,
+                            false,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(|w, _, window, cx| w.open_network_guide(window, cx))),
                     )
                     .children((p.is_remote() && prefs.is_confirmed()).then(|| {
-                        div()
-                            .id("privacy-forget")
-                            .text_size(px(12.5))
-                            .text_color(ink(Token::Ink3))
-                            .cursor_pointer()
-                            .child("Forget consent")
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.set_pref(|prefs| prefs.reader.forget(), cx);
-                                // Forgetting consent ends any Undo offer.
-                                w.end_switch_offer(cx);
-                            }))
+                        crate::design::focus::control(
+                            div()
+                                .id("privacy-forget")
+                                .text_size(px(12.5))
+                                .text_color(ink(Token::Ink3))
+                                .cursor_pointer()
+                                .child("Take back permission"),
+                            4.,
+                            false,
+                            false,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.set_pref(|prefs| prefs.reader.forget(), cx);
+                            // Forgetting consent ends any Undo offer.
+                            w.end_switch_offer(cx);
+                        }))
                     })),
             );
-        if p.is_remote() && held {
-            block = block.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.))
-                    .text_color(ink(Token::Ink3))
-                    .child(glyph("lock", 14., ink(Token::Ink3)))
-                    .child("No draft leaves this device until you choose."),
-            );
-        }
         block.into_any_element()
     }
 
@@ -5357,6 +5373,9 @@ impl Workspace {
                 .px(px(10.))
                 .py(px(8.))
                 .rounded(px(radius))
+                // The tint belongs to the row in use, open or closed: an
+                // opened row only looks at its content, it is not chosen.
+                .when(in_use, |d| d.bg(ink(Token::Paper3)))
                 .when(flow, |d| {
                     d.border_1()
                         .border_color(ink(Token::Rule2))
@@ -5399,8 +5418,6 @@ impl Workspace {
                                     // open row (whose fill is Paper3 too).
                                     .bg(if in_use {
                                         ink(Token::Ink)
-                                    } else if viewed {
-                                        ink(Token::Raised)
                                     } else {
                                         ink(Token::Paper3)
                                     })
@@ -5503,6 +5520,8 @@ impl Workspace {
                     .children(
                         if keyed
                             || signed_in
+                            // The row in use says its model like the others.
+                            || in_use
                             || found.as_ref().is_some_and(|f| !f.models.is_empty())
                         {
                             vec![self.model_field_for(q, prefs, model_open, window, cx, false)]
@@ -5512,11 +5531,13 @@ impl Workspace {
                     ),
             )
             .into_any_element();
-        // Row and detail are one selected surface (DESIGN: --paper-3 when
-        // selected), the detail inset like the mockup's 48px from the edge.
+        // Row and detail are one surface: filled only for the row in use
+        // (DESIGN: --paper-3 when selected), the detail inset like the
+        // mockup's 48px from the edge. A row only being looked at has no
+        // fill: its open chevron and indented content are the edge.
         div()
             .rounded(px(radius))
-            .bg(ink(Token::Paper3))
+            .when(in_use, |d| d.bg(ink(Token::Paper3)))
             .flex()
             .flex_col()
             .child(head)
@@ -6164,6 +6185,8 @@ impl Workspace {
                                                         cx.notify();
                                                         return;
                                                     }
+                                                    // A direct key write ends any Undo offer.
+                                                    w.end_switch_offer(cx);
                                                     // Pending until the check
                                                     // accepts it (nothing in
                                                     // use applies then too).
@@ -6279,17 +6302,14 @@ impl Workspace {
         // A built-in key (a personal build) is not shown, not editable and cannot be revealed.
         let from_builtin = !p.is_local() && !has_key(secrets, p) && builtin::present(p);
         if removing && !from_builtin {
-            let in_use_now = in_use_provider(cx, prefs);
-            let removing_in_use = in_use_now == Some(p);
+            let removing_in_use = in_use_provider(cx, prefs) == Some(p);
             let remove_text = if removing_in_use {
-                "Remove this key? Delu stops until you choose another provider.".to_owned()
-            } else if let Some(u) = in_use_now {
                 format!(
-                    "Remove this key? Delu keeps using {}.",
-                    sentence_provider_name(u, prefs, None)
+                    "Remove your {} key? Delu stops until you choose another provider.",
+                    p.name()
                 )
             } else {
-                "Remove this key?".to_owned()
+                format!("Remove your {} key?", p.name())
             };
             return div()
                 .flex()
@@ -6337,12 +6357,23 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(div().text_color(ink(Token::Ink3)).child(builtin::label(p)))
         } else if editing {
-            // the ring shows where the caret is (the field draws only its text)
+            // The caret's place is shown with the app's ring, outside the
+            // field's own clipped edge (the field draws only its text).
             let ring = field.read(cx).is_focused(window);
-            input_face("reader-key")
-                .when(ring, |d| d.border_color(ink(Token::Focus)))
-                .child(glyph("delu-key", 16., ink(Token::Ink3)))
-                .child(div().flex_1().min_w_0().child(field.clone()))
+            div()
+                .id("reader-key-wrap")
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    input_face("reader-key")
+                        .when(ring, |d| d.border_color(ink(Token::Focus)))
+                        .child(glyph("delu-key", 16., ink(Token::Ink3)))
+                        .child(div().flex_1().min_w_0().child(field.clone())),
+                )
+                .when(ring, |d| {
+                    d.child(crate::design::focus::ring(if td() { 10. } else { 6. }))
+                })
         } else {
             let shown = shown_key_text(keyed, prefs.key_hint(p));
             // With a saved key the hint face shrinks to its text so
@@ -6675,6 +6706,9 @@ impl Workspace {
             let prefs_now = crate::settings::prefs().reader;
             let secrets = cx.global::<ReaderUi>().secrets.clone();
             let still_has = match snap.prev_provider {
+                // Nothing in use needs no key: Undo back to it always works
+                // (the key that was just connected stays saved).
+                Provider::NotConnected => true,
                 Provider::ChatGpt => cx.global::<ReaderUi>().account.is_some(),
                 p if p.is_local() => true,
                 p => has_key(&secrets, p),
@@ -7483,6 +7517,7 @@ impl Workspace {
                         Ok(text) => {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
+                                w.end_switch_offer(cx);
                                 w.set_pref(
                                     |p| {
                                         p.reader.set_key_hint(
@@ -7517,7 +7552,9 @@ impl Workspace {
                         button("reader-local-key-remove", "Remove key", 34.).on_click(cx.listener(
                             |w, _, _, cx| {
                                 let secrets = cx.global::<ReaderUi>().secrets.clone();
-                                let _ = put_key(&secrets, Provider::OnThisComputer, "");
+                                if put_key(&secrets, Provider::OnThisComputer, "").is_ok() {
+                                    w.end_switch_offer(cx);
+                                }
                                 w.set_pref(
                                     |p| p.reader.set_key_hint(Provider::OnThisComputer, None),
                                     cx,
@@ -7966,6 +8003,9 @@ impl Workspace {
                 .debug_selector(|| "reader-model".into())
                 .relative()
                 .flex_none()
+                // A phone gives the model menu a full touch target; the
+                // field inside keeps its painted size.
+                .when(td(), |d| d.min_h(px(44.)).flex().items_center())
                 .when(!list.is_empty(), |d| d.cursor_pointer())
                 .child(
                     div()
@@ -7996,6 +8036,9 @@ impl Workspace {
                 .debug_selector(|| "reader-model".into())
                 .relative()
                 .flex_none()
+                // A phone gives the model menu a full touch target; the
+                // field inside keeps its painted size.
+                .when(td(), |d| d.min_h(px(44.)).flex().items_center())
                 .when(!list.is_empty(), |d| d.cursor_pointer())
                 .child(
                     div()
@@ -8072,7 +8115,7 @@ impl Workspace {
                 }
             }
             if typed_entry {
-                widest = widest.max(measure(&filter, geo.text));
+                widest = widest.max(measure(&format!("Use \"{filter}\""), geo.text));
             }
             // Row padding either side, the gap, and the tick's 16pt slot.
             let row_extras = geo.menu_pad * 2. + geo.menu_row_px * 2. + geo.menu_gap + 16.;
@@ -8246,7 +8289,8 @@ impl Workspace {
             if typed_entry {
                 let id = filter.clone();
                 let mut item = MenuItem::new(SharedString::from(format!("reader-model-{filter}")))
-                    .label(filter.clone())
+                    // It stands for "use this name": say so, never a bare row.
+                    .label(format!("Use \"{filter}\""))
                     .wrap(wrap_labels);
                 if menu_live {
                     item = item.on_click(cx.listener(move |w, _, _, cx| {
@@ -8312,35 +8356,6 @@ impl Workspace {
         let t = td();
         let p = effective_provider(prefs);
         let _ = (p, keyed);
-        // Only the consent hold still needs a line here: the segment's lock
-        // shows the state, and Review is the way out. Every other hint
-        // repeated what the sentence, the status line or the day line say.
-        let hint: AnyElement = if held {
-            div()
-                .id("cadence-held")
-                .debug_selector(|| "cadence-held".into())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.))
-                .text_size(px(12.))
-                .line_height(px(16.8))
-                .text_color(ink(Token::Ink3))
-                .child("Delu is held. Confirm where your draft goes.")
-                .child(
-                    div()
-                        .id("cadence-review")
-                        .debug_selector(|| "cadence-review".into())
-                        .font_weight(FontWeight(650.))
-                        .text_color(ink(Token::Ink))
-                        .cursor_pointer()
-                        .child("Review")
-                        .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
-                )
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
         // Phone widths stack the segments full-width: the spec labels ("After each
         // paragraph" and friends) do not fit three across at 360, and shortening
         // them per width would make the control say different words on a phone.
@@ -8348,7 +8363,9 @@ impl Workspace {
             delu_mobile::metrics::current(),
             Layout::Compact | Layout::Overlay
         );
-        let seg = div()
+        // One tab stop for the three choices, arrows inside (a segmented
+        // control, as on the consent sheet): each segment is a roving member.
+        let segs = div()
             .flex()
             .when(stacked, |d| d.flex_col())
             .gap(px(if t { 3. } else { 2. }))
@@ -8361,78 +8378,83 @@ impl Workspace {
                 // While held the segment keeps the saved choice, locked: the
                 // hold stops sends, it does not rewrite the saved cadence.
                 let on = prefs.cadence == c;
-                div()
-                    .id(SharedString::from(format!("reader-cadence-{c:?}")))
-                    .debug_selector(move || {
-                        match c {
-                            Cadence::Paragraph => "reader-cadence-paragraph",
-                            Cadence::FiveMinutes => "reader-cadence-five",
-                            Cadence::OnAsk => "reader-cadence-ask",
-                        }
-                        .to_owned()
-                    })
-                    .when(stacked, |d| d.w_full())
-                    .when(!stacked, |d| d.flex_1())
-                    .h(px(if t { 42. } else { 30. }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .rounded(px(if t { 8. } else { 4. }))
-                    .text_size(px(if t { 13.5 } else { 12.5 }))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .text_color(if on {
-                        ink(Token::Ink)
-                    } else {
-                        ink(Token::Ink2)
-                    })
-                    .font_weight(if on {
-                        FontWeight(650.)
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .when(on, |d| {
-                        d.bg(ink(Token::Raised)).shadow(vec![BoxShadow {
-                            color: hsla(0., 0., 0., 0.07),
-                            offset: point(px(0.), px(1.)),
-                            blur_radius: px(2.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
-                    })
-                    .child(c.label())
-                    .when(held && on, |d| {
-                        d.child(
-                            div()
-                                .id("cadence-lock")
-                                .debug_selector(|| "cadence-lock".into())
-                                .child(glyph("lock", 12., ink(Token::Ink3))),
-                        )
-                    })
-                    .when(
-                        c == Cadence::OnAsk
-                            && delu_mobile::env(cx).input.shortcut_hints()
-                            && delu_mobile::touch_density()
-                            && delu_mobile::metrics::current().docked(),
-                        |d| d.child(kbd(crate::shortcuts::keys("\u{2318}\u{21b5}"))),
-                    )
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        if held {
-                            // the sheet owns the cadence while held; the segment is its trigger
-                            crate::delu_consent::review(cx);
+                crate::design::focus::focusable(
+                    div()
+                        .id(SharedString::from(format!("reader-cadence-{c:?}")))
+                        .debug_selector(move || {
+                            match c {
+                                Cadence::Paragraph => "reader-cadence-paragraph",
+                                Cadence::FiveMinutes => "reader-cadence-five",
+                                Cadence::OnAsk => "reader-cadence-ask",
+                            }
+                            .to_owned()
+                        })
+                        .when(stacked, |d| d.w_full())
+                        .when(!stacked, |d| d.flex_1())
+                        .h(px(if t { 44. } else { 30. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.))
+                        .rounded(px(if t { 8. } else { 4. }))
+                        .text_size(px(if t { 13.5 } else { 12.5 }))
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .text_color(if on {
+                            ink(Token::Ink)
                         } else {
-                            w.set_pref(|p| p.reader.cadence = c, cx);
-                        }
-                    }))
+                            ink(Token::Ink2)
+                        })
+                        .font_weight(if on {
+                            FontWeight(650.)
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .when(on, |d| {
+                            d.bg(ink(Token::Raised)).shadow(vec![BoxShadow {
+                                color: hsla(0., 0., 0., 0.07),
+                                offset: point(px(0.), px(1.)),
+                                blur_radius: px(2.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                        })
+                        .child(c.label())
+                        .when(held && on, |d| {
+                            d.child(
+                                div()
+                                    .id("cadence-lock")
+                                    .debug_selector(|| "cadence-lock".into())
+                                    .child(glyph("lock", 12., ink(Token::Ink3))),
+                            )
+                        })
+                        .when(
+                            c == Cadence::OnAsk
+                                && delu_mobile::env(cx).input.shortcut_hints()
+                                && delu_mobile::touch_density()
+                                && delu_mobile::metrics::current().docked(),
+                            |d| d.child(kbd(crate::shortcuts::keys("\u{2318}\u{21b5}"))),
+                        ),
+                    if t { 8. } else { 4. },
+                )
+                .picked(on)
+                .report_bounds()
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if held {
+                        // the sheet owns the cadence while held; the segment is its trigger
+                        crate::delu_consent::review(cx);
+                    } else {
+                        w.set_pref(|p| p.reader.cadence = c, cx);
+                    }
+                }))
             }));
+        let seg = crate::design::focus::Roving::new("reader-cadence", segs);
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(label("When Delu checks"))
             .child(seg)
-            .child(hint)
             .child(
                 div()
                     .flex()
@@ -8456,7 +8478,12 @@ impl Workspace {
     /// The caps and battery rows (ux-simplify slice 10): split out of
     /// `when_it_reads`, behind the Advanced disclosure with the kinds, the
     /// daily-cap stepper and the full privacy block. Every row is verbatim.
-    fn reader_caps(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+    fn reader_caps(
+        &self,
+        prefs: &ReaderPrefs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = td();
         let opt = |first: bool| {
             div()
@@ -8471,6 +8498,7 @@ impl Workspace {
         };
         let stepper = div()
             .ml_auto()
+            .flex_none()
             .flex()
             .items_center()
             .border_1()
@@ -8481,19 +8509,27 @@ impl Workspace {
             .font_weight(FontWeight::MEDIUM)
             .text_size(px(if t { 14. } else { 12.5 }))
             .child(
-                div()
-                    .id("reader-less")
-                    .debug_selector(|| "reader-less".into())
-                    .w(px(if t { 44. } else { 28. }))
-                    .h(px(if t { 40. } else { 26. }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(ink(Token::Ink2))
-                    .when(t, |d| d.text_size(px(18.)))
-                    .cursor_pointer()
-                    .child("\u{2212}")
-                    .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(-1), cx))),
+                crate::design::focus::control(
+                    div()
+                        .id("reader-less")
+                        .debug_selector(|| "reader-less".into())
+                        .w(px(if t { 44. } else { 28. }))
+                        .h(px(if t { 44. } else { 26. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(ink(Token::Ink2))
+                        .when(t, |d| d.text_size(px(18.)))
+                        .cursor_pointer()
+                        .child("\u{2212}"),
+                    if t { 10. } else { 6. },
+                    false,
+                    false,
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(-1), cx))),
             )
             .child(
                 div()
@@ -8502,57 +8538,77 @@ impl Workspace {
                     .child(prefs.max_notes.to_string()),
             )
             .child(
-                div()
-                    .id("reader-more")
-                    .debug_selector(|| "reader-more".into())
-                    .w(px(if t { 44. } else { 28. }))
-                    .h(px(if t { 40. } else { 26. }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(ink(Token::Ink2))
-                    .when(t, |d| d.text_size(px(18.)))
-                    .cursor_pointer()
-                    .child("+")
-                    .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
+                crate::design::focus::control(
+                    div()
+                        .id("reader-more")
+                        .debug_selector(|| "reader-more".into())
+                        .w(px(if t { 44. } else { 28. }))
+                        .h(px(if t { 44. } else { 26. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(ink(Token::Ink2))
+                        .when(t, |d| d.text_size(px(18.)))
+                        .cursor_pointer()
+                        .child("+"),
+                    if t { 10. } else { 6. },
+                    false,
+                    false,
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
             );
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(
-                opt(true).child("Never mid-sentence").child(
-                    div()
-                        .ml_auto()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.5))
-                        .text_color(ink(Token::Ink3))
-                        .child(glyph("lock", 14., ink(Token::Ink3)))
-                        .child("always on"),
-                ),
-            )
-            .child(
-                opt(false).child("On battery, check only when I ask").child(
-                    switch("reader-battery", prefs.battery_on_ask)
-                        .debug_selector(|| "reader-battery".into())
-                        .ml_auto()
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.set_pref(|p| p.reader.battery_on_ask = !p.reader.battery_on_ask, cx)
-                        })),
-                ),
+                opt(true)
+                    .child(div().flex_1().min_w_0().child("Never mid-sentence"))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.5))
+                            .text_color(ink(Token::Ink3))
+                            .child(glyph("lock", 14., ink(Token::Ink3)))
+                            .child("always on"),
+                    ),
             )
             .child(
                 opt(false)
-                    .child(format!(
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child("On battery, check only when I ask"),
+                    )
+                    .child(
+                        switch("reader-battery", prefs.battery_on_ask)
+                            .debug_selector(|| "reader-battery".into())
+                            .ml_auto()
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.set_pref(
+                                    |p| p.reader.battery_on_ask = !p.reader.battery_on_ask,
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                opt(false)
+                    .child(div().flex_1().min_w_0().child(format!(
                         "At most {} comments per check, one per paragraph",
                         prefs.max_notes
-                    ))
+                    )))
                     .child(stepper),
             )
             // No dollar limit for a model on this computer: there is no price to cap.
-            .children((!prefs.provider.is_local()).then(|| self.daily_limit(prefs, cx)))
+            .children((!prefs.provider.is_local()).then(|| self.daily_limit(prefs, window, cx)))
             .into_any_element()
     }
 
@@ -8606,10 +8662,10 @@ impl Workspace {
 
     /// The one Advanced disclosure row (ux-simplify slice 10): toggles
     /// `ReaderUi.advanced_open`, session-only, closed by default.
-    fn advanced_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn advanced_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let open = reader_advanced_open(cx);
         let t = td();
-        div()
+        let row = div()
             .id("reader-advanced")
             .debug_selector(|| "reader-advanced".into())
             .h(px(if t { 44. } else { 30. }))
@@ -8632,7 +8688,8 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_color(ink(Token::Ink))
                     .child("More"),
-            )
+            );
+        crate::design::focus::control(row, 6., false, false, true, window, cx)
             .on_click(cx.listener(|_, _, _, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.advanced_open = !ui.advanced_open;
@@ -8644,7 +8701,12 @@ impl Workspace {
     /// The daily spend limit and what has been used: the stepper half, behind
     /// the Advanced disclosure in `reader_caps` (ux-simplify slice 10). Tier 1
     /// keeps only the text line (`daily_line`).
-    pub(crate) fn daily_limit(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn daily_limit(
+        &self,
+        prefs: &ReaderPrefs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = td();
         let note = (!crate::delu_reader::env::battery_known())
             .then_some("Battery status is not available here, so it counts as plugged in.");
@@ -8673,19 +8735,39 @@ impl Workspace {
                             .font_family(theme::MONO_FONT)
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(12.5))
-                            .child(step_button("reader-cap-less", "\u{2212}").on_click(
-                                cx.listener(|w, _, _, cx| {
-                                    w.set_pref(|p| p.reader.step_daily_cap(-1), cx)
-                                }),
-                            ))
+                            .child(
+                                crate::design::focus::control(
+                                    step_button("reader-cap-less", "\u{2212}"),
+                                    if t { 10. } else { 6. },
+                                    false,
+                                    false,
+                                    true,
+                                    window,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(-1), cx),
+                                )),
+                            )
                             .child(div().min_w(px(52.)).text_center().child(format!(
                                 "${}.{:02}",
                                 prefs.daily_cap_cents / 100,
                                 prefs.daily_cap_cents % 100
                             )))
-                            .child(step_button("reader-cap-more", "+").on_click(cx.listener(
-                                |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx),
-                            ))),
+                            .child(
+                                crate::design::focus::control(
+                                    step_button("reader-cap-more", "+"),
+                                    if t { 10. } else { 6. },
+                                    false,
+                                    false,
+                                    true,
+                                    window,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx),
+                                )),
+                            ),
                     ),
             )
             // No usage line here: Tier 1's daily line is the one copy
@@ -8747,12 +8829,8 @@ impl Workspace {
             let sub: Option<String> = contra.then(|| {
                 if !prefs.kinds[i] {
                     "Off \u{b7} no passages from earlier notes are sent".to_owned()
-                } else if p == Provider::NotConnected {
+                } else if held || p == Provider::NotConnected {
                     String::new()
-                } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
-                    crate::delu_sync::capability::contradiction_copy().to_owned()
-                } else if held {
-                    "Automatic reads are held. No draft leaves this device until you choose.".to_owned()
                 } else if !keyed {
                     "No key yet \u{b7} nothing sent".to_owned()
                 } else {

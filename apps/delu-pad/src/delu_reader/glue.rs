@@ -1183,7 +1183,7 @@ impl Workspace {
         } else if self.reader.stopped_active(now) {
             "stopped"
         } else if self.reader.consent_held {
-            "held until you choose"
+            "needs your permission"
         } else if self.reader.refusal.is_some() {
             "no provider ready"
         } else {
@@ -1208,7 +1208,7 @@ impl Workspace {
                 .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
             _ => false,
         };
-        if held == "held until you choose"
+        if held == "needs your permission"
             && !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id())
             && self
@@ -4808,7 +4808,7 @@ fn wake_delay(
         // The sheet is the first send, so wake once when a read falls due in the future (the
         // sheet opens then); a read due now has already asked for the sheet, and an open or
         // dismissed sheet waits for the person's answer, which evaluates again.
-        ("held until you choose", Some(t)) => {
+        ("needs your permission", Some(t)) => {
             if !sheet_may_open || t <= now {
                 return None;
             }
@@ -5045,7 +5045,7 @@ pub(crate) enum CheckKind {
 mod wake_tests {
     use super::*;
 
-    const HOLD: &str = "held until you choose";
+    const HOLD: &str = "needs your permission";
 
     /// A09-01: under the consent hold a paragraph that is already due stays due (nothing ticks),
     /// so a floored timer re-armed every second for as long as the window was focused. Once the

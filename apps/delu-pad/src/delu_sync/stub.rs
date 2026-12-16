@@ -566,31 +566,32 @@ impl Workspace {
     pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::delu_mobile::touch_targets();
         let on = crate::delu_sync::prefs::get().meaning_search;
-        let retry = matches!(self.sync.embed, EmbedPhase::Failed(_));
-        let status = if !on {
-            "Downloads a 30 MB model from huggingface.co once, then runs on this device. Nothing is sent anywhere.".to_owned()
-        } else {
-            match &self.sync.embed {
-                EmbedPhase::Ready => "Ready. Search runs on this device.".to_owned(),
-                EmbedPhase::Failed(e) => embed::failed_copy(e),
-                EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
-                EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
-                EmbedPhase::Downloading => {
-                    match embed::percent_of(self.sync.embed_received, self.sync.embed_total) {
-                        Some(p) if self.sync.embed_verifying => {
-                            format!("Checking the model on this device\u{2026} {p}%")
-                        }
-                        Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
-                        None => "Downloading from huggingface.co\u{2026}".to_owned(),
-                    }
-                }
-                EmbedPhase::Off if self.sync.embed_armed => {
-                    "Downloading from huggingface.co\u{2026}".to_owned()
-                }
-                EmbedPhase::Off => {
-                    "Not downloaded yet. Turn on to download it (30 MB, once), then it runs on this device.".to_owned()
-                }
+        let armed = self.sync.embed_armed;
+        // The switch shows the truth, not just the saved wish: off until the
+        // person turns it on (the saved default is only a wish), on while the
+        // model loads or is ready.
+        let shown_on = on && (armed || !matches!(self.sync.embed, EmbedPhase::Off));
+        let status: Option<(String, bool)> = match &self.sync.embed {
+            EmbedPhase::Failed(e) => Some((embed::failed_copy(e), true)),
+            EmbedPhase::Verifying => Some((
+                "Checking the model on this device\u{2026}".to_owned(),
+                false,
+            )),
+            EmbedPhase::Loading => {
+                Some(("Loading the model on this device\u{2026}".to_owned(), false))
             }
+            EmbedPhase::Downloading => Some((
+                match embed::percent_of(self.sync.embed_received, self.sync.embed_total) {
+                    Some(p) if self.sync.embed_verifying => {
+                        format!("Checking the model on this device\u{2026} {p}%")
+                    }
+                    Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
+                    None => "Downloading from huggingface.co\u{2026}".to_owned(),
+                },
+                false,
+            )),
+            EmbedPhase::Ready => None,
+            EmbedPhase::Off => Some(("One 30 MB download.".to_owned(), false)),
         };
         div()
             .flex()
@@ -606,6 +607,8 @@ impl Workspace {
                     .text_size(px(if t { 15. } else { 13. }))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .when(t, |d| d.flex_col())
                             .when(!t, |d| d.items_baseline())
@@ -613,13 +616,14 @@ impl Workspace {
                             .child(
                                 div()
                                     .when(!t, |d| d.ml(px(8.)))
+                                    .whitespace_normal()
                                     .text_size(px(if t { 12.5 } else { 12. }))
                                     .text_color(color(Token::Ink3))
-                                    .child("finds contradictions in your library"),
+                                    .child("Finds contradictions in your library."),
                             ),
                     )
                     .child(div().ml_auto().flex_none().child(
-                        crate::settings::switch("search-meaning", on).on_click(cx.listener(
+                        crate::settings::switch("search-meaning", shown_on).on_click(cx.listener(
                             move |w, _, _, cx| {
                                 let arm_only = on
                                     && matches!(w.sync.embed, EmbedPhase::Off)
@@ -629,14 +633,14 @@ impl Workspace {
                         )),
                     )),
             )
-            .child(
+            .children(status.clone().map(|(text, _)| {
                 div()
                     .whitespace_normal()
                     .text_size(px(12.))
                     .text_color(color(Token::Ink3))
-                    .child(status),
-            )
-            .when(retry, |d| {
+                    .child(text)
+            }))
+            .when(matches!(self.sync.embed, EmbedPhase::Failed(_)), |d| {
                 d.child(
                     crate::settings::button("search-retry", "Try again")
                         .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))),

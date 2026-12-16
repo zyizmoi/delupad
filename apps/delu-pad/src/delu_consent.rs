@@ -667,7 +667,7 @@ impl Workspace {
                             .text_size(px(if phone { 17. } else { 19. }))
                             .line_height(px(if phone { 21. } else { 24. }))
                             .font_weight(FontWeight(700.))
-                            .child("Before Delu reads"),
+                            .child("Before Delu starts"),
                     )
                     .child(
                         div()
