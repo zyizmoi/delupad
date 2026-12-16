@@ -818,6 +818,34 @@ fn large_note_many_duplicates_move_keeps_bytes() {
     cleanup(s, &dir);
 }
 
+/// H1: deleting the paragraph between a list and tab-indented code. The
+/// kept code block would be absorbed into the list item if its tab lines
+/// stayed; the smallest save that keeps its meaning writes that one block
+/// fresh (`&#9;…`, as main does) and nothing else. Before the fix this
+/// refused forever.
+#[test]
+fn tabs_note_delete_paragraph_saves() {
+    let bytes = b"- outer\n\nPara after.\n\n\tindented code\n\nLast para.\n";
+    let (mut s, id, file, dir) = open("tabs-delete", bytes);
+    let doc = s.load_for_edit(&id, false).expect("load");
+    let para = doc
+        .blocks
+        .iter()
+        .find(|b| b.text.text.contains("Para after."))
+        .map(|b| b.id)
+        .expect("para block");
+    let mut core = Core::new(doc);
+    core.delete_block(para);
+    s.save_editor(&id, &core.doc)
+        .expect("deleting the paragraph must save");
+    let saved = read(&file);
+    cleanup(s, &dir);
+    assert_eq!(
+        saved, b"- outer\n\n&#9;indented code\n\nLast para.\n",
+        "only the absorbed neighbour is rewritten, in the form that keeps its meaning"
+    );
+}
+
 /// Perf probe (manual): median save_editor time for one typed letter in a
 /// large note. Run: cargo test -p delu-doc --test preserve_matrix large_note -- --ignored --nocapture
 #[test]

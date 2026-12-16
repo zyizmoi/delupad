@@ -2592,6 +2592,26 @@ fn preserve(
             (next < old.len() && !used.contains(&next)).then_some(next)
         });
     }
+    // Fresh-neighbour levels (audit H1): a kept block can read differently
+    // once its neighbour changed or vanished (tab-indented code after a
+    // list absorbs the lines, a following block joins the edited one). The
+    // smallest change that keeps its meaning is its own canonical text, so
+    // later attempts write such neighbours fresh — them only, never more:
+    // 1 = matched pieces right after an edited or deleted block, 2 = also
+    // right before one, 3 = every matched piece.
+    let is_fresh = |j: usize| -> bool {
+        if matched[j].is_none() || fresh == 0 {
+            return false;
+        }
+        if fresh >= 3 {
+            return true;
+        }
+        let after_edit = j > 0
+            && (matched[j - 1].is_none() || at[j].zip(at[j - 1]).is_some_and(|(k, p)| k > p + 1));
+        let before_edit = j + 1 < pieces.len()
+            && (matched[j + 1].is_none() || at[j].zip(at[j + 1]).is_some_and(|(p, k)| k > p + 1));
+        after_edit || (fresh >= 2 && before_edit)
+    };
     let mut out = String::new();
     let mut last_eol = default_eol;
     for (j, p) in pieces.iter().enumerate() {
