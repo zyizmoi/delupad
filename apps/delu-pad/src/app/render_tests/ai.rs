@@ -6159,6 +6159,64 @@ fn cmd_shift_k_keeps_a_half_typed_edit(cx: &mut TestAppContext) {
     );
 }
 
+/// PO-FINDINGS 47/49/58/70: one word ("comments") and one number everywhere.
+/// The count the bar, the pill and the card positions show includes your
+/// own comments beside Delu's, so opening your own comment never changes
+/// the total under the other cards.
+#[gpui::test]
+fn the_bar_counts_your_own_comments_with_delus(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    own_comment_on(&ws, cx, "parking quota");
+    let own_id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.is_own())
+            .map(|c| c.id.clone())
+            .expect("the own card")
+    });
+    // Not a_card: its wait is already satisfied by your own card. Press
+    // Check me and wait for one of Delu's own cards to land.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| {
+            !w.reader.reading() && w.reader.live().count() >= 1
+        }) {
+            break;
+        }
+    }
+    draw(cx, &ws, (1440., 900.));
+    let (total, delu_only) = ws.read_with(cx, |w, _| {
+        (w.reader.comment_count(), w.reader.live().count())
+    });
+    assert!(delu_only >= 1, "the mock read landed Delu cards");
+    assert_eq!(
+        total,
+        delu_only + 1,
+        "your own comment counts beside Delu's"
+    );
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
+    assert!(
+        status.contains(&format!("{total} comment")),
+        "the bar's status counts the same set: {status}"
+    );
+    // Opening your own comment does not change the total.
+    ws.update(cx, |w, _| w.reader.selected = Some(own_id));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comment_count()),
+        total,
+        "opening your own comment keeps the one count"
+    );
+    assert_eq!(
+        crate::delu_mobile::bottom_bar::pill_text(total, "waiting", 0),
+        format!("{total} comments \u{b7} waiting")
+    );
+}
+
 /// BRIEF §4.3 for the author's own words: a comment whose quoted words are
 /// gone is never silently dropped. It leaves the margin cards and stands
 /// in the Detached list (with its words, for Re-attach or Delete).

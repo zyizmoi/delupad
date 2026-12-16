@@ -808,6 +808,8 @@ impl Workspace {
         self.reader.wake_at = None;
         self.reader.gate_nothing = false;
         self.reader.nothing_until = 0;
+        self.reader.status_open = false;
+        self.reader.stopped_open = false;
     }
 
     /// True when the panel still holds another note's state (the open note
@@ -2948,7 +2950,7 @@ impl Workspace {
             added,
             empty_validated.is_some(),
             self.reader.busy(),
-            self.reader.live().count(),
+            self.reader.comment_count(),
             streamed_cards,
         ) {
             self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
@@ -3519,10 +3521,53 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The margin column toggle for narrow windows.
+    /// The Delu button in the header (the status cluster). It always does
+    /// something visible (PO-FINDINGS 77):
+    /// - no comments on this note: open what helps next — Delu AI settings
+    ///   when no provider is connected, else a popover with the last state
+    ///   and Check me;
+    /// - comments in a narrow window (no beside column): open the first
+    ///   one, as the phone pill does; pressing again closes it;
+    /// - comments beside the text: open the first one too (the column is
+    ///   already standing there, so toggling it showed nothing).
     pub(crate) fn reader_toggle_margin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_soft_keyboard(window, cx);
-        self.reader.margin_open = !self.reader.margin_open;
+        let first = self
+            .reader
+            .cards
+            .iter()
+            .find(|c| c.state != delu_annot::State::Dismissed)
+            .map(|c| c.id.clone())
+            .or_else(|| self.reader.detached.first().map(|d| d.id.clone()));
+        let Some(first) = first else {
+            if crate::settings::prefs().reader.provider
+                == crate::delu_settings::Provider::NotConnected
+            {
+                self.reader.status_open = false;
+                self.open_reader_settings(false, window, cx);
+            } else {
+                self.reader.stopped_open = false;
+                self.reader.status_open = !self.reader.status_open;
+                cx.notify();
+            }
+            return;
+        };
+        self.reader.status_open = false;
+        let narrow = crate::delu_mobile::metrics::current_shape()
+            != crate::delu_mobile::metrics::MarginShape::Column;
+        if narrow {
+            if self.reader.margin_open && self.reader.selected.as_deref() == Some(first.as_str()) {
+                self.reader.margin_open = false;
+                self.reader_select(None, window, cx);
+            } else {
+                self.reader.margin_open = true;
+                self.reader_select(Some(first), window, cx);
+            }
+        } else if self.reader.selected.as_deref() == Some(first.as_str()) {
+            self.reader_select(None, window, cx);
+        } else {
+            self.reader_select(Some(first), window, cx);
+        }
         cx.notify();
     }
 

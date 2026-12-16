@@ -317,10 +317,10 @@ impl Render for MarginView {
         } else {
             PANEL_LEFT
         };
-        let live = cards
-            .iter()
-            .filter(|c| c.state != State::Dismissed && !c.is_own())
-            .count();
+        // The position total is the one comment count (yours and Delu's
+        // together, PO-FINDINGS 58): the bar, the pill and the card
+        // position all count the same set, in document order.
+        let live = cards.iter().filter(|c| c.state != State::Dismissed).count();
         let col = div()
             .id("reader-margin")
             .relative()
@@ -408,7 +408,7 @@ impl Render for MarginView {
                 let open = *open;
                 let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
                 let dismissed = strip_end.is_some() && c.state == State::Dismissed;
-                if c.state != State::Dismissed && !c.is_own() {
+                if c.state != State::Dismissed {
                     seen_live += 1;
                 }
                 let measure = {
@@ -801,12 +801,13 @@ impl MarginView {
         let open = selected
             .and_then(|id| cards.iter().position(|c| c.id == id))
             .map(|i| &cards[i]);
-        // the sheet's tabs and "n of m" count the reader's notes; your own highlights have no tab (unless one is open)
+        // The sheet's tabs and "n of m" count every comment, yours included,
+        // in document order: the same set the bar and the pill count
+        // (PO-FINDINGS 58). Your own comment is a tab like any other, so
+        // opening yours never changes the total under the other tabs.
         let live: Vec<&Card> = cards
             .iter()
-            .filter(|c| {
-                c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)
-            })
+            .filter(|c| c.state != State::Dismissed)
             .collect();
         // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
         let sheet_now = compact && !calm;

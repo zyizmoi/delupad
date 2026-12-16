@@ -184,7 +184,7 @@ fn c(t: Token) -> Hsla {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BarPlan {
     pub folder: bool,
-    /// The Links button: the graph glyph and the word "Links", whole or not at all.
+    /// The Connections button: the graph glyph and the word "Connections", whole or not at all.
     pub links: bool,
     /// The Links button as its glyph alone, when the word does not fit:
     /// it gives way before the status words do.
@@ -301,11 +301,11 @@ pub(crate) fn folder_w(name: &str) -> f32 {
 pub(crate) fn words_w(chars: usize, touch: bool) -> f32 {
     26. + chars as f32 * if touch { 6.5 } else { 5.6 }
 }
-/// The Links button with its gap: the 8 and 9 px padding, the 16 px graph glyph, the gap and
-/// the word "Links" at 12.5 semibold. A test's estimate; the bar measures the word itself.
+/// The Connections button with its gap: the 8 and 9 px padding, the 16 px graph glyph, the gap and
+/// the word "Connections" at 12.5 semibold. A test's estimate; the bar measures the word itself.
 #[cfg(test)]
 pub(crate) fn links_w() -> f32 {
-    39. + "Links".len() as f32 * 7.4
+    39. + "Connections".len() as f32 * 7.4
 }
 
 /// `room`: the pane minus everything that never leaves (left side, Check me, More, the counter,
@@ -2304,9 +2304,6 @@ impl Workspace {
         let env = crate::delu_mobile::env(cx);
         let touch = crate::delu_mobile::touch_targets();
         let medium = env.layout == crate::delu_mobile::Layout::Overlay;
-        // the frame's one shape: with the Connections panel open this is the gutter (B2-12)
-        let wide = crate::delu_mobile::metrics::current_shape()
-            == crate::delu_mobile::metrics::MarginShape::Column;
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
         let reading = self.reader.busy();
@@ -2517,7 +2514,7 @@ impl Workspace {
         let words_extra = if reader {
             let size = if touch { 13.5 } else { 12.5 };
             if held {
-                let n = self.reader.live().count();
+                let n = self.reader.comment_count();
                 let counter = if n == 1 {
                     "1 comment".to_owned()
                 } else {
@@ -2534,7 +2531,7 @@ impl Workspace {
             } else if bare.word.is_empty() {
                 0.
             } else {
-                let extra = if self.reader.live().count() > 0 {
+                let extra = if self.reader.comment_count() > 0 {
                     format!("\u{b7} {}", bare.word)
                 } else if long_status {
                     format!("Delu \u{b7} {}", bare.word)
@@ -2557,11 +2554,11 @@ impl Workspace {
         } else {
             (room, words_extra)
         };
-        // The Links button measured: padding, the graph glyph, the gap and the word.
+        // The Connections button measured: padding, the graph glyph, the gap and the word.
         // (No count is drawn: slice D decided a dot, no badge. The number
         // lives only in the button's name and tooltip.)
         let links_w = if has_links {
-            bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.
+            bar_text_w(window, "Connections", 12.5, FontWeight(600.)) + 39.
         } else {
             0.
         };
@@ -2598,7 +2595,7 @@ impl Workspace {
         // The count always stands beside the mark, state word or no: the fold
         // drops the word, never the count, and the face is the last thing left.
         let counter = reader
-            .then(|| self.reader.live().count())
+            .then(|| self.reader.comment_count())
             .filter(|n| *n > 0);
         // The stopped line's popover: the reason in one plain line (the shared
         // words) and the button that helps, hung from the status cluster.
@@ -2660,7 +2657,54 @@ impl Workspace {
         } else {
             None
         };
-        // The Links button: 26 high, pill, --paper-3, the graph glyph and the word "Links" —
+        // The status popover (item 77): with no comments to show, the Delu
+        // button opens the last state in words and Check me, hung from the
+        // same cluster as the stopped popover.
+        let status_pop: Option<AnyElement> = if bare.word != "stopped" && self.reader.status_open {
+            (*self.reader.status_bounds.borrow()).map(|b| {
+                let close = |w: &mut Self, cx: &mut Context<Self>| {
+                    w.reader.status_open = false;
+                    cx.notify();
+                };
+                let mut pop = crate::design::menu::Popover::new("reader-status-pop")
+                    .debug_selector("reader-status-pop")
+                    .padded()
+                    .w(px(320.))
+                    .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
+                    .keyboard(crate::docmenu::on_ws(cx, close))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .text_color(ink)
+                            .child(status.clone()),
+                    );
+                pop = pop.child(
+                    div().flex().justify_end().child(
+                        crate::design::Button::primary("reader-status-check")
+                            .label("Check me")
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.reader.status_open = false;
+                                w.dismiss_soft_keyboard(window, cx);
+                                w.reader_check_me(cx);
+                            })),
+                    ),
+                );
+                let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+                deferred(
+                    anchored()
+                        .anchor(corner)
+                        .position(pos)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(pop),
+                )
+                .with_priority(2)
+                .into_any_element()
+            })
+        } else {
+            None
+        };
+        // The Connections button: 26 high, pill, --paper-3, the graph glyph and the word "Connections" —
         // no counts, no tension tile. Open, it keeps an inset 1.5 px --rule-3 outline so
         // nothing moves; pressed, it sits 1 px lower. A narrow bar drops it whole.
         // The palette trigger in the plan's form: field when the room allows, else the
@@ -2707,10 +2751,12 @@ impl Workspace {
             // One name in both forms, the count included when there is one:
             // the tooltip and the screen-reader label never change with
             // the fold. No count is drawn (slice D: a dot, no badge).
+            // One name with the panel it opens (PO-FINDINGS 6): the button
+            // says "Connections", as the panel at its head does.
             let name: SharedString = match links_count {
-                0 => "Links".into(),
-                1 => "1 link".into(),
-                n => format!("{n} links").into(),
+                0 => "Connections".into(),
+                1 => "1 connection".into(),
+                n => format!("{n} connections").into(),
             };
             let el = div()
                 .id("tb-conn")
@@ -2747,7 +2793,7 @@ impl Workspace {
                 .children(plan.links.then(|| {
                     div()
                         .debug_selector(|| "tb-conn-label".into())
-                        .child("Links")
+                        .child("Connections")
                 }))
                 .when(self.gx_live_dot(), |d| {
                     // Slice D: the silent signal — a 6 px ink dot, no badge. Item 14:
@@ -2956,13 +3002,14 @@ impl Workspace {
                                 )),
                         )
                         .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
-                        .when(!wide && bare.word != "stopped", |d| {
+                        .when(bare.word != "stopped", |d| {
                             d.cursor_pointer().on_click(
                                 cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
                             )
                         })
                         .when(bare.word == "stopped", |d| {
                             d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
+                                w.reader.status_open = false;
                                 w.reader.stopped_open = !w.reader.stopped_open;
                                 cx.notify();
                             }))
@@ -2975,7 +3022,8 @@ impl Workspace {
                         }),
                 )
                 .children(stopped_pop)
-                // the design's order: status, Links, Check me, more (the schedule lives in
+                .children(status_pop)
+                // the design's order: status, Connections, Check me, more (the schedule lives in
                 // Settings and the palette; a non-default choice rides the status words)
                 .children(links_el)
                 .children(
