@@ -162,10 +162,11 @@ fn records_path(top: &Path) -> PathBuf {
 /// identity that lives in `.delu` when a note file carries no
 /// `delu-id:` line (the line is written only by the person's own
 /// action in the note — Constitution, Article 7).
-pub fn scan_log_homes(top: &Path) -> HashMap<String, String> {
+pub fn scan_log_homes(top: &Path) -> (HashMap<String, String>, HashMap<String, Vec<String>>) {
     let mut out = HashMap::new();
+    let mut quotes: HashMap<String, Vec<String>> = HashMap::new();
     let Ok(entries) = crate::vfs::read_dir(top.join(".delu/annotations")) else {
-        return out;
+        return (out, quotes);
     };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -180,17 +181,37 @@ pub fn scan_log_homes(top: &Path) -> HashMap<String, String> {
         };
         let mut homes: Vec<delu_annot::Event> = vec![];
         for line in text.lines() {
-            if line.contains("\"home\"")
-                && let Ok(ev) = serde_json::from_str::<delu_annot::Event>(line)
-            {
-                homes.push(ev);
+            if !line.contains("\"home\"") && !line.contains("\"created\"") {
+                continue;
+            }
+            let Ok(ev) = serde_json::from_str::<delu_annot::Event>(line) else {
+                continue;
+            };
+            match &ev {
+                delu_annot::Event::Home { .. } => homes.push(ev),
+                delu_annot::Event::Created { annotation, .. } => {
+                    let exact = &annotation.anchor.exact;
+                    let qs = quotes.entry(did.to_owned()).or_default();
+                    if qs.len() < 3 && delu_annot::telling_quote(exact) {
+                        qs.push(exact.clone());
+                    }
+                }
+                _ => {}
             }
         }
         if let Some(home) = delu_annot::home_path(&homes) {
             out.insert(did.to_owned(), home.to_owned());
         }
     }
-    out
+    (out, quotes)
+}
+
+/// The evidence index a top's bridge recorded at rest
+/// (`.delu/identity.jsonl`), empty when absent or unreadable.
+pub fn read_evidence_index(top: &Path) -> HashMap<String, delu_annot::EvidenceRecord> {
+    crate::vfs::read_to_string(top.join(".delu/identity.jsonl"))
+        .map(|t| delu_annot::parse_evidence_index(&t))
+        .unwrap_or_default()
 }
 
 /// A top's move records, oldest first; unreadable lines are skipped.
@@ -1364,6 +1385,30 @@ impl Store {
     /// carrier set only — no log contents. An unchanged (end, stamp) with
     /// a carrier here needs no job; with no carrier it still needs the
     /// clearing job. Set-aside logs from interrupted clearings lead.
+    /// Whether the file at a log's recorded home is still that log's
+    /// note, by evidence: a telling quote of the log's cards survives
+    /// in its text, or the recorded file identity or text fingerprint
+    /// still matches. With no evidence record at all (a library from
+    /// before records existed) the home counts — conservative, toward
+    /// never clearing under a living note; a record that fails counts
+    /// not at all.
+    fn home_evidence_ok(&self, did: &str, p: &crate::store::Parsed, file: &Path) -> bool {
+        if let Some(qs) = self.log_quotes.get(did)
+            && qs.iter().any(|q| p.body.contains(q.as_str()))
+        {
+            return true;
+        }
+        let Some(rec) = self.evidence.get(did) else {
+            return true;
+        };
+        if let Some(fid) = rec.file_identity()
+            && crate::vfs::file_identity(file) == Some(fid)
+        {
+            return true;
+        }
+        !rec.fingerprint.is_empty() && rec.fingerprint == p.fingerprint
+    }
+
     pub fn plan_settle(
         &self,
         priority: Option<&str>,
@@ -1376,12 +1421,12 @@ impl Store {
         // possible carrier, so clearing waits for a later pass).
         let mut carriers: HashSet<String> = HashSet::new();
         let mut unknown = false;
-        let mut rels: HashSet<&str> = HashSet::new();
+        let mut rels: HashMap<&str, &String> = HashMap::new();
         for k in self.index.keys() {
             if self.index[k].folder.is_some() {
                 continue;
             }
-            rels.insert(self.index[k].rel.as_str());
+            rels.insert(self.index[k].rel.as_str(), k);
             match self.parsed.get(k) {
                 Some(p) => {
                     if let Some(d) = &p.2.delu_id {
@@ -1393,10 +1438,19 @@ impl Store {
         }
         // A note whose file carries no `delu-id:` line (written only by
         // the person's own action) still carries its log here through
-        // the log's recorded home (Article 7): clearing must not run
-        // while its note lives in this top.
+        // the log's recorded home (Article 7) — but only with evidence
+        // the file there is still that note (same file, same text, or a
+        // telling quote surviving). A path alone never proves it, so a
+        // reused path does not block clearing the old log.
         for (did, home) in &self.log_homes {
-            if rels.contains(home.as_str()) || rels.contains(home.replace('\\', "/").as_str()) {
+            let norm = home.replace('\\', "/");
+            let Some(k) = rels.get(home.as_str()).or_else(|| rels.get(norm.as_str())) else {
+                continue;
+            };
+            let Some(p) = self.parsed.get(*k) else {
+                continue;
+            };
+            if self.home_evidence_ok(did, &p.2, &self.top_dir.join(home)) {
                 carriers.insert(did.clone());
             }
         }
@@ -1650,10 +1704,10 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
     let mut per_top: Vec<std::collections::HashSet<String>> = vec![];
     for (ti, top) in tops.iter().enumerate() {
         let mut mine = std::collections::HashSet::new();
-        let mut rels: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut rels: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         for k in top.index.keys() {
             if top.index[k].folder.is_none() {
-                rels.insert(top.index[k].rel.clone());
+                rels.insert(top.index[k].rel.clone(), k.clone());
             }
             match top.cached_note_id(k) {
                 Some(Some(d)) => {
@@ -1666,11 +1720,20 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
             }
         }
         // A carrier through its log's recorded home (the note file may
-        // carry no `delu-id:` line — Article 7): counted once per top.
+        // carry no `delu-id:` line — Article 7), only with evidence the
+        // file there is still that note: counted once per top.
         for (did, home) in &top.log_homes {
-            if !mine.contains(did)
-                && (rels.contains(home) || rels.contains(&home.replace('\\', "/")))
-            {
+            if mine.contains(did) {
+                continue;
+            }
+            let norm = home.replace('\\', "/");
+            let Some(k) = rels.get(home).or_else(|| rels.get(&norm)) else {
+                continue;
+            };
+            let Some(p) = top.parsed.get(k) else {
+                continue;
+            };
+            if top.home_evidence_ok(did, &p.2, &top.top_dir.join(home)) {
                 mine.insert(did.clone());
                 let e = carriers.entry(did.clone()).or_insert((0, ti));
                 e.0 += 1;
@@ -2919,6 +2982,46 @@ mod tests {
         assert!(
             read_move_records(&la.0).iter().all(|r| r.did != CARRY_ID),
             "a proper clearing takes every record of the id"
+        );
+    }
+
+    /// Start cost with 2,000 logs: identity scanning at open (homes,
+    /// evidence index, telling quotes) must stay in the same order as
+    /// a plain open. Printed, with a generous sanity bound.
+    #[test]
+    fn open_with_two_thousand_logs_cost() {
+        let la = Lib::new("many-logs");
+        for i in 0..2000u64 {
+            let did = format!("01M9XPQR080009Q59WX2PSCK{i:04}");
+            put_file(
+                &la,
+                &format!("N{i}.md"),
+                &format!("---\ndelu-id: {did}\n---\n# N{i}\n\nbody {i}\n"),
+            );
+            let mut log = carry_line_for(&did, &format!("EV{i:04}E0"), "body");
+            log.push('\n');
+            log.push_str(
+                &serde_json::to_string(&delu_annot::Event::Home {
+                    event_id: format!("HM{i:04}E0").into(),
+                    at: 1,
+                    path: format!("N{i}.md"),
+                })
+                .unwrap(),
+            );
+            put_file(
+                &la,
+                &format!(".delu/annotations/{did}.jsonl"),
+                &format!("{log}\n"),
+            );
+        }
+        let t0 = std::time::Instant::now();
+        let mut store = la.open();
+        let elapsed = t0.elapsed();
+        eprintln!("NUMBERS open_2000_logs={elapsed:?}");
+        assert_eq!(store.list().len(), 2000);
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "open with 2000 logs stays sane: {elapsed:?}"
         );
     }
 
