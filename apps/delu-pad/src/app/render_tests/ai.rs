@@ -1546,7 +1546,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             w.reader.bar_status(cx, ws.entity_id()).word.clone(),
         )
     });
-    assert_eq!(long, "held until you choose");
+    assert_eq!(long, "needs your permission");
     assert_eq!(
         short, "",
         "the short word never claims waiting under consent"
@@ -4746,7 +4746,7 @@ fn the_network_guide_closes_from_every_way_out(cx: &mut TestAppContext) {
     }
 }
 
-/// A held bar keeps "held until you choose" where a plain status line would fold into its counter.
+/// A held bar keeps "needs your permission" where a plain status line would fold into its counter.
 /// QA 50 P2-1: at 1440 the Connections pill took the room, so the hold vanished from the top bar.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
@@ -5661,7 +5661,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         assert!(held(cx), "{at}: the hold is still on");
         let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
         assert!(
-            status.contains("held until you choose"),
+            status.contains("needs your permission"),
             "{at}: the bar says the hold, not idle ({status})"
         );
         let (calls, http_seen) = sends(cx);
@@ -5736,14 +5736,13 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         click(cx, name, at);
         assert_still_held(cx, at);
     }
-    // The held hint's Review (the privacy block's own copy is below the left column's fold at this
-    // height; both call the same review): it opens the sheet, never confirms.
-    click(cx, "cadence-review", "held hint Review");
+    // The one hold line at the top carries Review: it opens the sheet, never confirms.
+    click(cx, "reader-status-review", "status Review");
     assert!(consent_open(&ws, cx), "Review opens the sheet");
-    assert_still_held(cx, "held hint Review");
+    assert_still_held(cx, "status Review");
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
     draw(cx, &ws, (1360., 900.));
-    assert_still_held(cx, "held hint Review, dismissed");
+    assert_still_held(cx, "status Review, dismissed");
 
     // Every listed provider row: a keyed remote keeps the hold; a local or keyless one has
     // nothing to send, so the hold does not apply (the QA 54 state); returning to the keyed
@@ -5879,7 +5878,7 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
         ws.read_with(cx, |w, cx| w
             .reader
             .status_text(cx, ws.entity_id())
-            .contains("held until you choose")),
+            .contains("needs your permission")),
         "the bar still describes the hold"
     );
     ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));

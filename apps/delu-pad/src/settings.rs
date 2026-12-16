@@ -1727,9 +1727,15 @@ fn switch_inner(
             .flex()
             .items_center()
             .cursor_default()
+            // On a phone every switch keeps a 44 px target around its
+            // painted track (the track itself stays the same size).
+            .when(crate::delu_mobile::touch_targets(), |d| {
+                d.min_hit_area(size(px(44.), px(44.)))
+            })
             .child(Switch::new(on).keyed(id)),
         10.,
     )
+    .report_bounds()
 }
 
 /// 外观 › 主题 CSS (duplicate, edit, restore a theme's stylesheet): hidden in

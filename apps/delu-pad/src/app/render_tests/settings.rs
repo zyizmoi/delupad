@@ -687,8 +687,8 @@ fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
     for s in SIZES {
         draw(cx, &ws, s);
         assert!(
-            cx.debug_bounds("cadence-held").is_some(),
-            "{s:?}: the held hint is drawn"
+            cx.debug_bounds("reader-status-review").is_some(),
+            "{s:?}: the hold line is drawn"
         );
         // While held, the lock sits on the saved cadence segment (the default
         // here: After each paragraph), not on "Only when I ask".
@@ -1095,8 +1095,8 @@ fn an_unconfirmed_check_shows_could_not_confirm_with_the_wrong_service_hint(
     );
 }
 
-/// The Delu page's hint grows when the provider starts holding (one line to the held sentence with
-/// Review), moving every control below it down. A click at the painted segment must still reach it.
+/// The Delu page's top line grows when the provider starts holding (the sentence with Review),
+/// moving every control below it down. A click at the painted segment must still reach it.
 #[gpui::test]
 fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -1119,8 +1119,8 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
         .debug_bounds("reader-cadence-five")
         .expect("the segment is drawn");
     assert!(
-        cx.debug_bounds("cadence-held").is_some(),
-        "the page shows the held hint after the key is saved"
+        cx.debug_bounds("reader-status-review").is_some(),
+        "the page shows the hold line after the key is saved"
     );
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
@@ -1681,27 +1681,75 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
             cx,
         );
     });
-    for (w, h) in [(1280., 1500.), (390., 2100.)] {
+    for (w, h) in [(1280., 1500.), (390., 2100.), (320., 2100.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
             cx.notify();
         });
         draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        // More open: the steppers, kinds and search row are in the same frame.
+        cx.update(|_, cx| crate::delu_settings::set_reader_advanced_open(cx, true));
+        draw(cx, &ws, (w, h));
+        for sel in [
+            "reader-model-static",
+            "reader-advanced",
+            "reader-usage-line",
+            "reader-battery",
+            "reader-kind-0",
+            "reader-cap-less",
+            "reader-cap-more",
+            "reader-less",
+            "reader-more",
+            "search-meaning",
+            "privacy-guide",
+        ] {
+            let b = cx
+                .debug_bounds(sel)
+                .unwrap_or_else(|| panic!("{sel} at {w}"));
+            // The page scrolls down, never sideways: every control keeps its
+            // left and right edge inside the window.
+            assert!(
+                b.origin.x >= px(0.) && b.origin.x + b.size.width <= px(w),
+                "{sel} fits across {w}x{h}: {b:?}"
+            );
+        }
         for sel in [
             "reader-model-static",
             "reader-advanced",
             "reader-usage-line",
         ] {
-            let b = cx
-                .debug_bounds(sel)
-                .unwrap_or_else(|| panic!("{sel} at {w}"));
+            let b = cx.debug_bounds(sel).expect(sel);
             assert!(
-                b.origin.x >= px(0.)
-                    && b.origin.y >= px(0.)
-                    && b.origin.x + b.size.width <= px(w)
-                    && b.origin.y + b.size.height <= px(h),
-                "{sel} fits inside {w}x{h}: {b:?}"
+                b.origin.y >= px(0.) && b.origin.y + b.size.height <= px(h),
+                "{sel} fits down inside {w}x{h}: {b:?}"
             );
+        }
+        if w <= 390. {
+            // Every control the phone touches keeps a 44 px target: the
+            // steppers, the switches, More and the search row.
+            for sel in [
+                "reader-advanced",
+                "reader-cap-less",
+                "reader-cap-more",
+                "reader-less",
+                "reader-more",
+            ] {
+                let b = cx.debug_bounds(sel).expect(sel);
+                assert!(
+                    b.size.height >= px(44.),
+                    "{sel} keeps a 44 px target at {w}: {b:?}"
+                );
+            }
+            // Switches keep their painted track; the 44 px target is a hit
+            // area (the tap test proves it), not a bigger box.
+            for sel in ["reader-battery", "reader-kind-0", "search-meaning"] {
+                let b = cx.debug_bounds(sel).expect(sel);
+                assert!(
+                    b.size.width <= px(44.) && b.size.height <= px(26.),
+                    "{sel} paints at the shared switch size at {w}: {b:?}"
+                );
+            }
         }
         // The static model line is plain text now (review B2), not a
         // compact control: no 48px height applies to it (bounds fit above).
@@ -2072,8 +2120,8 @@ fn a_touch_tap_in_the_switchs_wide_ring_flips_it(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 1000.));
     let b = cx.debug_bounds("pref-remote").expect("the switch is drawn");
     assert!(
-        b.size.width <= px(31.) && b.size.height <= px(19.),
-        "touch mode still paints the switch at its own size: {b:?}"
+        b.size.width <= px(44.) && b.size.height <= px(26.),
+        "touch mode still paints the shared switch, not a bigger box: {b:?}"
     );
     tap(cx, b.center() + point(px(0.), px(-20.)));
     assert!(
@@ -2541,9 +2589,8 @@ fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
     click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
     click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
     assert!(
-        cx.debug_bounds("Remove this key? Delu keeps using Anthropic.")
-            .is_some(),
-        "the not-in-use remove text names Anthropic"
+        cx.debug_bounds("Remove your OpenAI key?").is_some(),
+        "the not-in-use remove text asks about this key only"
     );
     click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
     assert_eq!(
@@ -2554,7 +2601,7 @@ fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
     click_and_draw(cx, &ws, "Anthropic", (1440., 1200.));
     click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
     assert!(
-        cx.debug_bounds("Remove this key? Delu stops until you choose another provider.")
+        cx.debug_bounds("Remove your Anthropic key? Delu stops until you choose another provider.")
             .is_some(),
         "the in-use remove text warns that Delu stops"
     );
@@ -3498,7 +3545,144 @@ fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
     });
     click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
     assert!(
-        cx.debug_bounds("The clipboard holds no key").is_some(),
+        cx.debug_bounds("Nothing to paste. Copy the key first.")
+            .is_some(),
         "an empty clipboard is named plainly"
     );
+}
+
+/// Item 8: Tab reaches every control of the Delu AI page in page order, each
+/// stop reports a box, and the page scrolls that box inside the fold so its
+/// ring is never drawn off-screen. More is open so its controls count too.
+#[gpui::test]
+fn tab_walk_keeps_every_stop_in_the_fold(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::NotConnected;
+                p.reader.model.clear();
+            },
+            cx,
+        );
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1440., 900.));
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    }
+    // More open: its controls are part of the page's order.
+    let more = cx.debug_bounds("reader-advanced").expect("the More row");
+    cx.simulate_click(more.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    // A row's key field open: the text field is a stop too, and it must show
+    // its own visible edge like every other control.
+    let add = cx
+        .debug_bounds("reader-right-OpenAi")
+        .expect("the OpenAI row's Add key");
+    cx.simulate_click(add.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let viewport = gpui::Bounds {
+        origin: gpui::point(px(0.), px(0.)),
+        size: gpui::size(px(1440.), px(900.)),
+    };
+    // The page's own stops, in order: named by the selector whose reported
+    // box is theirs. Chrome outside the page comes first in the window's
+    // order and is skipped until the page is reached.
+    let ids: &[&str] = &[
+        "reader-model",
+        "reader-status-review",
+        "reader-status-replace",
+        "reader-status-leaves",
+        "reader-right-OpenAi",
+        "reader-right-Anthropic",
+        "reader-right-OpenCode",
+        "reader-right-OnThisComputer",
+        "reader-cadence-paragraph",
+        "reader-cadence-five",
+        "reader-cadence-ask",
+        "reader-on-save",
+        "reader-advanced",
+        "reader-battery",
+        "reader-kind-0",
+        "reader-kind-4",
+        "reader-cap-less",
+        "reader-cap-more",
+        "reader-less",
+        "reader-more",
+        "privacy-guide",
+        "privacy-forget",
+        "search-meaning",
+    ];
+    let mut walk: Vec<String> = Vec::new();
+    let mut on_page = false;
+    for step in 0..80 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        let bounds = cx.update(|window, cx| {
+            let focused = window.focused(cx);
+            focused.as_ref().and_then(crate::design::focus::bounds_of)
+        });
+        let ring = cx.debug_bounds("focus-ring");
+        let named = bounds.and_then(|b| ids.iter().find(|id| cx.debug_bounds(id) == Some(b)));
+        if named == Some(&"reader-model") {
+            if on_page {
+                break;
+            }
+            on_page = true;
+        }
+        let in_fold = bounds.is_some_and(|b| {
+            b.top() >= viewport.top()
+                && b.bottom() <= viewport.bottom()
+                && b.left() >= viewport.left()
+                && b.right() <= viewport.right()
+        });
+        walk.push(format!(
+            "#{step} {} bounds={} in_fold={in_fold} ring={}",
+            named.map_or("unnamed".to_owned(), |n| n.to_string()),
+            bounds.map_or("none".to_owned(), |b| format!("{b:?}")),
+            ring.is_some()
+        ));
+        if on_page {
+            assert!(
+                ring.is_some(),
+                "every page Tab stop draws its ring\n{}",
+                walk.join("\n")
+            );
+            assert!(
+                bounds.is_none() || in_fold,
+                "every page Tab stop with a box is inside the fold\n{}",
+                walk.join("\n")
+            );
+        }
+    }
+}
+
+/// Item 8: the named controls are in the window's Tab order, not just drawn:
+/// the cadence is one stop, and the on-save switch and More follow it.
+#[gpui::test]
+fn tab_order_holds_the_cadence_the_save_switch_and_more(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1500.));
+    let stops = cx.update(|window, _| window.tab_stops());
+    for sel in [
+        "reader-cadence-paragraph",
+        "reader-on-save",
+        "reader-advanced",
+    ] {
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel} is drawn"));
+        assert!(
+            stops
+                .iter()
+                .any(|h| crate::design::focus::bounds_of(h) == Some(b)),
+            "{sel} is a Tab stop"
+        );
+    }
 }

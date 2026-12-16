@@ -2328,7 +2328,7 @@ impl Workspace {
         };
         // The hold is a state of the app, not a status line: the bar says it in the design's words
         // whatever the reader's status, and never folds it away (privacy-ux §3.3, QA 50 P2-1).
-        // "Delu · held until you choose" on the desktop bar, the lock and "held" on the tablet's.
+        // "Delu · needs your permission" on the desktop bar, the lock and "permission" on the tablet's.
         let held = self.reader.consent_held && reader;
         let held_short = matches!(
             env.layout,
@@ -2336,9 +2336,9 @@ impl Workspace {
         );
         let status = if held {
             if held_short {
-                "held".to_owned()
+                "permission".to_owned()
             } else {
-                "held until you choose".to_owned()
+                "needs your permission".to_owned()
             }
         } else {
             status

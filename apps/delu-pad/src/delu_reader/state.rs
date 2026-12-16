@@ -1000,7 +1000,7 @@ impl DeluReader {
         let waiting = self.press_waiting(cx, window);
         match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
-            CoreKind::Consent => return "held until you choose".into(),
+            CoreKind::Consent => return "needs your permission".into(),
             CoreKind::Stopped => {
                 let s = self.stopped.as_ref().expect("stopped is active");
                 let who = if s.provider.is_empty() {
@@ -1099,7 +1099,7 @@ impl DeluReader {
             // the short word stays empty so the pill never carries it.
             CoreKind::Consent => BarStatus {
                 word: String::new(),
-                tip: "held until you choose".into(),
+                tip: "needs your permission".into(),
                 worried: self.troubled(),
             },
             CoreKind::Stopped => {

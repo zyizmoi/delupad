@@ -3156,9 +3156,9 @@ impl Workspace {
                     None,
                     false,
                 ),
-                Phase::Ready if st.held == "held until you choose" => (
+                Phase::Ready if st.held == "needs your permission" => (
                     // Plain words where the person stands, with its button
-                    // beside (review L4): no "held", the sheet is one press away.
+                    // beside (review L4): no hold words, the sheet is one press away.
                     "Delu needs your yes to compare notes".to_owned(),
                     false,
                     None,
@@ -3266,7 +3266,7 @@ impl Workspace {
                 );
             }
             Some(_) => {}
-            None if st.held == "held until you choose" => {
+            None if st.held == "needs your permission" => {
                 out.push(
                     btn("gx-foot-choose", "Choose")
                         .h(px(22.))
