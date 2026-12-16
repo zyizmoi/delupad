@@ -276,15 +276,13 @@ impl Spend {
         }
     }
 
-    /// "4 runs today \u{b7} $0.0021 of $1.00 \u{b7} cache hit 82%".
+    /// "4 checks today \u{b7} $0.0021 of $1.00"; on this computer, "7 checks
+    /// today". The cache rate is not shown: it is jargon next to the count.
     pub(crate) fn summary(&self, now_ms: u64) -> String {
-        let (runs, usage) = self.today(now_ms);
+        let (runs, _usage) = self.today(now_ms);
+        let checks = format!("{runs} check{}", if runs == 1 { "" } else { "s" });
         if self.local {
-            return format!(
-                "{} run{} today \u{b7} On this computer",
-                runs,
-                if runs == 1 { "" } else { "s" }
-            );
+            return format!("{checks} today");
         }
         let cap = self.cap();
         let capped = format!(
@@ -585,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_names_runs_cost_cap_and_cache() {
+    fn the_summary_names_checks_cost_and_cap() {
         let mut s = Spend::new(100, 0);
         s.record(
             T0,
@@ -599,8 +597,13 @@ mod tests {
             false,
         );
         let t = s.summary(T0);
-        assert!(t.starts_with("1 run today"), "{t}");
-        assert!(t.contains("of $1.00") && t.contains("cache hit 80%"), "{t}");
+        assert!(t.starts_with("1 check today"), "{t}");
+        assert!(t.contains("of $1.00"), "{t}");
+        assert!(!t.contains("cache"), "{t}");
+        let mut local = Spend::new(100, 0);
+        local.local = true;
+        local.record(T0, "qwen3:4b", &Usage::default(), true);
+        assert_eq!(local.summary(T0), "1 check today");
     }
 
     #[test]
