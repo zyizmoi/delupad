@@ -975,3 +975,358 @@ fn dsync_offscreen() {
     );
     let _ = std::fs::remove_dir_all(&lib);
 }
+
+/// Delu AI settings captures for the beta.3 owner rounds (point 7 of the
+/// 16 Dec round): every connected state drawn offscreen, no server, no
+/// keychain, made-up keys in the test secret store. Inert unless
+/// `AI_SHOT` names the PNG. Env: `AI_SHOT_STATE` one of in-use-anthropic,
+/// in-use-openai (Anthropic's key saved beside it), in-use-anthropic-nokey,
+/// model-menu, just-switched, could-not-reach, offline, failed-save,
+/// removing, header-hint, getting-started; `AI_SIZE` WxH (default
+/// 1280x900); `AI_LOOK` light|dark (default light).
+///
+/// ```sh
+/// AI_SHOT=target/shots/ai-settings/in-use-anthropic-light-1280.png \
+///   cargo test -p delu-pad --bin delu-pad ai_settings_offscreen -- --exact
+/// ```
+#[test]
+fn ai_settings_offscreen() {
+    use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
+    let Some(out_raw) = std::env::var("AI_SHOT").ok() else {
+        return;
+    };
+    let shot = std::path::PathBuf::from(&out_raw);
+    if let Some(parent) = shot.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let state = std::env::var("AI_SHOT_STATE").unwrap_or_else(|_| "in-use-anthropic".into());
+    let (w, h): (f32, f32) = std::env::var("AI_SIZE")
+        .ok()
+        .and_then(|s| {
+            let mut it = s.split('x');
+            Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+        })
+        .unwrap_or((1280., 900.));
+    let dark = std::env::var("AI_LOOK").unwrap_or_else(|_| "light".into()) == "dark";
+
+    let lib = std::env::temp_dir().join(format!("delu-ai-shot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&lib);
+    std::fs::create_dir_all(&lib).expect("shot library");
+    std::fs::write(
+        lib.join("Plan.md"),
+        "Everyone always agrees with this claim and nobody has ever shown otherwise at all. A second paragraph follows it here.\n",
+    )
+    .expect("shot note");
+
+    let root = delu_doc::app_dirs::reset_test_root("ai-settings-offscreen");
+    crate::settings::clear_prefs_for_test();
+    crate::settings::set_has_folders(false);
+    delu_doc::store::Store::set_active_dir(&root);
+    crate::settings::load();
+
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    // The real asset source (not the empty one the note-page captures use):
+    // these pictures are for the owner, so the SVG icons must paint.
+    let mut cx =
+        HeadlessAppContext::with_platform(text, std::sync::Arc::new(crate::assets::Assets), || {
+            gpui_platform::current_headless_renderer()
+        });
+    cx.update(|cx| {
+        crate::delu_fonts::load(cx);
+        crate::delu_settings::use_test_secrets(cx);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&lib)
+            .expect("the library folder");
+    });
+    cx.run_until_parked();
+    let handle = cx
+        .open_window(gpui::size(gpui::px(w), gpui::px(h)), |window, cx| {
+            cx.new(|cx| Workspace::new(window, cx))
+        })
+        .expect("a window");
+    cx.run_until_parked();
+
+    let mut prefs = crate::settings::prefs();
+    prefs.appearance = if dark { "dark".into() } else { "light".into() };
+    crate::settings::set_prefs_for_test(prefs);
+    cx.update(|cx| {
+        crate::settings::sync_dark(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+    });
+    handle
+        .update(&mut cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("the look applies");
+    cx.run_until_parked();
+
+    let ws = handle.root(&mut cx).expect("the workspace root");
+    let any: AnyWindowHandle = handle.into();
+    let frame = |cx: &mut HeadlessAppContext| {
+        cx.update(|app| {
+            ws.update(app, |_, cx| cx.notify());
+        });
+        cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .expect("a frame");
+        cx.run_until_parked();
+    };
+    frame(&mut cx);
+    // The Plan note opens (the header hint and Meet Delu paint over it).
+    if let Some(id) = cx.update(|app| {
+        ws.read(app)
+            .entries
+            .iter()
+            .find(|e| e.title == "Plan")
+            .map(|e| e.id.clone())
+    }) {
+        handle
+            .update(&mut cx, |w, window, cx| w.open(&id, window, cx))
+            .expect("the note opens");
+        cx.run_until_parked();
+    }
+    frame(&mut cx);
+
+    let click = |cx: &mut HeadlessAppContext, name: &str| {
+        let center = cx
+            .update_window(any, |_, window, _| window.debug_bounds(name))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+            .center();
+        for input in [
+            PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            cx.update_window(any, |_, window, cx| {
+                window.dispatch_event(input, cx);
+                if window.needs_draw() {
+                    window.draw(cx).clear(cx);
+                }
+            })
+            .expect("a press");
+            cx.run_until_parked();
+        }
+    };
+    let open_reader = |cx: &mut HeadlessAppContext| {
+        ws.update(cx, |w, cx| {
+            w.open_settings(crate::settings::Page::Reader, cx);
+        });
+        cx.run_until_parked();
+    };
+    let seed = |cx: &mut HeadlessAppContext, p: Provider, check: KeyCheck| {
+        cx.update(|app| crate::delu_settings::seed_test_key_check(app, p, check));
+    };
+    // Anthropic connected and in use, consent given (the page's main state),
+    // with the Reader page already open and its check answer seeded.
+    let anthropic_in_use =
+        |cx: &mut HeadlessAppContext, frame: &dyn Fn(&mut HeadlessAppContext), open_page: bool| {
+            cx.update(|app| {
+                crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-test-0000");
+            });
+            ws.update(cx, |w, cx| {
+                w.set_pref(
+                    |p| {
+                        p.reader.provider = Provider::Anthropic;
+                        p.reader.consent_once = true;
+                    },
+                    cx,
+                );
+            });
+            if open_page {
+                open_reader(cx);
+            }
+            frame(cx);
+            seed(
+                cx,
+                Provider::Anthropic,
+                KeyCheck::Works("claude-sonnet-5-5".into()),
+            );
+            frame(cx);
+        };
+
+    match state.as_str() {
+        "in-use-anthropic" => anthropic_in_use(&mut cx, &frame, true),
+        // OpenAI in use, Anthropic without a key: its row offers Add key.
+        // (Anthropic picked with no key anywhere reads as nothing
+        // connected, which is the plain not-connected page, shot before.)
+        "in-use-anthropic-nokey" => {
+            cx.update(|app| {
+                crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+            });
+            ws.update(&mut cx, |w, cx| {
+                w.set_pref(
+                    |p| {
+                        p.reader.provider = Provider::OpenAi;
+                        p.reader.consent_once = true;
+                    },
+                    cx,
+                );
+            });
+            open_reader(&mut cx);
+            frame(&mut cx);
+            seed(
+                &mut cx,
+                Provider::OpenAi,
+                KeyCheck::Works("gpt-6.1-terra".into()),
+            );
+            frame(&mut cx);
+        }
+        "in-use-openai" | "just-switched" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            cx.update(|app| {
+                crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+            });
+            seed(
+                &mut cx,
+                Provider::OpenAi,
+                KeyCheck::Works("gpt-6.1-terra".into()),
+            );
+            frame(&mut cx);
+            click(&mut cx, "OpenAI");
+            frame(&mut cx);
+            click(&mut cx, "OpenAI");
+            frame(&mut cx);
+            click(&mut cx, "reader-right-OpenAi");
+            frame(&mut cx);
+            if state == "in-use-openai" {
+                // Let the switch toast go (an action toast lives 8 s): this
+                // is the settled in-use page.
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(500));
+                    frame(&mut cx);
+                }
+            }
+        }
+        "model-menu" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            click(&mut cx, "reader-model");
+            frame(&mut cx);
+        }
+        "could-not-reach" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            seed(&mut cx, Provider::Anthropic, KeyCheck::TimedOut);
+            frame(&mut cx);
+        }
+        "offline" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            seed(&mut cx, Provider::Anthropic, KeyCheck::NoNetwork);
+            frame(&mut cx);
+            click(&mut cx, "Anthropic");
+            frame(&mut cx);
+        }
+        "failed-save" => {
+            open_reader(&mut cx);
+            frame(&mut cx);
+            click(&mut cx, "OpenAI");
+            frame(&mut cx);
+            cx.update(|app| {
+                let field = app.global_mut::<ReaderUi>().field.clone();
+                {
+                    let ui = app.global_mut::<ReaderUi>();
+                    ui.editing = true;
+                    ui.key_provider = Some(Provider::OpenAi);
+                    ui.store_failed = true;
+                }
+                field.update(app, |f, cx| f.set_text("sk-failed-save-7777", cx));
+            });
+            frame(&mut cx);
+        }
+        "removing" => {
+            anthropic_in_use(&mut cx, &frame, true);
+            click(&mut cx, "reader-remove");
+            frame(&mut cx);
+        }
+        "header-hint" => {
+            anthropic_in_use(&mut cx, &frame, false);
+            ws.update(&mut cx, |w, cx| {
+                w.set_pref(
+                    |p| {
+                        p.reader
+                            .set_model_for(Provider::Anthropic, "claude-sonnet-5-5")
+                    },
+                    cx,
+                );
+            });
+            // Still on the note: point at the header mark.
+            frame(&mut cx);
+            // At phone width the compact bar drops the status block (and
+            // its hint) whole: the mark stands in the bottom pill with no
+            // tip to hover. The picture then is the plain phone note.
+            let tip = cx
+                .update_window(any, |_, window, _| window.debug_bounds("reader-mark-tip"))
+                .ok()
+                .flatten()
+                .map(|b| b.center());
+            if let Some(tip) = tip {
+                cx.update_window(any, |_, window, cx| {
+                    window.dispatch_event(
+                        PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position: tip,
+                            pressed_button: None,
+                            modifiers: Modifiers::default(),
+                        }),
+                        cx,
+                    );
+                    if window.needs_draw() {
+                        window.draw(cx).clear(cx);
+                    }
+                })
+                .expect("the hover");
+                cx.run_until_parked();
+                for _ in 0..6 {
+                    std::thread::sleep(Duration::from_millis(200));
+                    frame(&mut cx);
+                }
+            }
+        }
+        "getting-started" => {
+            anthropic_in_use(&mut cx, &frame, false);
+            ws.update(&mut cx, |w, cx| {
+                w.set_pref(|p| p.getting_started_seen = false, cx);
+                w.gs_open_at(4, false, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(200));
+                frame(&mut cx);
+            }
+        }
+        other => panic!("unknown AI_SHOT_STATE {other:?}"),
+    }
+
+    std::thread::sleep(Duration::from_millis(600));
+    cx.run_until_parked();
+    for _ in 0..3 {
+        frame(&mut cx);
+    }
+    let image = cx
+        .update_window(any, |_, window, cx| window.render_offscreen(cx))
+        .expect("a window frame")
+        .expect("the scene renders");
+    image.save(&shot).expect("the PNG");
+    println!(
+        "ai-settings shot: wrote {} {}x{}",
+        shot.display(),
+        image.width(),
+        image.height()
+    );
+    let _ = std::fs::remove_dir_all(&lib);
+}

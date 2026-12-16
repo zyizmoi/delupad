@@ -5165,6 +5165,7 @@ impl Workspace {
                                     )
                                     .child(if refused_sub {
                                         div()
+                                            .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
                                             .text_size(px(12.))
                                             .line_height(px(16.))
                                             .text_color(ink(Token::Ink3))
@@ -5257,6 +5258,7 @@ impl Workspace {
                                     )
                                     .child(if refused_sub {
                                         div()
+                                            .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
                                             .text_size(px(if t { 12.5 } else { 12. }))
                                             .line_height(px(16.8))
                                             .text_color(ink(Token::Ink3))
@@ -5620,9 +5622,12 @@ impl Workspace {
                 // A Works answer shows nothing here: the sentence and the
                 // row say Connected · <model> already.
                 Some(KeyCheck::Works(_)) => (None, false, false),
-                Some(KeyCheck::Refused) => {
                     (Some(format!("{} refused this key.", p.name())), false, true)
-                }
+                Some(KeyCheck::Refused) => (
+                    Some(format!("{} refused this key.", p.name())),
+                    false,
+                    false,
+                ),
                 Some(KeyCheck::Unconfirmed) => (
                     Some("Saved, but Delupad could not confirm this key. Try again.".into()),
                     false,
@@ -5690,6 +5695,13 @@ impl Workspace {
                     .when(good, |d| {
                         d.child(div().flex_none().mt(px(2.)).child(glyph(
                             "check",
+                            14.,
+                            ink(Token::Ink),
+                        )))
+                    })
+                    .when(matches!(check, Some(KeyCheck::Refused)), |d| {
+                        d.child(div().flex_none().mt(px(2.)).child(glyph(
+                            "delu-mark-error",
                             14.,
                             ink(Token::Ink),
                         )))
@@ -7723,6 +7735,8 @@ impl Workspace {
                     menu = menu.child(item);
                 }
             }
+                let mut item = MenuItem::new(SharedString::from(format!("reader-model-{filter}")))
+                    .label(filter.clone());
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
             deferred(
                 anchored()
